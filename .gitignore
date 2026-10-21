@@ -1,0 +1,15 @@
+# Gradle / Android build outputs
+.gradle/
+build/
+.cxx/
+.externalNativeBuild/
+local.properties
+
+# Extracted Konami game assets — generated locally, never committed (~700 MB/game)
+assets-raw/
+assets-built/
+
+# IDE
+.idea/
+*.iml
+.vs/
