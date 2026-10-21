@@ -163,4 +163,24 @@ class PackRepositoryTest {
         assertEquals(7, firstId)
         assertEquals(9, secondId)
     }
+
+    @Test
+    fun `poolsMasks decodes id and games-mask pairs`() {
+        val masks = PackRepository.poolsMasks(poolsBin())
+        assertEquals(mapOf(7 to 0b111, 9 to 0b111, 11 to 0b111, 13 to 0b111), masks)
+    }
+
+    @Test
+    fun `poolsMasks rejects a truncated payload with an empty map`() {
+        assertTrue(PackRepository.poolsMasks(poolsBin().copyOf(7)).isEmpty())
+        assertTrue(PackRepository.poolsMasks(ByteArray(0)).isEmpty())
+    }
+
+    @Test
+    fun `unionMasks merges pack masks with a bitwise or`() {
+        val union = PackRepository.unionMasks(
+            listOf(mapOf(1 to 0b111, 2 to 0b110), mapOf(1 to 0b110, 3 to 0b100)),
+        )
+        assertEquals(mapOf(1 to 0b111, 2 to 0b110, 3 to 0b100), union)
+    }
 }

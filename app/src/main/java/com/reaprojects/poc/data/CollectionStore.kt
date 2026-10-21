@@ -35,6 +35,26 @@ class CollectionStore(private val engine: EngineBridge, private val file: File) 
         }
     }
 
+    /**
+     * Owned ids with their copy counts, read from the engine's binary
+     * format (u8 version + u16 count + u16 id/u8 copies, ascending id).
+     * Malformed payloads yield an empty map rather than garbage counts.
+     */
+    fun copiesById(): Map<Int, Int> {
+        if (handle == 0L) return emptyMap()
+        val bytes = engine.collectionToBytes(handle)
+        if (bytes.size < 3) return emptyMap()
+        val count = (bytes[1].toInt() and 0xFF) or ((bytes[2].toInt() and 0xFF) shl 8)
+        if (bytes.size < 3 + 3 * count) return emptyMap()
+        val out = LinkedHashMap<Int, Int>(count)
+        for (i in 0 until count) {
+            val pos = 3 + 3 * i
+            val id = (bytes[pos].toInt() and 0xFF) or ((bytes[pos + 1].toInt() and 0xFF) shl 8)
+            out[id] = bytes[pos + 2].toInt() and 0xFF
+        }
+        return out
+    }
+
     /** Writes the current collection bytes to disk. */
     fun persist(): ByteArray {
         check(handle != 0L) { "CollectionStore.load() not called" }

@@ -25,6 +25,20 @@
             android:exported="false"
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- Deck editor (S6/T6b): two-pane landscape screen. -->
+        <activity
+            android:name=".ui.DeckEditorActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- Shared collection screen (S6/S10/T6b). -->
+        <activity
+            android:name=".ui.CollectionActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
     </application>
 
 </manifest>

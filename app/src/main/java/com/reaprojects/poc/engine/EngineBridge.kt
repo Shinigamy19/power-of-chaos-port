@@ -26,6 +26,14 @@ abstract class EngineBridge {
     /** Parses + starts a duel from two RAW .ydc images; 0 on failure. */
     abstract fun createDuel(playerDeckYdc: ByteArray, aiDeckYdc: ByteArray, aiLevel: Int, seed: Long): Long
 
+    /**
+     * Starts a duel from a player deck given as a card-id list (the saved
+     * deck path): the native side packs the ids into the synthetic .ydc
+     * encoding its parser accepts and reuses the createDuel path. The AI
+     * keeps its RAW .ydc bundle deck; 0 on failure.
+     */
+    abstract fun createDuelFromIds(playerIds: IntArray, aiDeckYdc: ByteArray, aiLevel: Int, seed: Long): Long
+
     /** Full UI snapshot as JSON (schema documented on stateJson in poc_jni.cpp). */
     abstract fun stateJson(handle: Long): String
 
@@ -52,8 +60,20 @@ abstract class EngineBridge {
     /** Builds a CardPool from the bundle's pools.bin (u16 count + u16 id + u8 games mask). */
     abstract fun poolsFromBytes(poolsBin: ByteArray): Long
 
-    /** Draws `count` distinct reward ids from `gameOrdinal`'s active pool (0=Yugi,1=Kaiba,2=Joey). */
-    abstract fun drawRewards(pools: Long, gameOrdinal: Int, count: Int, seed: Long): IntArray
+    /**
+     * Draws `count` distinct reward ids from `gameOrdinal`'s active pool
+     * (0=Yugi,1=Kaiba,2=Joey). `fullDeck` is the original Joey "Full
+     * Deck" option: when true the draw widens to the union of ALL games'
+     * ids in the pool data (core draw_rewards semantics, the S10 recorded
+     * assumption — validated against the original before S9).
+     */
+    abstract fun drawRewards(
+        pools: Long,
+        gameOrdinal: Int,
+        count: Int,
+        seed: Long,
+        fullDeck: Boolean,
+    ): IntArray
 
     abstract fun destroyPools(handle: Long)
 

@@ -138,6 +138,40 @@ class PackRepository(private val root: File, private val engine: EngineBridge) {
         }
 
         /**
+         * Parses the bundle's pools.bin (u16 count + per record u16 id +
+         * u8 games mask) into id -> mask (bit0 yugi, bit1 kaiba, bit2
+         * joey). A truncated or malformed payload yields an empty map —
+         * never a partial one that could validate a deck by accident.
+         */
+        fun poolsMasks(poolsBin: ByteArray): Map<Int, Int> {
+            if (poolsBin.size < 2) return emptyMap()
+            val count = (poolsBin[0].toInt() and 0xFF) or ((poolsBin[1].toInt() and 0xFF) shl 8)
+            if (poolsBin.size != 2 + 3 * count) return emptyMap()
+            val out = LinkedHashMap<Int, Int>(count)
+            for (i in 0 until count) {
+                val off = 2 + 3 * i
+                val id = (poolsBin[off].toInt() and 0xFF) or
+                    ((poolsBin[off + 1].toInt() and 0xFF) shl 8)
+                out[id] = poolsBin[off + 2].toInt() and 0xFF
+            }
+            return out
+        }
+
+        /**
+         * Merges mask maps from several packs (same id: masks OR-ed).
+         * Used by the collection screen: one pack's pools.bin only holds
+         * that pack's pool, so foreign-card masks come from the union of
+         * the available packs.
+         */
+        fun unionMasks(maps: List<Map<Int, Int>>): Map<Int, Int> {
+            val out = LinkedHashMap<Int, Int>()
+            for (map in maps) {
+                for ((id, mask) in map) out[id] = (out[id] ?: 0) or mask
+            }
+            return out
+        }
+
+        /**
          * Fallback 40-card deck when a bundle ships no parseable deck: the
          * catalog's highest-ATK monsters first, cycling (documented T6a
          * simplification).

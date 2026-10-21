@@ -51,6 +51,20 @@
 // the raw u32 property word (attribute@29..31 | level@25..28 | type@20..24
 // | sub-type@18..19 | ATK/10@9..17 | DEF/10@0..8) pre-encoded in Kotlin
 // from catalog.json (PackRepository.encodePropWord).
+//
+// -------- createDuelFromIds(int[] ids, byte[] aiDeckYdc, ...) -> long ---
+// Same duel creation as createDuel but with the PLAYER deck given as a
+// card-id list (the saved deck path): the ids are packed into the
+// synthetic .ydc encoding parse_ydc accepts (byte0=0x01 version + 7 zero
+// header bytes + exactly three length-prefixed u16-LE blocks: main =
+// player ids, fusion empty, extra empty) and run through the SAME
+// internal creation path. The AI deck stays a RAW .ydc image.
+//
+// -------- drawRewards(pools, gameOrdinal, count, seed, fullDeck) -------
+// fullDeck is the original Joey "Full Deck" option; it forwards to
+// core draw_rewards(..., full_deck): false draws from the per-game pool
+// (ids whose mask carries the game bit), true widens the draw to the
+// union of ALL games' ids in the pool data (S10 documented assumption).
 
 #include <jni.h>
 
@@ -247,6 +261,42 @@ void append_u16_le(std::vector<std::uint8_t> &out, std::uint16_t value) {
     out.push_back(static_cast<std::uint8_t>((value >> 8) & 0xFF));
 }
 
+// Shared duel creation path for createDuel (raw .ydc decks) and
+// createDuelFromIds (synthetic player deck packed from ids): parses both
+// deck images, builds the Duel + seat-1 AI and starts it. Returns 0 on
+// any parse/construction failure.
+jlong start_duel(const std::vector<std::uint8_t> &player_raw,
+                 const std::vector<std::uint8_t> &ai_raw, jint ai_level,
+                 jlong seed) {
+    try {
+        const ParsedDeck player_parsed =
+            poc::duel::parse_ydc(player_raw.data(), player_raw.size());
+        const ParsedDeck ai_parsed = poc::duel::parse_ydc(ai_raw.data(), ai_raw.size());
+
+        std::unordered_map<std::uint16_t, CardProps> catalog_copy;
+        {
+            std::lock_guard<std::mutex> catalog_guard(g_lock);
+            catalog_copy = g_catalog;
+        }
+        auto handle = std::make_unique<DuelHandle>();
+        handle->effects = std::make_shared<EffectTable>(EffectTable::builtin());
+        DuelConfig config;
+        config.shuffle_decks = true;
+        handle->duel = std::make_unique<Duel>(
+            deck_from_ids(catalog_copy, player_parsed.main_ids),
+            deck_from_ids(catalog_copy, ai_parsed.main_ids),
+            config, static_cast<std::uint32_t>(seed), handle->effects.get());
+        AIConfig ai_config;
+        ai_config.level = static_cast<int>(ai_level);
+        ai_config.seed = static_cast<std::uint32_t>(seed) ^ 0x9E3779B9u;
+        handle->ai = std::make_unique<DuelAI>(1, ai_config);
+        handle->duel->start();
+        return store(g_duels, std::move(handle));
+    } catch (...) {
+        return 0;
+    }
+}
+
 }  // namespace
 
 // ====================================================== JNI exports ===
@@ -279,35 +329,35 @@ Java_com_reaprojects_poc_engine_NativeEngine_createDuel(JNIEnv *env, jobject /* 
                                                         jbyteArray player_deck,
                                                         jbyteArray ai_deck, jint ai_level,
                                                         jlong seed) {
-    try {
-        const auto player_raw = to_bytes(env, player_deck);
-        const auto ai_raw = to_bytes(env, ai_deck);
-        const ParsedDeck player_parsed =
-            poc::duel::parse_ydc(player_raw.data(), player_raw.size());
-        const ParsedDeck ai_parsed = poc::duel::parse_ydc(ai_raw.data(), ai_raw.size());
+    return start_duel(to_bytes(env, player_deck), to_bytes(env, ai_deck), ai_level, seed);
+}
 
-        std::unordered_map<std::uint16_t, CardProps> catalog_copy;
-        {
-            std::lock_guard<std::mutex> catalog_guard(g_lock);
-            catalog_copy = g_catalog;
-        }
-        auto handle = std::make_unique<DuelHandle>();
-        handle->effects = std::make_shared<EffectTable>(EffectTable::builtin());
-        DuelConfig config;
-        config.shuffle_decks = true;
-        handle->duel = std::make_unique<Duel>(
-            deck_from_ids(catalog_copy, player_parsed.main_ids),
-            deck_from_ids(catalog_copy, ai_parsed.main_ids),
-            config, static_cast<std::uint32_t>(seed), handle->effects.get());
-        AIConfig ai_config;
-        ai_config.level = static_cast<int>(ai_level);
-        ai_config.seed = static_cast<std::uint32_t>(seed) ^ 0x9E3779B9u;
-        handle->ai = std::make_unique<DuelAI>(1, ai_config);
-        handle->duel->start();
-        return store(g_duels, std::move(handle));
-    } catch (...) {
-        return 0;
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_createDuelFromIds(JNIEnv *env, jobject /* this */,
+                                                               jintArray player_ids,
+                                                               jbyteArray ai_deck,
+                                                               jint ai_level, jlong seed) {
+    if (player_ids == nullptr) return 0;
+    const jsize count = env->GetArrayLength(player_ids);
+    if (count <= 0) return 0;
+    std::vector<jint> ids(static_cast<std::size_t>(count));
+    env->GetIntArrayRegion(player_ids, 0, count, ids.data());
+
+    // Synthetic .ydc the parser accepts (ydc.hpp / PackRepository.ydcBytes):
+    // version byte 1, 7 unknown header bytes as zero, then exactly three
+    // length-prefixed u16-LE blocks ending at EOF.
+    std::vector<std::uint8_t> synthetic;
+    synthetic.reserve(14 + 2 * static_cast<std::size_t>(count));
+    synthetic.push_back(0x01);
+    synthetic.resize(8, 0);
+    append_u16_le(synthetic, static_cast<std::uint16_t>(count));  // main block
+    for (jint id : ids) {
+        if (id < 0 || id > 0xFFFF) return 0;
+        append_u16_le(synthetic, static_cast<std::uint16_t>(id));
     }
+    append_u16_le(synthetic, 0);  // fusion block (empty)
+    append_u16_le(synthetic, 0);  // extra block (empty)
+    return start_duel(synthetic, to_bytes(env, ai_deck), ai_level, seed);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
@@ -535,7 +585,8 @@ Java_com_reaprojects_poc_engine_NativeEngine_poolsFromBytes(JNIEnv *env, jobject
 extern "C" JNIEXPORT jintArray JNICALL
 Java_com_reaprojects_poc_engine_NativeEngine_drawRewards(JNIEnv *env, jobject /* this */,
                                                          jlong pools, jint game_ordinal,
-                                                         jint count, jlong seed) {
+                                                         jint count, jlong seed,
+                                                         jboolean full_deck) {
     std::lock_guard<std::mutex> guard(g_lock);
     const auto it = g_pools.find(pools);
     jintArray result = env->NewIntArray(0);
@@ -543,8 +594,9 @@ Java_com_reaprojects_poc_engine_NativeEngine_drawRewards(JNIEnv *env, jobject /*
         return result;
     }
     std::mt19937 rng(static_cast<std::uint32_t>(seed));
-    const std::vector<std::uint16_t> cards =
-        poc::duel::draw_rewards(static_cast<Game>(game_ordinal), *it->second, count, rng);
+    const std::vector<std::uint16_t> cards = poc::duel::draw_rewards(
+        static_cast<Game>(game_ordinal), *it->second, count, rng,
+        full_deck != JNI_FALSE);
     result = env->NewIntArray(static_cast<jsize>(cards.size()));
     std::vector<jint> buffer(cards.size());
     for (std::size_t i = 0; i < cards.size(); ++i) buffer[i] = cards[i];

@@ -30,6 +30,13 @@ object NativeEngine : EngineBridge() {
         seed: Long,
     ): Long
 
+    external override fun createDuelFromIds(
+        playerIds: IntArray,
+        aiDeckYdc: ByteArray,
+        aiLevel: Int,
+        seed: Long,
+    ): Long
+
     external override fun stateJson(handle: Long): String
 
     external override fun action(handle: Long, kind: String, a: Int, b: Int): Int
@@ -42,7 +49,13 @@ object NativeEngine : EngineBridge() {
 
     external override fun poolsFromBytes(poolsBin: ByteArray): Long
 
-    external override fun drawRewards(pools: Long, gameOrdinal: Int, count: Int, seed: Long): IntArray
+    external override fun drawRewards(
+        pools: Long,
+        gameOrdinal: Int,
+        count: Int,
+        seed: Long,
+        fullDeck: Boolean,
+    ): IntArray
 
     external override fun destroyPools(handle: Long)
 

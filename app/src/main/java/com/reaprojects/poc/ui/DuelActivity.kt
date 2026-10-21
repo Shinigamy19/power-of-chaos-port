@@ -25,6 +25,8 @@ import com.reaprojects.poc.data.CatalogCard
 import com.reaprojects.poc.data.CollectionStore
 import com.reaprojects.poc.data.PackMissingException
 import com.reaprojects.poc.data.PackRepository
+import com.reaprojects.poc.deck.DeckStore
+import com.reaprojects.poc.deck.DeckValidator
 import com.reaprojects.poc.duel.DuelController
 import com.reaprojects.poc.engine.ActionErrors
 import com.reaprojects.poc.engine.DuelState
@@ -107,6 +109,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         NativeEngine.ensureLoaded()
         val game = intent.getStringExtra(EXTRA_GAME) ?: "yugi"
         val aiLevel = intent.getIntExtra(EXTRA_AI_LEVEL, DEFAULT_AI_LEVEL)
+        val fullDeck = intent.getBooleanExtra(EXTRA_FULL_DECK, false)
 
         collection = CollectionStore(NativeEngine, File(filesDir, "collection.bin")).also { it.load() }
         repo = PackRepository(getExternalFilesDir(null) ?: filesDir, NativeEngine)
@@ -134,7 +137,19 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         audioEvents = DuelEventListener { events -> onDuelEvents(events) }
 
         val random = Random()
-        val playerDeck = repo.opponentDeck(pack, random)
+        // Saved deck (S6/S10): validated against THIS game's pool; an
+        // invalid/corrupt deck falls back to a random bundle deck with the
+        // rejection reason surfaced as a toast (never silent).
+        val deckPlan = DeckValidator.plan(
+            DeckStore.forApp(filesDir).load(game),
+            game,
+            PackRepository.poolsMasks(pack.poolsBin),
+            Games.bit(game),
+        )
+        deckPlan.notice?.let {
+            Toast.makeText(this, it, Toast.LENGTH_LONG).show()
+        }
+        val playerDeck = repo.opponentDeck(pack, random)  // random fallback
         val aiDeck = repo.opponentDeck(pack, random)
 
         buildUi()
@@ -143,11 +158,13 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         controller = DuelController(
             engine = NativeEngine,
             playerDeckYdc = playerDeck,
+            playerDeckIds = deckPlan.ids,
             aiDeckYdc = aiDeck,
             aiLevel = aiLevel,
             seed = System.nanoTime(),
             poolsHandle = poolsHandle,
-            gameOrdinal = GAME_ORDINALS[game] ?: 0,
+            gameOrdinal = Games.ordinal(game),
+            fullDeck = fullDeck,
             collectionHandle = collection.handle,
             onPersistCollection = { collection.persist() },
             executor = executor,
@@ -653,13 +670,12 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     companion object {
         const val EXTRA_GAME = "game"
         const val EXTRA_AI_LEVEL = "ai_level"
+        const val EXTRA_FULL_DECK = "full_deck"
         const val DEFAULT_AI_LEVEL = 5
 
         /** Audio mute persistence (S7/T7). */
         const val PREFS_AUDIO = "poc_audio"
         const val KEY_MUTED = "muted"
-
-        private val GAME_ORDINALS = mapOf("yugi" to 0, "kaiba" to 1, "joey" to 2)
 
         private val PHASE_NAMES = mapOf(
             "draw" to "Fase de Robo",
@@ -670,11 +686,17 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             "end" to "Fase Final",
         )
 
-        fun start(context: android.content.Context, game: String, aiLevel: Int = DEFAULT_AI_LEVEL) {
+        fun start(
+            context: android.content.Context,
+            game: String,
+            aiLevel: Int = DEFAULT_AI_LEVEL,
+            fullDeck: Boolean = false,
+        ) {
             context.startActivity(
                 Intent(context, DuelActivity::class.java)
                     .putExtra(EXTRA_GAME, game)
-                    .putExtra(EXTRA_AI_LEVEL, aiLevel),
+                    .putExtra(EXTRA_AI_LEVEL, aiLevel)
+                    .putExtra(EXTRA_FULL_DECK, fullDeck),
             )
         }
     }

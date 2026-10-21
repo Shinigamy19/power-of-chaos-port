@@ -24,10 +24,13 @@ class FakeEngine : EngineBridge() {
     var aiRunTurnCalls = 0
     var aiRespondWindowCalls = 0
     var createDuelCalls = 0
-    /** Handle returned by createDuel; 0 simulates a parse failure. */
+    var createDuelFromIdsCalls = 0
+    /** Handle returned by createDuel/createDuelFromIds; 0 simulates a parse failure. */
     var createDuelResult = 42L
     var destroyDuelCalls = 0
     var lastPlayerDeck: ByteArray? = null
+    /** Ids received by createDuelFromIds (the saved-deck path). */
+    var lastPlayerIds: IntArray? = null
     var lastAiDeck: ByteArray? = null
     var lastAiLevel = -1
     var lastSeed = -1L
@@ -38,6 +41,8 @@ class FakeEngine : EngineBridge() {
     var rewardsToDraw = intArrayOf()
     var drawRewardsCalls = 0
     var lastDrawRewardsArgs: Triple<Int, Int, Int>? = null  // gameOrdinal, count, seed-low
+    /** fullDeck flag of the last drawRewards call (S10 "Full Deck" option). */
+    var lastFullDeck = false
     val collectionAdds = mutableListOf<Int>()
     var lastCollectionBytes: ByteArray? = null
     val collectionsFromBytes = mutableListOf<ByteArray>()
@@ -56,6 +61,15 @@ class FakeEngine : EngineBridge() {
     override fun createDuel(playerDeckYdc: ByteArray, aiDeckYdc: ByteArray, aiLevel: Int, seed: Long): Long {
         createDuelCalls++
         lastPlayerDeck = playerDeckYdc
+        lastAiDeck = aiDeckYdc
+        lastAiLevel = aiLevel
+        lastSeed = seed
+        return createDuelResult
+    }
+
+    override fun createDuelFromIds(playerIds: IntArray, aiDeckYdc: ByteArray, aiLevel: Int, seed: Long): Long {
+        createDuelFromIdsCalls++
+        lastPlayerIds = playerIds
         lastAiDeck = aiDeckYdc
         lastAiLevel = aiLevel
         lastSeed = seed
@@ -90,9 +104,10 @@ class FakeEngine : EngineBridge() {
 
     override fun poolsFromBytes(poolsBin: ByteArray): Long = 7L
 
-    override fun drawRewards(pools: Long, gameOrdinal: Int, count: Int, seed: Long): IntArray {
+    override fun drawRewards(pools: Long, gameOrdinal: Int, count: Int, seed: Long, fullDeck: Boolean): IntArray {
         drawRewardsCalls++
         lastDrawRewardsArgs = Triple(gameOrdinal, count, seed.toInt())
+        lastFullDeck = fullDeck
         return if (count <= rewardsToDraw.size) rewardsToDraw.copyOf(count) else rewardsToDraw.copyOf()
     }
 
@@ -110,14 +125,21 @@ class FakeEngine : EngineBridge() {
     }
 
     override fun collectionToBytes(handle: Long): ByteArray {
-        // Deterministic fake persistence: u8 version, u16 count, u16 ids.
-        val bytes = ByteArray(3 + 2 * collectionAdds.size)
+        // Real Collection persistence format (core/include/poc/duel/
+        // collection.hpp): u8 version, u16 entry count, then per entry
+        // u16 id + u8 copies, entries in ascending id order.
+        val counts = LinkedHashMap<Int, Int>()
+        for (id in collectionAdds) counts[id] = (counts[id] ?: 0) + 1
+        val entries = counts.entries.sortedBy { it.key }
+        val bytes = ByteArray(3 + 3 * entries.size)
         bytes[0] = 1
-        bytes[1] = (collectionAdds.size and 0xFF).toByte()
-        bytes[2] = ((collectionAdds.size shr 8) and 0xFF).toByte()
-        collectionAdds.forEachIndexed { i, id ->
-            bytes[3 + 2 * i] = (id and 0xFF).toByte()
-            bytes[4 + 2 * i] = ((id shr 8) and 0xFF).toByte()
+        bytes[1] = (entries.size and 0xFF).toByte()
+        bytes[2] = ((entries.size shr 8) and 0xFF).toByte()
+        entries.forEachIndexed { i, entry ->
+            val pos = 3 + 3 * i
+            bytes[pos] = (entry.key and 0xFF).toByte()
+            bytes[pos + 1] = ((entry.key shr 8) and 0xFF).toByte()
+            bytes[pos + 2] = (entry.value and 0xFF).toByte()
         }
         lastCollectionBytes = bytes
         return bytes

@@ -1,0 +1,175 @@
+package com.reaprojects.poc.deck
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Deck legality rules verified in S10/L12: size 40..60, max 3 copies per
+ * id (the community "limited" approximation — the true limited/forbidden
+ * tables have no identified data source yet) and forward-only pool
+ * membership (a card is legal in game G iff its mask carries G's bit).
+ */
+class DeckValidatorTest {
+
+    // Shared master masks: yugi ids usable everywhere, kaiba-only ids,
+    // joey-only ids (the S8 forward-only mask convention).
+    private val masks: Map<Int, Int> = buildMap {
+        for (id in 1..30) put(id, 0b111)
+        for (id in 101..104) put(id, 0b110)
+        for (id in 201..204) put(id, 0b100)
+    }
+    private val yugiBit = 0b001
+    private val kaibaBit = 0b010
+
+    /** 40 cards, every id at most 3 copies (13x3 + 1). */
+    private fun deck40(): List<Int> = (1..13).flatMap { listOf(it, it, it) } + 14
+
+    /** 60 cards at the size upper bound (20 ids x 3 copies). */
+    private fun deck60(): List<Int> = (1..20).flatMap { listOf(it, it, it) }
+
+    /** Legal 40-card deck for Kaiba including its own pool-only cards. */
+    private fun kaibaDeck(): List<Int> = (101..104).toList() + (1..12).flatMap { listOf(it, it, it) }
+
+    // ------------------------------------------------------------ validate
+
+    @Test
+    fun `a 40 card deck of pool cards is valid`() {
+        val result = DeckValidator.validate(deck40(), masks, yugiBit)
+        assertTrue(result.ok)
+        assertEquals(emptyList<String>(), result.errors)
+    }
+
+    @Test
+    fun `a 60 card deck is valid at the size upper bound`() {
+        val result = DeckValidator.validate(deck60(), masks, yugiBit)
+        assertTrue(result.ok)
+    }
+
+    @Test
+    fun `a 39 card deck reports the size error in Spanish`() {
+        val result = DeckValidator.validate(deck40().dropLast(1), masks, yugiBit)
+        assertFalse(result.ok)
+        assertTrue("message: ${result.message}", result.message.contains("39"))
+        assertTrue("message: ${result.message}", result.message.contains("40"))
+        assertTrue("message: ${result.message}", result.message.contains("60"))
+    }
+
+    @Test
+    fun `a 61 card deck reports the size error`() {
+        val cards = deck60() + 21  // 61 cards, no id above 3 copies
+        val result = DeckValidator.validate(cards, masks, yugiBit)
+        assertFalse(result.ok)
+        assertTrue("message: ${result.message}", result.message.contains("61"))
+        assertTrue("message: ${result.message}", result.message.contains("40"))
+    }
+
+    @Test
+    fun `more than three copies of one id are rejected`() {
+        val cards = deck40() + 1  // 41 cards (size ok), id 1 now has 4 copies
+        val result = DeckValidator.validate(cards, masks, yugiBit)
+        assertFalse(result.ok)
+        assertTrue("message: ${result.message}", result.message.contains("#1"))
+        assertTrue("message: ${result.message}", result.message.contains("4"))
+        assertTrue("message: ${result.message}", result.message.contains("3"))
+    }
+
+    @Test
+    fun `a card whose mask lacks the game bit is rejected by id`() {
+        val cards = (1..12).flatMap { listOf(it, it, it) } + listOf(101, 102, 103, 104)
+        val result = DeckValidator.validate(cards, masks, yugiBit)
+        assertFalse(result.ok)
+        assertTrue("message: ${result.message}", result.message.contains("#101"))
+        assertTrue("the forward-only criterion must be named", result.message.contains("hacia adelante"))
+    }
+
+    @Test
+    fun `a card absent from the pool map is rejected by id`() {
+        val cards = deck40().dropLast(1) + 999
+        val result = DeckValidator.validate(cards, masks, yugiBit)
+        assertFalse(result.ok)
+        assertTrue("message: ${result.message}", result.message.contains("#999"))
+    }
+
+    @Test
+    fun `a deck saved for kaiba loaded under yugi lists every illegal id`() {
+        // S10: "un deck del juego A es rechazado por B si contiene cartas
+        // fuera del pool de B" — the user must SEE which ids were rejected.
+        val result = DeckValidator.validate(kaibaDeck(), masks, yugiBit)
+        assertFalse(result.ok)
+        for (id in 101..104) {
+            assertTrue("illegal id #$id must be listed: ${result.message}", result.message.contains("#$id"))
+        }
+        // Size and copies are fine: only the pool criterion rejects it.
+        assertEquals(1, result.errors.size)
+    }
+
+    @Test
+    fun `the same deck validates for kaiba (forward-only direction works)`() {
+        val result = DeckValidator.validate(kaibaDeck(), masks, kaibaBit)
+        assertTrue(result.ok)
+    }
+
+    // ------------------------------------------------------- status strings
+
+    @Test
+    fun `status without a saved deck offers the random fallback`() {
+        val text = DeckValidator.deckStatusText(LoadResult.Missing, "yugi", masks, yugiBit)
+        assertEquals("Sin mazo (se usará uno aleatorio)", text)
+    }
+
+    @Test
+    fun `status for a corrupt deck file reports it as invalid`() {
+        val text = DeckValidator.deckStatusText(LoadResult.Corrupt, "yugi", masks, yugiBit)
+        assertTrue("text: $text", text.startsWith("Mazo inválido"))
+        assertTrue("text: $text", text.contains("dañado"))
+    }
+
+    @Test
+    fun `status for a valid deck shows the count and the checkmark`() {
+        val result = LoadResult.Loaded(DeckModel(DeckModel.FORMAT, "yugi", deck40()))
+        val text = DeckValidator.deckStatusText(result, "yugi", masks, yugiBit)
+        assertEquals("Mazo: 40 cartas ✓", text)
+    }
+
+    @Test
+    fun `status for a cross-game deck surfaces the origin and the illegal ids`() {
+        val result = LoadResult.Loaded(DeckModel(DeckModel.FORMAT, "kaiba", kaibaDeck()))
+        val text = DeckValidator.deckStatusText(result, "yugi", masks, yugiBit)
+        assertTrue("text: $text", text.startsWith("Mazo inválido"))
+        assertTrue("origin game must be named: $text", text.contains("kaiba"))
+        assertTrue("illegal ids must be listed: $text", text.contains("#101"))
+        assertTrue("illegal ids must be listed: $text", text.contains("#104"))
+    }
+
+    // ------------------------------------------------------------ plan
+
+    @Test
+    fun `plan uses the saved ids when the deck is valid`() {
+        val result = LoadResult.Loaded(DeckModel(DeckModel.FORMAT, "yugi", deck40()))
+        val plan = DeckValidator.plan(result, "yugi", masks, yugiBit)
+        assertNotNull(plan.ids)
+        assertArrayEquals(deck40().toIntArray(), plan.ids)
+        assertNull(plan.notice)
+    }
+
+    @Test
+    fun `plan falls back to a random deck when nothing is saved`() {
+        val plan = DeckValidator.plan(LoadResult.Missing, "yugi", masks, yugiBit)
+        assertNull(plan.ids)
+        assertNull(plan.notice)
+    }
+
+    @Test
+    fun `plan falls back with a visible notice when the deck is invalid`() {
+        val result = LoadResult.Loaded(DeckModel(DeckModel.FORMAT, "kaiba", kaibaDeck()))
+        val plan = DeckValidator.plan(result, "yugi", masks, yugiBit)
+        assertNull(plan.ids)
+        assertNotNull("the rejection must be surfaced, never silent", plan.notice)
+        assertTrue("notice: ${plan.notice}", plan.notice!!.contains("#101"))
+    }
+}

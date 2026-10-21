@@ -1,5 +1,9 @@
 package com.reaprojects.poc.duel
 
+import com.reaprojects.poc.deck.DeckModel
+import com.reaprojects.poc.deck.DeckValidator
+import com.reaprojects.poc.deck.LoadResult
+import com.reaprojects.poc.deck.PlayerDeckPlan
 import com.reaprojects.poc.engine.CanAct
 import com.reaprojects.poc.engine.DuelState
 import com.reaprojects.poc.engine.SetCard
@@ -8,6 +12,9 @@ import com.reaprojects.poc.engine.ZoneMonster
 import com.reaprojects.poc.fake.FakeEngine
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -35,14 +42,20 @@ class DuelControllerTest {
         fatals.clear()
     }
 
-    private fun newController(): DuelController = DuelController(
+    private fun newController(
+        playerDeckIds: IntArray? = null,
+        fullDeck: Boolean = false,
+        aiLevel: Int = 5,
+    ): DuelController = DuelController(
         engine = fake,
         playerDeckYdc = ByteArray(16) { 1 },
+        playerDeckIds = playerDeckIds,
         aiDeckYdc = ByteArray(16) { 2 },
-        aiLevel = 5,
+        aiLevel = aiLevel,
         seed = 1234L,
         poolsHandle = 7L,
         gameOrdinal = 0,
+        fullDeck = fullDeck,
         collectionHandle = 99L,
         onPersistCollection = { persisted.add(it) },
         executor = directExecutor,
@@ -183,6 +196,9 @@ class DuelControllerTest {
         assertEquals(1, fake.drawRewardsCalls)
         assertEquals("reward must come from the active game pool", 0, fake.lastDrawRewardsArgs!!.first)
         assertEquals("a single duel awards 1 card", 1, fake.lastDrawRewardsArgs!!.second)
+        // PRESERVE: without the "Full Deck" option the draw stays on the
+        // per-game pool (draw_rewards default, core/include/poc/duel/collection.hpp).
+        assertFalse("default must be the per-game pool", fake.lastFullDeck)
         assertEquals(listOf(335), fake.collectionAdds)
         assertEquals(1, persisted.size)
         assertArrayEquals(fake.lastCollectionBytes, persisted[0])
@@ -233,5 +249,68 @@ class DuelControllerTest {
         newController().start()
         assertEquals(1, fatals.size)
         assertTrue(published.isEmpty())
+    }
+
+    // ------------------------------------------------------ deck / options wiring
+
+    @Test
+    fun `saved valid deck ids route through createDuelFromIds`() {
+        fake.states.add(state())
+        newController(playerDeckIds = intArrayOf(7, 9, 11)).start()
+
+        assertEquals(1, fake.createDuelFromIdsCalls)
+        assertArrayEquals(intArrayOf(7, 9, 11), fake.lastPlayerIds)
+        assertEquals("the ydc path must not run", 0, fake.createDuelCalls)
+        assertEquals("the AI keeps the random bundle deck", 16, fake.lastAiDeck!!.size)
+        assertEquals(5, fake.lastAiLevel)
+        assertEquals(1234L, fake.lastSeed)
+    }
+
+    @Test
+    fun `ai difficulty reaches createDuel through the controller`() {
+        fake.states.add(state())
+        newController(aiLevel = 9).start()
+        assertEquals(9, fake.lastAiLevel)
+    }
+
+    @Test
+    fun `full deck option reaches the reward draw`() {
+        fake.rewardsToDraw = intArrayOf(1)
+        val before = state(current = 0, deck = listOf(30, 30))
+        val duringAi = state(current = 1, deck = listOf(29, 30))
+        val won = state(current = 1, over = true, winner = 0)
+        fake.states.addAll(listOf(before, duringAi, won, won))
+
+        val controller = newController(fullDeck = true)
+        controller.start()
+        controller.endTurn()
+
+        assertEquals(1, fake.drawRewardsCalls)
+        assertTrue("Full Deck must widen the reward pool", fake.lastFullDeck)
+    }
+
+    @Test
+    fun `an invalid saved deck falls back to random creation with the status surfaced`() {
+        val poolMasks: Map<Int, Int> = buildMap {
+            for (id in 1..40) put(id, 0b111)
+            put(101, 0b110)
+        }
+        val plan = DeckValidator.plan(
+            LoadResult.Loaded(DeckModel(DeckModel.FORMAT, "kaiba", listOf(101))),
+            "yugi", poolMasks, 0b001,
+        )
+        assertTrue(plan is PlayerDeckPlan.UseRandom)
+        assertNull(plan.ids)
+        val notice = (plan as PlayerDeckPlan.UseRandom).notice
+        assertNotNull("the rejection must be surfaced to the user", notice)
+        assertTrue("notice: $notice", notice!!.contains("#101"))
+
+        fake.states.add(state())
+        newController(playerDeckIds = plan.ids).start()
+
+        assertEquals("random fallback must use the ydc path", 1, fake.createDuelCalls)
+        assertEquals(0, fake.createDuelFromIdsCalls)
+        assertEquals(16, fake.lastPlayerDeck!!.size)
+        assertTrue(fatals.isEmpty())
     }
 }

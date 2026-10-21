@@ -21,17 +21,23 @@ import java.util.concurrent.ExecutorService
  *   ever activate), avoiding a deadlocked prompt.
  * - Engine rejections reach [Listener.onIllegal]; they never throw.
  * - On a player win exactly ONE reward of [DUEL_REWARD_CARDS] card is drawn
- *   from the active game pool, added to the shared collection and persisted
- *   through [onPersistCollection].
+ *   from the active game pool (or the "Full Deck" union when [fullDeck]
+ *   is set — the original Joey option, S10), added to the shared
+ *   collection and persisted through [onPersistCollection].
+ * - The player deck comes from the saved deck ids when one passed
+ *   validation ([playerDeckIds]); otherwise the RAW .ydc fallback in
+ *   [playerDeckYdc] (a random bundle deck) is used.
  */
 class DuelController(
     private val engine: EngineBridge,
     playerDeckYdc: ByteArray,
+    playerDeckIds: IntArray? = null,
     aiDeckYdc: ByteArray,
     private val aiLevel: Int,
     private val seed: Long,
     private val poolsHandle: Long,
     private val gameOrdinal: Int,
+    fullDeck: Boolean = false,
     private val collectionHandle: Long,
     private val onPersistCollection: (ByteArray) -> Unit,
     private val executor: Executor,
@@ -47,14 +53,20 @@ class DuelController(
     }
 
     private val playerDeckYdc = playerDeckYdc
+    private val playerDeckIds = playerDeckIds
     private val aiDeckYdc = aiDeckYdc
+    private val fullDeck = fullDeck
 
     @Volatile
     private var handle = 0L
     private var rewardGranted = false
 
     fun start() = executor.execute {
-        handle = engine.createDuel(playerDeckYdc, aiDeckYdc, aiLevel, seed)
+        handle = if (playerDeckIds != null) {
+            engine.createDuelFromIds(playerDeckIds, aiDeckYdc, aiLevel, seed)
+        } else {
+            engine.createDuel(playerDeckYdc, aiDeckYdc, aiLevel, seed)
+        }
         if (handle == 0L) {
             deliver { listener.onFatal("No se pudo iniciar el duelo: los mazos no parsean.") }
             return@execute
@@ -146,7 +158,9 @@ class DuelController(
     private fun grantRewardIfNeeded(state: DuelState) {
         if (state.winner != PLAYER || rewardGranted) return
         rewardGranted = true
-        val cards = engine.drawRewards(poolsHandle, gameOrdinal, DUEL_REWARD_CARDS, System.nanoTime())
+        val cards = engine.drawRewards(
+            poolsHandle, gameOrdinal, DUEL_REWARD_CARDS, System.nanoTime(), fullDeck,
+        )
         for (id in cards) engine.collectionAdd(collectionHandle, id)
         onPersistCollection(engine.collectionToBytes(collectionHandle))
         deliver { listener.onReward(cards) }
