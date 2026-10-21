@@ -429,6 +429,19 @@ ActionError Duel::resolve_trigger_window() {
     return ActionError::None;
 }
 
+std::optional<Duel::TriggerWindowInfo> Duel::trigger_window() const {
+    if (!window_.open) return std::nullopt;
+    TriggerWindowInfo info;
+    info.timing = window_.timing;
+    info.owner = window_.owner;
+    info.summoned_player = window_.summoned_player;
+    info.summoned_zone = window_.summoned_zone;
+    info.attack_player = window_.attack_player;
+    info.attack_zone = window_.attack_zone;
+    info.attack_target = window_.attack_target;
+    return info;
+}
+
 void Duel::resume_pending_attack(int attacker_player, int my_zone,
                                  int opponent_zone) {
     if (over_) return;

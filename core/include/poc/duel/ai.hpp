@@ -1,0 +1,133 @@
+#pragma once
+
+#include <cstdint>
+#include <random>
+
+#include "poc/duel/duel.hpp"
+
+namespace poc::duel {
+
+// PoC-style opponent AI (T5/S5). Era-2003 heuristics modeled on the
+// original Power of Chaos opponents, driven ENTIRELY through the public
+// Duel API. Difficulty comes from the opponent level (the originals
+// scale the CPU opponent 1..9 with wins/losses), clamped to [1, 9].
+//
+// Deterministic: every decision is a pure function of the observable
+// duel state, the level and the internal RNG (seeded by AIConfig),
+// which only breaks ties between equally-atk'd monsters.
+//
+// ---- Implemented policy (every threshold pinned by ai_test.cpp) ----
+//
+// MAIN PHASE (order: set traps -> activate spells -> summon/set a
+// monster; interrupted early whenever a trigger window opens or the
+// duel ends, and re-entrant afterwards; only one summon per turn):
+//
+// Trap setting: level >= 2 sets every trap in hand (the builtin
+// table's only traps, Trap Hole and Mirror Force, are both worth
+// setting); level 1 keeps traps in hand. Spells are NEVER set (no
+// Quick-Play exists in era 2003 and set spells do nothing here).
+//
+// Ignition spells from hand: gated by level >= 3 (level <= 2 never
+// activates spells). Conditions, in hand order, re-scanned after each
+// activation:
+//   - Pot of Greed (1010):       always activate.
+//   - Raigeki (336):              iff the opponent controls >= 1 monster.
+//   - Dark Hole (335):            iff opponent monsters >= 1 AND
+//                                 opponent monsters >= our monsters.
+//   - Monster Reborn (1008):      iff our graveyard has a monster AND
+//                                 we have a free monster zone.
+//   - Fusion Sage (1040):         NEVER (no fusion summon support yet;
+//                                 documented gap).
+//   - any other spell:            never (unknown effect).
+//
+// Monster summon/set: one normal summon per turn, monster zones must
+// have space (tribute-summoning on a full field is not attempted).
+// Candidate selection:
+//   - level <= 3: the FIRST monster in hand order that needs no
+//     tributes (level <= 4); tribute monsters are skipped entirely.
+//   - level >= 4: the playable monster with the HIGHEST atk, where
+//     "playable" = it needs no tributes (with a free zone) or it needs
+//     tributes and we control enough monsters (5-6 stars: 1, 7+: 2).
+//     Ties broken by the internal RNG.
+// Tributes: lowest-atk monsters first (level >= 4 only; level <= 3
+// never tribute-summons). Face-down defense instead of an attack
+// summon when the chosen monster is WEAK (atk <= 1000) and needs no
+// tributes, and:
+//   - level <= 3: the opponent controls ANY monster, or
+//   - level >= 4: the opponent controls a monster with atk higher
+//     than our strongest on-field monster (0 when we have none).
+// A tribute candidate is always summoned face-up attack (documented
+// simplification).
+//
+// BATTLE PHASE: iterate our face-up attack-position monsters that have
+// not attacked. A target is FAVORABLE when our atk is strictly greater
+// than the target's real stat (its atk if face-up attack, its def if
+// defense or face-down - the AI reads real values, like the original).
+// Direct attacks (opponent has no monsters) are always taken, any
+// level. Otherwise, per attacking monster:
+//   - level <= 3: always attack (aggressive, dumb).
+//   - level 4..6: attack iff some target is favorable, OR we control
+//     >= 2 more monsters than the opponent (domination margin); the
+//     target picked is the favorable one, else the first enemy monster.
+//   - level >= 7: attack iff some target is favorable (direct only
+//     otherwise).
+//
+// TRIGGER WINDOWS (respond_window; called only for windows this AI
+// owns; exactly one of activate/resolve runs and the window is closed
+// on return):
+//   - level <= 2: always resolve without activating (dumb AI).
+//   - level >= 3, OnSummon (Trap Hole): activate iff the summoned
+//     monster's atk >= 1500 OR we control no monster.
+//   - level >= 3, OnAttackDeclared (Mirror Force): activate iff at
+//     least one face-up attack-position monster on the ATTACKER's side
+//     has atk >= 1000.
+//   - a candidate set this turn is never activated (TrapJustSet
+//     legality is pre-checked, so the AI never generates engine
+//     rejections).
+struct AIConfig {
+    int level{1};            // PoC opponent level; clamped to [1, 9]
+    std::uint32_t seed{42};  // ties between equal-atk candidates
+};
+
+class DuelAI {
+public:
+    // `player` is the seat this AI drives (0 or 1).
+    DuelAI(std::uint16_t player, AIConfig config);
+
+    // Plays a full turn when the engine is in Main1 (re-entrant after an
+    // interrupted window: battle-only work and end_turn). Sequence:
+    // main-phase decisions, enter_battle, battle decisions, end_turn -
+    // always reaching end_turn unless the duel ends or a window opens
+    // (the harness answers the window, then calls run_turn again).
+    // Returns the count of successfully applied engine actions; any
+    // ActionError != None is a policy bug, counted in errors().
+    int run_turn(Duel &duel);
+
+    // Answers an open trigger window owned by this AI: exactly one of
+    // activate_set_trap / resolve_trigger_window runs and the window is
+    // closed when the call returns. Returns the action count.
+    int respond_window(Duel &duel);
+
+    // Count of rejected operations (engine errors or violated
+    // preconditions). Must stay 0: every policy decision pre-checks its
+    // legality through public reads.
+    int errors() const { return errors_; }
+
+    // The effective level (post-clamp) - exposed for tests/UI.
+    int level() const { return config_.level; }
+
+private:
+    int main_phase(Duel &duel);
+    int battle_phase(Duel &duel);
+    int set_traps(Duel &duel);
+    int activate_spells(Duel &duel);
+    int summon_or_set_monster(Duel &duel);
+    void note(ActionError error);  // increments errors_ on != None
+
+    std::uint16_t seat_;
+    AIConfig config_;
+    std::mt19937 rng_;
+    int errors_{0};
+};
+
+}  // namespace poc::duel

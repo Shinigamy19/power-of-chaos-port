@@ -1,0 +1,400 @@
+#include "poc/duel/ai.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <utility>
+#include <vector>
+
+namespace poc::duel {
+
+namespace {
+
+// Real Power of Chaos master-catalog ids with builtin ignition effects
+// (see EffectTable::builtin()).
+constexpr std::uint16_t kPotOfGreed = 1010;
+constexpr std::uint16_t kDarkHole = 335;
+constexpr std::uint16_t kRaigeki = 336;
+constexpr std::uint16_t kMonsterReborn = 1008;
+constexpr std::uint16_t kFusionSage = 1040;  // documented gap: never activated
+
+// Documented policy thresholds (see the ai.hpp class docstring).
+constexpr int kMinLevelSetsTraps = 2;         // level >= 2 sets traps
+constexpr int kMinLevelUsesSpells = 3;        // level >= 3 activates spells
+constexpr int kMinLevelSmartSelection = 4;    // level >= 4 picks highest atk / tributes
+constexpr int kMaxLevelAggressiveBattle = 3;  // level <= 3 attacks with everything
+constexpr int kMaxLevelDumbWindows = 2;       // level <= 2 always resolves windows
+constexpr int kMinLevelCautiousBattle = 7;    // level >= 7 only favorable/direct
+constexpr int kWeakMonsterAtk = 1000;         // atk <= this may set defense instead
+constexpr int kTrapHoleMinAtk = 1500;         // summoned atk that triggers Trap Hole
+constexpr int kMirrorForceMinAtk = 1000;      // attacker-side atk that triggers Mirror Force
+constexpr int kDominationMargin = 2;          // level 4..6: +2 monsters -> attack anyway
+
+int required_tributes(const CardInstance &card) {
+    const int level = card.props.level;
+    return level <= 4 ? 0 : (level <= 6 ? 1 : 2);
+}
+
+int monster_count(const Duel &duel, int side) {
+    int count = 0;
+    for (int z = 0; z < 5; ++z) {
+        if (duel.monster_slot(side, z).has_value()) ++count;
+    }
+    return count;
+}
+
+bool has_free_monster_zone(const Duel &duel, int side) {
+    for (int z = 0; z < 5; ++z) {
+        if (!duel.monster_slot(side, z).has_value()) return true;
+    }
+    return false;
+}
+
+bool has_free_spell_trap_zone(const Duel &duel, int side) {
+    for (int z = 0; z < 5; ++z) {
+        if (!duel.player(side).spell_trap_zones[z].has_value()) return true;
+    }
+    return false;
+}
+
+// Strongest atk on a field (the AI reads real values, like the original).
+int max_field_atk(const Duel &duel, int side) {
+    int best = 0;
+    for (int z = 0; z < 5; ++z) {
+        const auto &slot = duel.monster_slot(side, z);
+        if (slot.has_value()) best = std::max(best, slot->props.atk());
+    }
+    return best;
+}
+
+bool graveyard_has_monster(const Duel &duel, int side) {
+    for (const CardInstance &card : duel.player(side).graveyard) {
+        if (card.props.is_monster()) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+DuelAI::DuelAI(std::uint16_t player, AIConfig config)
+    : seat_(player == 1 ? 1 : 0),  // seats are 0 or 1; anything else -> 0
+      config_(config),
+      rng_(config.seed) {
+    config_.level = std::max(1, std::min(9, config_.level));  // PoC range 1..9
+}
+
+void DuelAI::note(ActionError error) {
+    if (error != ActionError::None) ++errors_;
+}
+
+int DuelAI::run_turn(Duel &duel) {
+    if (duel.over()) return 0;
+    if (duel.current_player() != static_cast<int>(seat_) ||
+        duel.trigger_window_open()) {
+        ++errors_;  // caller precondition: our turn, no open window
+        return 0;
+    }
+    int actions = 0;
+    // Re-entrant by design: after an interrupted window the phase may
+    // already be Battle, in which case the main-phase block is skipped.
+    if (duel.phase() == Phase::Main1) {
+        actions += main_phase(duel);
+        if (duel.over() || duel.trigger_window_open()) return actions;
+        note(duel.enter_battle());
+        ++actions;
+        if (duel.over()) return actions;
+    }
+    if (duel.phase() == Phase::Battle) {
+        actions += battle_phase(duel);
+        if (duel.over() || duel.trigger_window_open()) return actions;
+    }
+    note(duel.end_turn());
+    ++actions;
+    return actions;
+}
+
+int DuelAI::main_phase(Duel &duel) {
+    int actions = 0;
+    actions += set_traps(duel);  // spell/trap setup FIRST, like the originals
+    if (duel.over() || duel.trigger_window_open()) return actions;
+    actions += activate_spells(duel);
+    if (duel.over() || duel.trigger_window_open()) return actions;
+    actions += summon_or_set_monster(duel);
+    return actions;
+}
+
+int DuelAI::set_traps(Duel &duel) {
+    if (config_.level < kMinLevelSetsTraps) return 0;  // level 1: keep them
+    int actions = 0;
+    while (!duel.over() && has_free_spell_trap_zone(duel, seat_)) {
+        // First trap in hand order (hand spells are never set: era 2003
+        // has no Quick-Play and set spells do nothing in this engine).
+        const auto &hand = duel.player(seat_).hand;
+        std::size_t index = hand.size();
+        for (std::size_t i = 0; i < hand.size(); ++i) {
+            if (hand[i].props.is_trap()) {
+                index = i;
+                break;
+            }
+        }
+        if (index == hand.size()) break;  // no trap left in hand
+        note(duel.set_spell_trap(index));
+        ++actions;
+    }
+    return actions;
+}
+
+int DuelAI::activate_spells(Duel &duel) {
+    if (config_.level < kMinLevelUsesSpells) return 0;  // level <= 2: none
+    int actions = 0;
+    while (!duel.over() && !duel.trigger_window_open()) {
+        const auto &hand = duel.player(seat_).hand;
+        const int bodies_mine = monster_count(duel, seat_);
+        const int bodies_opp = monster_count(duel, 1 - seat_);
+        std::size_t index = hand.size();
+        for (std::size_t i = 0; i < hand.size(); ++i) {
+            const CardInstance &card = hand[i];
+            if (!card.props.is_spell()) continue;
+            bool activate = false;
+            switch (card.id) {
+                case kPotOfGreed:
+                    activate = true;  // always
+                    break;
+                case kRaigeki:
+                    activate = bodies_opp >= 1;
+                    break;
+                case kDarkHole:
+                    activate = bodies_opp >= 1 && bodies_opp >= bodies_mine;
+                    break;
+                case kMonsterReborn:
+                    activate = graveyard_has_monster(duel, seat_) &&
+                               has_free_monster_zone(duel, seat_);
+                    break;
+                case kFusionSage:
+                default:
+                    activate = false;  // documented gap / unknown effect
+                    break;
+            }
+            if (activate) {
+                index = i;
+                break;
+            }
+        }
+        if (index == hand.size()) break;  // nothing worth activating
+        note(duel.activate_hand_spell(index));
+        ++actions;
+        // Monster Reborn's revival can open the opponent's OnSummon
+        // window; the harness answers it and calls run_turn again.
+    }
+    return actions;
+}
+
+int DuelAI::summon_or_set_monster(Duel &duel) {
+    const PlayerState &me = duel.player(seat_);
+    if (me.normal_summoned_this_turn) return 0;  // one normal summon per turn
+    const int opp = 1 - seat_;
+    const int bodies = monster_count(duel, seat_);
+    const int free = 5 - bodies;
+
+    // Candidate selection by level (see ai.hpp).
+    std::size_t chosen_index = 0;
+    bool selected = false;
+    if (config_.level < kMinLevelSmartSelection) {
+        // level <= 3: the FIRST playable monster; never tribute-summons.
+        for (std::size_t i = 0; i < me.hand.size(); ++i) {
+            const CardInstance &card = me.hand[i];
+            if (!card.props.is_monster()) continue;
+            if (required_tributes(card) > 0) continue;
+            chosen_index = i;
+            selected = true;
+            break;
+        }
+    } else {
+        // level >= 4: highest-atk playable monster; ties broken by RNG.
+        int best_atk = -1;
+        std::vector<std::size_t> tied;
+        for (std::size_t i = 0; i < me.hand.size(); ++i) {
+            const CardInstance &card = me.hand[i];
+            if (!card.props.is_monster()) continue;
+            const int needed = required_tributes(card);
+            const bool playable = needed == 0 ? free > 0 : bodies >= needed;
+            if (!playable) continue;
+            const int atk = card.props.atk();
+            if (atk > best_atk) {
+                best_atk = atk;
+                tied.assign(1, i);
+            } else if (atk == best_atk) {
+                tied.push_back(i);
+            }
+        }
+        if (!tied.empty()) {
+            std::uniform_int_distribution<std::size_t> pick(0,
+                                                            tied.size() - 1);
+            chosen_index = tied[pick(rng_)];
+            selected = true;
+        }
+    }
+    if (!selected) return 0;
+
+    const CardInstance card = me.hand[chosen_index];
+    const int needed_tributes = required_tributes(card);
+
+    // Tributes: the lowest-atk bodies first (zone order breaks ties).
+    std::vector<int> tribute_zones;
+    if (needed_tributes > 0) {
+        std::vector<std::pair<int, int>> by_atk;  // (atk, zone)
+        for (int z = 0; z < 5; ++z) {
+            const auto &slot = duel.monster_slot(seat_, z);
+            if (slot.has_value()) by_atk.emplace_back(slot->props.atk(), z);
+        }
+        std::sort(by_atk.begin(), by_atk.end());
+        for (int i = 0; i < needed_tributes; ++i) {
+            tribute_zones.push_back(by_atk[static_cast<std::size_t>(i)].second);
+        }
+    }
+
+    // Weak candidate (atk <= 1000, no tributes): set face-down defense
+    // instead of a suicide attack summon.
+    bool set_face_down = false;
+    if (needed_tributes == 0 && card.props.atk() <= kWeakMonsterAtk) {
+        if (config_.level < kMinLevelSmartSelection) {
+            set_face_down = monster_count(duel, opp) >= 1;  // any monster
+        } else {
+            set_face_down = max_field_atk(duel, opp) > max_field_atk(duel, seat_);
+        }
+    }
+
+    const ActionError error =
+        set_face_down ? duel.set_monster(chosen_index, tribute_zones)
+                      : duel.normal_summon(chosen_index, Position::Attack,
+                                           tribute_zones);
+    note(error);
+    return error == ActionError::None ? 1 : 0;
+}
+
+int DuelAI::battle_phase(Duel &duel) {
+    int actions = 0;
+    const int opp = 1 - seat_;
+    bool declined[5] = {false, false, false, false, false};
+    while (!duel.over() && !duel.trigger_window_open()) {
+        // Next attacker: face-up, attack position, has not attacked.
+        int zone = -1;
+        int our_atk = 0;
+        for (int z = 0; z < 5; ++z) {
+            if (declined[z]) continue;
+            const auto &slot = duel.monster_slot(seat_, z);
+            if (!slot.has_value()) continue;
+            if (slot->face_down || slot->position != Position::Attack) continue;
+            if (slot->attacked_this_turn) continue;
+            zone = z;
+            our_atk = slot->props.atk();
+            break;
+        }
+        if (zone < 0) break;
+
+        const int opp_count = monster_count(duel, opp);
+        const int my_count = monster_count(duel, seat_);
+        int target;
+        if (opp_count == 0) {
+            target = -1;  // direct attack: every level takes it
+        } else {
+            int favorable = -1;
+            int first = -1;
+            for (int z = 0; z < 5; ++z) {
+                const auto &slot = duel.monster_slot(opp, z);
+                if (!slot.has_value()) continue;
+                if (first < 0) first = z;
+                if (favorable >= 0) continue;
+                const int real_stat =
+                    (slot->face_down || slot->position == Position::Defense)
+                        ? slot->props.def()
+                        : slot->props.atk();
+                if (our_atk > real_stat) favorable = z;  // strictly favorable
+            }
+            bool attack;
+            if (config_.level <= kMaxLevelAggressiveBattle) {
+                attack = true;  // dumb aggression: attack with everything
+            } else if (config_.level >= kMinLevelCautiousBattle) {
+                attack = favorable >= 0;  // cautious: favorable or direct only
+            } else {
+                attack = favorable >= 0 ||
+                         my_count >= opp_count + kDominationMargin;
+            }
+            if (!attack) {
+                declined[zone] = true;  // try the next monster instead
+                continue;
+            }
+            target = favorable >= 0 ? favorable : first;
+        }
+        note(duel.attack(zone, target));
+        ++actions;
+        // An attack can open the defender's OnAttackDeclared window; the
+        // harness answers it (resuming or fizzling the attack) and calls
+        // run_turn again, which re-enters here in the Battle phase.
+        if (duel.over() || duel.trigger_window_open()) return actions;
+    }
+    return actions;
+}
+
+int DuelAI::respond_window(Duel &duel) {
+    const std::optional<Duel::TriggerWindowInfo> info = duel.trigger_window();
+    if (!info.has_value() || info->owner != static_cast<int>(seat_)) {
+        ++errors_;  // caller precondition: route only our own windows
+        return 0;
+    }
+    int actions = 0;
+
+    // First activatable candidate: pending_triggers already matches the
+    // window timing, so only the set-this-turn rule (TrapJustSet) can
+    // veto - pre-checked so the AI never generates engine rejections.
+    int zone = -1;
+    for (int z : duel.pending_triggers()) {
+        const auto &slot = duel.player(seat_).spell_trap_zones[z];
+        if (slot.has_value() && !slot->set_this_turn) {
+            zone = z;
+            break;
+        }
+    }
+    bool activate = zone >= 0;
+    if (config_.level <= kMaxLevelDumbWindows) {
+        activate = false;  // level <= 2: the dumb AI never activates
+    } else if (activate) {
+        if (info->timing == EffectTiming::OnSummon) {
+            const auto &summoned =
+                duel.monster_slot(info->summoned_player, info->summoned_zone);
+            const int summoned_atk =
+                summoned.has_value() ? summoned->props.atk() : 0;
+            activate = summoned_atk >= kTrapHoleMinAtk ||
+                       monster_count(duel, seat_) == 0;
+        } else if (info->timing == EffectTiming::OnAttackDeclared) {
+            activate = false;
+            for (int z = 0; z < 5; ++z) {
+                const auto &slot = duel.monster_slot(info->attack_player, z);
+                if (!slot.has_value() || slot->face_down) continue;
+                if (slot->position != Position::Attack) continue;
+                if (slot->props.atk() >= kMirrorForceMinAtk) {
+                    activate = true;
+                    break;
+                }
+            }
+        } else {
+            activate = false;  // Ignition effects never sit in a window
+        }
+    }
+
+    if (activate) {
+        note(duel.activate_set_trap(zone));
+        ++actions;
+        if (duel.trigger_window_open()) {
+            // Defensive close: activation failed unexpectedly; never
+            // leave the duel stalled on an unanswered window.
+            note(duel.resolve_trigger_window());
+            ++actions;
+        }
+    } else {
+        note(duel.resolve_trigger_window());
+        ++actions;
+    }
+    return actions;
+}
+
+}  // namespace poc::duel

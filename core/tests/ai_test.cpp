@@ -1,0 +1,569 @@
+// T5 (S5): PoC-style duel AI. Every decision goes through the PUBLIC Duel
+// API only. Thresholds implemented here are documented verbatim in
+// ai.hpp; the tests pin them one by one.
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include "poc/duel/ai.hpp"
+#include "poc/duel/duel.hpp"
+#include "poc/duel/effects.hpp"
+#include "test_support.hpp"
+
+using namespace poc::duel;
+
+namespace {
+
+// Real Power of Chaos master-catalog ids (see EffectTable::builtin()).
+constexpr std::uint16_t kPotOfGreed = 1010;
+constexpr std::uint16_t kDarkHole = 335;
+constexpr std::uint16_t kRaigeki = 336;
+constexpr std::uint16_t kMonsterReborn = 1008;
+constexpr std::uint16_t kFusionSage = 1040;  // documented "never activate"
+constexpr std::uint16_t kTrapHole = 1002;
+constexpr std::uint16_t kMirrorForce = 1056;
+
+// Synthetic vanilla helpers (same shape as duel_test/effects_test).
+CardInstance vanilla(std::uint16_t id, int atk, int def, int level = 4) {
+    CardInstance card;
+    card.id = id;
+    card.props = CardProps::from_values(Attribute::Dark, level, 0x0F,
+                                        SubType::Effect, atk, def);
+    return card;
+}
+
+CardInstance spell(std::uint16_t id) {
+    CardInstance card;
+    card.id = id;
+    card.props = CardProps::from_values(Attribute::Dark, 0,
+                                        CardProps::kSpellType, SubType::Normal,
+                                        0, 0);
+    return card;
+}
+
+CardInstance trap(std::uint16_t id) {
+    CardInstance card;
+    card.id = id;
+    card.props = CardProps::from_values(Attribute::Dark, 0,
+                                        CardProps::kTrapType, SubType::Normal,
+                                        0, 0);
+    return card;
+}
+
+std::vector<CardInstance> uniform_deck(std::uint16_t id, int size, int atk,
+                                       int def) {
+    return std::vector<CardInstance>(static_cast<std::size_t>(size),
+                                     vanilla(id, atk, def));
+}
+
+// Extras are placed at the FRONT of the deck so an unshuffled opening hand
+// contains them; the filler deck is the remainder.
+std::vector<CardInstance> deck_with(std::vector<CardInstance> deck,
+                                    std::vector<CardInstance> extras) {
+    extras.insert(extras.end(), deck.begin(), deck.end());
+    return extras;
+}
+
+std::size_t hand_index(const Duel &duel, int player, std::uint16_t id) {
+    const auto &hand = duel.player(player).hand;
+    for (std::size_t i = 0; i < hand.size(); ++i) {
+        if (hand[i].id == id) return i;
+    }
+    return static_cast<std::size_t>(-1);
+}
+
+int monster_count(const Duel &duel, int player) {
+    int count = 0;
+    for (int z = 0; z < 5; ++z) {
+        if (duel.monster_slot(player, z).has_value()) ++count;
+    }
+    return count;
+}
+
+bool field_has(const Duel &duel, int player, std::uint16_t id) {
+    for (int z = 0; z < 5; ++z) {
+        const auto &slot = duel.monster_slot(player, z);
+        if (slot.has_value() && slot->id == id) return true;
+    }
+    return false;
+}
+
+bool graveyard_has(const Duel &duel, int player, std::uint16_t id) {
+    for (const CardInstance &card : duel.player(player).graveyard) {
+        if (card.id == id) return true;
+    }
+    return false;
+}
+
+// The builtin table lives for the whole test binary (the Duel keeps a
+// non-owning pointer).
+const EffectTable &test_table() {
+    static const EffectTable table = EffectTable::builtin();
+    return table;
+}
+
+Duel make_duel(std::vector<CardInstance> d1, std::vector<CardInstance> d2,
+               std::uint32_t seed = 1234) {
+    DuelConfig config;
+    config.shuffle_decks = false;  // deterministic: extras lead the deck
+    Duel duel(std::move(d1), std::move(d2), config, seed, &test_table());
+    duel.start();
+    return duel;
+}
+
+}  // namespace
+
+// --------------------------------------------------------- difficulty gates
+
+TEST(ai_level_gates_spell_activation_pot_of_greed) {
+    // (a) level 1 never activates spells from hand; level 3 always
+    // activates Pot of Greed.
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 39, 1400, 1000), {spell(kPotOfGreed)}),
+            uniform_deck(2, 40, 1000, 1000));
+        DuelAI ai(0, AIConfig{3, 42});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(graveyard_has(duel, 0, kPotOfGreed));       // activated
+        CHECK_EQ(hand_index(duel, 0, kPotOfGreed),
+                 static_cast<std::size_t>(-1));           // left the hand
+    }
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 39, 1400, 1000), {spell(kPotOfGreed)}),
+            uniform_deck(2, 40, 1000, 1000));
+        DuelAI ai(0, AIConfig{1, 42});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(!graveyard_has(duel, 0, kPotOfGreed));      // kept in hand
+        CHECK(hand_index(duel, 0, kPotOfGreed) !=
+              static_cast<std::size_t>(-1));
+        CHECK_EQ(duel.player(0).graveyard.size(), 0u);
+    }
+}
+
+TEST(ai_level_gates_trap_setting) {
+    // (b) level 2 sets Trap Hole; level 1 keeps it in hand.
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 39, 1400, 1000), {trap(kTrapHole)}),
+            uniform_deck(2, 40, 1000, 1000));
+        DuelAI ai(0, AIConfig{2, 42});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        const auto &zone = duel.player(0).spell_trap_zones[0];
+        CHECK(zone.has_value());
+        if (zone.has_value()) {
+            CHECK_EQ(zone->id, kTrapHole);
+            CHECK(zone->set_this_turn);
+            CHECK(zone->face_down);
+        }
+        CHECK_EQ(hand_index(duel, 0, kTrapHole),
+                 static_cast<std::size_t>(-1));  // left the hand
+    }
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 39, 1400, 1000), {trap(kTrapHole)}),
+            uniform_deck(2, 40, 1000, 1000));
+        DuelAI ai(0, AIConfig{1, 42});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        for (int z = 0; z < 5; ++z) {
+            CHECK(!duel.player(0).spell_trap_zones[z].has_value());
+        }
+        CHECK(hand_index(duel, 0, kTrapHole) !=
+              static_cast<std::size_t>(-1));  // still in hand
+    }
+}
+
+TEST(ai_monster_choice_first_playable_vs_highest_atk) {
+    // (c) level 2 summons the FIRST playable monster (800 atk); level 4
+    // summons the highest-atk one (2000). Opponent empty -> attack summon.
+    std::vector<CardInstance> extras = {vanilla(9100, 800, 600),
+                                        vanilla(9200, 2000, 1000)};
+    {
+        Duel duel = make_duel(deck_with(uniform_deck(1, 37, 1400, 1000),
+                                        extras),
+                              uniform_deck(2, 40, 1000, 1000));
+        DuelAI ai(0, AIConfig{2, 42});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(field_has(duel, 0, 9100));  // first playable in hand order
+        CHECK(!field_has(duel, 0, 9200));
+        CHECK(hand_index(duel, 0, 9200) != static_cast<std::size_t>(-1));
+    }
+    {
+        Duel duel = make_duel(deck_with(uniform_deck(1, 37, 1400, 1000),
+                                        extras),
+                              uniform_deck(2, 40, 1000, 1000));
+        DuelAI ai(0, AIConfig{4, 42});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(field_has(duel, 0, 9200));  // highest atk wins the pick
+        CHECK(!field_has(duel, 0, 9100));
+        CHECK(hand_index(duel, 0, 9100) != static_cast<std::size_t>(-1));
+    }
+}
+
+// ----------------------------------------------------------- tribute logic
+
+TEST(ai_level5_tribute_summons_with_lowest_atk_bodies) {
+    // Hand: [1000 atk, 800 atk, 2500/L7 boss, Sage, Sage]; fillers are
+    // 0-atk monsters so drawn cards never outrank the scripted picks.
+    // T1: summon the 1000 body; T3: summon the 800 body; T5: boss is
+    // playable and both bodies are tributed (lowest first).
+    Duel duel = make_duel(
+        deck_with(uniform_deck(9001, 35, 0, 0),
+                  {vanilla(9110, 1000, 1000), vanilla(9120, 800, 800),
+                   vanilla(9130, 2500, 2000, 7), spell(kFusionSage),
+                   spell(kFusionSage)}),
+        deck_with(uniform_deck(9002, 35, 500, 500),
+                  {spell(kFusionSage), spell(kFusionSage),
+                   spell(kFusionSage), spell(kFusionSage),
+                   spell(kFusionSage)}));
+    DuelAI ai(0, AIConfig{5, 42});
+    DuelAI opp(1, AIConfig{1, 43});  // hand of Sages: never plays anything
+    int steps = 0;
+    while (!duel.over() && steps < 6) {
+        if (duel.current_player() == 0) ai.run_turn(duel);
+        else opp.run_turn(duel);
+        ++steps;
+    }
+    CHECK_EQ(ai.errors(), 0);
+    CHECK_EQ(opp.errors(), 0);
+    // Boss was tribute-summoned face-up attack on P0's THIRD turn.
+    CHECK(field_has(duel, 0, 9130));
+    CHECK_EQ(duel.player(0).graveyard.size(), 2u);
+    CHECK(graveyard_has(duel, 0, 9110));  // lowest-atk body first
+    CHECK(graveyard_has(duel, 0, 9120));  // second-lowest body
+}
+
+TEST(ai_level2_never_tribute_summons) {
+    // Same hand: level <= 3 skips tribute monsters entirely; the boss
+    // stays in hand with zero errors.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(9001, 35, 0, 0),
+                  {vanilla(9110, 1000, 1000), vanilla(9120, 800, 800),
+                   vanilla(9130, 2500, 2000, 7), spell(kFusionSage),
+                   spell(kFusionSage)}),
+        deck_with(uniform_deck(9002, 35, 500, 500),
+                  {spell(kFusionSage), spell(kFusionSage),
+                   spell(kFusionSage), spell(kFusionSage),
+                   spell(kFusionSage)}));
+    DuelAI ai(0, AIConfig{2, 42});
+    DuelAI opp(1, AIConfig{1, 43});
+    int steps = 0;
+    while (!duel.over() && steps < 6) {
+        if (duel.current_player() == 0) ai.run_turn(duel);
+        else opp.run_turn(duel);
+        ++steps;
+    }
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(!field_has(duel, 0, 9130));                       // never summoned
+    CHECK(hand_index(duel, 0, 9130) != static_cast<std::size_t>(-1));
+    CHECK_EQ(duel.player(0).graveyard.size(), 0u);
+}
+
+// ------------------------------------------------- window policy: trap hole
+
+// Plays the fixed setup: T1 P0 passes; T2 P1 sets Trap Hole and summons a
+// 1000-atk body; T3/T4 pass (clears Trap Hole's set-this-turn flag); T5 P0
+// summons `summon` face-up attack, opening P1's OnSummon window.
+Duel duel_with_open_summon_window(CardInstance summon) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1400, 1000), {std::move(summon)}),
+        deck_with(uniform_deck(2, 37, 1000, 1000),
+                  {trap(kTrapHole), vanilla(9100, 1000, 1000)}));
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kTrapHole)),
+             ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9100), Position::Attack,
+                                {}),
+             ActionError::None);
+    CHECK(!duel.trigger_window_open());  // own summon, no own window
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 P1: flag clears
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, summon.id),
+                                Position::Attack, {}),
+             ActionError::None);  // T5 P0 summon opens P1's window
+    CHECK(duel.trigger_window_open());
+    return duel;
+}
+
+TEST(ai_respond_window_level5_activates_trap_hole_vs_strong_summon) {
+    // (d) summoned atk 2000 >= 1500 and P1 controls a monster -> activate.
+    Duel duel = duel_with_open_summon_window(vanilla(9200, 2000, 1000));
+    DuelAI ai(1, AIConfig{5, 42});
+    CHECK_EQ(ai.respond_window(duel), 1);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(!duel.trigger_window_open());            // window closed
+    CHECK(!field_has(duel, 0, 9200));              // Trap Hole destroyed it
+    CHECK(graveyard_has(duel, 1, kTrapHole));      // trap spent
+    CHECK_EQ(monster_count(duel, 0), 0);
+}
+
+TEST(ai_respond_window_level5_resolves_vs_weak_summon) {
+    // Summond 1000 < 1500 AND P1 controls a monster -> resolve, no trap.
+    Duel duel = duel_with_open_summon_window(vanilla(9210, 1000, 1000));
+    DuelAI ai(1, AIConfig{5, 42});
+    CHECK_EQ(ai.respond_window(duel), 1);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(!duel.trigger_window_open());
+    CHECK(field_has(duel, 0, 9210));  // summon survived
+    CHECK(!graveyard_has(duel, 1, kTrapHole));
+    const auto &zone = duel.player(1).spell_trap_zones[0];
+    CHECK(zone.has_value());  // trap still set
+}
+
+TEST(ai_respond_window_level1_always_resolves) {
+    // (d) the dumb AI resolves even the 2000-atk summon.
+    Duel duel = duel_with_open_summon_window(vanilla(9200, 2000, 1000));
+    DuelAI ai(1, AIConfig{1, 42});
+    CHECK_EQ(ai.respond_window(duel), 1);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(!duel.trigger_window_open());
+    CHECK(field_has(duel, 0, 9200));  // survived the dumb window
+    CHECK(!graveyard_has(duel, 1, kTrapHole));
+}
+
+// ------------------------------------------------ window policy: mirror force
+
+// T1 P0 passes; T2 P1 sets Mirror Force; T3/T4 pass; T5 P0 summons `summon`
+// and attacks directly, opening P1's OnAttackDeclared window.
+Duel duel_with_open_attack_window(CardInstance summon) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1400, 1000), {std::move(summon)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {trap(kMirrorForce)}));
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kMirrorForce)),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 P1: flag clears
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, summon.id),
+                                Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::None);  // window before damage
+    CHECK(duel.trigger_window_open());
+    return duel;
+}
+
+TEST(ai_respond_window_mirror_force_vs_strong_attacker) {
+    Duel duel = duel_with_open_attack_window(vanilla(9300, 2400, 2000));
+    DuelAI ai(1, AIConfig{5, 42});
+    CHECK_EQ(ai.respond_window(duel), 1);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(!duel.trigger_window_open());
+    CHECK(!field_has(duel, 0, 9300));              // attacker destroyed
+    CHECK(graveyard_has(duel, 1, kMirrorForce));   // trap spent
+    CHECK_EQ(duel.player(0).life_points, 8000);    // attack fizzled
+    CHECK_EQ(duel.player(1).life_points, 8000);
+}
+
+TEST(ai_respond_window_mirror_force_ignores_weak_attacker) {
+    // Attacker atk 800 < 1000 -> resolve; the direct attack lands.
+    Duel duel = duel_with_open_attack_window(vanilla(9310, 800, 600));
+    DuelAI ai(1, AIConfig{5, 42});
+    CHECK_EQ(ai.respond_window(duel), 1);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(!duel.trigger_window_open());
+    CHECK(field_has(duel, 0, 9310));  // attacker survived
+    CHECK_EQ(duel.player(1).life_points, 8000 - 800);
+}
+
+// ------------------------------------------------------- battle policy (e)
+
+TEST(ai_battle_level9_declines_unfavorable_attack_level3_makes) {
+    // (e) our 1000 vs their 2000 attack-position monster.
+    auto setup = [](Duel &duel, std::uint16_t mine_id, std::uint16_t theirs_id) {
+        // T1 P0 summons mine; T2 P1 summons theirs; T3 P0 is the AI turn.
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, mine_id),
+                                    Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 1, theirs_id),
+                                    Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.current_player(), 0);
+        CHECK(duel.phase() == Phase::Main1);
+    };
+    {  // Level 9: only favorable/direct attacks -> skips the crash.
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 37, 0, 0),
+                      {vanilla(9400, 1000, 1000), spell(kFusionSage),
+                       spell(kFusionSage), spell(kFusionSage),
+                       spell(kFusionSage)}),
+            deck_with(uniform_deck(2, 37, 1400, 1000),
+                      {vanilla(9500, 2000, 1500)}));
+        setup(duel, 9400, 9500);
+        DuelAI ai(0, AIConfig{9, 42});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(field_has(duel, 0, 9400));  // alive: declined the attack
+        CHECK(field_has(duel, 1, 9500));
+        CHECK_EQ(duel.player(0).life_points, 8000);
+        CHECK_EQ(duel.player(1).life_points, 8000);
+    }
+    {  // Level 3: aggressive - attacks with everything and loses the body.
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 37, 0, 0),
+                      {vanilla(9400, 1000, 1000), spell(kFusionSage),
+                       spell(kFusionSage), spell(kFusionSage),
+                       spell(kFusionSage)}),
+            deck_with(uniform_deck(2, 37, 1400, 1000),
+                      {vanilla(9500, 2000, 1500)}));
+        setup(duel, 9400, 9500);
+        DuelAI ai(0, AIConfig{3, 42});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(!field_has(duel, 0, 9400));  // crashed into 2000
+        CHECK_EQ(duel.player(0).life_points, 8000 - 1000);
+    }
+}
+
+TEST(ai_battle_level4_to6_attacks_with_domination_margin) {
+    // Level 5, monsters vs ONE stronger defender (2000): no attack is
+    // favorable. With a held domination margin (our count >= theirs + 2)
+    // the AI crashes with its attacker; with only +1 it declines all.
+    auto craft_board = [](bool third_monster_in_hand) {
+        // P0 hand: 9600/9601(/9602 if present) + inert Fusion Sages;
+        // T1/T3 summon the bodies; T5 is the AI turn vs P1's lone 2000.
+        std::vector<CardInstance> sages(39, spell(kFusionSage));
+        std::vector<CardInstance> d1 = deck_with(
+            std::move(sages), {vanilla(9600, 1400, 1000),
+                               vanilla(9601, 1200, 1000)});
+        if (third_monster_in_hand) {
+            d1.insert(d1.begin(), vanilla(9602, 1100, 1000));
+        }
+        Duel duel = make_duel(std::move(d1),
+                              deck_with(uniform_deck(2, 38, 1400, 1000),
+                                        {vanilla(9500, 2000, 1500)}));
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9600),
+                                    Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9500),
+                                    Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9601),
+                                    Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);  // P1 passes
+        CHECK_EQ(duel.current_player(), 0);
+        return duel;
+    };
+    {  // 3 vs 1: margin held -> the 1400 crashes into 2000 (600 damage);
+       // after that loss the count (2 vs 1) no longer clears the margin
+       // and the remaining monsters decline.
+        Duel duel = craft_board(true);
+        DuelAI ai(0, AIConfig{5, 42});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(!field_has(duel, 0, 9600));  // the sacrificed attacker
+        CHECK(field_has(duel, 0, 9601));
+        CHECK(field_has(duel, 0, 9602));
+        CHECK_EQ(monster_count(duel, 0), 2);
+        CHECK_EQ(monster_count(duel, 1), 1);
+        CHECK_EQ(duel.player(0).life_points, 8000 - 600);
+        CHECK_EQ(duel.player(1).life_points, 8000);
+    }
+    {  // 2 vs 1: no margin -> declines every attack; nothing dies.
+        Duel duel = craft_board(false);
+        DuelAI ai(0, AIConfig{5, 42});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK_EQ(monster_count(duel, 0), 2);
+        CHECK_EQ(duel.player(0).life_points, 8000);
+        CHECK_EQ(duel.player(1).life_points, 8000);
+    }
+}
+
+// ----------------------------------------------------------- full duels (S5)
+
+std::vector<CardInstance> full_ai_deck(std::uint16_t base_id) {
+    std::vector<CardInstance> d;
+    for (int i = 0; i < 10; ++i) d.push_back(vanilla(base_id + 0, 1400, 1000));
+    for (int i = 0; i < 5; ++i) d.push_back(vanilla(base_id + 1, 2000, 1500));
+    for (int i = 0; i < 3; ++i) d.push_back(vanilla(base_id + 2, 2500, 2000, 7));
+    for (int i = 0; i < 2; ++i) d.push_back(vanilla(base_id + 3, 800, 1000));
+    d.push_back(trap(kTrapHole));
+    d.push_back(trap(kTrapHole));
+    d.push_back(trap(kMirrorForce));
+    d.push_back(trap(kMirrorForce));
+    d.push_back(spell(kPotOfGreed));
+    d.push_back(spell(kPotOfGreed));
+    d.push_back(spell(kRaigeki));
+    d.push_back(spell(kDarkHole));
+    d.push_back(spell(kMonsterReborn));
+    for (int i = 0; i < 11; ++i) d.push_back(vanilla(base_id + 4, 1000, 1000));
+    return d;  // exactly 40 cards (jt decks reach 40..45; 40 is legal)
+}
+
+// The S5 criterion: two AIs drive a seeded duel to a legal conclusion.
+// Step cap: 5000 (decks deplete every turn, so a legal duel MUST finish
+// long before the cap).
+void run_full_duel(int level0, int level1, std::uint32_t seed) {
+    DuelConfig config;  // shuffle_decks = true: realistic seeded games
+    Duel duel(full_ai_deck(9000), full_ai_deck(9500), config, seed,
+              &test_table());
+    duel.start();
+    DuelAI ai0(0, AIConfig{level0, 42});
+    DuelAI ai1(1, AIConfig{level1, 43});
+    int steps = 0;
+    constexpr int kStepCap = 5000;
+    int lp0 = duel.player(0).life_points;
+    int lp1 = duel.player(1).life_points;
+    while (!duel.over() && steps < kStepCap) {
+        if (duel.trigger_window_open()) {
+            std::optional<Duel::TriggerWindowInfo> info = duel.trigger_window();
+            CHECK(info.has_value());
+            if (info.has_value()) {
+                CHECK(info->owner == 0 || info->owner == 1);
+                if (info->owner == 0) ai0.respond_window(duel);
+                else ai1.respond_window(duel);
+            }
+        } else if (duel.current_player() == 0) {
+            ai0.run_turn(duel);
+        } else {
+            ai1.run_turn(duel);
+        }
+        // Per-step legality invariants (S4 detects illegalities).
+        CHECK(monster_count(duel, 0) <= 5);
+        CHECK(monster_count(duel, 1) <= 5);
+        CHECK(duel.player(0).spell_trap_zones.size() == 5);
+        CHECK(duel.player(1).spell_trap_zones.size() == 5);
+        CHECK(duel.player(0).life_points <= lp0);  // LP never increases
+        CHECK(duel.player(1).life_points <= lp1);
+        lp0 = duel.player(0).life_points;
+        lp1 = duel.player(1).life_points;
+        const Phase p = duel.phase();
+        CHECK(p == Phase::Main1 || p == Phase::Battle || p == Phase::Main2);
+        ++steps;
+    }
+    CHECK(duel.over());                    // reached a result under the cap
+    CHECK(steps < kStepCap);
+    CHECK(duel.winner() == 0 || duel.winner() == 1);
+    CHECK_EQ(ai0.errors(), 0);             // zero rejected operations
+    CHECK_EQ(ai1.errors(), 0);
+}
+
+TEST(ai_full_duel_level5_vs_level5_terminates_legally) {
+    run_full_duel(5, 5, 777);
+}
+
+TEST(ai_full_duel_level1_vs_level9_terminates_legally) {
+    run_full_duel(1, 9, 778);
+}
+
+TEST(ai_config_level_is_clamped_to_poC_range) {
+    DuelAI high(0, AIConfig{99, 1});
+    DuelAI low(1, AIConfig{-3, 1});
+    CHECK_EQ(high.level(), 9);   // observed PoC opponent range is 1..9
+    CHECK_EQ(low.level(), 1);
+}

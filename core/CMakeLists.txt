@@ -8,10 +8,12 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 
 add_library(poc_core STATIC
+    src/ai.cpp
     src/cards.cpp
     src/collection.cpp
     src/duel.cpp
     src/effects.cpp
+    src/ydc.cpp
 )
 target_include_directories(poc_core PUBLIC include)
 target_compile_features(poc_core PUBLIC cxx_std_17)
@@ -23,6 +25,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         tests/collection_test.cpp
         tests/duel_test.cpp
         tests/effects_test.cpp
+        tests/ai_test.cpp
+        tests/ydc_test.cpp
     )
     target_link_libraries(poc_core_tests PRIVATE poc_core)
     target_include_directories(poc_core_tests PRIVATE tests)

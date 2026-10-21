@@ -137,6 +137,26 @@ public:
     // an activation.
     ActionError resolve_trigger_window();
 
+    // --- T5: read-only view of the open trigger window (AI + tests) ---
+    // `trigger_window_open` and `pending_triggers` expose neither the
+    // window KIND (OnSummon vs OnAttackDeclared need different AI
+    // responses) nor the summon/attack context (whose monster, which
+    // zone), and no existing read can reconstruct them: the summoned
+    // monster's zone is not derivable from the field when several
+    // monsters are present. Mirrors the private TriggerWindow verbatim;
+    // returns nullopt while no window is open. Read-only, no behavior
+    // change.
+    struct TriggerWindowInfo {
+        EffectTiming timing{EffectTiming::Ignition};
+        int owner{-1};            // player who may activate
+        int summoned_player{-1};  // OnSummon: whose monster was summoned
+        int summoned_zone{-1};    // OnSummon: zone of the summoned monster
+        int attack_player{-1};    // OnAttackDeclared: attacking player
+        int attack_zone{-1};      // OnAttackDeclared: attacker's monster zone
+        int attack_target{-1};    // OnAttackDeclared: target zone or -1
+    };
+    std::optional<TriggerWindowInfo> trigger_window() const;
+
 private:
     // One trigger window at a time (era-2003: no chain stack). For
     // OnAttackDeclared it also carries the still-pending attack.
