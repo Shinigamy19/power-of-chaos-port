@@ -1,9 +1,11 @@
-"""CLI: python -m pocextract {list,extract,yga,catalog} <args>.
+"""CLI: python -m pocextract {list,extract,yga,catalog,build-pack} <args>.
 
 - list     <archive.dat>                 list archive entries
 - extract  <archive.dat> -o DIR          extract an archive to a directory
 - yga      <file.yga> -o out.png         decode one .yga image to PNG
 - catalog  <extracted-data-dir>          JSON summary of the card catalog
+- build-pack --data-dir DIR|Data.dat --game G -o DIR [--voice Voice.dat]
+                                         build a per-game content pack (S8)
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import cards, dat, yga
+from . import cards, dat, packbuild, yga
 
 
 def _resolve_bin_dir(path: str) -> Path | None:
@@ -65,6 +67,20 @@ def main(argv: list[str] | None = None) -> int:
         help="extracted data directory containing bin#\\ (or the bin# directory itself)",
     )
 
+    p_pack = sub.add_parser(
+        "build-pack", help="build a per-game content pack bundle (spec S8)"
+    )
+    p_pack.add_argument(
+        "--data-dir",
+        required=True,
+        help="extracted data directory or a Data.dat archive (extracted to scratch first)",
+    )
+    p_pack.add_argument("--voice", help="Voice.dat archive to bundle *.wav audio from")
+    p_pack.add_argument(
+        "--game", required=True, choices=packbuild.GAMES, help="which game pack to build"
+    )
+    p_pack.add_argument("-o", "--out", required=True, help="output bundle directory")
+
     args = parser.parse_args(argv)
 
     if args.command == "list":
@@ -97,6 +113,17 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         catalog = cards.load_catalog(bin_dir)
         print(json.dumps(_catalog_summary(catalog), indent=2))
+        return 0
+
+    if args.command == "build-pack":
+        try:
+            manifest = packbuild.build_pack(
+                args.data_dir, args.out, game=args.game, voice=args.voice
+            )
+        except (ValueError, RuntimeError, FileNotFoundError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(manifest, indent=2))
         return 0
 
     report = dat.extract(args.archive, args.out)
