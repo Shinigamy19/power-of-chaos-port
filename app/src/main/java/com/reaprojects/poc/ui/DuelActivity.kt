@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -27,6 +28,8 @@ import com.reaprojects.poc.data.PackMissingException
 import com.reaprojects.poc.data.PackRepository
 import com.reaprojects.poc.deck.DeckStore
 import com.reaprojects.poc.deck.DeckValidator
+import com.reaprojects.poc.duel.DemoEvent
+import com.reaprojects.poc.duel.DemoLog
 import com.reaprojects.poc.duel.DuelController
 import com.reaprojects.poc.engine.ActionErrors
 import com.reaprojects.poc.engine.DuelState
@@ -53,6 +56,14 @@ import java.util.concurrent.Executors
  * - "Cambiar" flips your selected monster's battle position.
  * - Trigger window: per-candidate-zone trap buttons + "No".
  * Illegal actions arrive as toasts; they never crash.
+ *
+ * Demo mode (T9a/S9): the `demo` boolean intent extra (default false,
+ * launchable via `adb shell am start ... --ez demo true --es game yugi`)
+ * hands the duel to [com.reaprojects.poc.duel.DemoRunner] after creation:
+ * both seats play themselves, every step is logged under the `PoCDemo`
+ * tag (see [DemoLog]) and the run ends with a "DEMO COMPLETADA" /
+ * "DEMO FALLIDA" overlay. Touch input is ignored during a demo and the
+ * interactive path (demo=false) is byte-for-byte the previous flow.
  */
 class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListener {
 
@@ -86,6 +97,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private var dialogShown = false
     private var pendingReward: IntArray? = null
 
+    /** Demo auto-play (T9a/S9); true only when launched with `demo=true`. */
+    private var demoMode = false
+    private lateinit var demoOverlay: TextView
+
     private lateinit var lpMe: TextView
     private lateinit var lpOpp: TextView
     private lateinit var infoMe: TextView
@@ -110,6 +125,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         val game = intent.getStringExtra(EXTRA_GAME) ?: "yugi"
         val aiLevel = intent.getIntExtra(EXTRA_AI_LEVEL, DEFAULT_AI_LEVEL)
         val fullDeck = intent.getBooleanExtra(EXTRA_FULL_DECK, false)
+        demoMode = intent.getBooleanExtra(EXTRA_DEMO, false)
 
         collection = CollectionStore(NativeEngine, File(filesDir, "collection.bin")).also { it.load() }
         repo = PackRepository(getExternalFilesDir(null) ?: filesDir, NativeEngine)
@@ -170,6 +186,8 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             executor = executor,
             deliver = { runnable -> mainHandler.post(runnable) },
             listener = this,
+            demo = demoMode,
+            demoGame = game,
         )
         controller.start()
     }
@@ -258,6 +276,20 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         root.addView(
             banner,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM),
+        )
+
+        // Demo end overlay (T9a/S9): "DEMO COMPLETADA" / "DEMO FALLIDA",
+        // shown over the field when the auto-play run reaches its end.
+        demoOverlay = TextView(this).apply {
+            setTextColor(android.graphics.Color.WHITE)
+            setBackgroundColor(0xCC226622.toInt())
+            textSize = 28f
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
+        root.addView(
+            demoOverlay,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER),
         )
 
         windowBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
@@ -362,6 +394,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     }
 
     override fun onSlotTap(player: Int, zone: Int, monsterRow: Boolean) {
+        if (demoMode) return  // the demo harness owns both seats; taps do nothing
         val state = state ?: return
         when {
             tributeNeeded >= 0 && player == 0 && monsterRow -> {
@@ -399,6 +432,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     }
 
     private fun selectHand(index: Int) {
+        if (demoMode) return  // no human input during auto-play
         selectedHandIndex = index
         clearModes()
         state?.let {
@@ -486,6 +520,28 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         audioDirector.onReward()
     }
 
+    // ------------------------------------------------------ demo (T9a/S9)
+
+    /** Logs every demo event under the `PoCDemo` tag and overlays the end. */
+    override fun onDemoEvent(event: DemoEvent) {
+        Log.i(DemoLog.TAG, DemoLog.line(event))
+        when (event) {
+            is DemoEvent.Finished ->
+                showDemoOverlay(if (event.hitCap) DEMO_OVERLAY_FAILED else DEMO_OVERLAY_DONE)
+            is DemoEvent.Failed -> showDemoOverlay(DEMO_OVERLAY_FAILED)
+            else -> Unit  // Started/Progress are log-only
+        }
+    }
+
+    private fun showDemoOverlay(text: String) {
+        if (!::demoOverlay.isInitialized) return
+        demoOverlay.text = text
+        demoOverlay.setBackgroundColor(
+            if (text == DEMO_OVERLAY_DONE) 0xCC226622.toInt() else 0xCC662222.toInt(),
+        )
+        demoOverlay.visibility = View.VISIBLE
+    }
+
     override fun onIllegal(kind: String, error: Int) {
         Toast.makeText(this, "Acción no válida: $kind (${ActionErrors.name(error)})", Toast.LENGTH_SHORT).show()
     }
@@ -549,6 +605,17 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     }
 
     private fun updateButtons(state: DuelState) {
+        if (demoMode) {
+            // Auto-play (T9a/S9): both seats are AI-driven; no action bar.
+            btnSummon.isEnabled = false
+            btnSet.isEnabled = false
+            btnActivate.isEnabled = false
+            btnAttack.isEnabled = false
+            btnChange.isEnabled = false
+            btnDirect.visibility = View.GONE
+            btnEndTurn.isEnabled = false
+            return
+        }
         val card = selectedCard()
         val choosingTributes = tributeNeeded >= 0
         btnSummon.isEnabled = choosingTributes ||
@@ -582,6 +649,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
     private fun renderWindowBar(state: DuelState) {
         windowBar.removeAllViews()
+        if (demoMode) return  // the harness answers every window via aiStep
         if (!state.window.open || state.window.owner != 0 || state.window.zones.isEmpty()) return
         windowBar.addView(TextView(this).apply {
             setTextColor(android.graphics.Color.WHITE)
@@ -671,6 +739,11 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         const val EXTRA_GAME = "game"
         const val EXTRA_AI_LEVEL = "ai_level"
         const val EXTRA_FULL_DECK = "full_deck"
+
+        /** Demo auto-play (T9a/S9): `adb shell am start ... --ez demo true`. */
+        const val EXTRA_DEMO = "demo"
+        const val DEMO_OVERLAY_DONE = "DEMO COMPLETADA"
+        const val DEMO_OVERLAY_FAILED = "DEMO FALLIDA"
         const val DEFAULT_AI_LEVEL = 5
 
         /** Audio mute persistence (S7/T7). */

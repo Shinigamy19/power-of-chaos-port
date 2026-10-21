@@ -27,6 +27,12 @@ import java.util.concurrent.ExecutorService
  * - The player deck comes from the saved deck ids when one passed
  *   validation ([playerDeckIds]); otherwise the RAW .ydc fallback in
  *   [playerDeckYdc] (a random bundle deck) is used.
+ * - Demo mode (T9a/S9, [demo]): after the duel is created (same deck
+ *   plan path as the interactive flow) [DemoRunner] drives BOTH seats
+ *   through [EngineBridge.aiStep] on this executor instead of the touch
+ *   pump; [Listener.onDemoEvent] receives Started/Progress/Finished/
+ *   Failed. A Finished duel still goes through the normal reward flow
+ *   (grant + persist + onReward) exactly like an interactive win.
  */
 class DuelController(
     private val engine: EngineBridge,
@@ -43,6 +49,9 @@ class DuelController(
     private val executor: Executor,
     private val deliver: (Runnable) -> Unit,
     private val listener: Listener,
+    private val demo: Boolean = false,
+    private val demoGame: String = "",
+    private val demoStepCap: Int = DemoRunner.DEFAULT_STEP_CAP,
 ) {
 
     interface Listener {
@@ -50,6 +59,9 @@ class DuelController(
         fun onIllegal(kind: String, error: Int)
         fun onReward(cards: IntArray)
         fun onFatal(message: String)
+
+        /** Demo events (T9a/S9); no-op unless the listener opts in. */
+        fun onDemoEvent(event: DemoEvent) {}
     }
 
     private val playerDeckYdc = playerDeckYdc
@@ -71,7 +83,11 @@ class DuelController(
             deliver { listener.onFatal("No se pudo iniciar el duelo: los mazos no parsean.") }
             return@execute
         }
-        pump()
+        if (demo) {
+            runDemo()
+        } else {
+            pump()
+        }
     }
 
     // ------------------------------------------------------------ intents
@@ -153,6 +169,33 @@ class DuelController(
             }
         }
         deliver { listener.onFatal("Bucle de duelo detenido por límite de seguridad.") }
+    }
+
+    /**
+     * Demo auto-play (T9a/S9): [DemoRunner] drives both AI seats through
+     * [EngineBridge.aiStep] on this executor instead of the touch pump.
+     * Progress states keep the field/audio rendering live; a Finished
+     * duel goes through the SAME final publish + reward path as [pump]
+     * (a cap stop or Failed emits no reward — the Activity overlays it).
+     */
+    private fun runDemo() {
+        publish(engine.state(handle))
+        val last = DemoRunner.run(
+            game = demoGame,
+            level = aiLevel,
+            step = { engine.aiStep(handle) },
+            readState = { engine.state(handle) },
+            onEvent = { event ->
+                deliver { listener.onDemoEvent(event) }
+                if (event is DemoEvent.Progress) publish(engine.state(handle))
+            },
+            stepCap = demoStepCap,
+        )
+        if (last is DemoEvent.Finished) {
+            val finalState = engine.state(handle)
+            publish(finalState)
+            grantRewardIfNeeded(finalState)
+        }
     }
 
     private fun grantRewardIfNeeded(state: DuelState) {

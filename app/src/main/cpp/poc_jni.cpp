@@ -65,9 +65,34 @@
 // core draw_rewards(..., full_deck): false draws from the per-game pool
 // (ids whose mask carries the game bit), true widens the draw to the
 // union of ALL games' ids in the pool data (S10 documented assumption).
+//
+// -------- aiStep(handle) -> int : ONE atomic demo step (T9a/S9) -------
+// Both seats carry a persistent DuelAI in the handle (constructed by
+// createDuel* with the SAME aiLevel for both seats - the demo harness
+// plays a mirror match; the interactive human seat never consults the
+// seat-0 AI, whose seed differs only to diversify tie-breaking). One
+// call performs EXACTLY one of:
+//   - if a trigger window is open: respond_window on the OWNING seat's
+//     AI (the window is closed when the call returns), else
+//   - one run_turn attempt on the CURRENT seat's AI (re-entrant after
+//     an interrupted window, like aiRunTurn).
+// Contract (mirrored in Kotlin EngineBridge.aiStep):
+//    1  = one step performed
+//    0  = the duel is already over (nothing done) or the handle is
+//         unknown/invalid
+//   <0  = negated AI error-count delta (-e = e errors this step)
+// Terminates per call; no sleeps, no internal looping.
+//
+// -------- aiSteps(handle, maxSteps) -> int : batched aiStep -----------
+// Performs up to maxSteps atomic steps, stopping early at duel end.
+// Returns the count of successful steps performed (0..maxSteps); a
+// negative return means an AI error occurred and is the negated error
+// count delta of the failing step (steps before the error are not
+// reported - use aiStep when the exact failing step matters).
 
 #include <jni.h>
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -110,12 +135,14 @@ std::mutex g_lock;
 // createDuel to fill CardInstance::props for arbitrary deck ids.
 std::unordered_map<std::uint16_t, CardProps> g_catalog;
 
-// Owned per-duel bundle: the EffectTable must outlive the Duel, and the
-// seat-1 AI rides along so AI turns need no re-construction.
+// Owned per-duel bundle: the EffectTable must outlive the Duel, and
+// both seats ride along with a persistent AI so the demo harness
+// (aiStep, T9a/S9) can drive a complete AI-vs-AI duel; the interactive
+// path keeps using the seat-1 AI only (aiRunTurn/aiRespondWindow).
 struct DuelHandle {
     std::shared_ptr<EffectTable> effects;
     std::unique_ptr<Duel> duel;
-    std::unique_ptr<DuelAI> ai;
+    std::array<std::unique_ptr<DuelAI>, 2> ais;  // index = seat 0|1
 };
 
 std::unordered_map<jlong, std::unique_ptr<DuelHandle>> g_duels;
@@ -289,12 +316,47 @@ jlong start_duel(const std::vector<std::uint8_t> &player_raw,
         AIConfig ai_config;
         ai_config.level = static_cast<int>(ai_level);
         ai_config.seed = static_cast<std::uint32_t>(seed) ^ 0x9E3779B9u;
-        handle->ai = std::make_unique<DuelAI>(1, ai_config);
+        handle->ais[1] = std::make_unique<DuelAI>(1, ai_config);
+        // Demo harness (T9a/S9): seat 0 also gets a persistent AI so
+        // aiStep can play a complete duel with BOTH seats automated.
+        // Same level for both seats (a mirror match - documented); only
+        // the tie-breaking seed differs between the seats.
+        AIConfig seat0_config = ai_config;
+        seat0_config.seed = static_cast<std::uint32_t>(seed) ^ 0x85EBCA6Bu;
+        handle->ais[0] = std::make_unique<DuelAI>(0, seat0_config);
         handle->duel->start();
         return store(g_duels, std::move(handle));
     } catch (...) {
         return 0;
     }
+}
+
+// One atomic demo step (T9a/S9), called with g_lock held: exactly one
+// window response or one turn attempt. Contract (also on the export
+// and in Kotlin EngineBridge.aiStep): 1 = one step performed, 0 = duel
+// already over, <0 = negated AI error-count delta (-e = e errors).
+jint ai_step_locked(DuelHandle &bundle) {
+    Duel &duel = *bundle.duel;
+    if (duel.over()) return 0;
+    jint before = 0;
+    jint after = 0;
+    const auto window = duel.trigger_window();
+    if (window.has_value()) {
+        const int owner = window->owner;
+        if (owner < 0 || owner > 1) return -1;  // corrupt window: report, never index OOB
+        DuelAI &ai = *bundle.ais[static_cast<std::size_t>(owner)];
+        before = ai.errors();
+        ai.respond_window(duel);
+        after = ai.errors();
+    } else {
+        const int seat = duel.current_player();
+        DuelAI &ai = *bundle.ais[static_cast<std::size_t>(seat)];
+        before = ai.errors();
+        ai.run_turn(duel);
+        after = ai.errors();
+    }
+    const jint delta = after - before;
+    return delta == 0 ? 1 : -delta;
 }
 
 }  // namespace
@@ -537,9 +599,9 @@ Java_com_reaprojects_poc_engine_NativeEngine_aiRunTurn(JNIEnv *env, jobject /* t
     const auto it = g_duels.find(handle);
     if (it == g_duels.end()) return 0;
     DuelHandle &bundle = *it->second;
-    const int before = bundle.ai->errors();
-    bundle.ai->run_turn(*bundle.duel);
-    return bundle.ai->errors() - before;
+    const int before = bundle.ais[1]->errors();
+    bundle.ais[1]->run_turn(*bundle.duel);
+    return bundle.ais[1]->errors() - before;
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -549,9 +611,37 @@ Java_com_reaprojects_poc_engine_NativeEngine_aiRespondWindow(JNIEnv *env, jobjec
     const auto it = g_duels.find(handle);
     if (it == g_duels.end()) return 0;
     DuelHandle &bundle = *it->second;
-    const int before = bundle.ai->errors();
-    bundle.ai->respond_window(*bundle.duel);
-    return bundle.ai->errors() - before;
+    const int before = bundle.ais[1]->errors();
+    bundle.ais[1]->respond_window(*bundle.duel);
+    return bundle.ais[1]->errors() - before;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_aiStep(JNIEnv *env, jobject /* this */,
+                                                    jlong handle) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    const auto it = g_duels.find(handle);
+    if (it == g_duels.end()) return 0;  // unknown handle: same as "nothing to do"
+    return ai_step_locked(*it->second);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_aiSteps(JNIEnv *env, jobject /* this */,
+                                                     jlong handle, jint max_steps) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    const auto it = g_duels.find(handle);
+    if (it == g_duels.end()) return 0;
+    jint total = 0;
+    for (jint i = 0; i < max_steps; ++i) {
+        const jint result = ai_step_locked(*it->second);
+        if (result == 1) {
+            ++total;
+            continue;
+        }
+        if (result == 0) return total;  // duel over: early stop
+        return result;                  // <0 AI error: negated error count
+    }
+    return total;
 }
 
 extern "C" JNIEXPORT void JNICALL

@@ -45,6 +45,10 @@ object NativeEngine : EngineBridge() {
 
     external override fun aiRespondWindow(handle: Long): Int
 
+    external override fun aiStep(handle: Long): Int
+
+    external override fun aiSteps(handle: Long, maxSteps: Int): Int
+
     external override fun destroyDuel(handle: Long)
 
     external override fun poolsFromBytes(poolsBin: ByteArray): Long

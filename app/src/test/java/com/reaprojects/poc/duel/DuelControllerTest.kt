@@ -28,6 +28,7 @@ class DuelControllerTest {
     private val rewards = mutableListOf<IntArray>()
     private val persisted = mutableListOf<ByteArray>()
     private val fatals = mutableListOf<String>()
+    private val demoEvents = mutableListOf<DemoEvent>()
 
     /** Direct executor + direct delivery => fully synchronous tests. */
     private val directExecutor = Executor { it.run() }
@@ -40,12 +41,15 @@ class DuelControllerTest {
         rewards.clear()
         persisted.clear()
         fatals.clear()
+        demoEvents.clear()
     }
 
     private fun newController(
         playerDeckIds: IntArray? = null,
         fullDeck: Boolean = false,
         aiLevel: Int = 5,
+        demo: Boolean = false,
+        demoStepCap: Int = DemoRunner.DEFAULT_STEP_CAP,
     ): DuelController = DuelController(
         engine = fake,
         playerDeckYdc = ByteArray(16) { 1 },
@@ -60,11 +64,15 @@ class DuelControllerTest {
         onPersistCollection = { persisted.add(it) },
         executor = directExecutor,
         deliver = { it.run() },
+        demo = demo,
+        demoGame = "yugi",
+        demoStepCap = demoStepCap,
         listener = object : DuelController.Listener {
             override fun onState(state: DuelState) { published.add(state) }
             override fun onIllegal(kind: String, error: Int) { illegal.add(kind to error) }
             override fun onReward(cards: IntArray) { rewards.add(cards) }
             override fun onFatal(message: String) { fatals.add(message) }
+            override fun onDemoEvent(event: DemoEvent) { demoEvents.add(event) }
         }
     )
 
@@ -312,5 +320,81 @@ class DuelControllerTest {
         assertEquals(0, fake.createDuelFromIdsCalls)
         assertEquals(16, fake.lastPlayerDeck!!.size)
         assertTrue(fatals.isEmpty())
+    }
+
+    // ------------------------------------------------------- demo mode (T9a/S9)
+
+    @Test
+    fun `demo mode runs the AI step loop and never the touch pump`() {
+        fake.rewardsToDraw = intArrayOf(335)
+        fake.aiStepResults.add(0)               // first step: the duel is already over
+        fake.states.add(state())                // initial publish
+        val won = state(current = 1, over = true, winner = 0)
+        fake.states.add(won)                    // readState for the Finished event
+        fake.states.add(won)                    // controller's final publish
+
+        newController(demo = true).start()
+
+        assertEquals("the demo drives aiStep only", 1, fake.aiStepCalls)
+        assertEquals(0, fake.aiRunTurnCalls)
+        assertEquals(0, fake.aiRespondWindowCalls)
+        assertTrue("no touch actions in demo", fake.actions.isEmpty())
+        assertEquals(DemoEvent.Started("yugi", 5), demoEvents.first())
+        val finished = demoEvents.filterIsInstance<DemoEvent.Finished>().single()
+        assertEquals(DemoEvent.Finished(winner = 0, lp0 = 8000, lp1 = 8000, steps = 0, hitCap = false), finished)
+        // The normal reward flow still runs on a demo win (S10 on-device proof).
+        assertTrue(published.last().over)
+        assertEquals(1, rewards.size)
+        assertEquals(listOf(335), fake.collectionAdds)
+        assertEquals(1, persisted.size)
+    }
+
+    @Test
+    fun `demo AI error emits Failed and stops without a reward`() {
+        fake.rewardsToDraw = intArrayOf(335)
+        fake.aiStepResults.add(1)
+        fake.aiStepResults.add(-2)
+        fake.states.add(state())  // initial publish only; Failed reads no state
+
+        newController(demo = true).start()
+
+        assertEquals(2, fake.aiStepCalls)
+        val failed = demoEvents.filterIsInstance<DemoEvent.Failed>().single()
+        assertEquals(DemoEvent.Failed(step = 2, errors = 2), failed)
+        assertTrue(rewards.isEmpty())
+        assertTrue(fake.collectionAdds.isEmpty())
+        assertTrue(published.none { it.over })
+    }
+
+    @Test
+    fun `demo hitting the cap without a winner grants no reward`() {
+        fake.rewardsToDraw = intArrayOf(335)
+        repeat(3) { fake.states.add(state()) }  // initial + cap-exit read + final publish
+
+        newController(demo = true, demoStepCap = 3).start()
+
+        val finished = demoEvents.filterIsInstance<DemoEvent.Finished>().single()
+        assertTrue(finished.hitCap)
+        assertEquals(-1, finished.winner)
+        assertEquals(3, finished.steps)
+        assertEquals(3, fake.aiStepCalls)
+        assertTrue(rewards.isEmpty())
+        assertTrue(fake.collectionAdds.isEmpty())
+    }
+
+    @Test
+    fun `demo=false never calls aiStep`() {
+        val before = state(current = 0)
+        val duringAi = state(current = 1)
+        val afterAi = state(current = 0)
+        fake.states.addAll(listOf(before, duringAi, afterAi))
+
+        val controller = newController(demo = false)
+        controller.start()
+        controller.endTurn()
+
+        assertEquals("the interactive path must not touch aiStep", 0, fake.aiStepCalls)
+        assertEquals(1, fake.aiRunTurnCalls)
+        assertTrue(demoEvents.isEmpty())
     }
 }

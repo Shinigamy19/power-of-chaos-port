@@ -55,6 +55,27 @@ abstract class EngineBridge {
     /** Lets the seat-1 AI answer an open trigger window it owns; returns the AI error count delta. */
     abstract fun aiRespondWindow(handle: Long): Int
 
+    /**
+     * ONE atomic demo step (T9a/S9): if a trigger window is open the
+     * owning seat's AI answers it, otherwise the CURRENT seat's AI runs
+     * one (re-entrant) turn — both seats carry a persistent AI in the
+     * native duel handle, so this drives a complete AI-vs-AI duel.
+     * Contract: `1` = one step performed, `0` = duel already over
+     * (nothing done) or invalid handle, `<0` = negated AI error-count
+     * delta (`-e` = e errors this step).
+     */
+    abstract fun aiStep(handle: Long): Int
+
+    /**
+     * Batched [aiStep]: performs up to `maxSteps` atomic steps, stopping
+     * early at duel end. Returns the count of successful steps
+     * performed; a negative return means an AI error occurred and is the
+     * negated error-count delta of the failing step (the steps done
+     * before the error are not reported — use [aiStep] when the exact
+     * failing step matters).
+     */
+    abstract fun aiSteps(handle: Long, maxSteps: Int): Int
+
     abstract fun destroyDuel(handle: Long)
 
     /** Builds a CardPool from the bundle's pools.bin (u16 count + u16 id + u8 games mask). */

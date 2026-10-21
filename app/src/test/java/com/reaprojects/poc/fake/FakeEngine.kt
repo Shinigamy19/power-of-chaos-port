@@ -23,6 +23,14 @@ class FakeEngine : EngineBridge() {
     val actions = mutableListOf<Triple<String, Int, Int>>()
     var aiRunTurnCalls = 0
     var aiRespondWindowCalls = 0
+    var aiStepCalls = 0
+    var aiStepsCalls = 0
+    var lastAiStepsMax = -1
+    /**
+     * Scripted aiStep results (FIFO); when empty aiStep keeps returning
+     * STEP_OK (1) so a demo run keeps stepping.
+     */
+    val aiStepResults = ArrayDeque<Int>()
     var createDuelCalls = 0
     var createDuelFromIdsCalls = 0
     /** Handle returned by createDuel/createDuelFromIds; 0 simulates a parse failure. */
@@ -95,6 +103,17 @@ class FakeEngine : EngineBridge() {
 
     override fun aiRespondWindow(handle: Long): Int {
         aiRespondWindowCalls++
+        return 0
+    }
+
+    override fun aiStep(handle: Long): Int {
+        aiStepCalls++
+        return aiStepResults.removeFirstOrNull() ?: 1
+    }
+
+    override fun aiSteps(handle: Long, maxSteps: Int): Int {
+        aiStepsCalls++
+        lastAiStepsMax = maxSteps
         return 0
     }
 
