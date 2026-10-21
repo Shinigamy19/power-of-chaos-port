@@ -13,10 +13,14 @@ import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import com.reaprojects.poc.audio.AudioDirector
+import com.reaprojects.poc.audio.DuelEventListener
+import com.reaprojects.poc.audio.SoundBank
 import com.reaprojects.poc.data.CatalogCard
 import com.reaprojects.poc.data.CollectionStore
 import com.reaprojects.poc.data.PackMissingException
@@ -57,6 +61,11 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var duelView: DuelView
     private lateinit var catalogById: Map<Int, CatalogCard>
 
+    // Audio (S7/T7): event-derived playback, never engine-driven.
+    private lateinit var audioDirector: AudioDirector
+    private lateinit var audioEvents: DuelEventListener
+    private var duelBegun = false
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
     private var poolsHandle = 0L
@@ -91,6 +100,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var btnChange: Button
     private lateinit var btnDirect: Button
     private lateinit var btnEndTurn: Button
+    private lateinit var muteButton: ImageButton
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -115,6 +125,13 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         val (ids, props) = PackRepository.catalogArrays(pack.catalog)
         NativeEngine.setCatalog(ids, props)
         poolsHandle = NativeEngine.poolsFromBytes(pack.poolsBin)
+
+        // Audio (S7/T7): event-derived playback from the bundle's Voice.dat files.
+        audioDirector = AudioDirector(
+            SoundBank(File(repo.packDir(pack.game), "audio/${pack.game}"), pack.game),
+        )
+        audioDirector.setMuted(getSharedPreferences(PREFS_AUDIO, MODE_PRIVATE).getBoolean(KEY_MUTED, false))
+        audioEvents = DuelEventListener { events -> onDuelEvents(events) }
 
         val random = Random()
         val playerDeck = repo.opponentDeck(pack, random)
@@ -143,6 +160,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     override fun onDestroy() {
         super.onDestroy()
         if (::controller.isInitialized) controller.shutdown()
+        if (::audioDirector.isInitialized) audioDirector.release()
         if (poolsHandle != 0L) NativeEngine.destroyPools(poolsHandle)
         if (::collection.isInitialized) collection.close()
     }
@@ -192,6 +210,25 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         root.addView(
             opponentOverlay,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER),
+        )
+
+        // Master mute (S7/T7): persists across sessions via SharedPreferences.
+        muteButton = ImageButton(this).apply {
+            setImageResource(
+                if (audioDirector.muted) {
+                    android.R.drawable.ic_lock_silent_mode
+                } else {
+                    android.R.drawable.ic_lock_silent_mode_off
+                },
+            )
+            contentDescription = "Silenciar sonido"
+            setBackgroundColor(0x66000000.toInt())
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            setOnClickListener { toggleMute() }
+        }
+        root.addView(
+            muteButton,
+            FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END),
         )
 
         banner = TextView(this).apply {
@@ -396,6 +433,13 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
     override fun onState(state: DuelState) {
         this.state = state
+        if (!duelBegun) {
+            // The first published state means the duel exists: start the music.
+            duelBegun = true
+            audioDirector.onDuelBegin()
+        }
+        audioEvents.onState(state)
+        if (state.over) audioDirector.onDuelEnd()
         lpMe.text = "LP ${state.lp[0]}"
         lpOpp.text = "Rival ${state.lp[1]}"
         infoMe.text = "Mazo ${state.deck[0]} · Cem. ${state.gy[0].size} · Mano ${state.hand[0].size}"
@@ -422,6 +466,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
     override fun onReward(cards: IntArray) {
         pendingReward = cards
+        audioDirector.onReward()
     }
 
     override fun onIllegal(kind: String, error: Int) {
@@ -444,6 +489,30 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         val highlights = LinkedHashSet(tributeMarks)
         if (attackFromZone >= 0) highlights.add(attackFromZone)
         duelView.update(state, highlights)
+    }
+
+    // ------------------------------------------------------------ audio
+
+    /** Diff-event sink (main thread): playback + trap-prompt flash. */
+    private fun onDuelEvents(events: List<com.reaprojects.poc.audio.PocEvent>) {
+        audioDirector.onEvents(events)
+        if (events.any { it is com.reaprojects.poc.audio.PocEvent.WindowOpen }) flashTrapPrompt()
+    }
+
+    /** Briefly pulses the window bar so an opened trap prompt cannot be missed. */
+    private fun flashTrapPrompt() {
+        windowBar.animate().cancel()
+        windowBar.alpha = 1f
+        windowBar.animate().alpha(0.2f).setDuration(150).withEndAction {
+            windowBar.animate().alpha(1f).setDuration(150).start()
+        }.start()
+    }
+
+    private fun toggleMute() {
+        val muted = !audioDirector.muted
+        audioDirector.setMuted(muted)
+        getSharedPreferences(PREFS_AUDIO, MODE_PRIVATE).edit().putBoolean(KEY_MUTED, muted).apply()
+        muteButton.setImageResource(if (muted) android.R.drawable.ic_lock_silent_mode else android.R.drawable.ic_lock_silent_mode_off)
     }
 
     private fun renderHandStrip(state: DuelState) {
@@ -585,6 +654,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         const val EXTRA_GAME = "game"
         const val EXTRA_AI_LEVEL = "ai_level"
         const val DEFAULT_AI_LEVEL = 5
+
+        /** Audio mute persistence (S7/T7). */
+        const val PREFS_AUDIO = "poc_audio"
+        const val KEY_MUTED = "muted"
 
         private val GAME_ORDINALS = mapOf("yugi" to 0, "kaiba" to 1, "joey" to 2)
 
