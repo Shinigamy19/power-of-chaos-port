@@ -8,13 +8,19 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 
 add_library(poc_core STATIC
+    src/cards.cpp
     src/duel.cpp
 )
 target_include_directories(poc_core PUBLIC include)
 target_compile_features(poc_core PUBLIC cxx_std_17)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-    add_executable(poc_core_tests tests/duel_test.cpp)
+    add_executable(poc_core_tests
+        tests/main.cpp
+        tests/cards_test.cpp
+        tests/duel_test.cpp
+    )
     target_link_libraries(poc_core_tests PRIVATE poc_core)
+    target_include_directories(poc_core_tests PRIVATE tests)
     add_test(NAME poc_core_tests COMMAND poc_core_tests)
 endif()
