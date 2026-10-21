@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "poc/duel/cards.hpp"
+#include "poc/duel/effects.hpp"
 
 namespace poc::duel {
 
@@ -66,16 +67,24 @@ enum class ActionError : std::uint8_t {
     CannotAttackDefense,
     AlreadyAttacked,
     InvalidTarget,
+    // T4b additions (appended; existing values keep their positions).
+    NoEffect,      // card has no entry (or no Ignition entry) in the table
+    TrapJustSet,   // trap cannot activate the turn it was set
+    WindowOpen,    // a trigger window must be resolved first
 };
 
-// Era-2003 Power of Chaos duel rules without scripted card effects:
-// turn structure, normal/tribute summons, sets, position changes, battle
-// damage, deck-out and life-point win conditions. Spell/trap activation and
-// effect resolution arrive with the effect engine (T4b).
+// Era-2003 Power of Chaos duel rules: turn structure, normal/tribute
+// summons, sets, position changes, battle damage, deck-out and life-point
+// win conditions (T4a), plus immediate-effect spell/trap activation and
+// trigger windows without a chain stack (T4b).
 class Duel {
 public:
+    // `effects` is a NON-OWNING pointer that must outlive the Duel; nullptr
+    // (the default, so every pre-T4b call site compiles unchanged) means
+    // vanilla behavior: no windows ever open and hand spells have no effect.
     Duel(std::vector<CardInstance> deck_p1, std::vector<CardInstance> deck_p2,
-         DuelConfig config, std::uint32_t seed);
+         DuelConfig config, std::uint32_t seed,
+         const EffectTable *effects = nullptr);
 
     // Shuffles both decks, deals five cards each and opens the first turn.
     void start();
@@ -104,7 +113,44 @@ public:
     // opponent_zone == -1 means a direct attack.
     ActionError attack(int my_zone, int opponent_zone);
 
+    // --- T4b: effects and trigger windows ---
+    // Activate a normal spell from hand (Main1/Main2 only). Its Ignition
+    // effect resolves immediately; the card then goes to the owner's
+    // graveyard. Returns NoEffect when the card has no Ignition entry (or
+    // the table is null) and WindowOpen while a trigger window is open.
+    ActionError activate_hand_spell(std::size_t hand_index);
+    // True while an OnSummon/OnAttackDeclared window is waiting; all turn,
+    // phase, summon and attack actions return WindowOpen until it closes.
+    bool trigger_window_open() const { return window_.open; }
+    // Zones (of the WINDOW OWNER's spell/trap row) holding a face-down card
+    // whose effect timing matches the open window. Candidates only: the
+    // set-this-turn legality is enforced by activate_set_trap, not filtered
+    // here. Empty while no window is open.
+    std::vector<int> pending_triggers() const;
+    // Activate the set trap in `zone` (indexes the window OWNER's row).
+    // Valid only while a window is open; resolves the effect, sends the
+    // trap to its owner's graveyard and closes the window. Timing must match
+    // the window; traps set this turn are rejected with TrapJustSet.
+    ActionError activate_set_trap(int zone);
+    // Close the open window with no activation. A pending attack resumes
+    // automatically (and resolves or fizzles) in both this path and after
+    // an activation.
+    ActionError resolve_trigger_window();
+
 private:
+    // One trigger window at a time (era-2003: no chain stack). For
+    // OnAttackDeclared it also carries the still-pending attack.
+    struct TriggerWindow {
+        EffectTiming timing{EffectTiming::Ignition};
+        bool open{false};
+        int owner{-1};            // player who may activate
+        int summoned_player{-1};  // OnSummon: whose monster was summoned
+        int summoned_zone{-1};    // OnSummon: zone of the summoned monster
+        int attack_player{-1};    // OnAttackDeclared: attacking player
+        int attack_zone{-1};      // OnAttackDeclared: attacker's monster zone
+        int attack_target{-1};    // OnAttackDeclared: target zone or -1
+    };
+
     void begin_turn();
     void draw_or_lose(int player);
     void clear_turn_flags(PlayerState &state);
@@ -113,6 +159,24 @@ private:
                                bool face_down);
     void destroy_monster(int player, int zone);
     void check_life_points(int player);
+    // T4b helpers.
+    // Opens an OnSummon window for `summoned_player`'s opponent if any of
+    // their face-down spell/trap zones holds an OnSummon effect.
+    void maybe_open_summon_window(int summoned_player, int summoned_zone);
+    // Resolves every op of `effect` with `owner` as controller (immediately,
+    // no chain). Returns the zone of a monster special summoned by the
+    // effect, or -1.
+    int resolve_effect(int owner, const CardEffect &effect);
+    // Closes the OnAttackDeclared window and resolves the stored attack:
+    // the attacker, if it still exists face-up in attack position, is marked
+    // as having attacked and damage resolves like T4a; otherwise the attack
+    // fizzles silently with no damage. The attack context is passed by the
+    // caller because the window state is already cleared on close.
+    void resume_pending_attack(int attacker_player, int my_zone,
+                               int opponent_zone);
+    // T4a battle damage, factored out of attack() so the pending-attack
+    // resume shares the exact same rules. Assumes all checks passed.
+    void resolve_attack_damage(int attacker, int my_zone, int opponent_zone);
 
     DuelConfig config_;
     PlayerState players_[2];
@@ -122,6 +186,8 @@ private:
     bool over_{false};
     int winner_{-1};
     std::mt19937 rng_;
+    const EffectTable *effects_{nullptr};
+    TriggerWindow window_;
 };
 
 }  // namespace poc::duel
