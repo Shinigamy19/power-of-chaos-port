@@ -9,6 +9,7 @@ endif()
 
 add_library(poc_core STATIC
     src/cards.cpp
+    src/collection.cpp
     src/duel.cpp
 )
 target_include_directories(poc_core PUBLIC include)
@@ -18,6 +19,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     add_executable(poc_core_tests
         tests/main.cpp
         tests/cards_test.cpp
+        tests/collection_test.cpp
         tests/duel_test.cpp
     )
     target_link_libraries(poc_core_tests PRIVATE poc_core)
