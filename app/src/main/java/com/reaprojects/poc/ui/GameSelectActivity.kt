@@ -44,7 +44,7 @@ class GameSelectActivity : Activity() {
         super.onCreate(savedInstanceState)
         NativeEngine.ensureLoaded()
         collection = CollectionStore(NativeEngine, File(filesDir, "collection.bin")).also { it.load() }
-        repo = PackRepository(getExternalFilesDir(null) ?: filesDir, NativeEngine)
+        repo = PackRepository(listOfNotNull(getExternalFilesDir(null), filesDir), NativeEngine)
         deckStore = DeckStore.forApp(filesDir)
 
         val prefs = getSharedPreferences(GameOptions.PREFS_NAME, MODE_PRIVATE)

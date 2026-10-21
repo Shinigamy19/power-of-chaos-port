@@ -25,16 +25,18 @@ data class CatalogCard(
 class PackMissingException(message: String) : Exception(message)
 
 /**
- * Loads one game's content bundle from `<external files>/<game>/` (the
- * folder the pipeline emits into `assets-built/<game>`; on-device the same
- * contents are adb-pushed to
- * `/sdcard/Android/data/com.reaprojects.poc/files/<game>/`).
+ * Loads one game's content bundle, trying each root in order (the folder the
+ * pipeline emits into `assets-built/<game>`; on-device the same contents are
+ * placed in `<external files>/<game>/` or — where scoped storage hides
+ * Android/data from adb — in `<internal files>/<game>/` via run-as).
  *
  * Bundle layout (packbuild.py): manifest.json, pools.bin (u16 count + per
  * record u16 id + u8 games mask), catalog.json (flat array of decoded card
  * records), cards/<id>[_mini].bmp|png, decks/**/*.ydc.
  */
-class PackRepository(private val root: File, private val engine: EngineBridge) {
+class PackRepository(private val roots: List<File>, private val engine: EngineBridge) {
+
+    constructor(root: File, engine: EngineBridge) : this(listOf(root), engine)
 
     class Pack(
         val game: String,
@@ -44,15 +46,22 @@ class PackRepository(private val root: File, private val engine: EngineBridge) {
         val deckFiles: List<File>,
     )
 
-    fun packDir(game: String): File = File(root, game)
+    fun packDir(game: String): File {
+        val found = roots.firstOrNull { root ->
+            val dir = File(root, game)
+            File(dir, "catalog.json").isFile && File(dir, "pools.bin").isFile
+        }
+        return if (found != null) File(found, game) else File(roots.first(), game)
+    }
 
     fun load(game: String): Pack {
         val dir = packDir(game)
         val catalogFile = File(dir, "catalog.json")
         val poolsFile = File(dir, "pools.bin")
         if (!catalogFile.isFile || !poolsFile.isFile) {
+            val candidates = roots.joinToString(" | ") { File(it, game).absolutePath }
             throw PackMissingException(
-                "Falta el content pack \"$game\": se esperaba ${dir.absolutePath} " +
+                "Falta el content pack \"$game\": se esperaba en alguna de: $candidates " +
                     "(con catalog.json y pools.bin). Copia ahí el bundle construido " +
                     "por el pipeline (assets-built/$game).",
             )

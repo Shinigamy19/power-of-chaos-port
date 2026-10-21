@@ -128,7 +128,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         demoMode = intent.getBooleanExtra(EXTRA_DEMO, false)
 
         collection = CollectionStore(NativeEngine, File(filesDir, "collection.bin")).also { it.load() }
-        repo = PackRepository(getExternalFilesDir(null) ?: filesDir, NativeEngine)
+        repo = PackRepository(listOfNotNull(getExternalFilesDir(null), filesDir), NativeEngine)
         pack = try {
             repo.load(game)
         } catch (e: PackMissingException) {

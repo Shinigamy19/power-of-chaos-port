@@ -69,8 +69,8 @@ class PackRepositoryTest {
         return out
     }
 
-    private fun writeBundle(game: String = "yugi", withGoodDeck: Boolean = true): File {
-        val dir = File(tmp.root, game)
+    private fun writeBundle(game: String = "yugi", withGoodDeck: Boolean = true, root: File = tmp.root): File {
+        val dir = File(root, game)
         dir.mkdirs()
         File(dir, "catalog.json").writeText(catalogJson())
         File(dir, "pools.bin").writeBytes(poolsBin())
@@ -111,6 +111,42 @@ class PackRepositoryTest {
                 "message must state the expected path: ${e.message}",
                 e.message!!.contains(File(File(tmp.root, "nonexistent"), "kaiba").absolutePath),
             )
+        }
+    }
+
+    @Test
+    fun `load falls back to a later root when the pack lives there`() {
+        val external = tmp.newFolder("external")
+        val internal = tmp.newFolder("internal")
+        writeBundle(root = internal)
+        val pack = PackRepository(listOf(external, internal), engine).load("yugi")
+        assertEquals("yugi", pack.game)
+        assertEquals(listOf(7, 9, 11, 13), pack.catalog.map { it.id })
+    }
+
+    @Test
+    fun `packDir resolves to the root that contains the pack`() {
+        val external = tmp.newFolder("external")
+        val internal = tmp.newFolder("internal")
+        writeBundle(root = internal)
+        val repo = PackRepository(listOf(external, internal), engine)
+        assertEquals(File(internal, "yugi"), repo.packDir("yugi"))
+        // A pack nobody ships resolves to the first root (the documented
+        // default used by the error path).
+        assertEquals(File(external, "joey"), repo.packDir("joey"))
+    }
+
+    @Test
+    fun `missing bundle message lists every candidate root`() {
+        val ext = File(tmp.root, "ext")
+        val int = File(tmp.root, "int")
+        val repo = PackRepository(listOf(ext, int), engine)
+        try {
+            repo.load("kaiba")
+            throw AssertionError("expected PackMissingException")
+        } catch (e: PackMissingException) {
+            assertTrue("ext path: ${e.message}", e.message!!.contains(File(ext, "kaiba").absolutePath))
+            assertTrue("int path: ${e.message}", e.message!!.contains(File(int, "kaiba").absolutePath))
         }
     }
 
