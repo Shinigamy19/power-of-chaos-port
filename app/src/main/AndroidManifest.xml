@@ -6,8 +6,11 @@
         android:allowBackup="false"
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
 
+        <!-- Launcher: game/opponent select (S6/T6a). The former
+             MainActivity scaffold was removed; nativeVersion lives on
+             NativeEngine now. -->
         <activity
-            android:name=".MainActivity"
+            android:name=".ui.GameSelectActivity"
             android:exported="true"
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden">
@@ -16,6 +19,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".ui.DuelActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
     </application>
 
 </manifest>

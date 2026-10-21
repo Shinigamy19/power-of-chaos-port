@@ -1,0 +1,76 @@
+package com.reaprojects.poc.engine
+
+/**
+ * JVM-testable seam over the native duel engine (JNI surface
+ * `Java_com_reaprojects_poc_engine_NativeEngine_*` in poc_jni.cpp).
+ *
+ * Every engine-facing piece of the app talks to this abstraction; JVM unit
+ * tests substitute a scripted fake and never load the native library.
+ *
+ * Handle convention: functions returning `Long` hand out opaque handles
+ * (0 = failure); the holder destroys them with the matching destroy* call.
+ */
+abstract class EngineBridge {
+
+    abstract fun engineVersion(): String
+
+    /**
+     * Installs the id -> CardProps map used by [createDuel]. `props[i]` is
+     * the raw u32 property word for `ids[i]` (documented bit layout:
+     * attribute@29..31 | level@25..28 | type@20..24 | sub-type@18..19 |
+     * ATK/10@9..17 | DEF/10@0..8); the app pre-encodes it from catalog.json
+     * with PackRepository.encodePropWord.
+     */
+    abstract fun setCatalog(ids: IntArray, props: IntArray)
+
+    /** Parses + starts a duel from two RAW .ydc images; 0 on failure. */
+    abstract fun createDuel(playerDeckYdc: ByteArray, aiDeckYdc: ByteArray, aiLevel: Int, seed: Long): Long
+
+    /** Full UI snapshot as JSON (schema documented on stateJson in poc_jni.cpp). */
+    abstract fun stateJson(handle: Long): String
+
+    /** Parsed [stateJson]; overridable so tests hand-build DuelState objects. */
+    open fun state(handle: Long): DuelState = DuelState.parse(stateJson(handle))
+
+    /**
+     * Performs one player action. `kind` ∈ {summon, set_monster, set_st,
+     * activate_spell, enter_battle, attack, change_pos, activate_trap,
+     * resolve_window, end_turn}; `a`/`b` are kind-specific (hand or zone
+     * index; for summon/set_monster `b` is a bitfield of tribute zones).
+     * Returns the ActionError ordinal (0 = None).
+     */
+    abstract fun action(handle: Long, kind: String, a: Int, b: Int): Int
+
+    /** Drives the seat-1 AI through one (re-entrant) turn; returns the AI error count delta. */
+    abstract fun aiRunTurn(handle: Long): Int
+
+    /** Lets the seat-1 AI answer an open trigger window it owns; returns the AI error count delta. */
+    abstract fun aiRespondWindow(handle: Long): Int
+
+    abstract fun destroyDuel(handle: Long)
+
+    /** Builds a CardPool from the bundle's pools.bin (u16 count + u16 id + u8 games mask). */
+    abstract fun poolsFromBytes(poolsBin: ByteArray): Long
+
+    /** Draws `count` distinct reward ids from `gameOrdinal`'s active pool (0=Yugi,1=Kaiba,2=Joey). */
+    abstract fun drawRewards(pools: Long, gameOrdinal: Int, count: Int, seed: Long): IntArray
+
+    abstract fun destroyPools(handle: Long)
+
+    abstract fun collectionCreate(): Long
+
+    abstract fun collectionFromBytes(bytes: ByteArray): Long
+
+    abstract fun collectionAdd(handle: Long, id: Int)
+
+    abstract fun collectionToBytes(handle: Long): ByteArray
+
+    abstract fun collectionDestroy(handle: Long)
+
+    /**
+     * Parses a raw .ydc; returns the packed form (u16 main-count + main ids
+     * + u16 fusion-count + fusion ids, all LE) or an empty array on parse
+     * failure. Used to filter loadable opponent decks.
+     */
+    abstract fun parseYdc(bytes: ByteArray): ByteArray
+}

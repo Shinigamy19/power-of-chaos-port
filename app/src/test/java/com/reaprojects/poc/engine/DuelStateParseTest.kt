@@ -1,0 +1,93 @@
+package com.reaprojects.poc.engine
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Pins the JSON schema documented in poc_jni.cpp (stateJson) against the
+ * Kotlin parser, using a literal sample written by hand in the exact shape
+ * the native side emits.
+ */
+class DuelStateParseTest {
+
+    private val sample = """
+        {
+         "phase":"battle",
+         "current":0,
+         "over":false,
+         "winner":-1,
+         "lp":[7100,5300],
+         "deck":[28,31],
+         "hand":[[1010,335],[336]],
+         "mon":[
+          [{"id":7,"pos":"atk","down":false,"attacked":true,"changed":false},null,null,
+           {"id":9,"pos":"def","down":true,"attacked":false,"changed":false},null],
+          [{"id":5,"pos":"def","down":false,"attacked":false,"changed":true},null,null,null,null]
+         ],
+         "st":[
+          [{"id":1002,"down":true},null,null,null,null],
+          [null,null,null,null,null]
+         ],
+         "gy":[[4,6],[8]],
+         "window":{"open":true,"owner":0,"kind":"attack","zones":[1,4]},
+         "can_act":{"summon":false,"set_monster":false,"set_st":false,
+                   "activate_spell":false,"enter_battle":false,"attack":true,
+                   "change_pos":false,"end_turn":true}
+        }
+    """.trimIndent()
+
+    @Test
+    fun `parses every documented field`() {
+        val s = DuelState.parse(sample)
+        assertEquals("battle", s.phase)
+        assertEquals(0, s.current)
+        assertFalse(s.over)
+        assertEquals(-1, s.winner)
+        assertEquals(listOf(7100, 5300), s.lp)
+        assertEquals(listOf(28, 31), s.deck)
+        assertEquals(listOf(listOf(1010, 335), listOf(336)), s.hand)
+
+        val myMon = s.mon[0]
+        assertEquals(5, myMon.size)
+        assertEquals(7, myMon[0]!!.id)
+        assertTrue(myMon[0]!!.attacked)
+        assertNull(myMon[1])
+        assertTrue(myMon[3]!!.down)
+
+        assertEquals(1002, s.st[0][0]!!.id)
+        assertNull(s.st[1][0])
+
+        assertEquals(listOf(listOf(4, 6), listOf(8)), s.gy)
+
+        assertTrue(s.window.open)
+        assertEquals(0, s.window.owner)
+        assertEquals("attack", s.window.kind)
+        assertEquals(listOf(1, 4), s.window.zones)
+
+        assertTrue(s.canAct.attack)
+        assertTrue(s.canAct.endTurn)
+        assertFalse(s.canAct.summon)
+    }
+
+    @Test
+    fun `closed window with no zones parses as closed`() {
+        val s = DuelState.parse(
+            """{"phase":"main1","current":1,"over":true,"winner":0,
+               "lp":[0,100],"deck":[0,5],"hand":[[],[]],
+               "mon":[[null,null,null,null,null],[null,null,null,null,null]],
+               "st":[[null,null,null,null,null],[null,null,null,null,null]],
+               "gy":[[],[]],
+               "window":{"open":false,"owner":-1,"kind":"none","zones":[]},
+               "can_act":{"summon":false,"set_monster":false,"set_st":false,
+                         "activate_spell":false,"enter_battle":false,"attack":false,
+                         "change_pos":false,"end_turn":false}}""".trimIndent(),
+        )
+        assertTrue(s.over)
+        assertEquals(0, s.winner)
+        assertFalse(s.window.open)
+        assertEquals(emptyList<Int>(), s.window.zones)
+    }
+}

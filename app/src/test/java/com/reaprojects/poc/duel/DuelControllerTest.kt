@@ -1,0 +1,237 @@
+package com.reaprojects.poc.duel
+
+import com.reaprojects.poc.engine.CanAct
+import com.reaprojects.poc.engine.DuelState
+import com.reaprojects.poc.engine.SetCard
+import com.reaprojects.poc.engine.WindowInfo
+import com.reaprojects.poc.engine.ZoneMonster
+import com.reaprojects.poc.fake.FakeEngine
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.util.concurrent.Executor
+
+class DuelControllerTest {
+
+    private lateinit var fake: FakeEngine
+    private val published = mutableListOf<DuelState>()
+    private val illegal = mutableListOf<Pair<String, Int>>()
+    private val rewards = mutableListOf<IntArray>()
+    private val persisted = mutableListOf<ByteArray>()
+    private val fatals = mutableListOf<String>()
+
+    /** Direct executor + direct delivery => fully synchronous tests. */
+    private val directExecutor = Executor { it.run() }
+
+    @Before
+    fun setUp() {
+        fake = FakeEngine()
+        published.clear()
+        illegal.clear()
+        rewards.clear()
+        persisted.clear()
+        fatals.clear()
+    }
+
+    private fun newController(): DuelController = DuelController(
+        engine = fake,
+        playerDeckYdc = ByteArray(16) { 1 },
+        aiDeckYdc = ByteArray(16) { 2 },
+        aiLevel = 5,
+        seed = 1234L,
+        poolsHandle = 7L,
+        gameOrdinal = 0,
+        collectionHandle = 99L,
+        onPersistCollection = { persisted.add(it) },
+        executor = directExecutor,
+        deliver = { it.run() },
+        listener = object : DuelController.Listener {
+            override fun onState(state: DuelState) { published.add(state) }
+            override fun onIllegal(kind: String, error: Int) { illegal.add(kind to error) }
+            override fun onReward(cards: IntArray) { rewards.add(cards) }
+            override fun onFatal(message: String) { fatals.add(message) }
+        }
+    )
+
+    // ---------------------------------------------------------- fixtures
+
+    private fun state(
+        current: Int = 0,
+        over: Boolean = false,
+        winner: Int = -1,
+        deck: List<Int> = listOf(30, 30),
+        window: WindowInfo = WindowInfo.CLOSED,
+    ) = DuelState(
+        phase = "main1",
+        current = current,
+        over = over,
+        winner = winner,
+        lp = listOf(8000, 8000),
+        deck = deck,
+        hand = listOf(listOf(1, 2), listOf(3)),
+        mon = listOf(
+            List(5) { null },
+            List(5) { if (it == 0) ZoneMonster(id = 9, pos = "atk", down = false, attacked = false, changed = false) else null },
+        ),
+        st = listOf(List(5) { null }, List(5) { null }),
+        gy = listOf(emptyList(), emptyList()),
+        window = window,
+        canAct = CanAct.NONE,
+    )
+
+    // ------------------------------------------------------------- tests
+
+    @Test
+    fun `start creates the duel and publishes the first state`() {
+        fake.states.add(state())
+        val controller = newController()
+        controller.start()
+        assertEquals(1, fake.createDuelCalls)
+        assertEquals(5, fake.lastAiLevel)
+        assertEquals(1234L, fake.lastSeed)
+        assertEquals(listOf(state()), published)
+        assertTrue(fatals.isEmpty())
+    }
+
+    @Test
+    fun `end turn runs the AI exactly once and publishes a fresh state`() {
+        val before = state(current = 0, deck = listOf(30, 30))
+        val duringAi = state(current = 1, deck = listOf(29, 30))
+        val afterAi = state(current = 0, deck = listOf(25, 30))
+        fake.states.addAll(listOf(before, duringAi, afterAi))
+
+        val controller = newController()
+        controller.start()
+        controller.endTurn()
+
+        assertEquals(listOf(Triple(DuelController.KIND_END_TURN, 0, 0)), fake.actions)
+        assertEquals(1, fake.aiRunTurnCalls)
+        assertEquals(listOf(before, duringAi, afterAi), published)
+        // The published AI-turn state lets the UI show the opponent overlay.
+        assertEquals(1, published[1].current)
+        assertEquals(0, published[2].current)
+    }
+
+    @Test
+    fun `window opened by AI summon waits for the player answer`() {
+        val before = state(current = 0)
+        val duringAi = state(current = 1)
+        val window = state(
+            current = 1,
+            window = WindowInfo(open = true, owner = 0, kind = "summon", zones = listOf(1)),
+        )
+        val closed = state(current = 1)
+        val afterAi = state(current = 0)
+        fake.states.addAll(listOf(before, duringAi, window, closed, afterAi))
+
+        val controller = newController()
+        controller.start()
+        controller.endTurn()
+
+        // The controller stopped on the player-owned window and published it.
+        assertEquals(window, published.last())
+        assertEquals(1, fake.aiRunTurnCalls)
+        assertEquals(0, fake.aiRespondWindowCalls)
+        assertTrue(fake.actions.none { it.first == DuelController.KIND_RESOLVE_WINDOW })
+
+        controller.resolveWindow()
+
+        assertEquals(2, fake.aiRunTurnCalls)
+        assertEquals(afterAi, published.last())
+        assertTrue(
+            "player resolution must reach the engine",
+            fake.actions.any { it.first == DuelController.KIND_RESOLVE_WINDOW },
+        )
+    }
+
+    @Test
+    fun `AI-owned window during the player turn is answered by the AI`() {
+        val before = state(current = 0)
+        val window = state(
+            current = 0,
+            window = WindowInfo(open = true, owner = 1, kind = "summon", zones = listOf(3)),
+        )
+        val closed = state(current = 0)
+        fake.states.addAll(listOf(before, window, closed))
+
+        val controller = newController()
+        controller.start()
+        controller.summonHand(0, intArrayOf())
+
+        assertEquals(Triple(DuelController.KIND_SUMMON, 0, 0), fake.actions.first())
+        assertEquals(1, fake.aiRespondWindowCalls)
+        assertEquals(0, fake.aiRunTurnCalls)
+        assertEquals(closed, published.last())
+    }
+
+    @Test
+    fun `win emits exactly one reward of one card and persists the collection`() {
+        fake.rewardsToDraw = intArrayOf(335)
+        val before = state(current = 0)
+        val duringAi = state(current = 1)
+        val won = state(current = 1, over = true, winner = 0)
+        fake.states.addAll(listOf(before, duringAi, won, won))
+
+        val controller = newController()
+        controller.start()
+        controller.endTurn()
+
+        assertEquals(1, rewards.size)
+        assertArrayEquals(intArrayOf(335), rewards[0])
+        assertEquals(1, fake.drawRewardsCalls)
+        assertEquals("reward must come from the active game pool", 0, fake.lastDrawRewardsArgs!!.first)
+        assertEquals("a single duel awards 1 card", 1, fake.lastDrawRewardsArgs!!.second)
+        assertEquals(listOf(335), fake.collectionAdds)
+        assertEquals(1, persisted.size)
+        assertArrayEquals(fake.lastCollectionBytes, persisted[0])
+
+        // A late extra action must not grant a second reward.
+        controller.endTurn()
+        assertEquals(1, rewards.size)
+        assertEquals(1, fake.drawRewardsCalls)
+    }
+
+    @Test
+    fun `loss emits no reward`() {
+        fake.rewardsToDraw = intArrayOf(335)
+        val before = state(current = 0)
+        val duringAi = state(current = 1)
+        val lost = state(current = 0, over = true, winner = 1)
+        fake.states.addAll(listOf(before, duringAi, lost))
+
+        val controller = newController()
+        controller.start()
+        controller.endTurn()
+
+        assertTrue(rewards.isEmpty())
+        assertEquals(0, fake.drawRewardsCalls)
+        assertTrue(persisted.isEmpty())
+        assertTrue(published.last().over)
+        assertEquals(1, published.last().winner)
+    }
+
+    @Test
+    fun `illegal action surfaces an error callback instead of an exception`() {
+        fake.states.add(state())
+        fake.nextActionResult = 2  // WrongPhase ordinal
+
+        val controller = newController()
+        controller.start()
+        controller.summonHand(3, intArrayOf(0))
+
+        assertEquals(listOf("summon" to 2), illegal)
+        // No state published after the rejection: engine state did not change.
+        assertEquals(1, published.size)
+        assertEquals(0, fake.aiRunTurnCalls)
+    }
+
+    @Test
+    fun `createDuel failure surfaces onFatal`() {
+        fake.createDuelResult = 0L
+        newController().start()
+        assertEquals(1, fatals.size)
+        assertTrue(published.isEmpty())
+    }
+}

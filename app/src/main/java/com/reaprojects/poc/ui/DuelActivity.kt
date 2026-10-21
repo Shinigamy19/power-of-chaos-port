@@ -1,0 +1,608 @@
+package com.reaprojects.poc.ui
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import com.reaprojects.poc.data.CatalogCard
+import com.reaprojects.poc.data.CollectionStore
+import com.reaprojects.poc.data.PackMissingException
+import com.reaprojects.poc.data.PackRepository
+import com.reaprojects.poc.duel.DuelController
+import com.reaprojects.poc.engine.ActionErrors
+import com.reaprojects.poc.engine.DuelState
+import com.reaprojects.poc.engine.NativeEngine
+import java.io.File
+import java.util.Random
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+
+/**
+ * The playable duel screen (S6/T6a). Layers ordinary Android Views (LPs,
+ * phase, action buttons, hand strip, window prompts) on top of the GL
+ * field ([DuelView]); all engine work runs on the controller's background
+ * executor.
+ *
+ * Touch flow (documented, simple):
+ * - Tap a hand card -> the action bar enables the legal actions for THAT
+ *   card (Invocar / Set / Activar).
+ * - Summon with tributes: "Invocar"/"Set" enters tribute-select mode; tap
+ *   your own field monsters to mark (tap again to unmark); confirming
+ *   automatically when the required count is marked.
+ * - Battle: tap "Atacar", tap your monster, then tap an enemy target (or
+ *   "Directo" when their monster zones are empty).
+ * - "Cambiar" flips your selected monster's battle position.
+ * - Trigger window: per-candidate-zone trap buttons + "No".
+ * Illegal actions arrive as toasts; they never crash.
+ */
+class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListener {
+
+    private lateinit var repo: PackRepository
+    private lateinit var pack: PackRepository.Pack
+    private lateinit var collection: CollectionStore
+    private lateinit var controller: DuelController
+    private lateinit var duelView: DuelView
+    private lateinit var catalogById: Map<Int, CatalogCard>
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val executor: ExecutorService = Executors.newSingleThreadExecutor()
+    private var poolsHandle = 0L
+
+    private val miniCache = HashMap<Int, Bitmap?>()
+    private val fullCache = HashMap<Int, Bitmap?>()
+
+    private var state: DuelState? = null
+    private var selectedHandIndex = -1
+    private val tributeMarks = LinkedHashSet<Int>()
+    private var tributeNeeded = -1       // >= 0 while choosing tributes
+    private var tributeAction = ""       // KIND_SUMMON or KIND_SET_MONSTER
+    private var attackMode = false
+    private var attackFromZone = -1
+    private var changeMode = false
+    private var dialogShown = false
+    private var pendingReward: IntArray? = null
+
+    private lateinit var lpMe: TextView
+    private lateinit var lpOpp: TextView
+    private lateinit var infoMe: TextView
+    private lateinit var infoOpp: TextView
+    private lateinit var phaseText: TextView
+    private lateinit var opponentOverlay: TextView
+    private lateinit var banner: TextView
+    private lateinit var handStrip: LinearLayout
+    private lateinit var windowBar: LinearLayout
+    private lateinit var btnSummon: Button
+    private lateinit var btnSet: Button
+    private lateinit var btnActivate: Button
+    private lateinit var btnAttack: Button
+    private lateinit var btnChange: Button
+    private lateinit var btnDirect: Button
+    private lateinit var btnEndTurn: Button
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        NativeEngine.ensureLoaded()
+        val game = intent.getStringExtra(EXTRA_GAME) ?: "yugi"
+        val aiLevel = intent.getIntExtra(EXTRA_AI_LEVEL, DEFAULT_AI_LEVEL)
+
+        collection = CollectionStore(NativeEngine, File(filesDir, "collection.bin")).also { it.load() }
+        repo = PackRepository(getExternalFilesDir(null) ?: filesDir, NativeEngine)
+        pack = try {
+            repo.load(game)
+        } catch (e: PackMissingException) {
+            AlertDialog.Builder(this)
+                .setTitle("Content pack faltante")
+                .setMessage(e.message)
+                .setPositiveButton("Salir") { _, _ -> finish() }
+                .setCancelable(false)
+                .show()
+            return
+        }
+        catalogById = pack.catalog.associateBy { it.id }
+        val (ids, props) = PackRepository.catalogArrays(pack.catalog)
+        NativeEngine.setCatalog(ids, props)
+        poolsHandle = NativeEngine.poolsFromBytes(pack.poolsBin)
+
+        val random = Random()
+        val playerDeck = repo.opponentDeck(pack, random)
+        val aiDeck = repo.opponentDeck(pack, random)
+
+        buildUi()
+        duelView.slotTapListener = this
+
+        controller = DuelController(
+            engine = NativeEngine,
+            playerDeckYdc = playerDeck,
+            aiDeckYdc = aiDeck,
+            aiLevel = aiLevel,
+            seed = System.nanoTime(),
+            poolsHandle = poolsHandle,
+            gameOrdinal = GAME_ORDINALS[game] ?: 0,
+            collectionHandle = collection.handle,
+            onPersistCollection = { collection.persist() },
+            executor = executor,
+            deliver = { runnable -> mainHandler.post(runnable) },
+            listener = this,
+        )
+        controller.start()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (::controller.isInitialized) controller.shutdown()
+        if (poolsHandle != 0L) NativeEngine.destroyPools(poolsHandle)
+        if (::collection.isInitialized) collection.close()
+    }
+
+    // ----------------------------------------------------------- layout
+
+    private fun buildUi() {
+        val root = FrameLayout(this)
+
+        duelView = DuelView(this) { id -> miniArt(id) }
+        root.addView(
+            duelView,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT),
+        )
+
+        lpMe = TextView(this).apply { setTextColor(android.graphics.Color.WHITE); textSize = 20f }
+        lpOpp = TextView(this).apply { setTextColor(android.graphics.Color.WHITE); textSize = 20f }
+        infoMe = TextView(this).apply { setTextColor(android.graphics.Color.LTGRAY); textSize = 13f }
+        infoOpp = TextView(this).apply { setTextColor(android.graphics.Color.LTGRAY); textSize = 13f }
+        phaseText = TextView(this).apply { setTextColor(android.graphics.Color.YELLOW); textSize = 16f; gravity = Gravity.CENTER }
+
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(lpMe, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(phaseText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.4f))
+            addView(lpOpp, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        val topCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(top)
+            addView(LinearLayout(this@DuelActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(infoMe, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(infoOpp, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            })
+        }
+        root.addView(topCol, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+
+        opponentOverlay = TextView(this).apply {
+            setTextColor(android.graphics.Color.WHITE)
+            setBackgroundColor(0x99000000.toInt())
+            textSize = 24f
+            gravity = Gravity.CENTER
+            text = "Turno del oponente..."
+            visibility = View.GONE
+        }
+        root.addView(
+            opponentOverlay,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER),
+        )
+
+        banner = TextView(this).apply {
+            setTextColor(android.graphics.Color.WHITE)
+            setBackgroundColor(0xAA333333.toInt())
+            textSize = 15f
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
+        root.addView(
+            banner,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM),
+        )
+
+        windowBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        root.addView(
+            windowBar,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = 96 },
+        )
+
+        btnSummon = actionButton("Invocar") { onSummonClicked() }
+        btnSet = actionButton("Set") { onSetClicked() }
+        btnActivate = actionButton("Activar") {
+            val index = selectedHandIndex
+            if (index >= 0) controller.activateSpell(index)
+        }
+        btnAttack = actionButton("Atacar") {
+            attackMode = true
+            changeMode = false
+            attackFromZone = -1
+            refreshBanner()
+            refreshField()
+        }
+        btnChange = actionButton("Cambiar") {
+            changeMode = true
+            attackMode = false
+            refreshBanner()
+        }
+        btnDirect = actionButton("Directo") {
+            if (attackFromZone >= 0) controller.attack(attackFromZone, -1)
+            exitModes()
+        }
+        btnEndTurn = actionButton("Fin de turno") {
+            controller.endTurn()
+            clearSelection()
+        }
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(btnSummon)
+            addView(btnSet)
+            addView(btnActivate)
+            addView(btnAttack)
+            addView(btnChange)
+            addView(btnDirect)
+            addView(btnEndTurn)
+        }
+        root.addView(
+            actions,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL),
+        )
+
+        handStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        root.addView(
+            HorizontalScrollView(this).apply { addView(handStrip) },
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM),
+        )
+
+        setContentView(root)
+    }
+
+    private fun actionButton(label: String, onClick: () -> Unit): Button = Button(this).apply {
+        text = label
+        setOnClickListener { onClick() }
+    }
+
+    // ------------------------------------------------------ interaction
+
+    private fun onSummonClicked() {
+        val card = selectedCard() ?: return
+        if (tributeNeeded >= 0) return  // already choosing
+        val needed = tributesFor(card.level)
+        if (needed == 0) {
+            controller.summonHand(selectedHandIndex, intArrayOf())
+        } else {
+            tributeNeeded = needed
+            tributeAction = DuelController.KIND_SUMMON
+            tributeMarks.clear()
+            attackMode = false
+            changeMode = false
+            refreshBanner()
+            refreshField()
+        }
+    }
+
+    private fun onSetClicked() {
+        val card = selectedCard() ?: return
+        if (tributeNeeded >= 0) return
+        if (isMonster(card)) {
+            val needed = tributesFor(card.level)
+            if (needed == 0) {
+                controller.setMonster(selectedHandIndex, intArrayOf())
+            } else {
+                tributeNeeded = needed
+                tributeAction = DuelController.KIND_SET_MONSTER
+                tributeMarks.clear()
+                attackMode = false
+                changeMode = false
+                refreshBanner()
+                refreshField()
+            }
+        } else {
+            controller.setSpellTrap(selectedHandIndex)
+        }
+    }
+
+    override fun onSlotTap(player: Int, zone: Int, monsterRow: Boolean) {
+        val state = state ?: return
+        when {
+            tributeNeeded >= 0 && player == 0 && monsterRow -> {
+                if (!tributeMarks.remove(zone)) tributeMarks.add(zone)
+                if (tributeMarks.size == tributeNeeded) {
+                    val zones = tributeMarks.toIntArray()
+                    if (tributeAction == DuelController.KIND_SUMMON) {
+                        controller.summonHand(selectedHandIndex, zones)
+                    } else {
+                        controller.setMonster(selectedHandIndex, zones)
+                    }
+                    clearSelection()
+                } else {
+                    refreshBanner()
+                    refreshField()
+                }
+            }
+            attackMode && player == 0 && monsterRow -> {
+                attackFromZone = zone
+                refreshBanner()
+                refreshField()
+            }
+            attackMode && player == 1 && monsterRow && attackFromZone >= 0 -> {
+                controller.attack(attackFromZone, zone)
+                exitModes()
+            }
+            changeMode && player == 0 && monsterRow -> {
+                controller.changePos(zone)
+                exitModes()
+            }
+            else -> clearSelection()
+        }
+        // Keep overlay tap state in sync even when the tap changed nothing.
+        if (state.over) refreshField()
+    }
+
+    private fun selectHand(index: Int) {
+        selectedHandIndex = index
+        clearModes()
+        state?.let {
+            renderHandStrip(it)
+            updateButtons(it)
+        }
+    }
+
+    private fun clearSelection() {
+        selectedHandIndex = -1
+        clearModes()
+        state?.let {
+            renderHandStrip(it)
+            updateButtons(it)
+        }
+        refreshField()
+    }
+
+    private fun clearModes() {
+        tributeNeeded = -1
+        tributeMarks.clear()
+        attackMode = false
+        attackFromZone = -1
+        changeMode = false
+        refreshBanner()
+    }
+
+    private fun exitModes() {
+        clearModes()
+        refreshField()
+    }
+
+    private fun selectedCard(): CatalogCard? {
+        val state = state ?: return null
+        if (selectedHandIndex < 0 || selectedHandIndex >= state.hand[0].size) return null
+        return catalogById[state.hand[0][selectedHandIndex]]
+    }
+
+    private fun isMonster(card: CatalogCard) = card.typeCode != "Spell" && card.typeCode != "Trap"
+    private fun isSpell(card: CatalogCard) = card.typeCode == "Spell"
+
+    private fun tributesFor(level: Int) = when {
+        level <= 4 -> 0
+        level <= 6 -> 1
+        else -> 2
+    }
+
+    // ------------------------------------------------------- rendering
+
+    override fun onState(state: DuelState) {
+        this.state = state
+        lpMe.text = "LP ${state.lp[0]}"
+        lpOpp.text = "Rival ${state.lp[1]}"
+        infoMe.text = "Mazo ${state.deck[0]} · Cem. ${state.gy[0].size} · Mano ${state.hand[0].size}"
+        infoOpp.text = "Mazo ${state.deck[1]} · Cem. ${state.gy[1].size} · Mano ${state.hand[1].size}"
+        phaseText.text = PHASE_NAMES[state.phase] ?: state.phase
+        opponentOverlay.visibility = if (state.current == 1 && !state.over) View.VISIBLE else View.GONE
+        renderHandStrip(state)
+        updateButtons(state)
+        renderWindowBar(state)
+        refreshField()
+        if (state.over && !dialogShown) {
+            dialogShown = true
+            if (state.winner == 0) {
+                // The controller delivers onReward right after this state.
+                mainHandler.post { showRewardDialog() }
+            } else {
+                showEndDialog(
+                    "Derrota",
+                    if (state.winner == 1) "El oponente ganó el duelo." else "Sin mazo: perdiste por robo.",
+                )
+            }
+        }
+    }
+
+    override fun onReward(cards: IntArray) {
+        pendingReward = cards
+    }
+
+    override fun onIllegal(kind: String, error: Int) {
+        Toast.makeText(this, "Acción no válida: $kind (${ActionErrors.name(error)})", Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onFatal(message: String) {
+        if (dialogShown) return
+        dialogShown = true
+        AlertDialog.Builder(this)
+            .setTitle("Error")
+            .setMessage(message)
+            .setPositiveButton("Salir") { _, _ -> finish() }
+            .setCancelable(false)
+            .show()
+    }
+
+    private fun refreshField() {
+        val state = state ?: return
+        val highlights = LinkedHashSet(tributeMarks)
+        if (attackFromZone >= 0) highlights.add(attackFromZone)
+        duelView.update(state, highlights)
+    }
+
+    private fun renderHandStrip(state: DuelState) {
+        handStrip.removeAllViews()
+        val cards = state.hand[0]
+        for (index in cards.indices) {
+            val id = cards[index]
+            val image = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(56), dp(84)).apply { setMargins(dp(2), 0, dp(2), 0) }
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setBackgroundColor(if (index == selectedHandIndex) 0xFF4488CC.toInt() else 0xFF222222.toInt())
+                setImageBitmap(miniArt(id))
+                setOnClickListener { selectHand(index) }
+            }
+            handStrip.addView(image)
+        }
+    }
+
+    private fun updateButtons(state: DuelState) {
+        val card = selectedCard()
+        val choosingTributes = tributeNeeded >= 0
+        btnSummon.isEnabled = choosingTributes ||
+            (card != null && isMonster(card) && state.canAct.summon)
+        btnSet.isEnabled = choosingTributes ||
+            (card != null && (if (isMonster(card)) state.canAct.setMonster else state.canAct.setSt))
+        btnActivate.isEnabled = card != null && isSpell(card) && state.canAct.activateSpell
+        btnAttack.isEnabled = state.canAct.attack && !attackMode
+        btnChange.isEnabled = state.canAct.changePos && !changeMode
+        val enemyFieldEmpty = state.mon[1].all { it == null }
+        btnDirect.visibility = if (attackMode && attackFromZone >= 0 && enemyFieldEmpty) View.VISIBLE else View.GONE
+        btnEndTurn.isEnabled = state.canAct.endTurn
+    }
+
+    private fun refreshBanner() {
+        val text = when {
+            tributeNeeded >= 0 ->
+                "Sacrifica $tributeNeeded monstruo(s): toca los tuyos para marcar (toca de nuevo para quitar). Quedan ${tributeNeeded - tributeMarks.size}."
+            attackMode && attackFromZone < 0 -> "Toca tu monstruo para atacar."
+            attackMode -> "Toca el monstruo enemigo objetivo (o «Directo»)."
+            changeMode -> "Toca tu monstruo para cambiar su posición."
+            else -> null
+        }
+        if (text == null) {
+            banner.visibility = View.GONE
+        } else {
+            banner.text = text
+            banner.visibility = View.VISIBLE
+        }
+    }
+
+    private fun renderWindowBar(state: DuelState) {
+        windowBar.removeAllViews()
+        if (!state.window.open || state.window.owner != 0 || state.window.zones.isEmpty()) return
+        windowBar.addView(TextView(this).apply {
+            setTextColor(android.graphics.Color.WHITE)
+            setBackgroundColor(0xAA660000.toInt())
+            textSize = 16f
+            text = "¿Activar trampa?"
+        })
+        for (zone in state.window.zones) {
+            val name = state.st[0].getOrNull(zone)?.let { catalogById[it.id]?.name } ?: "Trampa"
+            windowBar.addView(Button(this).apply {
+                text = "Sí: $name"
+                setOnClickListener { controller.activateTrap(zone) }
+            })
+        }
+        windowBar.addView(Button(this).apply {
+            text = "No"
+            setOnClickListener { controller.resolveWindow() }
+        })
+    }
+
+    private fun showRewardDialog() {
+        val cards = pendingReward ?: intArrayOf()
+        val total = collection.count()
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        if (cards.isNotEmpty()) {
+            val id = cards[0]
+            content.addView(ImageView(this@DuelActivity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(140), dp(203)).apply { gravity = Gravity.CENTER }
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setImageBitmap(fullArt(id))
+            })
+            content.addView(TextView(this@DuelActivity).apply {
+                text = catalogById[id]?.name ?: "Carta #$id"
+                textSize = 18f
+                gravity = Gravity.CENTER
+            })
+        }
+        content.addView(TextView(this@DuelActivity).apply {
+            text = "¡Victoria! Ganaste ${cards.size} carta(s).\nColección: $total cartas"
+            textSize = 15f
+            gravity = Gravity.CENTER
+        })
+        AlertDialog.Builder(this)
+            .setTitle("Recompensa")
+            .setView(content)
+            .setPositiveButton("Continuar") { _, _ -> finish() }
+            .setCancelable(false)
+            .show()
+    }
+
+    private fun showEndDialog(title: String, message: String) {
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton("Continuar") { _, _ -> finish() }
+            .setCancelable(false)
+            .show()
+    }
+
+    // ------------------------------------------------------------- art
+
+    // Synchronized: miniArt is called from the GL thread (DuelView texture
+    // cache) and from the main thread (hand strip rendering).
+    @Synchronized
+    private fun miniArt(id: Int): Bitmap? = miniCache.getOrPut(id) { decodeCard(id, mini = true) }
+
+    @Synchronized
+    private fun fullArt(id: Int): Bitmap? = fullCache.getOrPut(id) { decodeCard(id, mini = false) }
+
+    private fun decodeCard(id: Int, mini: Boolean): Bitmap? {
+        val dir = File(repo.packDir(pack.game), "cards")
+        val base = if (mini) "${id}_mini" else id.toString()
+        for (ext in arrayOf("bmp", "png")) {
+            val file = File(dir, "$base.$ext")
+            if (file.isFile) return BitmapFactory.decodeFile(file.absolutePath)
+        }
+        return if (mini) null else decodeCard(id, mini = true)
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    companion object {
+        const val EXTRA_GAME = "game"
+        const val EXTRA_AI_LEVEL = "ai_level"
+        const val DEFAULT_AI_LEVEL = 5
+
+        private val GAME_ORDINALS = mapOf("yugi" to 0, "kaiba" to 1, "joey" to 2)
+
+        private val PHASE_NAMES = mapOf(
+            "draw" to "Fase de Robo",
+            "standby" to "Fase de Espera",
+            "main1" to "Fase Principal 1",
+            "battle" to "Fase de Batalla",
+            "main2" to "Fase Principal 2",
+            "end" to "Fase Final",
+        )
+
+        fun start(context: android.content.Context, game: String, aiLevel: Int = DEFAULT_AI_LEVEL) {
+            context.startActivity(
+                Intent(context, DuelActivity::class.java)
+                    .putExtra(EXTRA_GAME, game)
+                    .putExtra(EXTRA_AI_LEVEL, aiLevel),
+            )
+        }
+    }
+}

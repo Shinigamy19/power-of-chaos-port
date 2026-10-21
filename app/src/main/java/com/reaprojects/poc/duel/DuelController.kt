@@ -1,0 +1,183 @@
+package com.reaprojects.poc.duel
+
+import com.reaprojects.poc.engine.ActionErrors
+import com.reaprojects.poc.engine.DuelState
+import com.reaprojects.poc.engine.EngineBridge
+import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
+
+/**
+ * Orchestrates one duel against the AI on a single background executor.
+ * Every engine call (player actions, AI turns, state reads) happens on that
+ * executor; results are delivered to the listener through [deliver] (the UI
+ * hands it a main-thread Handler::post; tests run everything inline).
+ *
+ * Rules encoded here:
+ * - After every accepted player action the AI seat is pumped until control
+ *   returns to the player (re-entrant around trigger windows: an AI-owned
+ *   window is answered with aiRespondWindow, a player-owned window with
+ *   candidate zones stops the pump and waits for the UI).
+ * - A player-owned window with no candidates is auto-closed (nothing could
+ *   ever activate), avoiding a deadlocked prompt.
+ * - Engine rejections reach [Listener.onIllegal]; they never throw.
+ * - On a player win exactly ONE reward of [DUEL_REWARD_CARDS] card is drawn
+ *   from the active game pool, added to the shared collection and persisted
+ *   through [onPersistCollection].
+ */
+class DuelController(
+    private val engine: EngineBridge,
+    playerDeckYdc: ByteArray,
+    aiDeckYdc: ByteArray,
+    private val aiLevel: Int,
+    private val seed: Long,
+    private val poolsHandle: Long,
+    private val gameOrdinal: Int,
+    private val collectionHandle: Long,
+    private val onPersistCollection: (ByteArray) -> Unit,
+    private val executor: Executor,
+    private val deliver: (Runnable) -> Unit,
+    private val listener: Listener,
+) {
+
+    interface Listener {
+        fun onState(state: DuelState)
+        fun onIllegal(kind: String, error: Int)
+        fun onReward(cards: IntArray)
+        fun onFatal(message: String)
+    }
+
+    private val playerDeckYdc = playerDeckYdc
+    private val aiDeckYdc = aiDeckYdc
+
+    @Volatile
+    private var handle = 0L
+    private var rewardGranted = false
+
+    fun start() = executor.execute {
+        handle = engine.createDuel(playerDeckYdc, aiDeckYdc, aiLevel, seed)
+        if (handle == 0L) {
+            deliver { listener.onFatal("No se pudo iniciar el duelo: los mazos no parsean.") }
+            return@execute
+        }
+        pump()
+    }
+
+    // ------------------------------------------------------------ intents
+
+    fun summonHand(handIndex: Int, tributeZones: IntArray) =
+        submit(KIND_SUMMON, handIndex, bitfield(tributeZones))
+
+    fun setMonster(handIndex: Int, tributeZones: IntArray) =
+        submit(KIND_SET_MONSTER, handIndex, bitfield(tributeZones))
+
+    fun setSpellTrap(handIndex: Int) = submit(KIND_SET_ST, handIndex, 0)
+
+    fun activateSpell(handIndex: Int) = submit(KIND_ACTIVATE_SPELL, handIndex, 0)
+
+    fun enterBattle() = submit(KIND_ENTER_BATTLE, 0, 0)
+
+    /** `targetZone == -1` is a direct attack. */
+    fun attack(myZone: Int, targetZone: Int) = submit(KIND_ATTACK, myZone, targetZone)
+
+    fun changePos(zone: Int) = submit(KIND_CHANGE_POS, zone, 0)
+
+    fun activateTrap(zone: Int) = submit(KIND_ACTIVATE_TRAP, zone, 0)
+
+    fun resolveWindow() = submit(KIND_RESOLVE_WINDOW, 0, 0)
+
+    fun endTurn() = submit(KIND_END_TURN, 0, 0)
+
+    fun shutdown() {
+        executor.execute {
+            if (handle != 0L) {
+                engine.destroyDuel(handle)
+                handle = 0L
+            }
+        }
+        if (executor is ExecutorService) executor.shutdown()
+    }
+
+    // ---------------------------------------------------------- internals
+
+    private fun submit(kind: String, a: Int, b: Int) = executor.execute {
+        if (handle == 0L) return@execute
+        val result = engine.action(handle, kind, a, b)
+        if (result != ActionErrors.NONE) {
+            deliver { listener.onIllegal(kind, result) }
+            return@execute
+        }
+        pump()
+    }
+
+    /** Drives the duel forward until it ends or waits for the player. */
+    private fun pump() {
+        repeat(MAX_PUMP_STEPS) {
+            val state = engine.state(handle)
+            when {
+                state.over -> {
+                    publish(state)
+                    grantRewardIfNeeded(state)
+                    return
+                }
+                state.window.open && state.window.owner == OPPONENT -> {
+                    engine.aiRespondWindow(handle)
+                }
+                state.window.open && state.window.zones.isEmpty() -> {
+                    // Nothing could activate: auto-close instead of deadlocking.
+                    engine.action(handle, KIND_RESOLVE_WINDOW, 0, 0)
+                }
+                state.window.open -> {
+                    publish(state)  // player-owned window: wait for the UI answer
+                    return
+                }
+                state.current == OPPONENT -> {
+                    publish(state)  // lets the UI show the opponent-turn overlay
+                    engine.aiRunTurn(handle)
+                }
+                else -> {
+                    publish(state)
+                    return
+                }
+            }
+        }
+        deliver { listener.onFatal("Bucle de duelo detenido por límite de seguridad.") }
+    }
+
+    private fun grantRewardIfNeeded(state: DuelState) {
+        if (state.winner != PLAYER || rewardGranted) return
+        rewardGranted = true
+        val cards = engine.drawRewards(poolsHandle, gameOrdinal, DUEL_REWARD_CARDS, System.nanoTime())
+        for (id in cards) engine.collectionAdd(collectionHandle, id)
+        onPersistCollection(engine.collectionToBytes(collectionHandle))
+        deliver { listener.onReward(cards) }
+    }
+
+    private fun publish(state: DuelState) = deliver { listener.onState(state) }
+
+    private fun bitfield(zones: IntArray): Int {
+        var bits = 0
+        for (zone in zones) bits = bits or (1 shl zone)
+        return bits
+    }
+
+    companion object {
+        const val KIND_SUMMON = "summon"
+        const val KIND_SET_MONSTER = "set_monster"
+        const val KIND_SET_ST = "set_st"
+        const val KIND_ACTIVATE_SPELL = "activate_spell"
+        const val KIND_ENTER_BATTLE = "enter_battle"
+        const val KIND_ATTACK = "attack"
+        const val KIND_CHANGE_POS = "change_pos"
+        const val KIND_ACTIVATE_TRAP = "activate_trap"
+        const val KIND_RESOLVE_WINDOW = "resolve_window"
+        const val KIND_END_TURN = "end_turn"
+
+        const val PLAYER = 0
+        const val OPPONENT = 1
+
+        /** A won single duel awards 1 card (S10 rules verified in L12). */
+        const val DUEL_REWARD_CARDS = 1
+
+        private const val MAX_PUMP_STEPS = 10_000
+    }
+}

@@ -1,0 +1,166 @@
+package com.reaprojects.poc.fake
+
+import com.reaprojects.poc.engine.DuelState
+import com.reaprojects.poc.engine.EngineBridge
+
+/**
+ * Scripted in-memory EngineBridge for JVM unit tests. Never touches the
+ * native library.
+ *
+ * State scripting: every call to [state] consumes one entry of [states]
+ * (a FIFO). Tests enqueue the exact sequence of states the controller
+ * will observe. Calling [state] on an empty queue fails the test loudly.
+ *
+ * [parseYdc] implements the real .ydc layout (version byte 1 + 7 header
+ * bytes + exactly three length-prefixed u16 blocks) so PackRepository can
+ * be tested against synthetic bundles without the native library; it
+ * mirrors the C++ parser's accept/reject behavior for the cases the
+ * repository depends on.
+ */
+class FakeEngine : EngineBridge() {
+
+    val states = ArrayDeque<DuelState>()
+    val actions = mutableListOf<Triple<String, Int, Int>>()
+    var aiRunTurnCalls = 0
+    var aiRespondWindowCalls = 0
+    var createDuelCalls = 0
+    /** Handle returned by createDuel; 0 simulates a parse failure. */
+    var createDuelResult = 42L
+    var destroyDuelCalls = 0
+    var lastPlayerDeck: ByteArray? = null
+    var lastAiDeck: ByteArray? = null
+    var lastAiLevel = -1
+    var lastSeed = -1L
+    /** Result returned by every action() call; tests flip it to simulate rejections. */
+    var nextActionResult = 0
+
+    // --- rewards / collection ---
+    var rewardsToDraw = intArrayOf()
+    var drawRewardsCalls = 0
+    var lastDrawRewardsArgs: Triple<Int, Int, Int>? = null  // gameOrdinal, count, seed-low
+    val collectionAdds = mutableListOf<Int>()
+    var lastCollectionBytes: ByteArray? = null
+    val collectionsFromBytes = mutableListOf<ByteArray>()
+
+    // --- catalog ---
+    var lastCatalogIds: IntArray? = null
+    var lastCatalogProps: IntArray? = null
+
+    override fun engineVersion() = "fake"
+
+    override fun setCatalog(ids: IntArray, props: IntArray) {
+        lastCatalogIds = ids
+        lastCatalogProps = props
+    }
+
+    override fun createDuel(playerDeckYdc: ByteArray, aiDeckYdc: ByteArray, aiLevel: Int, seed: Long): Long {
+        createDuelCalls++
+        lastPlayerDeck = playerDeckYdc
+        lastAiDeck = aiDeckYdc
+        lastAiLevel = aiLevel
+        lastSeed = seed
+        return createDuelResult
+    }
+
+    override fun stateJson(handle: Long): String =
+        throw UnsupportedOperationException("FakeEngine tests use state() with hand-built states")
+
+    override fun state(handle: Long): DuelState =
+        states.removeFirstOrNull()
+            ?: throw AssertionError("FakeEngine: no scripted state left for state($handle)")
+
+    override fun action(handle: Long, kind: String, a: Int, b: Int): Int {
+        actions.add(Triple(kind, a, b))
+        return nextActionResult
+    }
+
+    override fun aiRunTurn(handle: Long): Int {
+        aiRunTurnCalls++
+        return 0
+    }
+
+    override fun aiRespondWindow(handle: Long): Int {
+        aiRespondWindowCalls++
+        return 0
+    }
+
+    override fun destroyDuel(handle: Long) {
+        destroyDuelCalls++
+    }
+
+    override fun poolsFromBytes(poolsBin: ByteArray): Long = 7L
+
+    override fun drawRewards(pools: Long, gameOrdinal: Int, count: Int, seed: Long): IntArray {
+        drawRewardsCalls++
+        lastDrawRewardsArgs = Triple(gameOrdinal, count, seed.toInt())
+        return if (count <= rewardsToDraw.size) rewardsToDraw.copyOf(count) else rewardsToDraw.copyOf()
+    }
+
+    override fun destroyPools(handle: Long) = Unit
+
+    override fun collectionCreate(): Long = 99L
+
+    override fun collectionFromBytes(bytes: ByteArray): Long {
+        collectionsFromBytes.add(bytes)
+        return 99L
+    }
+
+    override fun collectionAdd(handle: Long, id: Int) {
+        collectionAdds.add(id)
+    }
+
+    override fun collectionToBytes(handle: Long): ByteArray {
+        // Deterministic fake persistence: u8 version, u16 count, u16 ids.
+        val bytes = ByteArray(3 + 2 * collectionAdds.size)
+        bytes[0] = 1
+        bytes[1] = (collectionAdds.size and 0xFF).toByte()
+        bytes[2] = ((collectionAdds.size shr 8) and 0xFF).toByte()
+        collectionAdds.forEachIndexed { i, id ->
+            bytes[3 + 2 * i] = (id and 0xFF).toByte()
+            bytes[4 + 2 * i] = ((id shr 8) and 0xFF).toByte()
+        }
+        lastCollectionBytes = bytes
+        return bytes
+    }
+
+    override fun collectionDestroy(handle: Long) = Unit
+
+    override fun parseYdc(bytes: ByteArray): ByteArray {
+        // Real .ydc layout (mirrors core/src/ydc.cpp accept/reject rules).
+        if (bytes.size < 10 || bytes[0].toInt() != 1) {
+            throw IllegalArgumentException("invalid ydc")
+        }
+        var pos = 8
+        val blocks = ArrayList<List<Int>>(3)
+        repeat(3) {
+            if (pos + 2 > bytes.size) throw IllegalArgumentException("truncated ydc")
+            val count = (bytes[pos].toInt() and 0xFF) or ((bytes[pos + 1].toInt() and 0xFF) shl 8)
+            pos += 2
+            if (pos + 2 * count > bytes.size) throw IllegalArgumentException("truncated ydc")
+            val ids = ArrayList<Int>(count)
+            repeat(count) { i ->
+                ids.add((bytes[pos + 2 * i].toInt() and 0xFF) or
+                        ((bytes[pos + 2 * i + 1].toInt() and 0xFF) shl 8))
+            }
+            pos += 2 * count
+            blocks.add(ids)
+        }
+        if (pos != bytes.size) throw IllegalArgumentException("trailing bytes")
+        val (main, fusion) = blocks[0] to blocks[1]
+        val out = ByteArray(4 + 2 * (main.size + fusion.size))
+        out[0] = (main.size and 0xFF).toByte()
+        out[1] = ((main.size shr 8) and 0xFF).toByte()
+        var p = 2
+        for (id in main) {
+            out[p++] = (id and 0xFF).toByte()
+            out[p++] = ((id shr 8) and 0xFF).toByte()
+        }
+        out[p++] = (fusion.size and 0xFF).toByte()
+        out[p++] = ((fusion.size shr 8) and 0xFF).toByte()
+        for (id in fusion) {
+            out[p++] = (id and 0xFF).toByte()
+            out[p++] = ((id shr 8) and 0xFF).toByte()
+        }
+        return out
+    }
+}

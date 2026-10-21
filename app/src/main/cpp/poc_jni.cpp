@@ -1,9 +1,628 @@
+// JNI bridge for the Power of Chaos Android app (spec S6/T6a).
+//
+// Surface: Java_com_reaprojects_poc_engine_NativeEngine_* (Kotlin side:
+// com.reaprojects.poc.engine.NativeEngine, plus the scaffold-level
+// nativeVersion kept for MainActivity). All engine entry points return
+// opaque jlong handles; 0 means failure. Handles are validated against a
+// global registry map (never dereferenced blindly).
+//
+// -------- stateJson(handle) -> String : full UI snapshot schema --------
+// {
+//  "phase":"draw"|"standby"|"main1"|"battle"|"main2"|"end",
+//  "current":0|1,                      // seat to act
+//  "over":bool, "winner":-1|0|1,       // -1 while the duel runs
+//  "lp":[p0,p1], "deck":[n,n],
+//  "hand":[[ids...],[ids...]],         // row 0 = human player
+//  "mon":[[{"id","pos":"atk"|"def","down":bool,"attacked":bool,
+//           "changed":bool}|null x5],  // null = empty zone; row 0 = player
+//   [...]],
+//  "st":[[{"id","down":bool}|null x5],[...]],   // spell/trap rows
+//  "gy":[[ids...],[ids...]],
+//  "window":{"open":bool,"owner":-1|0|1,"kind":"none"|"summon"|"attack",
+//            "zones":[candidate zones of the window owner's s/t row]},
+//  "can_act":{"summon","set_monster","set_st","activate_spell",
+//             "enter_battle","attack","change_pos","end_turn"}
+// }
+// can_act is computed for seat 0 (the human) while it is their turn with
+// no trigger window open. Face-down cards carry real ids/stats (local
+// single-player data); the UI must not display hidden values.
+//
+// -------- action(handle, kind, a, b) -> int (ActionError ordinal) ------
+// kind             a                    b
+// "summon"         hand index           bitfield of own tribute zones (bits 0..4)
+// "set_monster"    hand index           bitfield of own tribute zones
+// "set_st"         hand index           -
+// "activate_spell" hand index           -
+// "enter_battle"   -                    -
+// "attack"         own monster zone     target zone, -1 = direct attack
+// "change_pos"     own monster zone     -
+// "activate_trap"  window owner's s/t zone (player-owned window)
+// "resolve_window" -                    -
+// "end_turn"       -                    -
+// Returns 0 (ActionErrors::None) on success, the ActionError ordinal
+// otherwise (core/include/poc/duel/duel.hpp).
+//
+// -------- parseYdc(byte[]) -> byte[] (packed) --------------------------
+// u16 LE main-count + main ids (u16 LE) + u16 LE fusion-count + fusion
+// ids. Empty output array = parse failure.
+//
+// -------- setCatalog(int[] ids, int[] props) ---------------------------
+// Installs the global id -> CardProps map used by createDuel. props[i] is
+// the raw u32 property word (attribute@29..31 | level@25..28 | type@20..24
+// | sub-type@18..19 | ATK/10@9..17 | DEF/10@0..8) pre-encoded in Kotlin
+// from catalog.json (PackRepository.encodePropWord).
+
 #include <jni.h>
 
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <random>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
 #include "poc/duel.hpp"
+#include "poc/duel/ai.hpp"
+#include "poc/duel/cards.hpp"
+#include "poc/duel/collection.hpp"
+#include "poc/duel/duel.hpp"
+#include "poc/duel/effects.hpp"
+#include "poc/duel/ydc.hpp"
+
+namespace {
+
+using poc::duel::ActionError;
+using poc::duel::AIConfig;
+using poc::duel::CardInstance;
+using poc::duel::CardPool;
+using poc::duel::CardProps;
+using poc::duel::Collection;
+using poc::duel::Duel;
+using poc::duel::DuelAI;
+using poc::duel::DuelConfig;
+using poc::duel::EffectTable;
+using poc::duel::Game;
+using poc::duel::ParsedDeck;
+using poc::duel::Phase;
+using poc::duel::PlayerState;
+using poc::duel::Position;
+
+// ------------------------------------------------------------- globals
+
+std::mutex g_lock;
+
+// Global id -> CardProps catalog installed by setCatalog; used by
+// createDuel to fill CardInstance::props for arbitrary deck ids.
+std::unordered_map<std::uint16_t, CardProps> g_catalog;
+
+// Owned per-duel bundle: the EffectTable must outlive the Duel, and the
+// seat-1 AI rides along so AI turns need no re-construction.
+struct DuelHandle {
+    std::shared_ptr<EffectTable> effects;
+    std::unique_ptr<Duel> duel;
+    std::unique_ptr<DuelAI> ai;
+};
+
+std::unordered_map<jlong, std::unique_ptr<DuelHandle>> g_duels;
+std::unordered_map<jlong, std::unique_ptr<CardPool>> g_pools;
+std::unordered_map<jlong, std::unique_ptr<Collection>> g_collections;
+jlong g_next_handle = 1;
+
+template <typename Map, typename Value>
+jlong store(Map &map, Value value) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    const jlong handle = g_next_handle++;
+    map.emplace(handle, std::move(value));
+    return handle;
+}
+
+// --------------------------------------------------------- small utils
+
+std::vector<std::uint8_t> to_bytes(JNIEnv *env, jbyteArray array) {
+    std::vector<std::uint8_t> out;
+    if (array == nullptr) return out;
+    const jsize len = env->GetArrayLength(array);
+    out.resize(static_cast<std::size_t>(len));
+    if (len > 0) {
+        env->GetByteArrayRegion(array, 0, len, reinterpret_cast<jbyte *>(out.data()));
+    }
+    return out;
+}
+
+const char *phase_name(Phase phase) {
+    switch (phase) {
+        case Phase::Draw: return "draw";
+        case Phase::Standby: return "standby";
+        case Phase::Main1: return "main1";
+        case Phase::Battle: return "battle";
+        case Phase::Main2: return "main2";
+        case Phase::End: return "end";
+    }
+    return "unknown";
+}
+
+// Era-2003 tribute requirements (mirror of the Duel rules).
+int tributes_for(int level) {
+    return level <= 4 ? 0 : (level <= 6 ? 1 : 2);
+}
+
+int count_monsters(const PlayerState &state) {
+    int count = 0;
+    for (const auto &slot : state.monster_zones) {
+        if (slot.has_value()) ++count;
+    }
+    return count;
+}
+
+bool free_monster_zone(const PlayerState &state) {
+    return count_monsters(state) < 5;
+}
+
+bool free_st_zone(const PlayerState &state) {
+    for (const auto &slot : state.spell_trap_zones) {
+        if (!slot.has_value()) return true;
+    }
+    return false;
+}
+
+// seat-0 legality flags mirroring the Duel checks; the engine stays the
+// authority and a mismatch surfaces as a toast, never a crash.
+struct CanAct {
+    bool summon = false;
+    bool set_monster = false;
+    bool set_st = false;
+    bool activate_spell = false;
+    bool enter_battle = false;
+    bool attack = false;
+    bool change_pos = false;
+    bool end_turn = false;
+};
+
+CanAct compute_can_act(const Duel &duel) {
+    CanAct out;
+    if (duel.over() || duel.trigger_window_open() || duel.current_player() != 0) {
+        return out;
+    }
+    const Phase phase = duel.phase();
+    const bool main_phase = phase == Phase::Main1 || phase == Phase::Main2;
+    const PlayerState &me = duel.player(0);
+
+    bool feasible_monster = false;
+    bool hand_st = false;
+    bool hand_spell = false;
+    for (const CardInstance &card : me.hand) {
+        if (card.props.is_monster()) {
+            const int needed = tributes_for(card.props.level);
+            const bool feasible =
+                needed == 0 ? free_monster_zone(me) : count_monsters(me) >= needed;
+            if (feasible) feasible_monster = true;
+        } else if (card.props.is_spell()) {
+            hand_spell = true;
+        } else {
+            hand_st = true;  // settable spell/trap
+        }
+    }
+
+    bool has_face_up_attacker = false;
+    bool has_changeable = false;
+    for (const auto &slot : me.monster_zones) {
+        if (!slot.has_value() || slot->face_down) continue;
+        if (slot->position == Position::Attack && !slot->attacked_this_turn) {
+            has_face_up_attacker = true;
+        }
+        if (!slot->summoned_this_turn && !slot->position_changed_this_turn) {
+            has_changeable = true;
+        }
+    }
+
+    out.summon = main_phase && !me.normal_summoned_this_turn && feasible_monster;
+    out.set_monster = out.summon;
+    out.set_st = main_phase && hand_st && free_st_zone(me);
+    out.activate_spell = main_phase && hand_spell;
+    out.enter_battle = phase == Phase::Main1;
+    out.attack = phase == Phase::Battle && has_face_up_attacker;
+    out.change_pos = main_phase && has_changeable;
+    out.end_turn = main_phase || phase == Phase::Battle;
+    return out;
+}
+
+std::vector<CardInstance> deck_from_ids(
+    const std::unordered_map<std::uint16_t, CardProps> &catalog,
+    const std::vector<std::uint16_t> &ids) {
+    std::vector<CardInstance> deck;
+    deck.reserve(ids.size());
+    for (std::uint16_t id : ids) {
+        CardInstance card;
+        card.id = id;
+        const auto it = catalog.find(id);
+        card.props = it != catalog.end() ? it->second : CardProps{};
+        deck.push_back(card);
+    }
+    return deck;
+}
+
+void append_u16_le(std::vector<std::uint8_t> &out, std::uint16_t value) {
+    out.push_back(static_cast<std::uint8_t>(value & 0xFF));
+    out.push_back(static_cast<std::uint8_t>((value >> 8) & 0xFF));
+}
+
+}  // namespace
+
+// ====================================================== JNI exports ===
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_reaprojects_poc_MainActivity_nativeVersion(JNIEnv *env, jobject /* this */) {
-    const char *version = poc::duel::engine_version();
-    return env->NewStringUTF(version);
+Java_com_reaprojects_poc_engine_NativeEngine_nativeVersion(JNIEnv *env, jobject /* this */) {
+    return env->NewStringUTF(poc::duel::engine_version());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_setCatalog(JNIEnv *env, jobject /* this */,
+                                                        jintArray ids, jintArray props) {
+    if (ids == nullptr || props == nullptr) return;
+    const jsize count = env->GetArrayLength(ids);
+    if (count != env->GetArrayLength(props) || count <= 0) return;
+    std::vector<jint> id_buf(static_cast<std::size_t>(count));
+    std::vector<jint> prop_buf(static_cast<std::size_t>(count));
+    env->GetIntArrayRegion(ids, 0, count, id_buf.data());
+    env->GetIntArrayRegion(props, 0, count, prop_buf.data());
+    std::lock_guard<std::mutex> guard(g_lock);
+    for (jsize i = 0; i < count; ++i) {
+        if (id_buf[i] < 0 || id_buf[i] > 0xFFFF) continue;
+        g_catalog[static_cast<std::uint16_t>(id_buf[i])] =
+            CardProps::decode(static_cast<std::uint32_t>(prop_buf[i]));
+    }
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_createDuel(JNIEnv *env, jobject /* this */,
+                                                        jbyteArray player_deck,
+                                                        jbyteArray ai_deck, jint ai_level,
+                                                        jlong seed) {
+    try {
+        const auto player_raw = to_bytes(env, player_deck);
+        const auto ai_raw = to_bytes(env, ai_deck);
+        const ParsedDeck player_parsed =
+            poc::duel::parse_ydc(player_raw.data(), player_raw.size());
+        const ParsedDeck ai_parsed = poc::duel::parse_ydc(ai_raw.data(), ai_raw.size());
+
+        std::unordered_map<std::uint16_t, CardProps> catalog_copy;
+        {
+            std::lock_guard<std::mutex> catalog_guard(g_lock);
+            catalog_copy = g_catalog;
+        }
+        auto handle = std::make_unique<DuelHandle>();
+        handle->effects = std::make_shared<EffectTable>(EffectTable::builtin());
+        DuelConfig config;
+        config.shuffle_decks = true;
+        handle->duel = std::make_unique<Duel>(
+            deck_from_ids(catalog_copy, player_parsed.main_ids),
+            deck_from_ids(catalog_copy, ai_parsed.main_ids),
+            config, static_cast<std::uint32_t>(seed), handle->effects.get());
+        AIConfig ai_config;
+        ai_config.level = static_cast<int>(ai_level);
+        ai_config.seed = static_cast<std::uint32_t>(seed) ^ 0x9E3779B9u;
+        handle->ai = std::make_unique<DuelAI>(1, ai_config);
+        handle->duel->start();
+        return store(g_duels, std::move(handle));
+    } catch (...) {
+        return 0;
+    }
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_stateJson(JNIEnv *env, jobject /* this */,
+                                                       jlong handle) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    const auto it = g_duels.find(handle);
+    if (it == g_duels.end()) {
+        return env->NewStringUTF("{}");
+    }
+    const Duel &duel = *it->second->duel;
+    std::string json;
+    json.reserve(1024);
+
+    json += "{\"phase\":\"";
+    json += phase_name(duel.phase());
+    json += "\",\"current\":";
+    json += std::to_string(duel.current_player());
+    json += ",\"over\":";
+    json += duel.over() ? "true" : "false";
+    json += ",\"winner\":";
+    json += std::to_string(duel.winner());
+
+    json += ",\"lp\":[" + std::to_string(duel.player(0).life_points) + "," +
+            std::to_string(duel.player(1).life_points) + "]";
+    json += ",\"deck\":[" + std::to_string(duel.player(0).deck.size()) + "," +
+            std::to_string(duel.player(1).deck.size()) + "]";
+
+    for (int p = 0; p < 2; ++p) {
+        json += p == 0 ? ",\"hand\":[" : ",";
+        json += "[";
+        const PlayerState &player = duel.player(p);
+        for (std::size_t i = 0; i < player.hand.size(); ++i) {
+            if (i > 0) json += ",";
+            json += std::to_string(player.hand[i].id);
+        }
+        json += "]";
+        if (p == 1) json += "]";
+    }
+
+    for (int p = 0; p < 2; ++p) {
+        json += p == 0 ? ",\"mon\":[" : ",";
+        json += "[";
+        const PlayerState &player = duel.player(p);
+        for (int z = 0; z < 5; ++z) {
+            if (z > 0) json += ",";
+            const auto &slot = player.monster_zones[z];
+            if (!slot.has_value()) {
+                json += "null";
+                continue;
+            }
+            json += "{\"id\":" + std::to_string(slot->id) +
+                    ",\"pos\":\"" + (slot->position == Position::Attack ? "atk" : "def") +
+                    "\",\"down\":" + (slot->face_down ? "true" : "false") +
+                    ",\"attacked\":" + (slot->attacked_this_turn ? "true" : "false") +
+                    ",\"changed\":" + (slot->position_changed_this_turn ? "true" : "false") +
+                    "}";
+        }
+        json += "]";
+        if (p == 1) json += "]";
+    }
+
+    for (int p = 0; p < 2; ++p) {
+        json += p == 0 ? ",\"st\":[" : ",";
+        json += "[";
+        const PlayerState &player = duel.player(p);
+        for (int z = 0; z < 5; ++z) {
+            if (z > 0) json += ",";
+            const auto &slot = player.spell_trap_zones[z];
+            if (!slot.has_value()) {
+                json += "null";
+                continue;
+            }
+            json += "{\"id\":" + std::to_string(slot->id) +
+                    ",\"down\":" + (slot->face_down ? "true" : "false") + "}";
+        }
+        json += "]";
+        if (p == 1) json += "]";
+    }
+
+    for (int p = 0; p < 2; ++p) {
+        json += p == 0 ? ",\"gy\":[" : ",";
+        json += "[";
+        const PlayerState &player = duel.player(p);
+        for (std::size_t i = 0; i < player.graveyard.size(); ++i) {
+            if (i > 0) json += ",";
+            json += std::to_string(player.graveyard[i].id);
+        }
+        json += "]";
+        if (p == 1) json += "]";
+    }
+
+    json += ",\"window\":{";
+    const auto window = duel.trigger_window();
+    if (window.has_value()) {
+        const char *kind = "none";
+        switch (window->timing) {
+            case poc::duel::EffectTiming::OnSummon: kind = "summon"; break;
+            case poc::duel::EffectTiming::OnAttackDeclared: kind = "attack"; break;
+            default: break;
+        }
+        json += "\"open\":true,\"owner\":" + std::to_string(window->owner) +
+                ",\"kind\":\"" + kind + "\",\"zones\":[";
+        const std::vector<int> zones = duel.pending_triggers();
+        for (std::size_t i = 0; i < zones.size(); ++i) {
+            if (i > 0) json += ",";
+            json += std::to_string(zones[i]);
+        }
+        json += "]}";
+    } else {
+        json += "\"open\":false,\"owner\":-1,\"kind\":\"none\",\"zones\":[]}";
+    }
+
+    const CanAct can = compute_can_act(duel);
+    json += ",\"can_act\":{\"summon\":" + std::string(can.summon ? "true" : "false") +
+            ",\"set_monster\":" + (can.set_monster ? "true" : "false") +
+            ",\"set_st\":" + (can.set_st ? "true" : "false") +
+            ",\"activate_spell\":" + (can.activate_spell ? "true" : "false") +
+            ",\"enter_battle\":" + (can.enter_battle ? "true" : "false") +
+            ",\"attack\":" + (can.attack ? "true" : "false") +
+            ",\"change_pos\":" + (can.change_pos ? "true" : "false") +
+            ",\"end_turn\":" + (can.end_turn ? "true" : "false") + "}}";
+
+    return env->NewStringUTF(json.c_str());
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_action(JNIEnv *env, jobject /* this */,
+                                                    jlong handle, jstring kind, jint a,
+                                                    jint b) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    const auto it = g_duels.find(handle);
+    if (it == g_duels.end()) return static_cast<jint>(ActionError::DuelOver);
+    Duel &duel = *it->second->duel;
+
+    if (kind == nullptr) return static_cast<jint>(ActionError::InvalidTarget);
+    const char *kind_chars = env->GetStringUTFChars(kind, nullptr);
+    const std::string k = kind_chars != nullptr ? kind_chars : "";
+    if (kind_chars != nullptr) env->ReleaseStringUTFChars(kind, kind_chars);
+
+    std::vector<int> tributes;
+    for (int z = 0; z < 5; ++z) {
+        if ((b >> z) & 1) tributes.push_back(z);
+    }
+
+    ActionError error = ActionError::None;
+    if (k == "summon") {
+        error = duel.normal_summon(static_cast<std::size_t>(a), Position::Attack, tributes);
+    } else if (k == "set_monster") {
+        error = duel.set_monster(static_cast<std::size_t>(a), tributes);
+    } else if (k == "set_st") {
+        error = duel.set_spell_trap(static_cast<std::size_t>(a));
+    } else if (k == "activate_spell") {
+        error = duel.activate_hand_spell(static_cast<std::size_t>(a));
+    } else if (k == "enter_battle") {
+        error = duel.enter_battle();
+    } else if (k == "attack") {
+        error = duel.attack(a, b);
+    } else if (k == "change_pos") {
+        error = duel.change_position(a);
+    } else if (k == "activate_trap") {
+        error = duel.activate_set_trap(a);
+    } else if (k == "resolve_window") {
+        error = duel.resolve_trigger_window();
+    } else if (k == "end_turn") {
+        error = duel.end_turn();
+    } else {
+        return static_cast<jint>(ActionError::InvalidTarget);
+    }
+    return static_cast<jint>(error);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_aiRunTurn(JNIEnv *env, jobject /* this */,
+                                                       jlong handle) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    const auto it = g_duels.find(handle);
+    if (it == g_duels.end()) return 0;
+    DuelHandle &bundle = *it->second;
+    const int before = bundle.ai->errors();
+    bundle.ai->run_turn(*bundle.duel);
+    return bundle.ai->errors() - before;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_aiRespondWindow(JNIEnv *env, jobject /* this */,
+                                                             jlong handle) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    const auto it = g_duels.find(handle);
+    if (it == g_duels.end()) return 0;
+    DuelHandle &bundle = *it->second;
+    const int before = bundle.ai->errors();
+    bundle.ai->respond_window(*bundle.duel);
+    return bundle.ai->errors() - before;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_destroyDuel(JNIEnv * /* env */, jobject /* this */,
+                                                         jlong handle) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    g_duels.erase(handle);
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_poolsFromBytes(JNIEnv *env, jobject /* this */,
+                                                            jbyteArray pools_bin) {
+    const auto bytes = to_bytes(env, pools_bin);
+    if (bytes.size() < 2) return 0;
+    const std::size_t count =
+        static_cast<std::size_t>(bytes[0]) | (static_cast<std::size_t>(bytes[1]) << 8);
+    if (bytes.size() != 2 + 3 * count) return 0;
+    std::vector<CardPool::Entry> entries;
+    entries.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::size_t off = 2 + 3 * i;
+        CardPool::Entry entry;
+        entry.id = static_cast<std::uint16_t>(bytes[off]) |
+                   (static_cast<std::uint16_t>(bytes[off + 1]) << 8);
+        entry.games = bytes[off + 2];
+        entries.push_back(entry);
+    }
+    return store(g_pools, std::make_unique<CardPool>(std::move(entries)));
+}
+
+extern "C" JNIEXPORT jintArray JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_drawRewards(JNIEnv *env, jobject /* this */,
+                                                         jlong pools, jint game_ordinal,
+                                                         jint count, jlong seed) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    const auto it = g_pools.find(pools);
+    jintArray result = env->NewIntArray(0);
+    if (it == g_pools.end() || game_ordinal < 0 || game_ordinal > 2 || count <= 0) {
+        return result;
+    }
+    std::mt19937 rng(static_cast<std::uint32_t>(seed));
+    const std::vector<std::uint16_t> cards =
+        poc::duel::draw_rewards(static_cast<Game>(game_ordinal), *it->second, count, rng);
+    result = env->NewIntArray(static_cast<jsize>(cards.size()));
+    std::vector<jint> buffer(cards.size());
+    for (std::size_t i = 0; i < cards.size(); ++i) buffer[i] = cards[i];
+    env->SetIntArrayRegion(result, 0, static_cast<jsize>(cards.size()), buffer.data());
+    return result;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_destroyPools(JNIEnv * /* env */, jobject /* this */,
+                                                          jlong handle) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    g_pools.erase(handle);
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_collectionCreate(JNIEnv *env, jobject /* this */) {
+    return store(g_collections, std::make_unique<Collection>());
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_collectionFromBytes(JNIEnv *env, jobject /* this */,
+                                                                 jbyteArray bytes) {
+    const auto data = to_bytes(env, bytes);
+    return store(g_collections,
+                 std::make_unique<Collection>(Collection::from_bytes(data)));
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_collectionAdd(JNIEnv *env, jobject /* this */,
+                                                           jlong handle, jint id) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    const auto it = g_collections.find(handle);
+    if (it == g_collections.end() || id < 0 || id > 0xFFFF) return;
+    it->second->add(static_cast<std::uint16_t>(id));
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_collectionToBytes(JNIEnv *env, jobject /* this */,
+                                                               jlong handle) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    std::vector<std::uint8_t> bytes;
+    const auto it = g_collections.find(handle);
+    if (it != g_collections.end()) bytes = it->second->to_bytes();
+    jbyteArray result = env->NewByteArray(static_cast<jsize>(bytes.size()));
+    if (!bytes.empty()) {
+        env->SetByteArrayRegion(result, 0, static_cast<jsize>(bytes.size()),
+                                reinterpret_cast<const jbyte *>(bytes.data()));
+    }
+    return result;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_collectionDestroy(JNIEnv * /* env */,
+                                                               jobject /* this */,
+                                                               jlong handle) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    g_collections.erase(handle);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_parseYdc(JNIEnv *env, jobject /* this */,
+                                                      jbyteArray bytes) {
+    std::vector<std::uint8_t> packed;
+    const auto data = to_bytes(env, bytes);
+    try {
+        const ParsedDeck deck = poc::duel::parse_ydc(data.data(), data.size());
+        packed.reserve(4 + 2 * (deck.main_ids.size() + deck.fusion_ids.size()));
+        append_u16_le(packed, static_cast<std::uint16_t>(deck.main_ids.size()));
+        for (std::uint16_t id : deck.main_ids) append_u16_le(packed, id);
+        append_u16_le(packed, static_cast<std::uint16_t>(deck.fusion_ids.size()));
+        for (std::uint16_t id : deck.fusion_ids) append_u16_le(packed, id);
+    } catch (...) {
+        packed.clear();
+    }
+    jbyteArray result = env->NewByteArray(static_cast<jsize>(packed.size()));
+    if (!packed.empty()) {
+        env->SetByteArrayRegion(result, 0, static_cast<jsize>(packed.size()),
+                                reinterpret_cast<const jbyte *>(packed.data()));
+    }
+    return result;
 }

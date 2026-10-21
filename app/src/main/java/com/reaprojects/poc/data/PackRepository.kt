@@ -1,0 +1,195 @@
+package com.reaprojects.poc.data
+
+import com.reaprojects.poc.engine.EngineBridge
+import com.reaprojects.poc.engine.MiniJson
+import java.io.File
+import java.util.Random
+
+/**
+ * One card record from the bundle's catalog.json (fields as emitted by
+ * tools/pocextract/packbuild.py: id, name, description, attribute,
+ * level, type_code, sub_type, atk, def, set).
+ */
+data class CatalogCard(
+    val id: Int,
+    val name: String,
+    val attribute: String,
+    val level: Int,
+    val typeCode: String,
+    val subType: String,
+    val atk: Int,
+    val def: Int,
+)
+
+/** The expected content-pack folder is missing on this device. */
+class PackMissingException(message: String) : Exception(message)
+
+/**
+ * Loads one game's content bundle from `<external files>/<game>/` (the
+ * folder the pipeline emits into `assets-built/<game>`; on-device the same
+ * contents are adb-pushed to
+ * `/sdcard/Android/data/com.reaprojects.poc/files/<game>/`).
+ *
+ * Bundle layout (packbuild.py): manifest.json, pools.bin (u16 count + per
+ * record u16 id + u8 games mask), catalog.json (flat array of decoded card
+ * records), cards/<id>[_mini].bmp|png, decks/**/*.ydc.
+ */
+class PackRepository(private val root: File, private val engine: EngineBridge) {
+
+    class Pack(
+        val game: String,
+        val catalog: List<CatalogCard>,
+        val poolsBin: ByteArray,
+        /** decks/**/*.ydc that the engine's .ydc parser accepts. */
+        val deckFiles: List<File>,
+    )
+
+    fun packDir(game: String): File = File(root, game)
+
+    fun load(game: String): Pack {
+        val dir = packDir(game)
+        val catalogFile = File(dir, "catalog.json")
+        val poolsFile = File(dir, "pools.bin")
+        if (!catalogFile.isFile || !poolsFile.isFile) {
+            throw PackMissingException(
+                "Falta el content pack \"$game\": se esperaba ${dir.absolutePath} " +
+                    "(con catalog.json y pools.bin). Copia ahí el bundle construido " +
+                    "por el pipeline (assets-built/$game).",
+            )
+        }
+        val catalog = CatalogJson.parse(catalogFile.readText(Charsets.UTF_8))
+        val poolsBin = poolsFile.readBytes()
+        val decksDir = File(dir, "decks")
+        val deckFiles = if (decksDir.isDirectory) {
+            decksDir.walkTopDown()
+                .filter { it.isFile && it.extension.equals("ydc", ignoreCase = true) }
+                .filter { file -> isParseableDeck(file.readBytes()) }
+                .toList()
+        } else {
+            emptyList()
+        }
+        return Pack(game, catalog, poolsBin, deckFiles)
+    }
+
+    private fun isParseableDeck(raw: ByteArray): Boolean {
+        val packed = runCatching { engine.parseYdc(raw) }.getOrElse { return false }
+        if (packed.size < 4) return false
+        val mainCount = (packed[0].toInt() and 0xFF) or ((packed[1].toInt() and 0xFF) shl 8)
+        return mainCount > 0
+    }
+
+    /** One opponent deck for a duel: random bundle deck, else the synthetic fallback. */
+    fun opponentDeck(pack: Pack, random: Random): ByteArray =
+        if (pack.deckFiles.isNotEmpty()) {
+            pack.deckFiles[random.nextInt(pack.deckFiles.size)].readBytes()
+        } else {
+            syntheticDeck(pack.catalog)
+        }
+
+    companion object {
+
+        private val ATTRIBUTE_CODES = mapOf(
+            "Divine" to 0, "Light" to 1, "Dark" to 2, "Water" to 3,
+            "Fire" to 4, "Earth" to 5, "Wind" to 6,
+        )
+
+        // Reverse of tools/pocextract/cards.py TYPE_NAMES (5-bit type code).
+        private val TYPE_CODES = mapOf(
+            "Dragon" to 1, "Zombie" to 2, "Fiend" to 3, "Pyro" to 4,
+            "Sea-Serpent" to 5, "Rock" to 6, "Machine" to 7, "Fish" to 8,
+            "Dinosaur" to 9, "Insect" to 10, "Beast" to 11, "Beast-Warrior" to 12,
+            "Plant" to 13, "Aqua" to 14, "Warrior" to 15, "Winged-Beast" to 16,
+            "Fairy" to 17, "Spellcaster" to 18, "Thunder" to 19, "Reptile" to 20,
+            "Trap" to 21, "Spell" to 22, "Divine-Beast" to 24,
+        )
+
+        private val SUBTYPE_CODES = mapOf(
+            "Normal" to 0, "Effect" to 1, "Fusion" to 2, "Ritual" to 3,
+        )
+
+        /**
+         * Re-encodes one catalog.json record into the documented u32
+         * property word the engine decodes with CardProps::decode:
+         * attribute@29..31 | level@25..28 | type@20..24 | sub-type@18..19 |
+         * ATK/10@9..17 | DEF/10@0..8.
+         *
+         * Lossy by design (documented assumption): the 3-bit spell/trap
+         * sub-type of bits 17..19 is not present in catalog.json and is
+         * emitted as 0 — the engine only keys on the 5-bit type code
+         * (21=Trap, 22=Spell). Unknown attribute/type/subtype strings map
+         * to 0.
+         */
+        fun encodePropWord(card: CatalogCard): Int {
+            val attribute = ATTRIBUTE_CODES[card.attribute] ?: 0
+            val level = card.level.coerceIn(0, 0xF)
+            val type = TYPE_CODES[card.typeCode] ?: 0
+            val subType = SUBTYPE_CODES[card.subType] ?: 0
+            val atk = (card.atk / 10).coerceIn(0, 0x1FF)
+            val def = (card.def / 10).coerceIn(0, 0x1FF)
+            return (attribute shl 29) or (level shl 25) or (type shl 20) or
+                (subType shl 18) or (atk shl 9) or def
+        }
+
+        /** Parallel id/propWord arrays for EngineBridge.setCatalog. */
+        fun catalogArrays(catalog: List<CatalogCard>): Pair<IntArray, IntArray> {
+            val ids = IntArray(catalog.size) { catalog[it].id }
+            val props = IntArray(catalog.size) { encodePropWord(catalog[it]) }
+            return ids to props
+        }
+
+        /**
+         * Fallback 40-card deck when a bundle ships no parseable deck: the
+         * catalog's highest-ATK monsters first, cycling (documented T6a
+         * simplification).
+         */
+        fun syntheticDeck(catalog: List<CatalogCard>): ByteArray {
+            val monsters = catalog
+                .filter { TYPE_CODES[it.typeCode] != null && it.typeCode != "Spell" && it.typeCode != "Trap" }
+                .sortedWith(compareByDescending<CatalogCard> { it.atk }.thenBy { it.id })
+            require(monsters.isNotEmpty()) { "catalog has no monsters for a fallback deck" }
+            val ids = IntArray(40) { monsters[it % monsters.size].id }
+            return ydcBytes(ids)
+        }
+
+        /** Builds a minimal valid .ydc (version 1, 7 header zeros, 3 blocks). */
+        fun ydcBytes(mainIds: IntArray): ByteArray {
+            val out = ByteArray(8 + 2 + 2 * mainIds.size + 2 + 2)
+            out[0] = 1
+            var p = 8
+            out[p++] = (mainIds.size and 0xFF).toByte()
+            out[p++] = ((mainIds.size shr 8) and 0xFF).toByte()
+            for (id in mainIds) {
+                out[p++] = (id and 0xFF).toByte()
+                out[p++] = ((id shr 8) and 0xFF).toByte()
+            }
+            return out
+        }
+    }
+}
+
+/** Parses the bundle's catalog.json (flat array of card records). */
+object CatalogJson {
+
+    fun parse(text: String): List<CatalogCard> {
+        val array = MiniJson.parse(text) as? List<*>
+            ?: throw IllegalArgumentException("catalog.json: root is not an array")
+        return array.map { element ->
+            val obj = element as? Map<*, *>
+                ?: throw IllegalArgumentException("catalog.json: entry is not an object")
+            fun int(key: String): Int = (obj[key] as? Number)?.toInt()
+                ?: throw IllegalArgumentException("catalog.json: missing numeric '$key'")
+            fun str(key: String): String = obj[key] as? String
+                ?: throw IllegalArgumentException("catalog.json: missing string '$key'")
+            CatalogCard(
+                id = int("id"),
+                name = str("name"),
+                attribute = str("attribute"),
+                level = int("level"),
+                typeCode = str("type_code"),
+                subType = str("sub_type"),
+                atk = int("atk"),
+                def = int("def"),
+            )
+        }
+    }
+}

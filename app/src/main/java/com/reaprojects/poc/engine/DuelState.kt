@@ -1,0 +1,161 @@
+package com.reaprojects.poc.engine
+
+/**
+ * Immutable UI snapshot of a duel, parsed from the JSON emitted by the
+ * native `stateJson` (schema documented there, mirrored here):
+ *
+ * ```json
+ * {
+ *  "phase":"draw"|"standby"|"main1"|"battle"|"main2"|"end",
+ *  "current":0|1, "over":bool, "winner":-1|0|1,
+ *  "lp":[p0,p1], "deck":[n,n],
+ *  "hand":[[ids...],[ids...]],
+ *  "mon":[[{"id","pos":"atk"|"def","down":bool,"attacked":bool,"changed":bool}|null x5] x2],
+ *  "st":[[{"id","down":bool}|null x5] x2],
+ *  "gy":[[ids...],[ids...]],
+ *  "window":{"open":bool,"owner":-1|0|1,"kind":"none"|"summon"|"attack","zones":[...]},
+ *  "can_act":{"summon","set_monster","set_st","activate_spell","enter_battle",
+ *             "attack","change_pos","end_turn"}
+ * }
+ * ```
+ *
+ * `mon`/`st` row 0 = the human player (seat 0), row 1 = the opponent.
+ * `can_act` is computed by the engine for seat 0 while it is their turn
+ * with no window open. Face-down cards still carry real id/atk/def (local
+ * single-player data); the UI must not display hidden values.
+ */
+data class ZoneMonster(
+    val id: Int,
+    val pos: String,
+    val down: Boolean,
+    val attacked: Boolean,
+    val changed: Boolean,
+)
+
+data class SetCard(val id: Int, val down: Boolean)
+
+data class WindowInfo(
+    val open: Boolean = false,
+    val owner: Int = -1,
+    val kind: String = "none",
+    val zones: List<Int> = emptyList(),
+) {
+    companion object {
+        val CLOSED = WindowInfo()
+    }
+}
+
+data class CanAct(
+    val summon: Boolean = false,
+    val setMonster: Boolean = false,
+    val setSt: Boolean = false,
+    val activateSpell: Boolean = false,
+    val enterBattle: Boolean = false,
+    val attack: Boolean = false,
+    val changePos: Boolean = false,
+    val endTurn: Boolean = false,
+) {
+    companion object {
+        val NONE = CanAct()
+    }
+}
+
+data class DuelState(
+    val phase: String,
+    val current: Int,
+    val over: Boolean,
+    val winner: Int,
+    val lp: List<Int>,
+    val deck: List<Int>,
+    val hand: List<List<Int>>,
+    val mon: List<List<ZoneMonster?>>,
+    val st: List<List<SetCard?>>,
+    val gy: List<List<Int>>,
+    val window: WindowInfo,
+    val canAct: CanAct,
+) {
+    companion object {
+
+        @JvmStatic
+        fun parse(json: String): DuelState {
+            val root = MiniJson.parse(json) as? Map<*, *>
+                ?: throw IllegalArgumentException("state JSON root is not an object")
+            fun arr(key: String): List<*> =
+                root[key] as? List<*> ?: throw IllegalArgumentException("state JSON missing array '$key'")
+            fun int(value: Any?): Int = (value as? Number)?.toInt()
+                ?: throw IllegalArgumentException("state JSON expected number, got $value")
+            fun bool(value: Any?): Boolean = value as? Boolean
+                ?: throw IllegalArgumentException("state JSON expected boolean, got $value")
+
+            fun idRow(row: List<*>): List<Int> = row.map { int(it) }
+
+            fun monsterRow(row: List<*>): List<ZoneMonster?> = row.map { slot ->
+                val obj = slot as? Map<*, *> ?: return@map null
+                ZoneMonster(
+                    id = int(obj["id"]),
+                    pos = obj["pos"] as String,
+                    down = bool(obj["down"]),
+                    attacked = bool(obj["attacked"]),
+                    changed = bool(obj["changed"]),
+                )
+            }
+
+            fun setRow(row: List<*>): List<SetCard?> = row.map { slot ->
+                val obj = slot as? Map<*, *> ?: return@map null
+                SetCard(id = int(obj["id"]), down = bool(obj["down"]))
+            }
+
+            val window = root["window"] as? Map<*, *>
+                ?: throw IllegalArgumentException("state JSON missing 'window'")
+            val canAct = root["can_act"] as? Map<*, *>
+                ?: throw IllegalArgumentException("state JSON missing 'can_act'")
+
+            return DuelState(
+                phase = root["phase"] as String,
+                current = int(root["current"]),
+                over = bool(root["over"]),
+                winner = int(root["winner"]),
+                lp = arr("lp").let { row -> row.map { int(it) } },
+                deck = arr("deck").let { row -> row.map { int(it) } },
+                hand = arr("hand").map { row -> idRow(row as List<*>) },
+                mon = arr("mon").map { row -> monsterRow(row as List<*>) },
+                st = arr("st").map { row -> setRow(row as List<*>) },
+                gy = arr("gy").map { row -> idRow(row as List<*>) },
+                window = WindowInfo(
+                    open = bool(window["open"]),
+                    owner = int(window["owner"]),
+                    kind = window["kind"] as String,
+                    zones = (window["zones"] as List<*>).map { int(it) },
+                ),
+                canAct = CanAct(
+                    summon = bool(canAct["summon"]),
+                    setMonster = bool(canAct["set_monster"]),
+                    setSt = bool(canAct["set_st"]),
+                    activateSpell = bool(canAct["activate_spell"]),
+                    enterBattle = bool(canAct["enter_battle"]),
+                    attack = bool(canAct["attack"]),
+                    changePos = bool(canAct["change_pos"]),
+                    endTurn = bool(canAct["end_turn"]),
+                ),
+            )
+        }
+    }
+}
+
+/**
+ * Ordinals of the C++ `ActionError` enum (core/include/poc/duel/duel.hpp);
+ * the values cross the JNI boundary as plain ints.
+ */
+object ActionErrors {
+    const val NONE = 0
+
+    val NAMES = listOf(
+        "None", "DuelOver", "WrongPhase", "NoCardInHand", "HandIndexOutOfRange",
+        "InvalidCardType", "ZoneFull", "AlreadySummoned", "InvalidTributes",
+        "NoMonstersToTribute", "CannotChangeYet", "AlreadyChanged",
+        "CannotAttackFaceDown", "CannotAttackDefense", "AlreadyAttacked",
+        "InvalidTarget", "NoEffect", "TrapJustSet", "WindowOpen",
+    )
+
+    fun name(ordinal: Int): String = NAMES.getOrElse(ordinal) { "Error#$ordinal" }
+}
