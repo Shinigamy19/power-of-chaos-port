@@ -5,16 +5,17 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
-import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -40,34 +41,33 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * The playable duel screen (S6/T6a). Layers ordinary Android Views (LPs,
- * phase, action buttons, hand strip, window prompts) on top of the GL
- * field ([DuelView]); all engine work runs on the controller's background
- * executor.
+ * The playable duel screen rebuilt for EXACT visual parity (S11 as amended
+ * by L31): the whole screen composes inside a virtual 800x600 frame
+ * ([FrameMapper] - uniform scale + letterbox) at the coordinates measured
+ * from the original game's live capture, using the original chrome art:
  *
- * Touch flow (documented, simple):
- * - Tap a hand card -> the action bar enables the legal actions for THAT
- *   card (Invocar / Set / Activar).
- * - Summon with tributes: "Invocar"/"Set" enters tribute-select mode; tap
- *   your own field monsters to mark (tap again to unmark); confirming
- *   automatically when the required count is marked.
- * - Battle: tap "Atacar", tap your monster, then tap an enemy target (or
- *   "Directo" when their monster zones are empty).
- * - "Cambiar" flips your selected monster's battle position - on a
- *   FACE-DOWN monster it performs a FLIP SUMMON (era-2003: illegal the
- *   turn it was set; the engine rejects, the toast explains).
- * - "Principal 2" (enabled only in the Battle phase, player's turn, no
- *   window) enters Main Phase 2 - legal even with zero attacks.
- * - Trigger window: per-candidate-zone trap buttons + "No".
- * Illegal actions arrive as toasts; they never crash.
+ * - Left assembly: `duel/detail/detail.bmp` (230x600, paints the panel
+ *   frame + BOTH winged-orb/canister life widgets) + the inspected card
+ *   (full art, native 200x290, clipped by the 118-wide panel exactly like
+ *   the original) + SPANISH name/description (catalog `name`/
+ *   `description`, S11.7) + ATK/DEF strip ([DetailPresenter]).
+ * - Phase pill column: `duel/phase/pha_{b,r}_{code}.bmp` sheets (frame 0
+ *   idle / frame 1 lit for the current phase).
+ * - Phase banner: `duel/phase_name/e_<code>_<b|r>.bmp` for ~1.5 s on
+ *   every phase change ([PhaseBannerPresenter]).
+ * - Field: `duel/field/fie_normal.bmp` (570x600 at x=230 - tiles the
+ *   screen with detail.bmp exactly) with the card layer [DuelView]
+ *   (Canvas) drawing at the same frame coordinates.
+ * - Interaction: the right-side button column is GONE; taps open the
+ *   original-style contextual popup ([PopupPresenter] + [showPopup]) with
+ *   the LEGAL actions, and the same [DuelController] calls as before.
+ *   An original-styled Principal 2 / Fin de turno pair sits at the
+ *   bottom-right (documented inference - the original's end-turn control
+ *   could not be identified from assets; its phase pills are likely the
+ *   real control but their exact semantics are unproven).
  *
- * Demo mode (T9a/S9): the `demo` boolean intent extra (default false,
- * launchable via `adb shell am start ... --ez demo true --es game yugi`)
- * hands the duel to [com.reaprojects.poc.duel.DemoRunner] after creation:
- * both seats play themselves, every step is logged under the `PoCDemo`
- * tag (see [DemoLog]) and the run ends with a "DEMO COMPLETADA" /
- * "DEMO FALLIDA" overlay. Touch input is ignored during a demo and the
- * interactive path (demo=false) is byte-for-byte the previous flow.
+ * Demo mode (T9a/S9) renders through this same Activity; taps are ignored
+ * while [demoMode] is set, exactly like before.
  */
 class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListener {
 
@@ -76,6 +76,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var collection: CollectionStore
     private lateinit var controller: DuelController
     private lateinit var duelView: DuelView
+    private lateinit var chromeArt: ChromeArt
     private lateinit var catalogById: Map<Int, CatalogCard>
 
     // Audio (S7/T7): event-derived playback, never engine-driven.
@@ -96,10 +97,9 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private var tributeNeeded = -1       // >= 0 while choosing tributes
     private var tributeAction = ""       // KIND_SUMMON or KIND_SET_MONSTER
     private var attackMode = false
-    // One-tap battle entry: ATACAR pressed in Main1 enters the Battle phase
-    // first, then this flag drops straight into attack mode when the
-    // refreshed battle-phase state arrives (bug fixed on device: nothing
-    // called enter_battle, so interactive battles were unreachable).
+    // One-tap battle entry (bug fixed on device, L24): ATACAR/Atacar in
+    // Main1 enters the Battle phase first, then this flag drops straight
+    // into attack mode when the refreshed battle-phase state arrives.
     private var pendingAttackAfterBattle = false
     private var attackFromZone = -1
     private var changeMode = false
@@ -110,24 +110,29 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private var demoMode = false
     private lateinit var demoOverlay: TextView
 
+    // ------------------------------------------------- 800x600 frame UI
+    private lateinit var frameContainer: FrameLayout
+    private lateinit var popupHost: FrameLayout
+    private lateinit var detailCard: ImageView
+    private lateinit var detailName: TextView
+    private lateinit var detailDesc: TextView
+    private lateinit var detailStats: TextView
     private lateinit var lpMe: TextView
     private lateinit var lpOpp: TextView
-    private lateinit var infoMe: TextView
-    private lateinit var infoOpp: TextView
-    private lateinit var phaseText: TextView
-    private lateinit var opponentOverlay: TextView
-    private lateinit var banner: TextView
+    private lateinit var phasePills: List<ImageView>
+    private lateinit var phasePillLabels: List<TextView>
+    private lateinit var banner: ImageView
+    private lateinit var handScroll: HorizontalScrollView
     private lateinit var handStrip: LinearLayout
-    private lateinit var windowBar: LinearLayout
-    private lateinit var btnSummon: Button
-    private lateinit var btnSet: Button
-    private lateinit var btnActivate: Button
-    private lateinit var btnAttack: Button
-    private lateinit var btnChange: Button
-    private lateinit var btnDirect: Button
-    private lateinit var btnEndTurn: Button
-    private lateinit var btnMain2: Button
-    private lateinit var muteButton: ImageButton
+    private lateinit var hintBar: TextView
+    private lateinit var endMain2: TextView
+    private lateinit var endTurn: TextView
+    private lateinit var opponentOverlay: TextView
+    private lateinit var muteButton: TextView
+
+    private var currentPopup: FrameLayout? = null
+    private var prevPhase: String? = null
+    private val bannerHider = Runnable { banner.visibility = View.GONE }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -157,6 +162,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         val (ids, props) = PackRepository.catalogArrays(pack.catalog)
         NativeEngine.setCatalog(ids, props)
         poolsHandle = NativeEngine.poolsFromBytes(pack.poolsBin)
+
+        // Original chrome art (S11): ChromeArt wants the PACK dirs
+        // (…/<game>/chrome/<y|k|j>), not the roots (L30 lesson).
+        chromeArt = ChromeArt(listOf(repo.packDir(pack.game).parentFile), Games.chromeDir(pack.game))
 
         // Audio (S7/T7): event-derived playback from the bundle's Voice.dat files.
         audioDirector = AudioDirector(
@@ -208,6 +217,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
     override fun onDestroy() {
         super.onDestroy()
+        mainHandler.removeCallbacks(bannerHider)
         if (::controller.isInitialized) controller.shutdown()
         if (::audioDirector.isInitialized) audioDirector.release()
         if (poolsHandle != 0L) NativeEngine.destroyPools(poolsHandle)
@@ -216,174 +226,301 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
     // ----------------------------------------------------------- layout
 
+    /**
+     * Builds the virtual 800x600 frame: original chrome bitmaps at their
+     * measured positions, then transforms the whole container onto the
+     * view with the letterbox scale from [FrameMapper] (touch follows the
+     * transform for free).
+     */
     private fun buildUi() {
-        val root = FrameLayout(this)
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
 
-        duelView = DuelView(this) { id -> miniArt(id) }
+        frameContainer = FrameLayout(this)
         root.addView(
-            duelView,
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT),
+            frameContainer,
+            FrameLayout.LayoutParams(DuelFrame.DETAIL_ART_WIDTH + DuelFrame.FIELD_ART_WIDTH, FrameMapper.FRAME_HEIGHT),
         )
 
-        lpMe = TextView(this).apply { setTextColor(android.graphics.Color.WHITE); textSize = 20f }
-        lpOpp = TextView(this).apply { setTextColor(android.graphics.Color.WHITE); textSize = 20f }
-        infoMe = TextView(this).apply { setTextColor(android.graphics.Color.LTGRAY); textSize = 13f }
-        infoOpp = TextView(this).apply { setTextColor(android.graphics.Color.LTGRAY); textSize = 13f }
-        phaseText = TextView(this).apply { setTextColor(android.graphics.Color.YELLOW); textSize = 16f; gravity = Gravity.CENTER }
+        // Background tiles: detail.bmp (0,0,230x600) + fie_normal.bmp (230,0,570x600).
+        val detailBg = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            setImageBitmap(chromeArt.load("duel/detail/detail"))
+            if (drawable == null) setBackgroundColor(0xFF101018.toInt())
+        }
+        frameContainer.addView(
+            detailBg,
+            frameLayoutParams(0f, 0f, DuelFrame.DETAIL_ART_WIDTH.toFloat(), 600f),
+        )
+        val fieldBg = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            setImageBitmap(chromeArt.load("duel/field/fie_normal"))
+            if (drawable == null) setBackgroundColor(0xFF2A3A22.toInt())
+        }
+        frameContainer.addView(
+            fieldBg,
+            frameLayoutParams(DuelFrame.FIELD_ART_X.toFloat(), 0f, DuelFrame.FIELD_ART_WIDTH.toFloat(), 600f),
+        )
 
-        val top = LinearLayout(this).apply {
+        // Card layer (Canvas): piles, zone cards, backs, counters.
+        duelView = DuelView(
+            this,
+            art = { id -> miniArt(id) },
+            statsOf = { id -> catalogById[id]?.let { it.atk to it.def } },
+        )
+        frameContainer.addView(
+            duelView,
+            frameLayoutParams(0f, 0f, 800f, 600f),
+        )
+
+        // Life-point widgets: crystal art over detail.bmp's orb holder +
+        // LP text over the canisters (digits rendered as text so any value
+        // stays exact - documented deviation from lp_123.bmp digit art).
+        lpOpp = lpText()
+        frameContainer.addView(lpOpp, frameLayoutParams(DuelFrame.LP_TEXT_OPP))
+        lpMe = lpText()
+        frameContainer.addView(lpMe, frameLayoutParams(DuelFrame.LP_TEXT_ME))
+        crystal(DuelFrame.LP_CRYSTAL_OPP)
+        crystal(DuelFrame.LP_CRYSTAL_ME)
+
+        // Phase pill column (original pha_* sheets, green-keyed frames).
+        val pillViews = mutableListOf<ImageView>()
+        val pillLabels = mutableListOf<TextView>()
+        for ((i, phase) in DuelFrame.PHASE_ORDER.withIndex()) {
+            val rect = DuelFrame.phasePillRect(i)
+            val cx = (rect.left + rect.right) / 2f
+            val cy = (rect.top + rect.bottom) / 2f
+            val label = TextView(this).apply {
+                text = PILL_LABELS[phase]
+                setTextColor(0xFF3050C0.toInt())
+                textSize = 10f
+                gravity = Gravity.CENTER
+                visibility = View.GONE
+            }
+            frameContainer.addView(label, frameLayoutParams(cx - 14f, cy - 22f, cx + 14f, cy + 22f))
+            pillLabels += label
+            val image = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+            frameContainer.addView(image, frameLayoutParams(cx - 15f, cy - 30f, cx + 15f, cy + 30f))
+            pillViews += image
+        }
+        phasePills = pillViews
+        phasePillLabels = pillLabels
+
+        // Phase banner (original e_<code>_<b|r> art), ~1.5 s per change.
+        // Rect centered at the MEASURED banner position (407,290).
+        banner = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+        frameContainer.addView(banner, frameLayoutParams(14f, 140f, 800f, 440f))
+
+        // Detail panel: clipped to the original 118 px so the card art is
+        // cut exactly like the reference (native 200x290 at (3,62)).
+        val panel = FrameLayout(this).apply {
+            clipChildren = true
+            clipToPadding = true
+        }
+        frameContainer.addView(panel, frameLayoutParams(0f, 0f, DuelFrame.DETAIL_PANEL_WIDTH.toFloat(), 600f))
+        detailCard = ImageView(this)
+        panel.addView(detailCard, frameLayoutParams(DuelFrame.DETAIL_CARD))
+        detailName = TextView(this).apply {
+            setTextColor(Color.YELLOW)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
+            setShadowLayer(2f, 1f, 1f, Color.BLACK)
+            maxLines = 1
+        }
+        panel.addView(detailName, frameLayoutParams(4f, DuelFrame.DETAIL_NAME_TOP, 116f, DuelFrame.DETAIL_NAME_TOP + 20f))
+        detailDesc = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
+            setShadowLayer(1.5f, 1f, 1f, Color.BLACK)
+        }
+        panel.addView(detailDesc, frameLayoutParams(4f, DuelFrame.DETAIL_DESC_TOP, 114f, DuelFrame.DETAIL_DESC_BOTTOM))
+        detailStats = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
+            setShadowLayer(1.5f, 1f, 1f, Color.BLACK)
+            visibility = View.GONE
+        }
+        panel.addView(detailStats, frameLayoutParams(4f, DuelFrame.DETAIL_STATS_TOP, 116f, DuelFrame.DETAIL_STATS_TOP + 18f))
+
+        // Own hand: full-width bottom row, horizontally scrollable.
+        handStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        handScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(handStrip)
+        }
+        frameContainer.addView(
+            handScroll,
+            frameLayoutParams(
+                DuelFrame.HAND_X0 - 10f, DuelFrame.HAND_TOP - 4f,
+                800f, DuelFrame.HAND_TOP + DuelFrame.HAND_HEIGHT + 4f,
+            ),
+        )
+
+        // Floating hint bar (attack/tribute flows keep their exact texts,
+        // styled like the original's small notices).
+        hintBar = TextView(this).apply {
+            setTextColor(Color.YELLOW)
+            setBackgroundColor(0xAA101828.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
+        frameContainer.addView(hintBar, frameLayoutParams(140f, 436f, 796f, 474f))
+
+        // Bottom-right Principal 2 / Fin de turno pair (documented
+        // inference: the original's real control could not be identified
+        // from assets; this corner is empty in the reference).
+        endMain2 = styledControl("Principal 2") { onFieldAction(PopupPresenter.ACTION_MAIN2) }
+        endTurn = styledControl("Fin de turno") { onFieldAction(PopupPresenter.ACTION_END_TURN) }
+        val endRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(lpMe, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(phaseText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.4f))
-            addView(lpOpp, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(endMain2, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(2, 0, 2, 0) })
+            addView(endTurn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(2, 0, 2, 0) })
         }
-        val topCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(top)
-            addView(LinearLayout(this@DuelActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                addView(infoMe, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                addView(infoOpp, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            })
-        }
-        root.addView(topCol, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+        frameContainer.addView(endRow, frameLayoutParams(DuelFrame.END_CONTROLS))
 
         opponentOverlay = TextView(this).apply {
-            setTextColor(android.graphics.Color.WHITE)
+            setTextColor(Color.WHITE)
             setBackgroundColor(0x99000000.toInt())
             textSize = 24f
             gravity = Gravity.CENTER
             text = "Turno del oponente..."
             visibility = View.GONE
         }
-        root.addView(
-            opponentOverlay,
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER),
-        )
+        frameContainer.addView(opponentOverlay, frameLayoutParams(160f, 270f, 640f, 330f))
 
-        // Master mute (S7/T7): persists across sessions via SharedPreferences.
-        muteButton = ImageButton(this).apply {
-            setImageResource(
-                if (audioDirector.muted) {
-                    android.R.drawable.ic_lock_silent_mode
-                } else {
-                    android.R.drawable.ic_lock_silent_mode_off
-                },
-            )
-            contentDescription = "Silenciar sonido"
-            setBackgroundColor(0x66000000.toInt())
-            setPadding(dp(6), dp(6), dp(6), dp(6))
-            setOnClickListener { toggleMute() }
-        }
-        root.addView(
-            muteButton,
-            FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END),
-        )
+        // Popup host: contextual menus live here, inside the transform.
+        // Deliberately NOT clickable: empty areas must fall through to the
+        // field/hand handlers below (Android dispatches top-down and a
+        // non-clickable empty ViewGroup returns false).
+        popupHost = FrameLayout(this)
+        frameContainer.addView(popupHost, frameLayoutParams(0f, 0f, 800f, 600f))
+        frameContainer.setOnClickListener { onEmptyTap() }
 
-        banner = TextView(this).apply {
-            setTextColor(android.graphics.Color.WHITE)
-            setBackgroundColor(0xAA333333.toInt())
-            textSize = 15f
-            gravity = Gravity.CENTER
-            visibility = View.GONE
-        }
-        root.addView(
-            banner,
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM),
-        )
-
-        // Demo end overlay (T9a/S9): "DEMO COMPLETADA" / "DEMO FALLIDA",
-        // shown over the field when the auto-play run reaches its end.
+        // Demo end overlay (T9a/S9).
         demoOverlay = TextView(this).apply {
-            setTextColor(android.graphics.Color.WHITE)
+            setTextColor(Color.WHITE)
             setBackgroundColor(0xCC226622.toInt())
             textSize = 28f
             gravity = Gravity.CENTER
             visibility = View.GONE
         }
-        root.addView(
-            demoOverlay,
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER),
-        )
+        frameContainer.addView(demoOverlay, frameLayoutParams(0f, 250f, 800f, 350f))
 
-        windowBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        root.addView(
-            windowBar,
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = 96 },
-        )
+        // Master mute (S7/T7): persists via SharedPreferences; kept small
+        // in the top-right corner (the only non-original control).
+        muteButton = TextView(this).apply {
+            text = if (audioDirector.muted) "🔇" else "🔊"
+            setBackgroundColor(0x66000000.toInt())
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 16f)
+            setOnClickListener { toggleMute() }
+        }
+        frameContainer.addView(muteButton, frameLayoutParams(764f, 2f, 798f, 36f))
 
-        btnSummon = actionButton("Invocar") { onSummonClicked() }
-        btnSet = actionButton("Set") { onSetClicked() }
-        btnActivate = actionButton("Activar") {
-            val index = selectedHandIndex
-            if (index >= 0) controller.activateSpell(index)
+        if (demoMode) {
+            endMain2.visibility = View.GONE
+            endTurn.visibility = View.GONE
         }
-        btnAttack = actionButton("Atacar") {
-            val current = state
-            if (current != null && current.phase == "main1" && current.canAct.enterBattle) {
-                // Enter the Battle phase first; attack mode arms on the next
-                // battle-phase publish (see updateButtons).
-                pendingAttackAfterBattle = true
-                controller.enterBattle()
-            } else {
-                attackMode = true
-                changeMode = false
-                attackFromZone = -1
-                refreshBanner()
-                refreshField()
-            }
-        }
-        btnChange = actionButton("Cambiar") {
-            changeMode = true
-            attackMode = false
-            refreshBanner()
-        }
-        btnDirect = actionButton("Directo") {
-            if (attackFromZone >= 0) controller.attack(attackFromZone, -1)
-            exitModes()
-        }
-        btnEndTurn = actionButton("Fin de turno") {
-            controller.endTurn()
-            clearSelection()
-        }
-        // Main Phase 2 (T4b-3): sits next to "Fin de turno"; enabled only
-        // in the Battle phase of the PLAYER's turn with no window open
-        // (era rule: legal even with zero attacks).
-        btnMain2 = actionButton("Principal 2") {
-            controller.enterMain2()
-            exitModes()
-        }
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(btnSummon)
-            addView(btnSet)
-            addView(btnActivate)
-            addView(btnAttack)
-            addView(btnChange)
-            addView(btnDirect)
-            addView(btnMain2)
-            addView(btnEndTurn)
-        }
-        root.addView(
-            actions,
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL),
-        )
-
-        handStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        root.addView(
-            HorizontalScrollView(this).apply { addView(handStrip) },
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM),
-        )
 
         setContentView(root)
+        // Uniform scale + letterbox once the root is measured.
+        root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            val t = FrameMapper.compute(v.width, v.height)
+            frameContainer.pivotX = 0f
+            frameContainer.pivotY = 0f
+            frameContainer.scaleX = t.scale
+            frameContainer.scaleY = t.scale
+            frameContainer.translationX = t.offsetX
+            frameContainer.translationY = t.offsetY
+        }
     }
 
-    private fun actionButton(label: String, onClick: () -> Unit): Button = Button(this).apply {
+    private fun frameLayoutParams(l: Float, t: Float, r: Float, b: Float) =
+        FrameLayout.LayoutParams((r - l).toInt().coerceAtLeast(1), (b - t).toInt().coerceAtLeast(1)).apply {
+            leftMargin = l.toInt()
+            topMargin = t.toInt()
+        }
+
+    private fun frameLayoutParams(rect: FrameRect) =
+        frameLayoutParams(rect.left, rect.top, rect.right, rect.bottom)
+
+    private fun lpText() = TextView(this).apply {
+        setTextColor(Color.WHITE)
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, 26f)
+        gravity = Gravity.CENTER
+        setShadowLayer(2f, 1f, 1f, Color.BLACK)
+    }
+
+    private fun crystal(rect: FrameRect) {
+        val crystal = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setImageBitmap(chromeArt.load("duel/life/lp_crystal"))
+        }
+        frameContainer.addView(crystal, frameLayoutParams(rect))
+    }
+
+    private fun styledControl(label: String, onClick: () -> Unit) = TextView(this).apply {
         text = label
+        setTextColor(Color.WHITE)
+        setBackgroundColor(0xCC202838.toInt())
+        gravity = Gravity.CENTER
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
         setOnClickListener { onClick() }
     }
 
     // ------------------------------------------------------ interaction
+
+    /** Popup item dispatch - every id maps to an UNCHANGED controller call. */
+    private fun onPopupAction(item: PopupItem) {
+        if (!item.enabled) return
+        dismissPopup()
+        when (item.id) {
+            PopupPresenter.ACTION_SUMMON -> onSummonClicked()
+            PopupPresenter.ACTION_SET_MONSTER -> onSetMonsterClicked()
+            PopupPresenter.ACTION_SET_ST -> controller.setSpellTrap(selectedHandIndex)
+            PopupPresenter.ACTION_ACTIVATE -> controller.activateSpell(selectedHandIndex)
+            PopupPresenter.ACTION_ATTACK -> onAttackClicked()
+            PopupPresenter.ACTION_CHANGE -> {
+                changeMode = true
+                attackMode = false
+                refreshHint()
+            }
+            PopupPresenter.ACTION_MAIN2 -> {
+                controller.enterMain2()
+                exitModes()
+            }
+            PopupPresenter.ACTION_END_TURN -> {
+                controller.endTurn()
+                clearSelection()
+            }
+            PopupPresenter.ACTION_RESOLVE_WINDOW -> controller.resolveWindow()
+            else -> if (item.id.startsWith("${PopupPresenter.ACTION_ACTIVATE_TRAP}:")) {
+                controller.activateTrap(item.id.substringAfterLast(':').toInt())
+            }
+        }
+    }
+
+    /** Bottom-right pair reuses the popup presenter's exact enable rules. */
+    private fun onFieldAction(actionId: String) {
+        val state = state ?: return
+        val item = PopupPresenter.forFieldTap(state).firstOrNull { it.id == actionId } ?: return
+        onPopupAction(item)
+    }
+
+    private fun onEmptyTap() {
+        val state = state ?: return
+        if (demoMode || state.over) return
+        dismissPopup()
+        if (tributeNeeded >= 0 || attackMode || changeMode) {
+            clearSelection()
+            return
+        }
+        if (state.window.open && state.window.owner == 0) {
+            showWindowPopup(state)
+            return
+        }
+        val items = PopupPresenter.forFieldTap(state)
+        if (items.any { it.enabled }) showPopup(FrameRect(640f, 460f, 796f, 542f), items)
+    }
 
     private fun onSummonClicked() {
         val card = selectedCard() ?: return
@@ -397,29 +534,41 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             tributeMarks.clear()
             attackMode = false
             changeMode = false
-            refreshBanner()
+            refreshHint()
             refreshField()
         }
     }
 
-    private fun onSetClicked() {
+    private fun onSetMonsterClicked() {
         val card = selectedCard() ?: return
         if (tributeNeeded >= 0) return
-        if (isMonster(card)) {
-            val needed = tributesFor(card.level)
-            if (needed == 0) {
-                controller.setMonster(selectedHandIndex, intArrayOf())
-            } else {
-                tributeNeeded = needed
-                tributeAction = DuelController.KIND_SET_MONSTER
-                tributeMarks.clear()
-                attackMode = false
-                changeMode = false
-                refreshBanner()
-                refreshField()
-            }
+        val needed = tributesFor(card.level)
+        if (needed == 0) {
+            controller.setMonster(selectedHandIndex, intArrayOf())
         } else {
-            controller.setSpellTrap(selectedHandIndex)
+            tributeNeeded = needed
+            tributeAction = DuelController.KIND_SET_MONSTER
+            tributeMarks.clear()
+            attackMode = false
+            changeMode = false
+            refreshHint()
+            refreshField()
+        }
+    }
+
+    private fun onAttackClicked() {
+        val current = state ?: return
+        if (current.phase == "main1" && current.canAct.enterBattle) {
+            // Enter the Battle phase first; attack mode arms on the next
+            // battle-phase publish (see onState).
+            pendingAttackAfterBattle = true
+            controller.enterBattle()
+        } else {
+            attackMode = true
+            changeMode = false
+            attackFromZone = -1
+            refreshHint()
+            refreshField()
         }
     }
 
@@ -438,18 +587,21 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                     }
                     clearSelection()
                 } else {
-                    refreshBanner()
+                    refreshHint()
                     refreshField()
                 }
             }
             attackMode && player == 0 && monsterRow -> {
                 attackFromZone = zone
-                refreshBanner()
+                refreshHint()
                 refreshField()
-                // btnDirect visibility is computed in updateButtons (it now
-                // depends on attackFromZone); without this the "Directo"
-                // button stayed GONE until the next state publish.
-                updateButtons(state)
+                if (state.mon[1].all { it == null }) {
+                    // Original-style: offer Directo right on the attacker.
+                    showPopup(
+                        DuelFrame.zoneRect(0, zone, monsterRow = true),
+                        listOf(PopupItem("direct", "Directo", true)),
+                    )
+                }
             }
             attackMode && player == 1 && monsterRow && attackFromZone >= 0 -> {
                 controller.attack(attackFromZone, zone)
@@ -458,6 +610,18 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             changeMode && player == 0 && monsterRow -> {
                 controller.changePos(zone)
                 exitModes()
+            }
+            player == 0 && monsterRow && !state.over -> {
+                // Original interaction: tap your monster -> contextual
+                // popup (Atacar/Cambiar) + its art in the detail panel.
+                val card = state.mon[0][zone]?.let { catalogById[it.id] }
+                updateDetail(card)
+                if (!state.window.open) {
+                    val items = PopupPresenter.forOwnMonster(state.canAct)
+                    if (items.isNotEmpty()) {
+                        showPopup(DuelFrame.zoneRect(0, zone, monsterRow = true), items)
+                    }
+                }
             }
             else -> clearSelection()
         }
@@ -469,9 +633,13 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         if (demoMode) return  // no human input during auto-play
         selectedHandIndex = index
         clearModes()
-        state?.let {
-            renderHandStrip(it)
-            updateButtons(it)
+        val state = state ?: return
+        updateDetail(catalogById[state.hand[0].getOrNull(index) ?: return])
+        renderHandStrip(state)
+        if (!state.window.open && !state.over) {
+            val card = selectedCard()
+            val items = PopupPresenter.forHandCard(card, state.canAct)
+            if (items.isNotEmpty()) showPopup(DuelFrame.handCardRect(index), items)
         }
     }
 
@@ -480,8 +648,9 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         clearModes()
         state?.let {
             renderHandStrip(it)
-            updateButtons(it)
+            updateEndControls(it)
         }
+        dismissPopup()
         refreshField()
     }
 
@@ -492,7 +661,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         pendingAttackAfterBattle = false
         attackFromZone = -1
         changeMode = false
-        refreshBanner()
+        refreshHint()
     }
 
     private fun exitModes() {
@@ -506,13 +675,64 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         return catalogById[state.hand[0][selectedHandIndex]]
     }
 
-    private fun isMonster(card: CatalogCard) = card.typeCode != "Spell" && card.typeCode != "Trap"
-    private fun isSpell(card: CatalogCard) = card.typeCode == "Spell"
-
     private fun tributesFor(level: Int) = when {
         level <= 4 -> 0
         level <= 6 -> 1
         else -> 2
+    }
+
+    // ---------------------------------------------------- contextual popup
+
+    /**
+     * Original-style popup: original `duel/dialog/back.bmp` backdrop with
+     * one row per item; disabled rows stay visible but dimmed. Anchored
+     * near the tapped element, clamped inside the 800x600 frame.
+     */
+    private fun showPopup(anchor: FrameRect, items: List<PopupItem>) {
+        dismissPopup()
+        val density = resources.displayMetrics.density
+        val pad = (6 * density).toInt()
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val back = chromeArt.load("duel/dialog/back")
+            if (back != null) {
+                background = BitmapDrawable(resources, Bitmap.createScaledBitmap(back, 180, 110, true))
+            } else {
+                setBackgroundColor(0xEE202838.toInt())
+            }
+            setPadding(pad, pad, pad, pad)
+        }
+        for (item in items) {
+            val row = TextView(this).apply {
+                text = item.label
+                setTextColor(if (item.enabled) Color.WHITE else 0x66FFFFFF)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
+                gravity = Gravity.CENTER
+                setPadding(pad, pad / 2, pad, pad / 2)
+                setOnClickListener { onPopupAction(item) }
+            }
+            panel.addView(row)
+        }
+        val wrapper = FrameLayout(this).apply { addView(panel) }
+        val lp = FrameLayout.LayoutParams(180, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = (anchor.right + 4f).coerceAtMost(800f - 182f).toInt().coerceAtLeast(2)
+            topMargin = anchor.top.toInt().coerceIn(2, 600 - 220)
+        }
+        popupHost.addView(wrapper, lp)
+        currentPopup = wrapper
+    }
+
+    private fun dismissPopup() {
+        currentPopup?.let { popupHost.removeView(it) }
+        currentPopup = null
+    }
+
+    /** Auto-shown trap window popup (owner 0) - same zones as the old bar. */
+    private fun showWindowPopup(state: DuelState) {
+        val items = PopupPresenter.forWindow(state.window.zones) { zone ->
+            state.st[0].getOrNull(zone)?.let { catalogById[it.id]?.name } ?: "Trampa"
+        }
+        showPopup(FrameRect(300f, 240f, 480f, 360f), items)
     }
 
     // ------------------------------------------------------- rendering
@@ -526,16 +746,31 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         }
         audioEvents.onState(state)
         if (state.over) audioDirector.onDuelEnd()
-        lpMe.text = "LP ${state.lp[0]}"
-        lpOpp.text = "Rival ${state.lp[1]}"
-        infoMe.text = "Mazo ${state.deck[0]} · Cem. ${state.gy[0].size} · Mano ${state.hand[0].size}"
-        infoOpp.text = "Mazo ${state.deck[1]} · Cem. ${state.gy[1].size} · Mano ${state.hand[1].size}"
-        phaseText.text = PHASE_NAMES[state.phase] ?: state.phase
+        lpMe.text = "${state.lp[0]}"
+        lpOpp.text = "${state.lp[1]}"
         opponentOverlay.visibility = if (state.current == 1 && !state.over) View.VISIBLE else View.GONE
+        renderPhasePills(state)
+        renderBanner(state)
         renderHandStrip(state)
-        updateButtons(state)
-        renderWindowBar(state)
+        updateEndControls(state)
+        renderDetailForSelection(state)
         refreshField()
+        if (!demoMode && state.window.open && state.window.owner == 0 && state.window.zones.isNotEmpty()) {
+            showWindowPopup(state)
+        } else if (!state.window.open || state.window.owner != 0) {
+            dismissPopup()
+        }
+        // Arm attack mode after the Atacar-initiated battle entry lands.
+        if (pendingAttackAfterBattle && state.current == 0) {
+            if (state.phase == "battle") {
+                pendingAttackAfterBattle = false
+                attackMode = true
+                attackFromZone = -1
+                refreshHint()
+            } else if (state.phase != "main1") {
+                pendingAttackAfterBattle = false
+            }
+        }
         if (state.over && !dialogShown) {
             dialogShown = true
             if (state.winner == 0) {
@@ -547,6 +782,109 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                     if (state.winner == 1) "El oponente ganó el duelo." else "Sin mazo: perdiste por robo.",
                 )
             }
+        }
+    }
+
+    /** Phase pills: frame 0 idle / frame 1 lit, `b` own turn / `r` enemy. */
+    private fun renderPhasePills(state: DuelState) {
+        val variant = if (state.current == 0) "b" else "r"
+        for ((i, phase) in DuelFrame.PHASE_ORDER.withIndex()) {
+            val code = DuelFrame.PHASE_CODES.getValue(phase)
+            val lit = state.phase == phase
+            val sheet = chromeArt.load("duel/phase/pha_${variant}_${code}")
+            val image = phasePills[i]
+            if (sheet != null && sheet.width >= 90) {
+                val frame = Bitmap.createBitmap(sheet, if (lit) 45 else 0, 0, 45, minOf(90, sheet.height))
+                image.setImageBitmap(ChromeArt.chromaGreen(frame))
+                image.visibility = View.VISIBLE
+                phasePillLabels[i].visibility = View.GONE
+            } else {
+                image.visibility = View.GONE
+                phasePillLabels[i].apply {
+                    visibility = View.VISIBLE
+                    setTextColor(if (lit) Color.rgb(255, 224, 80) else 0xFF8090C0.toInt())
+                }
+            }
+        }
+    }
+
+    /** Phase banner art on CHANGE only, auto-hidden after 1.5 s. */
+    private fun renderBanner(state: DuelState) {
+        val bannerState = PhaseBannerPresenter.onState(
+            prevPhase = prevPhase,
+            phase = state.phase,
+            playerTurn = state.current == 0,
+        )
+        prevPhase = state.phase
+        mainHandler.removeCallbacks(bannerHider)
+        if (!bannerState.show || bannerState.asset == null) {
+            banner.visibility = View.GONE
+            return
+        }
+        val art = chromeArt.load(bannerState.asset)
+        if (art == null) {
+            banner.visibility = View.GONE
+            return
+        }
+        banner.setImageBitmap(art)
+        banner.visibility = View.VISIBLE
+        mainHandler.postDelayed(bannerHider, 1500)
+    }
+
+    private fun renderHandStrip(state: DuelState) {
+        handStrip.removeAllViews()
+        val cards = state.hand[0]
+        for (index in cards.indices) {
+            val id = cards[index]
+            val image = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(85), dp(123)).apply { setMargins(dp(1), 0, dp(1), 0) }
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                if (index == selectedHandIndex) {
+                    setBackgroundColor(0xFFE0B040.toInt())
+                    setPadding(dp(2), dp(2), dp(2), dp(2))
+                }
+                setImageBitmap(fullArt(id))
+                setOnClickListener { selectHand(index) }
+            }
+            handStrip.addView(image)
+        }
+    }
+
+    /** Bottom-right pair: same enable rules as the popup presenter. */
+    private fun updateEndControls(state: DuelState) {
+        if (demoMode) return
+        val items = PopupPresenter.forFieldTap(state).associateBy { it.id }
+        endMain2.isEnabled = items.getValue(PopupPresenter.ACTION_MAIN2).enabled
+        endMain2.alpha = if (endMain2.isEnabled) 1f else 0.4f
+        endTurn.isEnabled = items.getValue(PopupPresenter.ACTION_END_TURN).enabled
+        endTurn.alpha = if (endTurn.isEnabled) 1f else 0.4f
+    }
+
+    private fun updateDetail(card: CatalogCard?) {
+        val content = DetailPresenter.present(card)
+        if (!content.show) {
+            detailCard.setImageDrawable(null)
+            detailName.text = ""
+            detailDesc.text = ""
+            detailStats.visibility = View.GONE
+            return
+        }
+        // Native 200x290 art; the 118-wide panel clips it like the original.
+        detailCard.setImageBitmap(card?.let { fullArt(it.id) })
+        detailName.text = content.name
+        detailDesc.text = content.description
+        if (content.statsLine != null) {
+            detailStats.text = content.statsLine
+            detailStats.visibility = View.VISIBLE
+        } else {
+            detailStats.visibility = View.GONE
+        }
+    }
+
+    /** Keeps the panel synced with the selection across state publishes. */
+    private fun renderDetailForSelection(state: DuelState) {
+        if (selectedHandIndex in state.hand[0].indices) {
+            updateDetail(catalogById[state.hand[0][selectedHandIndex]])
         }
     }
 
@@ -601,129 +939,37 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
     // ------------------------------------------------------------ audio
 
-    /** Diff-event sink (main thread): playback + trap-prompt flash. */
+    /** Diff-event sink (main thread): playback + trap-prompt popup. */
     private fun onDuelEvents(events: List<com.reaprojects.poc.audio.PocEvent>) {
         audioDirector.onEvents(events)
-        if (events.any { it is com.reaprojects.poc.audio.PocEvent.WindowOpen }) flashTrapPrompt()
-    }
-
-    /** Briefly pulses the window bar so an opened trap prompt cannot be missed. */
-    private fun flashTrapPrompt() {
-        windowBar.animate().cancel()
-        windowBar.alpha = 1f
-        windowBar.animate().alpha(0.2f).setDuration(150).withEndAction {
-            windowBar.animate().alpha(1f).setDuration(150).start()
-        }.start()
+        // WindowOpen: the popup appears with the next state publish; the
+        // audio cue is the only immediate feedback (kept from T7).
     }
 
     private fun toggleMute() {
         val muted = !audioDirector.muted
         audioDirector.setMuted(muted)
         getSharedPreferences(PREFS_AUDIO, MODE_PRIVATE).edit().putBoolean(KEY_MUTED, muted).apply()
-        muteButton.setImageResource(if (muted) android.R.drawable.ic_lock_silent_mode else android.R.drawable.ic_lock_silent_mode_off)
+        muteButton.text = if (muted) "🔇" else "🔊"
     }
 
-    private fun renderHandStrip(state: DuelState) {
-        handStrip.removeAllViews()
-        val cards = state.hand[0]
-        for (index in cards.indices) {
-            val id = cards[index]
-            val image = ImageView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(56), dp(84)).apply { setMargins(dp(2), 0, dp(2), 0) }
-                scaleType = ImageView.ScaleType.FIT_CENTER
-                setBackgroundColor(if (index == selectedHandIndex) 0xFF4488CC.toInt() else 0xFF222222.toInt())
-                setImageBitmap(miniArt(id))
-                setOnClickListener { selectHand(index) }
-            }
-            handStrip.addView(image)
-        }
-    }
+    // ------------------------------------------------------- mode hints
 
-    private fun updateButtons(state: DuelState) {
-        if (demoMode) {
-            // Auto-play (T9a/S9): both seats are AI-driven; no action bar.
-            btnSummon.isEnabled = false
-            btnSet.isEnabled = false
-            btnActivate.isEnabled = false
-            btnAttack.isEnabled = false
-            btnChange.isEnabled = false
-            btnDirect.visibility = View.GONE
-            btnMain2.isEnabled = false
-            btnEndTurn.isEnabled = false
-            return
-        }
-        val card = selectedCard()
-        val choosingTributes = tributeNeeded >= 0
-        // Arm attack mode after the ATACAR-initiated battle entry lands.
-        if (pendingAttackAfterBattle && state.current == 0) {
-            if (state.phase == "battle") {
-                pendingAttackAfterBattle = false
-                attackMode = true
-                attackFromZone = -1
-                refreshBanner()
-            } else if (state.phase != "main1") {
-                pendingAttackAfterBattle = false
-            }
-        }
-        btnSummon.isEnabled = choosingTributes ||
-            (card != null && isMonster(card) && state.canAct.summon)
-        btnSet.isEnabled = choosingTributes ||
-            (card != null && (if (isMonster(card)) state.canAct.setMonster else state.canAct.setSt))
-        btnActivate.isEnabled = card != null && isSpell(card) && state.canAct.activateSpell
-        // ATACAR: attackable in Battle, or the battle entry in Main1 (engine
-        // allows entering Battle even with an empty field; the mode's banner
-        // then explains what to tap).
-        btnAttack.isEnabled = !attackMode &&
-            (state.canAct.attack || state.canAct.enterBattle)
-        btnChange.isEnabled = state.canAct.changePos && !changeMode
-        val enemyFieldEmpty = state.mon[1].all { it == null }
-        btnDirect.visibility = if (attackMode && attackFromZone >= 0 && enemyFieldEmpty) View.VISIBLE else View.GONE
-        // Main Phase 2 (T4b-3): Battle phase + player's turn + no open
-        // window (can_act carries no enter_main2 key, so the phase/current
-        // fields of DuelState drive this - the engine still validates).
-        btnMain2.isEnabled = state.phase == "battle" && state.current == 0 &&
-            !state.window.open && !state.over
-        btnEndTurn.isEnabled = state.canAct.endTurn
-    }
-
-    private fun refreshBanner() {
+    private fun refreshHint() {
         val text = when {
             tributeNeeded >= 0 ->
                 "Sacrifica $tributeNeeded monstruo(s): toca los tuyos para marcar (toca de nuevo para quitar). Quedan ${tributeNeeded - tributeMarks.size}."
             attackMode && attackFromZone < 0 -> "Toca tu monstruo para atacar."
-            attackMode -> "Toca el monstruo enemigo objetivo (o «Directo»)."
+            attackMode -> "Toca el monstruo enemigo objetivo."
             changeMode -> "Toca tu monstruo para cambiar su posición."
             else -> null
         }
         if (text == null) {
-            banner.visibility = View.GONE
+            hintBar.visibility = View.GONE
         } else {
-            banner.text = text
-            banner.visibility = View.VISIBLE
+            hintBar.text = text
+            hintBar.visibility = View.VISIBLE
         }
-    }
-
-    private fun renderWindowBar(state: DuelState) {
-        windowBar.removeAllViews()
-        if (demoMode) return  // the harness answers every window via aiStep
-        if (!state.window.open || state.window.owner != 0 || state.window.zones.isEmpty()) return
-        windowBar.addView(TextView(this).apply {
-            setTextColor(android.graphics.Color.WHITE)
-            setBackgroundColor(0xAA660000.toInt())
-            textSize = 16f
-            text = "¿Activar trampa?"
-        })
-        for (zone in state.window.zones) {
-            val name = state.st[0].getOrNull(zone)?.let { catalogById[it.id]?.name } ?: "Trampa"
-            windowBar.addView(Button(this).apply {
-                text = "Sí: $name"
-                setOnClickListener { controller.activateTrap(zone) }
-            })
-        }
-        windowBar.addView(Button(this).apply {
-            text = "No"
-            setOnClickListener { controller.resolveWindow() }
-        })
     }
 
     private fun showRewardDialog() {
@@ -771,8 +1017,8 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
     // ------------------------------------------------------------- art
 
-    // Synchronized: miniArt is called from the GL thread (DuelView texture
-    // cache) and from the main thread (hand strip rendering).
+    // Synchronized: miniArt is called from the field view (main thread,
+    // but state publishes can interleave with hand rendering).
     @Synchronized
     private fun miniArt(id: Int): Bitmap? = miniCache.getOrPut(id) { decodeCard(id, mini = true) }
 
@@ -812,13 +1058,9 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         const val PREFS_AUDIO = "poc_audio"
         const val KEY_MUTED = "muted"
 
-        private val PHASE_NAMES = mapOf(
-            "draw" to "Fase de Robo",
-            "standby" to "Fase de Espera",
-            "main1" to "Fase Principal 1",
-            "battle" to "Fase de Batalla",
-            "main2" to "Fase Principal 2",
-            "end" to "Fase Final",
+        private val PILL_LABELS = mapOf(
+            "draw" to "DP", "standby" to "SP", "main1" to "MP1",
+            "battle" to "BP", "main2" to "MP2", "end" to "EP",
         )
 
         fun start(

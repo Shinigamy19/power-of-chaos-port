@@ -9,6 +9,10 @@ import java.util.Random
  * One card record from the bundle's catalog.json (fields as emitted by
  * tools/pocextract/packbuild.py: id, name, description, attribute,
  * level, type_code, sub_type, atk, def, set).
+ *
+ * `description` is the SPANISH text (T11a/L27: decoded from
+ * card_descspa.bin; the English original lives in `description_en`,
+ * unused here). Defaulted so existing constructors stay source-compatible.
  */
 data class CatalogCard(
     val id: Int,
@@ -19,6 +23,7 @@ data class CatalogCard(
     val subType: String,
     val atk: Int,
     val def: Int,
+    val description: String = "",
 )
 
 /** The expected content-pack folder is missing on this device. */
@@ -232,6 +237,9 @@ object CatalogJson {
                 subType = str("sub_type"),
                 atk = int("atk"),
                 def = int("def"),
+                // S11.7/T11a: `description` is Spanish; tolerate older
+                // bundles that shipped without it.
+                description = obj["description"] as? String ?: "",
             )
         }
     }
