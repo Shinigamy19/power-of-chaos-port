@@ -42,6 +42,8 @@ class FakeEngine : EngineBridge() {
     var lastAiDeck: ByteArray? = null
     var lastAiLevel = -1
     var lastSeed = -1L
+    /** startingPlayer of the last createDuel* call (T11b/S11.6 RPS winner). */
+    var lastStartingPlayer = -1
     /** Result returned by every action() call; tests flip it to simulate rejections. */
     var nextActionResult = 0
 
@@ -66,21 +68,23 @@ class FakeEngine : EngineBridge() {
         lastCatalogProps = props
     }
 
-    override fun createDuel(playerDeckYdc: ByteArray, aiDeckYdc: ByteArray, aiLevel: Int, seed: Long): Long {
+    override fun createDuel(playerDeckYdc: ByteArray, aiDeckYdc: ByteArray, aiLevel: Int, seed: Long, startingPlayer: Int): Long {
         createDuelCalls++
         lastPlayerDeck = playerDeckYdc
         lastAiDeck = aiDeckYdc
         lastAiLevel = aiLevel
         lastSeed = seed
+        lastStartingPlayer = startingPlayer
         return createDuelResult
     }
 
-    override fun createDuelFromIds(playerIds: IntArray, aiDeckYdc: ByteArray, aiLevel: Int, seed: Long): Long {
+    override fun createDuelFromIds(playerIds: IntArray, aiDeckYdc: ByteArray, aiLevel: Int, seed: Long, startingPlayer: Int): Long {
         createDuelFromIdsCalls++
         lastPlayerIds = playerIds
         lastAiDeck = aiDeckYdc
         lastAiLevel = aiLevel
         lastSeed = seed
+        lastStartingPlayer = startingPlayer
         return createDuelResult
     }
 

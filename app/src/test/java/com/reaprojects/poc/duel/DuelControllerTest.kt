@@ -48,6 +48,7 @@ class DuelControllerTest {
         playerDeckIds: IntArray? = null,
         fullDeck: Boolean = false,
         aiLevel: Int = 5,
+        startingPlayer: Int = 0,
         demo: Boolean = false,
         demoStepCap: Int = DemoRunner.DEFAULT_STEP_CAP,
     ): DuelController = DuelController(
@@ -60,6 +61,7 @@ class DuelControllerTest {
         poolsHandle = 7L,
         gameOrdinal = 0,
         fullDeck = fullDeck,
+        startingPlayer = startingPlayer,
         collectionHandle = 99L,
         onPersistCollection = { persisted.add(it) },
         executor = directExecutor,
@@ -431,5 +433,49 @@ class DuelControllerTest {
         assertEquals("the interactive path must not touch aiStep", 0, fake.aiStepCalls)
         assertEquals(1, fake.aiRunTurnCalls)
         assertTrue(demoEvents.isEmpty())
+    }
+
+    // ------------------------------------------- starting player (T11b/S11.6)
+
+    @Test
+    fun `startingPlayer reaches createDuel through the controller`() {
+        fake.states.add(state())
+        newController(startingPlayer = 1).start()
+
+        assertEquals(1, fake.createDuelCalls)
+        assertEquals("the RPS loser's seat must open the duel", 1, fake.lastStartingPlayer)
+    }
+
+    @Test
+    fun `startingPlayer reaches createDuelFromIds through the controller`() {
+        fake.states.add(state())
+        newController(playerDeckIds = intArrayOf(7, 9, 11), startingPlayer = 1).start()
+
+        assertEquals(1, fake.createDuelFromIdsCalls)
+        assertEquals(1, fake.lastStartingPlayer)
+    }
+
+    @Test
+    fun `default startingPlayer is 0 - the previous player-first behavior`() {
+        fake.states.add(state())
+        newController().start()
+
+        assertEquals("seat 0 must start unless the RPS says otherwise", 0, fake.lastStartingPlayer)
+    }
+
+    @Test
+    fun `demo path is untouched - the default startingPlayer flows through`() {
+        fake.aiStepResults.add(0)  // first step: the duel is already over
+        fake.states.add(state())   // initial publish
+        val ended = state(current = 0, over = true, winner = -1)
+        fake.states.add(ended)     // readState for the Finished event
+        fake.states.add(ended)     // controller's final publish
+
+        newController(demo = true).start()
+
+        assertEquals("demo uses the same creation path", 1, fake.createDuelCalls)
+        assertEquals(0, fake.lastStartingPlayer)
+        assertEquals(1, fake.aiStepCalls)
+        assertTrue(fake.actions.isEmpty())
     }
 }

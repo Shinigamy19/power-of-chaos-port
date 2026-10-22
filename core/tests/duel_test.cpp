@@ -425,3 +425,41 @@ TEST(flip_summon_is_also_legal_in_main_phase_2) {
     CHECK(duel.monster_slot(0, 1).has_value());
     CHECK(duel.monster_slot(0, 1)->face_down);
 }
+
+// --- T11b / S11.6: the RPS winner decides who starts the duel. ---
+
+TEST(duel_starting_player_seat_one_opens_the_duel_and_skips_their_draw) {
+    DuelConfig config;
+    config.shuffle_decks = false;  // deterministic
+    config.starting_player = 1;
+    Duel duel(uniform_deck(1, 40, 1000, 1000),
+              uniform_deck(2, 40, 1000, 1000), config, 1234);
+    duel.start();
+    CHECK_EQ(duel.current_player(), 1);
+    CHECK(duel.phase() == Phase::Main1);
+    CHECK_EQ(duel.player(0).hand.size(), 5u);
+    // The first-turn skip-draw rule applies to whoever STARTS (seat 1 now):
+    // seat 1 keeps its opening hand of five.
+    CHECK_EQ(duel.player(1).hand.size(), 5u);
+    CHECK_EQ(duel.player(0).life_points, 8000);
+    CHECK_EQ(duel.player(1).life_points, 8000);
+    CHECK(!duel.over());
+    // The first_turn_ flag was consumed by the starting seat, so seat 0
+    // DRAWS on its first (now second of the duel) turn.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.current_player(), 0);
+    CHECK_EQ(duel.player(0).hand.size(), 6u);  // 5 + draw
+    CHECK_EQ(duel.player(1).hand.size(), 5u);
+}
+
+TEST(duel_starting_player_values_other_than_seat_one_start_seat_zero) {
+    DuelConfig config;
+    config.shuffle_decks = false;
+    config.starting_player = 5;  // normalized: only 1 selects seat 1
+    Duel duel(uniform_deck(1, 40, 1000, 1000),
+              uniform_deck(2, 40, 1000, 1000), config, 1234);
+    duel.start();
+    CHECK_EQ(duel.current_player(), 0);
+    CHECK_EQ(duel.player(0).hand.size(), 5u);
+    CHECK_EQ(duel.player(1).hand.size(), 5u);
+}

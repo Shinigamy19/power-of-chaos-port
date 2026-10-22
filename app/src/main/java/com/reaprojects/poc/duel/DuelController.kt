@@ -44,6 +44,9 @@ class DuelController(
     private val poolsHandle: Long,
     private val gameOrdinal: Int,
     fullDeck: Boolean = false,
+    // T11b/S11.6: who opens the duel - the RPS winner. 0 (default, the
+    // previous behavior) = the player starts, 1 = the AI starts.
+    private val startingPlayer: Int = 0,
     private val collectionHandle: Long,
     private val onPersistCollection: (ByteArray) -> Unit,
     private val executor: Executor,
@@ -75,9 +78,9 @@ class DuelController(
 
     fun start() = executor.execute {
         handle = if (playerDeckIds != null) {
-            engine.createDuelFromIds(playerDeckIds, aiDeckYdc, aiLevel, seed)
+            engine.createDuelFromIds(playerDeckIds, aiDeckYdc, aiLevel, seed, startingPlayer)
         } else {
-            engine.createDuel(playerDeckYdc, aiDeckYdc, aiLevel, seed)
+            engine.createDuel(playerDeckYdc, aiDeckYdc, aiLevel, seed, startingPlayer)
         }
         if (handle == 0L) {
             deliver { listener.onFatal("No se pudo iniciar el duelo: los mazos no parsean.") }

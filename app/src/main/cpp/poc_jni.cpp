@@ -65,6 +65,12 @@
 // player ids, fusion empty, extra empty) and run through the SAME
 // internal creation path. The AI deck stays a RAW .ydc image.
 //
+// Both createDuel* take a trailing `startingPlayer` (T11b/S11.6): the
+// rock-paper-scissors winner decides who opens the duel - 0 (default) =
+// seat 0 (the human) starts, 1 = seat 1 (the AI) starts. The core
+// normalizes any other value to seat 0; the first-turn skip-draw applies
+// to whoever starts.
+//
 // -------- drawRewards(pools, gameOrdinal, count, seed, fullDeck) -------
 // fullDeck is the original Joey "Full Deck" option; it forwards to
 // core draw_rewards(..., full_deck): false draws from the per-game pool
@@ -310,7 +316,7 @@ void append_u16_le(std::vector<std::uint8_t> &out, std::uint16_t value) {
 // any parse/construction failure.
 jlong start_duel(const std::vector<std::uint8_t> &player_raw,
                  const std::vector<std::uint8_t> &ai_raw, jint ai_level,
-                 jlong seed) {
+                 jlong seed, jint starting_player) {
     try {
         const ParsedDeck player_parsed =
             poc::duel::parse_ydc(player_raw.data(), player_raw.size());
@@ -325,6 +331,9 @@ jlong start_duel(const std::vector<std::uint8_t> &player_raw,
         handle->effects = std::make_shared<EffectTable>(EffectTable::builtin());
         DuelConfig config;
         config.shuffle_decks = true;
+        // T11b/S11.6: RPS winner decides who opens; the core normalizes
+        // anything other than 1 to seat 0.
+        config.starting_player = static_cast<int>(starting_player);
         handle->duel = std::make_unique<Duel>(
             deck_from_ids(catalog_copy, player_parsed.main_ids),
             deck_from_ids(catalog_copy, ai_parsed.main_ids),
@@ -406,15 +415,18 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_com_reaprojects_poc_engine_NativeEngine_createDuel(JNIEnv *env, jobject /* this */,
                                                         jbyteArray player_deck,
                                                         jbyteArray ai_deck, jint ai_level,
-                                                        jlong seed) {
-    return start_duel(to_bytes(env, player_deck), to_bytes(env, ai_deck), ai_level, seed);
+                                                        jlong seed,
+                                                        jint starting_player) {
+    return start_duel(to_bytes(env, player_deck), to_bytes(env, ai_deck), ai_level, seed,
+                      starting_player);
 }
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_reaprojects_poc_engine_NativeEngine_createDuelFromIds(JNIEnv *env, jobject /* this */,
                                                                jintArray player_ids,
                                                                jbyteArray ai_deck,
-                                                               jint ai_level, jlong seed) {
+                                                               jint ai_level, jlong seed,
+                                                               jint starting_player) {
     if (player_ids == nullptr) return 0;
     const jsize count = env->GetArrayLength(player_ids);
     if (count <= 0) return 0;
@@ -435,7 +447,7 @@ Java_com_reaprojects_poc_engine_NativeEngine_createDuelFromIds(JNIEnv *env, jobj
     }
     append_u16_le(synthetic, 0);  // fusion block (empty)
     append_u16_le(synthetic, 0);  // extra block (empty)
-    return start_duel(synthetic, to_bytes(env, ai_deck), ai_level, seed);
+    return start_duel(synthetic, to_bytes(env, ai_deck), ai_level, seed, starting_player);
 }
 
 extern "C" JNIEXPORT jstring JNICALL

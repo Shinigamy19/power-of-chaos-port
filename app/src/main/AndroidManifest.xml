@@ -42,6 +42,20 @@
             android:exported="false"
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- Per-game title menu with the original chrome art (S11.1/T11b). -->
+        <activity
+            android:name=".ui.TitleActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- Rock-paper-scissors first-player screen (S11.6/T11b). -->
+        <activity
+            android:name=".ui.RpsActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
     </application>
 
 </manifest>

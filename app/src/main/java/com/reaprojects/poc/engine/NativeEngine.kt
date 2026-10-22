@@ -28,6 +28,7 @@ object NativeEngine : EngineBridge() {
         aiDeckYdc: ByteArray,
         aiLevel: Int,
         seed: Long,
+        startingPlayer: Int,
     ): Long
 
     external override fun createDuelFromIds(
@@ -35,6 +36,7 @@ object NativeEngine : EngineBridge() {
         aiDeckYdc: ByteArray,
         aiLevel: Int,
         seed: Long,
+        startingPlayer: Int,
     ): Long
 
     external override fun stateJson(handle: Long): String

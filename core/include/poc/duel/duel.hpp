@@ -48,6 +48,12 @@ struct DuelConfig {
     bool first_player_skips_draw{true};
     // Deterministic decks for tests and simulations (order = top first).
     bool shuffle_decks{true};
+    // T11b / S11.6: the rock-paper-scissors winner decides who opens the
+    // duel. 0 (default, previous behavior) = seat 0 starts; 1 = seat 1
+    // starts. Any value other than 1 normalizes to seat 0 (documented).
+    // The skip-draw rule above applies to whoever STARTS, so with seat 1
+    // starting it is seat 1 that skips its opening draw.
+    int starting_player{0};
 };
 
 enum class ActionError : std::uint8_t {

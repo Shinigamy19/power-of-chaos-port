@@ -31,6 +31,10 @@ void Duel::start() {
     for (int i = 0; i < 5; ++i) draw_or_lose(0);
     for (int i = 0; i < 5; ++i) draw_or_lose(1);
     if (over_) return;
+    // T11b / S11.6: the RPS winner decides who opens. Normalized here so
+    // every caller (JNI included) gets the same contract: only 1 selects
+    // seat 1.
+    current_ = config_.starting_player == 1 ? 1 : 0;
     begin_turn();
 }
 

@@ -1,5 +1,7 @@
 package com.reaprojects.poc.ui
 
+import android.content.Context
+
 /** Options used when launching a duel from GameSelectActivity. */
 data class GameLaunch(val game: String, val aiLevel: Int, val fullDeck: Boolean)
 
@@ -41,4 +43,23 @@ class GameOptions(
         const val MIN_LEVEL = 1
         const val MAX_LEVEL = 9
     }
+}
+
+/**
+ * SharedPreferences-backed options for this context (shared by the
+ * slimmed launcher and the title screen's Opciones dialog, T11b). The
+ * storage lambdas mirror what GameSelectActivity used to inline.
+ */
+fun Context.gameOptions(): GameOptions {
+    val prefs = getSharedPreferences(GameOptions.PREFS_NAME, Context.MODE_PRIVATE)
+    return GameOptions(
+        readInt = { key ->
+            if (prefs.contains(key)) prefs.getInt(key, GameOptions.DEFAULT_LEVEL) else null
+        },
+        writeInt = { key, value -> prefs.edit().putInt(key, value).apply() },
+        readBoolean = { key ->
+            if (prefs.contains(key)) prefs.getBoolean(key, false) else null
+        },
+        writeBoolean = { key, value -> prefs.edit().putBoolean(key, value).apply() },
+    )
 }

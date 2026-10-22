@@ -19,4 +19,15 @@ object Games {
 
     /** Pool-mask bit of the game. */
     fun bit(game: String): Int = 1 shl ordinal(game)
+
+    /**
+     * Subfolder of the bundle's `chrome/` tree holding this game's
+     * original title/janken art (S11/T11b): y/ (yugi), k/ (kaiba),
+     * j/ (joey).
+     */
+    fun chromeDir(game: String): String = when (game) {
+        "kaiba" -> "k"
+        "joey" -> "j"
+        else -> "y"
+    }
 }

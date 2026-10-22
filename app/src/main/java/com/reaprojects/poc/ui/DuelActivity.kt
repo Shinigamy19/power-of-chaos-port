@@ -135,6 +135,9 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         val game = intent.getStringExtra(EXTRA_GAME) ?: "yugi"
         val aiLevel = intent.getIntExtra(EXTRA_AI_LEVEL, DEFAULT_AI_LEVEL)
         val fullDeck = intent.getBooleanExtra(EXTRA_FULL_DECK, false)
+        // T11b/S11.6: who the RPS said starts (0 = player, 1 = AI). The
+        // demo adb path never passes it and keeps the previous behavior.
+        val startingPlayer = intent.getIntExtra(EXTRA_STARTING_PLAYER, 0)
         demoMode = intent.getBooleanExtra(EXTRA_DEMO, false)
 
         collection = CollectionStore(NativeEngine, File(filesDir, "collection.bin")).also { it.load() }
@@ -191,6 +194,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             poolsHandle = poolsHandle,
             gameOrdinal = Games.ordinal(game),
             fullDeck = fullDeck,
+            startingPlayer = startingPlayer,
             collectionHandle = collection.handle,
             onPersistCollection = { collection.persist() },
             executor = executor,
@@ -792,6 +796,12 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         const val EXTRA_AI_LEVEL = "ai_level"
         const val EXTRA_FULL_DECK = "full_deck"
 
+        /**
+         * T11b/S11.6: who opens the duel - the RPS winner (0 = player,
+         * 1 = AI; default 0 keeps the demo/adb path byte-identical).
+         */
+        const val EXTRA_STARTING_PLAYER = "starting_player"
+
         /** Demo auto-play (T9a/S9): `adb shell am start ... --ez demo true`. */
         const val EXTRA_DEMO = "demo"
         const val DEMO_OVERLAY_DONE = "DEMO COMPLETADA"
@@ -816,12 +826,14 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             game: String,
             aiLevel: Int = DEFAULT_AI_LEVEL,
             fullDeck: Boolean = false,
+            startingPlayer: Int = 0,
         ) {
             context.startActivity(
                 Intent(context, DuelActivity::class.java)
                     .putExtra(EXTRA_GAME, game)
                     .putExtra(EXTRA_AI_LEVEL, aiLevel)
-                    .putExtra(EXTRA_FULL_DECK, fullDeck),
+                    .putExtra(EXTRA_FULL_DECK, fullDeck)
+                    .putExtra(EXTRA_STARTING_PLAYER, startingPlayer),
             )
         }
     }

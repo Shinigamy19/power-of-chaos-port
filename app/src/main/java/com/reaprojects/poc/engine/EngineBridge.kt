@@ -24,7 +24,13 @@ abstract class EngineBridge {
     abstract fun setCatalog(ids: IntArray, props: IntArray)
 
     /** Parses + starts a duel from two RAW .ydc images; 0 on failure. */
-    abstract fun createDuel(playerDeckYdc: ByteArray, aiDeckYdc: ByteArray, aiLevel: Int, seed: Long): Long
+    abstract fun createDuel(
+        playerDeckYdc: ByteArray,
+        aiDeckYdc: ByteArray,
+        aiLevel: Int,
+        seed: Long,
+        startingPlayer: Int = 0,
+    ): Long
 
     /**
      * Starts a duel from a player deck given as a card-id list (the saved
@@ -32,7 +38,13 @@ abstract class EngineBridge {
      * encoding its parser accepts and reuses the createDuel path. The AI
      * keeps its RAW .ydc bundle deck; 0 on failure.
      */
-    abstract fun createDuelFromIds(playerIds: IntArray, aiDeckYdc: ByteArray, aiLevel: Int, seed: Long): Long
+    abstract fun createDuelFromIds(
+        playerIds: IntArray,
+        aiDeckYdc: ByteArray,
+        aiLevel: Int,
+        seed: Long,
+        startingPlayer: Int = 0,
+    ): Long
 
     /** Full UI snapshot as JSON (schema documented on stateJson in poc_jni.cpp). */
     abstract fun stateJson(handle: Long): String
