@@ -1,5 +1,7 @@
 package com.reaprojects.poc.ui
 
+
+import java.io.File
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
@@ -53,7 +55,7 @@ class TitleActivity : Activity() {
         presenter = TitlePresenter(game)
         options = gameOptions()
         chrome = ChromeArt(
-            listOfNotNull(getExternalFilesDir(null), filesDir),
+            listOfNotNull(getExternalFilesDir(null), filesDir).map { File(it, game) },
             Games.chromeDir(game),
         )
         buildUi()

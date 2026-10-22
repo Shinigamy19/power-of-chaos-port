@@ -1,5 +1,7 @@
 package com.reaprojects.poc.ui
 
+
+import java.io.File
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -66,7 +68,7 @@ class RpsActivity : Activity() {
         fullDeck = intent.getBooleanExtra(EXTRA_FULL_DECK, false)
         presenter = RpsPresenter(Random(System.nanoTime()))
         chrome = ChromeArt(
-            listOfNotNull(getExternalFilesDir(null), filesDir),
+            listOfNotNull(getExternalFilesDir(null), filesDir).map { File(it, game) },
             Games.chromeDir(game),
         )
         buildUi()
