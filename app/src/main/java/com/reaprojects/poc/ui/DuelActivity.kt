@@ -165,7 +165,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
         // Original chrome art (S11): ChromeArt wants the PACK dirs
         // (…/<game>/chrome/<y|k|j>), not the roots (L30 lesson).
-        chromeArt = ChromeArt(listOf(repo.packDir(pack.game).parentFile), Games.chromeDir(pack.game))
+        chromeArt = ChromeArt(listOf(repo.packDir(pack.game)), Games.chromeDir(pack.game))
 
         // Audio (S7/T7): event-derived playback from the bundle's Voice.dat files.
         audioDirector = AudioDirector(
