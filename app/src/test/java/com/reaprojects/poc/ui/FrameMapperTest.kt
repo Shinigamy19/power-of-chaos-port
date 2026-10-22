@@ -74,17 +74,22 @@ class FrameMapperTest {
 
     @Test
     fun `zone grid covers the measured original coordinates`() {
-        // Player monster zone 1 (measured: face-up monster at 347..423 x 307..395).
+        // T11c-cal2 re-measurement of the painted grid (2x crop of
+        // s9/orig_title.png): gold frame band 326..330, painted cells
+        // from x=330 with borders at 407/485/560/638/717 -> pitch 77.4;
+        // row tops 87 (opp S/T), 189 (opp monsters), 307 (my monsters),
+        // 406 (my S/T); zone height 96 keeps the inter-row seams
+        // un-hittable.
         val mine = DuelFrame.zoneRect(player = 0, zone = 0, monsterRow = true)
-        assertEquals(347f, mine.left, eps)
+        assertEquals(330f, mine.left, eps)
         assertEquals(307f, mine.top, eps)
-        assertEquals(423f, mine.right, eps)
-        assertEquals(395f, mine.bottom, eps)
-        // Opponent S/T zone 5 (measured: activated Swords at ~659..727 x 80..168).
+        assertEquals(407.4f, mine.right, eps)
+        assertEquals(403f, mine.bottom, eps)
+        // Opponent S/T zone 5 spans the right edge of the grid.
         val oppSt = DuelFrame.zoneRect(player = 1, zone = 4, monsterRow = false)
-        assertEquals(651f, oppSt.left, eps)
-        assertEquals(80f, oppSt.top, eps)
-        assertEquals(727f, oppSt.right, eps)
+        assertEquals(639.6f, oppSt.left, eps)
+        assertEquals(87f, oppSt.top, eps)
+        assertEquals(717f, oppSt.right, eps)
     }
 
     @Test
@@ -119,13 +124,16 @@ class FrameMapperTest {
 
     @Test
     fun `hand card rects march left to right at the measured pitch`() {
+        // T11c-cal2 re-measurement: art 93x135 (native 200x290 aspect)
+        // at x0=271, top=529, pitch 103; the row is cut at the frame
+        // bottom exactly like the original.
         val first = DuelFrame.handCardRect(0)
-        assertEquals(147f, first.left, eps)
-        assertEquals(477f, first.top, eps)
-        assertEquals(232f, first.right, eps)
-        assertEquals(600f, first.bottom, eps)
+        assertEquals(271f, first.left, eps)
+        assertEquals(529f, first.top, eps)
+        assertEquals(364f, first.right, eps)
+        assertEquals(664f, first.bottom, eps)
         val second = DuelFrame.handCardRect(1)
-        assertEquals(234f, second.left, eps)
+        assertEquals(374f, second.left, eps)
         // Hit round-trip inside card 3.
         val card = DuelFrame.handCardRect(2)
         assertTrue(card.contains((card.left + card.right) / 2, (card.top + card.bottom) / 2))

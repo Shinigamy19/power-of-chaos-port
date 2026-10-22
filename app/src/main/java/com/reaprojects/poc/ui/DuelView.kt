@@ -84,19 +84,23 @@ class DuelView(
 
     override fun onDraw(canvas: Canvas) {
         val state = state ?: return
-        // Opponent hand: face-down backs in the measured top row.
-        for (i in 0 until state.hand[1].size) {
+        // Opponent hand: face-down backs in the measured top row
+        // (hard-capped per the L35 no-uncapped-loop rule).
+        for (i in 0 until minOf(state.hand[1].size, DuelFrame.MAX_OPP_HAND_CARDS)) {
             drawBack(canvas, DuelFrame.oppHandCardRect(i))
         }
-        // Field piles + counters (deck drawn when cards remain).
+        // Field piles + counters (deck drawn when cards remain). The
+        // count labels sit under their piles at the measured offsets
+        // (T11c-cal2: deck counts centered-right below the deck stack,
+        // graveyard counts near the GY back's lower-left).
         drawPile(canvas, DuelFrame.OPP_DECK, state.deck[1] > 0)
         drawPile(canvas, DuelFrame.OPP_GY, state.gy[1].isNotEmpty())
         drawPile(canvas, DuelFrame.MY_DECK, state.deck[0] > 0)
         drawPile(canvas, DuelFrame.MY_GY, state.gy[0].isNotEmpty())
-        canvas.drawText("${state.deck[1]}", DuelFrame.OPP_DECK.left + 24f, DuelFrame.OPP_DECK.bottom + 14f, countPaint)
-        canvas.drawText("${state.gy[1].size}", DuelFrame.OPP_GY.left + 16f, DuelFrame.OPP_GY.bottom + 14f, countPaint)
-        canvas.drawText("${state.deck[0]}", DuelFrame.MY_DECK.left + 22f, DuelFrame.MY_DECK.bottom + 12f, countPaint)
-        canvas.drawText("${state.gy[0].size}", DuelFrame.MY_GY.left + 18f, DuelFrame.MY_GY.bottom + 12f, countPaint)
+        canvas.drawText("${state.deck[1]}", DuelFrame.OPP_DECK.left + DuelFrame.OPP_DECK_COUNT_DX, DuelFrame.OPP_DECK.bottom + DuelFrame.OPP_DECK_COUNT_DY, countPaint)
+        canvas.drawText("${state.gy[1].size}", DuelFrame.OPP_GY.left + DuelFrame.OPP_GY_COUNT_DX, DuelFrame.OPP_GY.bottom + DuelFrame.OPP_GY_COUNT_DY, countPaint)
+        canvas.drawText("${state.deck[0]}", DuelFrame.MY_DECK.left + DuelFrame.MY_DECK_COUNT_DX, DuelFrame.MY_DECK.bottom + DuelFrame.MY_DECK_COUNT_DY, countPaint)
+        canvas.drawText("${state.gy[0].size}", DuelFrame.MY_GY.left + DuelFrame.MY_GY_COUNT_DX, DuelFrame.MY_GY.bottom + DuelFrame.MY_GY_COUNT_DY, countPaint)
         // Zone cards, opponent rows first.
         for (player in intArrayOf(1, 0)) {
             for (zone in 0..4) {

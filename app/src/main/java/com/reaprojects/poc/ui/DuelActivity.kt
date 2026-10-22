@@ -113,6 +113,9 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     // ------------------------------------------------- 800x600 frame UI
     private lateinit var frameContainer: FrameLayout
     private lateinit var popupHost: FrameLayout
+    private lateinit var detailBg: ImageView
+    private lateinit var fieldBg: ImageView
+    private val crystalViews = mutableListOf<ImageView>()
     private lateinit var detailCard: ImageView
     private lateinit var detailName: TextView
     private lateinit var detailDesc: TextView
@@ -134,9 +137,12 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private var prevPhase: String? = null
     private val bannerHider = Runnable { banner.visibility = View.GONE }
 
+    /** Size guard for the one-shot frame transform (L35 ANR rule). */
+    private var transformedForWidth = -1
+    private var transformedForHeight = -1
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        NativeEngine.ensureLoaded()
         val game = intent.getStringExtra(EXTRA_GAME) ?: "yugi"
         val aiLevel = intent.getIntExtra(EXTRA_AI_LEVEL, DEFAULT_AI_LEVEL)
         val fullDeck = intent.getBooleanExtra(EXTRA_FULL_DECK, false)
@@ -145,6 +151,17 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         val startingPlayer = intent.getIntExtra(EXTRA_STARTING_PLAYER, 0)
         demoMode = intent.getBooleanExtra(EXTRA_DEMO, false)
 
+        // L35 ANR rule: the window goes up FIRST. buildUi performs no
+        // file I/O, no bitmap decode and no catalog work, so the first
+        // frame can render with placeholder chrome while the startup
+        // work below runs. NOTHING heavy may be added above this line.
+        buildUi()
+        duelView.slotTapListener = this
+
+        // Startup work BELOW happens after setContentView; the chrome
+        // bitmaps themselves are decoded on the executor and posted
+        // back, so they never block the first frame either.
+        NativeEngine.ensureLoaded()
         collection = CollectionStore(NativeEngine, File(filesDir, "collection.bin")).also { it.load() }
         repo = PackRepository(listOfNotNull(getExternalFilesDir(null), filesDir), NativeEngine)
         pack = try {
@@ -190,8 +207,8 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         val playerDeck = repo.opponentDeck(pack, random)  // random fallback
         val aiDeck = repo.opponentDeck(pack, random)
 
-        buildUi()
-        duelView.slotTapListener = this
+        // Chrome bitmaps decoded off the UI thread, posted back (L35).
+        executor.execute { loadChromeArt() }
 
         controller = DuelController(
             engine = NativeEngine,
@@ -238,27 +255,28 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         frameContainer = FrameLayout(this)
         root.addView(
             frameContainer,
-            FrameLayout.LayoutParams(DuelFrame.DETAIL_ART_WIDTH + DuelFrame.FIELD_ART_WIDTH, FrameMapper.FRAME_HEIGHT),
+            frameLayout(0f, 0f, (DuelFrame.DETAIL_ART_WIDTH + DuelFrame.FIELD_ART_WIDTH).toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
         )
 
-        // Background tiles: detail.bmp (0,0,230x600) + fie_normal.bmp (230,0,570x600).
-        val detailBg = ImageView(this).apply {
+        // Background tiles: detail.bmp (0,0,230x600) + fie_normal.bmp
+        // (230,0,570x600) - placeholder until loadChromeArt() decodes
+        // them off-thread (L35 ANR rule: no bitmap work before the
+        // window is up).
+        detailBg = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_XY
-            setImageBitmap(chromeArt.load("duel/detail/detail"))
-            if (drawable == null) setBackgroundColor(0xFF101018.toInt())
+            setBackgroundColor(0xFF101018.toInt())
         }
         frameContainer.addView(
             detailBg,
-            frameLayoutParams(0f, 0f, DuelFrame.DETAIL_ART_WIDTH.toFloat(), 600f),
+            frameLayout(0f, 0f, DuelFrame.DETAIL_ART_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
         )
-        val fieldBg = ImageView(this).apply {
+        fieldBg = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_XY
-            setImageBitmap(chromeArt.load("duel/field/fie_normal"))
-            if (drawable == null) setBackgroundColor(0xFF2A3A22.toInt())
+            setBackgroundColor(0xFF2A3A22.toInt())
         }
         frameContainer.addView(
             fieldBg,
-            frameLayoutParams(DuelFrame.FIELD_ART_X.toFloat(), 0f, DuelFrame.FIELD_ART_WIDTH.toFloat(), 600f),
+            frameLayout(DuelFrame.FIELD_ART_X.toFloat(), 0f, DuelFrame.FIELD_ART_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
         )
 
         // Card layer (Canvas): piles, zone cards, backs, counters.
@@ -269,7 +287,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         )
         frameContainer.addView(
             duelView,
-            frameLayoutParams(0f, 0f, 800f, 600f),
+            frameLayout(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
         )
 
         // Life-point widgets: crystal art over detail.bmp's orb holder +
@@ -296,10 +314,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 gravity = Gravity.CENTER
                 visibility = View.GONE
             }
-            frameContainer.addView(label, frameLayoutParams(cx - 14f, cy - 22f, cx + 14f, cy + 22f))
+            frameContainer.addView(label, frameLayout(cx - 14f, cy - 22f, 28f, 44f))
             pillLabels += label
             val image = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-            frameContainer.addView(image, frameLayoutParams(cx - 15f, cy - 30f, cx + 15f, cy + 30f))
+            frameContainer.addView(image, frameLayout(cx - 15f, cy - 30f, 30f, 60f))
             pillViews += image
         }
         phasePills = pillViews
@@ -308,7 +326,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         // Phase banner (original e_<code>_<b|r> art), ~1.5 s per change.
         // Rect centered at the MEASURED banner position (407,290).
         banner = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-        frameContainer.addView(banner, frameLayoutParams(14f, 140f, 800f, 440f))
+        frameContainer.addView(banner, frameLayout(14f, 140f, 786f, 300f))
 
         // Detail panel: clipped to the original 118 px so the card art is
         // cut exactly like the reference (native 200x290 at (3,62)).
@@ -316,7 +334,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             clipChildren = true
             clipToPadding = true
         }
-        frameContainer.addView(panel, frameLayoutParams(0f, 0f, DuelFrame.DETAIL_PANEL_WIDTH.toFloat(), 600f))
+        frameContainer.addView(panel, frameLayout(0f, 0f, DuelFrame.DETAIL_PANEL_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()))
         detailCard = ImageView(this)
         panel.addView(detailCard, frameLayoutParams(DuelFrame.DETAIL_CARD))
         detailName = TextView(this).apply {
@@ -325,20 +343,20 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             setShadowLayer(2f, 1f, 1f, Color.BLACK)
             maxLines = 1
         }
-        panel.addView(detailName, frameLayoutParams(4f, DuelFrame.DETAIL_NAME_TOP, 116f, DuelFrame.DETAIL_NAME_TOP + 20f))
+        panel.addView(detailName, frameLayout(4f, DuelFrame.DETAIL_NAME_TOP, 112f, 20f))
         detailDesc = TextView(this).apply {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
             setShadowLayer(1.5f, 1f, 1f, Color.BLACK)
         }
-        panel.addView(detailDesc, frameLayoutParams(4f, DuelFrame.DETAIL_DESC_TOP, 114f, DuelFrame.DETAIL_DESC_BOTTOM))
+        panel.addView(detailDesc, frameLayout(4f, DuelFrame.DETAIL_DESC_TOP, 110f, DuelFrame.DETAIL_DESC_BOTTOM - DuelFrame.DETAIL_DESC_TOP))
         detailStats = TextView(this).apply {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
             setShadowLayer(1.5f, 1f, 1f, Color.BLACK)
             visibility = View.GONE
         }
-        panel.addView(detailStats, frameLayoutParams(4f, DuelFrame.DETAIL_STATS_TOP, 116f, DuelFrame.DETAIL_STATS_TOP + 18f))
+        panel.addView(detailStats, frameLayout(4f, DuelFrame.DETAIL_STATS_TOP, 112f, 18f))
 
         // Own hand: full-width bottom row, horizontally scrollable.
         handStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -348,9 +366,9 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         }
         frameContainer.addView(
             handScroll,
-            frameLayoutParams(
-                DuelFrame.HAND_X0 - 10f, DuelFrame.HAND_TOP - 4f,
-                800f, DuelFrame.HAND_TOP + DuelFrame.HAND_HEIGHT + 4f,
+            frameLayout(
+                DuelFrame.HAND_VIEWPORT.left, DuelFrame.HAND_VIEWPORT.top,
+                DuelFrame.HAND_VIEWPORT.width, DuelFrame.HAND_VIEWPORT.height,
             ),
         )
 
@@ -363,7 +381,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             gravity = Gravity.CENTER
             visibility = View.GONE
         }
-        frameContainer.addView(hintBar, frameLayoutParams(140f, 436f, 796f, 474f))
+        frameContainer.addView(hintBar, frameLayout(140f, 436f, 656f, 38f))
 
         // Bottom-right Principal 2 / Fin de turno pair (documented
         // inference: the original's real control could not be identified
@@ -385,14 +403,14 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             text = "Turno del oponente..."
             visibility = View.GONE
         }
-        frameContainer.addView(opponentOverlay, frameLayoutParams(160f, 270f, 640f, 330f))
+        frameContainer.addView(opponentOverlay, frameLayout(160f, 270f, 480f, 60f))
 
         // Popup host: contextual menus live here, inside the transform.
         // Deliberately NOT clickable: empty areas must fall through to the
         // field/hand handlers below (Android dispatches top-down and a
         // non-clickable empty ViewGroup returns false).
         popupHost = FrameLayout(this)
-        frameContainer.addView(popupHost, frameLayoutParams(0f, 0f, 800f, 600f))
+        frameContainer.addView(popupHost, frameLayout(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()))
         frameContainer.setOnClickListener { onEmptyTap() }
 
         // Demo end overlay (T9a/S9).
@@ -403,18 +421,18 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             gravity = Gravity.CENTER
             visibility = View.GONE
         }
-        frameContainer.addView(demoOverlay, frameLayoutParams(0f, 250f, 800f, 350f))
+        frameContainer.addView(demoOverlay, frameLayout(0f, 250f, FrameMapper.FRAME_WIDTH.toFloat(), 100f))
 
         // Master mute (S7/T7): persists via SharedPreferences; kept small
         // in the top-right corner (the only non-original control).
         muteButton = TextView(this).apply {
-            text = if (audioDirector.muted) "🔇" else "🔊"
+            text = "🔊"
             setBackgroundColor(0x66000000.toInt())
             gravity = Gravity.CENTER
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 16f)
             setOnClickListener { toggleMute() }
         }
-        frameContainer.addView(muteButton, frameLayoutParams(764f, 2f, 798f, 36f))
+        frameContainer.addView(muteButton, frameLayout(764f, 2f, 34f, 34f))
 
         if (demoMode) {
             endMain2.visibility = View.GONE
@@ -422,26 +440,49 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         }
 
         setContentView(root)
-        // Uniform scale + letterbox once the root is measured.
+        // Uniform scale + letterbox, applied ONCE per laid-out size (L35
+        // ANR rule: no invalidate->layout->invalidate cycle - setting
+        // scale/translation never requests layout, and the size guard
+        // makes the application idempotent).
         root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-            val t = FrameMapper.compute(v.width, v.height)
-            frameContainer.pivotX = 0f
-            frameContainer.pivotY = 0f
-            frameContainer.scaleX = t.scale
-            frameContainer.scaleY = t.scale
-            frameContainer.translationX = t.offsetX
-            frameContainer.translationY = t.offsetY
+            if (v === root) applyFrameTransform(root)
         }
     }
 
-    private fun frameLayoutParams(l: Float, t: Float, r: Float, b: Float) =
-        FrameLayout.LayoutParams((r - l).toInt().coerceAtLeast(1), (b - t).toInt().coerceAtLeast(1)).apply {
-            leftMargin = l.toInt()
-            topMargin = t.toInt()
+    /** One-shot frame transform per view size; never a layout cycle. */
+    private fun applyFrameTransform(root: FrameLayout) {
+        val w = root.width
+        val h = root.height
+        if (w <= 0 || h <= 0) return
+        if (w == transformedForWidth && h == transformedForHeight) return
+        val t = FrameMapper.compute(w, h)
+        frameContainer.pivotX = 0f
+        frameContainer.pivotY = 0f
+        frameContainer.scaleX = t.scale
+        frameContainer.scaleY = t.scale
+        frameContainer.translationX = t.offsetX
+        frameContainer.translationY = t.offsetY
+        transformedForWidth = w
+        transformedForHeight = h
+    }
+
+    /**
+     * Frame-coordinate placement: (left, top) position PLUS the view's
+     * SIZE in frame px - never right/bottom. The previous 4-arg
+     * `frameLayoutParams(left, top, right, bottom)` invited passing a
+     * WIDTH as `right` (the L34 root cause that squeezed the field-art
+     * view to 340 px with FIT_XY distorting fie_normal); the size-based
+     * signature makes that class of bug impossible.
+     */
+    private fun frameLayout(left: Float, top: Float, width: Float, height: Float) =
+        FrameLayout.LayoutParams(width.toInt().coerceAtLeast(1), height.toInt().coerceAtLeast(1)).apply {
+            leftMargin = left.toInt()
+            topMargin = top.toInt()
         }
 
+    /** Placement from a measured [FrameRect] (left/top/right/bottom). */
     private fun frameLayoutParams(rect: FrameRect) =
-        frameLayoutParams(rect.left, rect.top, rect.right, rect.bottom)
+        frameLayout(rect.left, rect.top, rect.width, rect.height)
 
     private fun lpText() = TextView(this).apply {
         setTextColor(Color.WHITE)
@@ -450,12 +491,37 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         setShadowLayer(2f, 1f, 1f, Color.BLACK)
     }
 
+    /** Crystal holder over detail.bmp's orb holder; art arrives in [applyChromeArt]. */
     private fun crystal(rect: FrameRect) {
         val crystal = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
-            setImageBitmap(chromeArt.load("duel/life/lp_crystal"))
         }
+        crystalViews += crystal
         frameContainer.addView(crystal, frameLayoutParams(rect))
+    }
+
+    /**
+     * Chrome bitmaps decoded on the executor (L35 ANR rule: no bulk
+     * bitmap decode on the UI thread before/while the first frame
+     * renders), then applied on the UI thread.
+     */
+    private fun loadChromeArt() {
+        val detail = chromeArt.load("duel/detail/detail")
+        val field = chromeArt.load("duel/field/fie_normal")
+        val crystal = chromeArt.load("duel/life/lp_crystal")
+        mainHandler.post { applyChromeArt(detail, field, crystal) }
+    }
+
+    private fun applyChromeArt(detail: Bitmap?, field: Bitmap?, crystal: Bitmap?) {
+        detailBg.setImageBitmap(detail)
+        if (detailBg.drawable == null) detailBg.setBackgroundColor(0xFF101018.toInt())
+        fieldBg.setImageBitmap(field)
+        if (fieldBg.drawable == null) fieldBg.setBackgroundColor(0xFF2A3A22.toInt())
+        crystalViews.forEach { view ->
+            view.setImageBitmap(crystal)
+            if (view.drawable == null) view.visibility = View.GONE
+        }
+        muteButton.text = if (audioDirector.muted) "🔇" else "🔊"
     }
 
     private fun styledControl(label: String, onClick: () -> Unit) = TextView(this).apply {
@@ -834,14 +900,25 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private fun renderHandStrip(state: DuelState) {
         handStrip.removeAllViews()
         val cards = state.hand[0]
-        for (index in cards.indices) {
+        // Raw frame px inside the virtual 800x600 frame: dp() here
+        // multiplied by density (~2.5 on the emulator) and oversize the
+        // cards ~2.5x (L34 root cause 2). Each card fills a PITCH-wide
+        // cell with the measured HAND_WIDTH art left-aligned (the 10 px
+        // seam matches the original, where the frames touch) so taps
+        // anywhere in the cell select the card. Hard-capped per the L35
+        // no-uncapped-loop rule.
+        val count = minOf(cards.size, DuelFrame.MAX_HAND_CARDS)
+        for (index in 0 until count) {
             val id = cards[index]
             val image = ImageView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(85), dp(123)).apply { setMargins(dp(1), 0, dp(1), 0) }
+                layoutParams = LinearLayout.LayoutParams(
+                    DuelFrame.HAND_PITCH.toInt(),
+                    DuelFrame.HAND_HEIGHT.toInt(),
+                )
                 scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(0, 0, (DuelFrame.HAND_PITCH - DuelFrame.HAND_WIDTH).toInt(), 0)
                 if (index == selectedHandIndex) {
                     setBackgroundColor(0xFFE0B040.toInt())
-                    setPadding(dp(2), dp(2), dp(2), dp(2))
                 }
                 setImageBitmap(fullArt(id))
                 setOnClickListener { selectHand(index) }

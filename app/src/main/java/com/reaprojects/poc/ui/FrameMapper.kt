@@ -74,18 +74,30 @@ data class FrameRect(val left: Float, val top: Float, val right: Float, val bott
  * - Phase banner: `duel/phase_name/e_<code>_<b|r>.bmp` centered at the
  *   measured banner position (the reference "Standby Phase" spans
  *   ~(285..530, 270..310), center (407,290)).
- * - Field grid: 5 zones/row of 76 px from x=347 (outer painted border
- *   347..726 measured), row tops 80 (opp S/T), 178 (opp monsters),
- *   307 (my monsters), 405 (my S/T) - measured from the painted zone
- *   rectangles + the played cards (my monster cell 347..423 x 307..395,
- *   opp rightmost cell 651..727 x 80..168). Residual tolerance +/-8 px.
- * - Piles: opp deck (163,93)-(233,153), opp GY (283,90)-(345,152),
- *   my deck (735,425)-(800,500), my GY (735,330)-(792,405) - measured.
- * - Own hand: cards 85x123 (full 200x290 aspect scaled) starting x=147,
- *   top y=477, pitch 87 - measured from the framed hand row; scrollable
- *   when more than 7 cards.
+ * - Field grid (T11c-cal2 re-measure, 2x crop of the painted cells):
+ *   5 zones/row; the gold frame band sits at 326..330 and PAINTED CELLS
+ *   start at x=330 (not 347), with cell borders at 407/485/560/638/717
+ *   -> pitch 77.4; row tops 87 (opp S/T), 189 (opp monsters), 307 (my
+ *   monsters), 406 (my S/T), painted row bottoms 186/284/405/505.
+ *   ZONE_HEIGHT is pinned to 96 so the inter-row seams stay un-hittable
+ *   (max 3 px short of the painted bottoms - cards are drawn fit-center
+ *   so the difference is invisible).
+ * - Piles (T11c-cal2 re-measure on the salmon border of the back
+ *   sprite; L34 was right, the L32 table was wrong in 3 of 4): four
+ *   50x72 backs arranged DIAGONALLY - opp deck (257,96)-(307,168),
+ *   opp GY (735,104)-(785,176), my deck (743,416)-(793,488), my GY
+ *   (265,424)-(315,496). Counts render under each pile like the
+ *   original ("34" under the opp deck, "33" under the my deck, ghost
+ *   digits under the GYs).
+ * - Own hand (T11c-cal2 re-measure): art 93x135 at x0=271, pitch 103,
+ *   top y=529 (card frame grey border starts ~269-271, art 273..365,
+ *   10 px seam, next art 376; top border ~526, art from ~531; 93x135
+ *   keeps the native 200x290 aspect). The row is CUT at the frame
+ *   bottom exactly like the original. Scrollable past the cap.
  * - Opponent hand: 67x60 backs at y=-8 (top cut, like the original),
- *   x0=247 pitch 75 - measured.
+ *   x0=247 pitch 75 - measured (L32; NOT re-measured in T11c-cal2 - see
+ *   the task log: a 2x crop suggests ~99 wide at pitch 111 from x=309,
+ *   left as a declared parity gap).
  */
 object DuelFrame {
 
@@ -132,13 +144,13 @@ object DuelFrame {
     val BANNER_CENTER_X = 407f
     val BANNER_CENTER_Y = 290f
 
-    const val ZONE_X0 = 347f
-    const val ZONE_WIDTH = 76f
-    const val ZONE_HEIGHT = 88f
-    const val OPP_ST_TOP = 80f
-    const val OPP_MON_TOP = 178f
+    const val ZONE_X0 = 330f
+    const val ZONE_WIDTH = 77.4f
+    const val ZONE_HEIGHT = 96f
+    const val OPP_ST_TOP = 87f
+    const val OPP_MON_TOP = 189f
     const val MY_MON_TOP = 307f
-    const val MY_ST_TOP = 405f
+    const val MY_ST_TOP = 406f
 
     /** Card art drawn on a field slot (mini art is 50x72 -> 64x76 keeps aspect). */
     const val FIELD_CARD_WIDTH = 64f
@@ -171,16 +183,44 @@ object DuelFrame {
         return null
     }
 
-    val OPP_DECK = FrameRect(163f, 93f, 233f, 153f)
-    val OPP_GY = FrameRect(283f, 90f, 345f, 152f)
-    val MY_DECK = FrameRect(735f, 425f, 800f, 500f)
-    val MY_GY = FrameRect(735f, 330f, 792f, 405f)
+    val OPP_DECK = FrameRect(257f, 96f, 307f, 168f)
+    val OPP_GY = FrameRect(735f, 104f, 785f, 176f)
+    val MY_DECK = FrameRect(743f, 416f, 793f, 488f)
+    val MY_GY = FrameRect(265f, 424f, 315f, 496f)
 
-    const val HAND_X0 = 147f
-    const val HAND_TOP = 477f
-    const val HAND_WIDTH = 85f
-    const val HAND_HEIGHT = 123f
-    const val HAND_PITCH = 87f
+    /**
+     * Count-label anchors (T11c-cal2): the original renders the deck
+     * count centered-right below its pile and a faint graveyard count
+     * near the GY pile's lower-left; these per-pile (dx, dy) offsets
+     * from the pile rect reproduce the measured positions.
+     */
+    const val OPP_DECK_COUNT_DX = 27f
+    const val OPP_DECK_COUNT_DY = 14f
+    const val OPP_GY_COUNT_DX = 4f
+    const val OPP_GY_COUNT_DY = 8f
+    const val MY_DECK_COUNT_DX = 7f
+    const val MY_DECK_COUNT_DY = 15f
+    const val MY_GY_COUNT_DX = 8f
+    const val MY_GY_COUNT_DY = 8f
+
+    const val HAND_X0 = 271f
+    const val HAND_TOP = 529f
+    const val HAND_WIDTH = 93f
+    const val HAND_HEIGHT = 135f
+    const val HAND_PITCH = 103f
+
+    /**
+     * Hard iteration cap (L35 ANR rule): no loop that generates hand
+     * views may ever exceed this, whatever the state publishes.
+     */
+    const val MAX_HAND_CARDS = 12
+    const val MAX_OPP_HAND_CARDS = 12
+
+    /** Scroll viewport for the own-hand strip (raw frame px). */
+    val HAND_VIEWPORT = FrameRect(
+        HAND_X0 - 10f, HAND_TOP - 4f,
+        FrameMapper.FRAME_WIDTH.toFloat(), HAND_TOP + HAND_HEIGHT + 4f,
+    )
 
     fun handCardRect(index: Int): FrameRect {
         val left = HAND_X0 + HAND_PITCH * index
@@ -200,4 +240,54 @@ object DuelFrame {
 
     /** Bottom-right original-styled control pair (documented inference). */
     val END_CONTROLS = FrameRect(636f, 504f, 796f, 542f)
+}
+
+/**
+ * T11c-cal2: the duel screen's SCREEN-space geometry, derived from
+ * [FrameMapper] + [DuelFrame] through the SAME constants the Activity
+ * and the Canvas layer lay out with - one source of truth for drawing,
+ * hit-testing and the JVM-pinned layout tests (DuelLayoutTest).
+ *
+ * Pure Kotlin on purpose: JVM-tested, no Android deps.
+ */
+data class DuelScreenRects(
+    val bgFull: FrameRect,
+    val fieldCanvas: FrameRect,
+    val detailClip: FrameRect,
+    val fieldArt: FrameRect,
+    val handRow: FrameRect,
+    val handFirstCard: FrameRect,
+    val handSecondCard: FrameRect,
+    val endPair: FrameRect,
+    val oppDeck: FrameRect,
+    val oppGy: FrameRect,
+    val myDeck: FrameRect,
+    val myGy: FrameRect,
+)
+
+object DuelLayout {
+
+    /** Every key element's rect in VIEW pixels for one view size. */
+    fun screenRects(viewWidth: Int, viewHeight: Int): DuelScreenRects {
+        val t = FrameMapper.compute(viewWidth, viewHeight)
+        fun map(rect: FrameRect) = FrameRect(
+            t.toViewX(rect.left), t.toViewY(rect.top),
+            t.toViewX(rect.right), t.toViewY(rect.bottom),
+        )
+        val frame = FrameRect(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat())
+        return DuelScreenRects(
+            bgFull = map(frame),
+            fieldCanvas = map(frame),
+            detailClip = map(FrameRect(0f, 0f, DuelFrame.DETAIL_PANEL_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat())),
+            fieldArt = map(FrameRect(DuelFrame.FIELD_ART_X.toFloat(), 0f, (DuelFrame.FIELD_ART_X + DuelFrame.FIELD_ART_WIDTH).toFloat(), FrameMapper.FRAME_HEIGHT.toFloat())),
+            handRow = map(DuelFrame.HAND_VIEWPORT),
+            handFirstCard = map(DuelFrame.handCardRect(0)),
+            handSecondCard = map(DuelFrame.handCardRect(1)),
+            endPair = map(DuelFrame.END_CONTROLS),
+            oppDeck = map(DuelFrame.OPP_DECK),
+            oppGy = map(DuelFrame.OPP_GY),
+            myDeck = map(DuelFrame.MY_DECK),
+            myGy = map(DuelFrame.MY_GY),
+        )
+    }
 }
