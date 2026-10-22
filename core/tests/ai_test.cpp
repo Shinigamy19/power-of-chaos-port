@@ -999,3 +999,418 @@ TEST(ai_full_duel_with_flip_monsters_stays_legal_and_never_enters_main2) {
     run_full_duel_with_flip_monsters(5, 5, 901);
     run_full_duel_with_flip_monsters(1, 9, 902);
 }
+
+// ------------------------------------------------- T4b-4: batch-2 AI policy
+
+constexpr std::uint16_t kHeavyStorm = 1061;
+constexpr std::uint16_t kGracefulCharity = 968;
+constexpr std::uint16_t kRingOfDestruction = 939;
+constexpr std::uint16_t kMysticalSpaceTyphoon = 1079;
+constexpr std::uint16_t kForcefulSentry = 1077;
+constexpr std::uint16_t kTrapMaster = 223;
+
+// ---------------------------------------------------- Heavy Storm (1061)
+
+TEST(ai_activates_heavy_storm_at_level6_with_three_enemy_spell_traps) {
+    // Gate: level >= 6 AND the opponent controls >= 3 spell/traps AND we
+    // control NONE (the real card wipes our row too, so the AI only
+    // fires it into an empty own back row).
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1400, 1000),
+                  {spell(kHeavyStorm), vanilla(9400, 1400, 1000)}),
+        deck_with(uniform_deck(2, 35, 1000, 1000),
+                  {trap(kTrapHole), trap(kTrapHole), trap(kMirrorForce)}));
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 passes
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kTrapHole)),
+             ActionError::None);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kTrapHole)),
+             ActionError::None);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kMirrorForce)),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1: three set st
+    DuelAI ai(0, AIConfig{6, 42});
+    CHECK(ai.run_turn(duel) > 0);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(graveyard_has(duel, 0, kHeavyStorm));  // activated
+    for (int z = 0; z < 5; ++z) {
+        CHECK(!duel.player(1).spell_trap_zones[z].has_value());  // wiped
+    }
+    CHECK_EQ(duel.player(1).graveyard.size(), 3u);
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);  // just the spell
+    CHECK_EQ(hand_index(duel, 0, kHeavyStorm),
+             static_cast<std::size_t>(-1));  // left the hand
+}
+
+TEST(ai_keeps_heavy_storm_below_level6_or_with_too_few_enemy_spell_traps) {
+    // (a) level 5: the >= 6 gate fails -> kept in hand (enemy row is full).
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 38, 1400, 1000), {spell(kHeavyStorm)}),
+            deck_with(uniform_deck(2, 35, 1000, 1000),
+                      {trap(kTrapHole), trap(kTrapHole), trap(kMirrorForce)}));
+        CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kTrapHole)),
+                 ActionError::None);
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kTrapHole)),
+                 ActionError::None);
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kMirrorForce)),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
+        DuelAI ai(0, AIConfig{5, 42});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(hand_index(duel, 0, kHeavyStorm) != static_cast<std::size_t>(-1));
+        CHECK_EQ(duel.player(1).graveyard.size(), 0u);  // row intact
+        CHECK_EQ(duel.player(0).graveyard.size(), 0u);
+    }
+    // (b) level 6 but only TWO enemy spell/traps: the >= 3 count fails.
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 38, 1400, 1000), {spell(kHeavyStorm)}),
+            deck_with(uniform_deck(2, 36, 1000, 1000),
+                      {trap(kTrapHole), trap(kMirrorForce)}));
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kTrapHole)),
+                 ActionError::None);
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kMirrorForce)),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        DuelAI ai(0, AIConfig{6, 42});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(hand_index(duel, 0, kHeavyStorm) != static_cast<std::size_t>(-1));
+        CHECK_EQ(duel.player(1).graveyard.size(), 0u);
+    }
+    // (c) level 6, three enemy spell/traps - but the AI controls one of
+    // its own (it sets the Trap Hole from hand first): never fires into
+    // its own back row. The DECK holds only inert spells, so no monster
+    // can ever be drawn/summoned (and no Trap Hole window for the
+    // opponent ever opens).
+    {
+        std::vector<CardInstance> d1 = {spell(kHeavyStorm), trap(kTrapHole),
+                                        spell(kFusionSage), spell(kFusionSage),
+                                        spell(kFusionSage)};
+        d1.insert(d1.end(), 34, spell(kFusionSage));
+        Duel duel = make_duel(
+            std::move(d1),
+            deck_with(uniform_deck(2, 35, 1000, 1000),
+                      {trap(kTrapHole), trap(kTrapHole), trap(kMirrorForce)}));
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kTrapHole)),
+                 ActionError::None);
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kTrapHole)),
+                 ActionError::None);
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kMirrorForce)),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        DuelAI ai(0, AIConfig{6, 42});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(hand_index(duel, 0, kHeavyStorm) != static_cast<std::size_t>(-1));
+        CHECK(duel.player(0).spell_trap_zones[0].has_value());  // own trap
+        CHECK_EQ(duel.player(0).spell_trap_zones[0]->id, kTrapHole);
+        CHECK_EQ(duel.player(1).graveyard.size(), 0u);  // enemy row intact
+        CHECK(!duel.trigger_window_open());
+    }
+}
+
+// ------------------------------------------------ Graceful Charity (968)
+
+TEST(ai_activates_graceful_charity_only_with_three_or_fewer_cards_in_hand) {
+    // The gate reads the hand AT THE SCAN (after the turn's draw). AIs
+    // never activate discard effects themselves, so the ONLY way the
+    // hand shrinks below the opening five is OPPONENT pressure - here
+    // the manual P1 strips two cards with Delinquent Duo and
+    // Confiscation on T2. Graceful Charity sits on TOP of the deck so
+    // the T3 draw brings it into the already-shrunk hand (the RANDOM T2
+    // discards can never eat it): hand 5 - 1 summon - 2 discards
+    // + 1 draw = 3 <= 3 -> the AI activates it (draw 3, random discard
+    // 2) in the same Main Phase.
+    {
+        std::vector<CardInstance> d1;
+        d1.insert(d1.end(), 5, vanilla(1, 1000, 1000));  // opening hand
+        d1.push_back(spell(kGracefulCharity));           // the T3 draw
+        d1.insert(d1.end(), 34, vanilla(1, 1000, 1000));
+        Duel duel = make_duel(
+            std::move(d1),
+            deck_with(uniform_deck(2, 37, 1200, 1200),
+                      {spell(kDelinquentDuo), spell(kConfiscation)}));
+        CHECK_EQ(duel.player(0).hand.size(), 5u);
+        CHECK_EQ(duel.player(0).deck.size(), 35u);
+        DuelAI ai(0, AIConfig{3, 42});
+        CHECK(ai.run_turn(duel) > 0);  // T1: summons, no GC in hand yet
+        CHECK_EQ(ai.errors(), 0);
+        CHECK_EQ(duel.player(0).hand.size(), 4u);  // 5 - the summoned body
+        // T2 P1: strip two filler cards from P0's hand (GC is still in
+        // the deck, so the random picks cannot touch it).
+        CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 1, kDelinquentDuo)),
+                 ActionError::None);
+        CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 1, kConfiscation)),
+                 ActionError::None);
+        CHECK_EQ(duel.player(0).hand.size(), 2u);  // 4 - 2 discards
+        CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0: draw brings GC
+        CHECK_EQ(hand_index(duel, 0, kGracefulCharity) !=
+                     static_cast<std::size_t>(-1),
+                 true);  // the drawn card really is Graceful
+        CHECK(ai.run_turn(duel) > 0);  // hand 3 <= 3 -> activates
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(graveyard_has(duel, 0, kGracefulCharity));  // activated at 3
+        CHECK(hand_index(duel, 0, kGracefulCharity) ==
+              static_cast<std::size_t>(-1));  // left the hand
+        // 35 - 1 T3 draw - 3 Graceful draws = 31 (T1 skipped its draw).
+        CHECK_EQ(duel.player(0).deck.size(), 31u);
+    }
+    // (b) A full hand at the scan (> 3): the gate fails, Graceful is
+    // kept (the deck is exactly 40 so the deal leaves 35 cards).
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 39, 1400, 1000),
+                      {spell(kGracefulCharity)}),
+            uniform_deck(2, 40, 1000, 1000));
+        DuelAI ai(0, AIConfig{3, 42});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(hand_index(duel, 0, kGracefulCharity) !=
+              static_cast<std::size_t>(-1));  // still in hand
+        CHECK_EQ(duel.player(0).deck.size(), 35u);  // no draws happened
+        CHECK_EQ(duel.player(0).graveyard.size(), 0u);
+    }
+}
+
+// -------------------------------------------- targeting spells: NEVER (2)
+
+TEST(ai_never_activates_mst_or_forceful_sentry) {
+    // Mystical Space Typhoon and The Forceful Sentry are NEVER activated
+    // at any level (targeting / hand-knowledge heuristics are out of
+    // scope, the same documented policy as Confiscation et al.). MST
+    // even sees two legal set targets on the board here. The hand holds
+    // no monsters, so the turn is a clean pass with no windows.
+    std::vector<CardInstance> d1 = {spell(kMysticalSpaceTyphoon),
+                                    spell(kForcefulSentry),
+                                    spell(kFusionSage), spell(kFusionSage),
+                                    spell(kFusionSage)};
+    d1.insert(d1.end(), 35, spell(kFusionSage));
+    Duel duel = make_duel(
+        std::move(d1),
+        deck_with(uniform_deck(2, 37, 1000, 1000),
+                  {trap(kTrapHole), trap(kMirrorForce)}));
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 passes
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kTrapHole)),
+             ActionError::None);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kMirrorForce)),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
+    DuelAI ai(0, AIConfig{9, 42});
+    CHECK(ai.run_turn(duel) > 0);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(hand_index(duel, 0, kMysticalSpaceTyphoon) !=
+          static_cast<std::size_t>(-1));  // both still in hand
+    CHECK(hand_index(duel, 0, kForcefulSentry) !=
+          static_cast<std::size_t>(-1));
+    CHECK_EQ(duel.player(0).graveyard.size(), 0u);  // nothing activated
+    CHECK_EQ(duel.player(1).graveyard.size(), 0u);
+    CHECK(!duel.trigger_window_open());
+}
+
+// --------------------------------- Ring of Destruction window policy (939)
+
+TEST(ai_ring_activates_when_its_own_strongest_is_weak) {
+    // Policy [T4b-4]: at level >= 3 the AI answers its own
+    // OnAttackDeclared window with Ring of Destruction iff it controls a
+    // monster AND (its strongest atk <= 1000 - cheap symmetric burn - OR
+    // the attacker is stronger than its strongest). Here: a set 900 body
+    // (real stat read, face-down included) vs a 2000 attacker -> fires;
+    // the 900 is sacrificed, BOTH players burn 900, the attack fizzles.
+    // Inert spell filler: the 900 body must be P1's ONLY monster
+    // (monster fillers would outrank it at level >= 4).
+    std::vector<CardInstance> d2 = {trap(kRingOfDestruction),
+                                    vanilla(9350, 900, 800)};
+    d2.insert(d2.end(), 37, spell(kFusionSage));
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 35, 1000, 1000),
+                  {vanilla(9400, 2000, 1500)}),
+        std::move(d2));
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9400), Position::Attack,
+                                {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 (AI)
+    DuelAI ai(1, AIConfig{5, 43});
+    CHECK(ai.run_turn(duel) > 0);  // sets Ring, sets the 900 face-down
+    CHECK_EQ(ai.errors(), 0);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0 passes
+    CHECK(ai.run_turn(duel) > 0);  // T4 P1: nothing left to do (ends T4)
+    CHECK_EQ(ai.errors(), 0);
+    // T5 P0: the set-this-turn flag cleared at T4 begin - attack now.
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);  // window before damage
+    CHECK(duel.trigger_window_open());
+    CHECK_EQ(ai.respond_window(duel), 1);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(!duel.trigger_window_open());
+    CHECK(!duel.monster_slot(1, 0).has_value());  // own strongest sacrificed
+    CHECK(graveyard_has(duel, 1, kRingOfDestruction));
+    CHECK_EQ(duel.player(0).life_points, 8000 - 900);  // symmetric burn
+    CHECK_EQ(duel.player(1).life_points, 8000 - 900);
+    CHECK(duel.monster_slot(0, 0).has_value());  // attack fizzled (no battle)
+    CHECK(duel.monster_slot(0, 0)->attacked_this_turn);
+}
+
+TEST(ai_ring_declines_when_its_own_strongest_outguns_the_attacker) {
+    // Our 2000 face-up body is worth keeping: the attacker (1400 after
+    // the flip summon) is weaker, so the gate fails - the window
+    // resolves WITHOUT activation, Ring stays set and the battle runs
+    // its normal course (the 1400 crashes into the 2000).
+    // Inert spell filler: the 2000 body must be P1's ONLY monster.
+    std::vector<CardInstance> d2 = {trap(kRingOfDestruction),
+                                    vanilla(9360, 2000, 1500)};
+    d2.insert(d2.end(), 37, spell(kFusionSage));
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 35, 1000, 1000),
+                  {vanilla(9410, 1400, 2500)}),
+        std::move(d2));
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 9410), {}),
+             ActionError::None);  // our hidden attacker (2500 def)
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 (AI)
+    DuelAI ai(1, AIConfig{5, 43});
+    CHECK(ai.run_turn(duel) > 0);  // sets Ring, summons the 2000 in attack
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(duel.monster_slot(1, 0).has_value());
+    CHECK(duel.monster_slot(1, 0)->position == Position::Attack);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0 passes
+    CHECK(ai.run_turn(duel) > 0);  // T4 P1: 2000 vs a 2500-def set body
+    CHECK_EQ(ai.errors(), 0);      //  -> declines every attack (pre-flip)
+    // T5 P0 (run_turn already ended T4; the set flag cleared at T4
+    // begin): flip-summon our hidden attacker and crash it into the 2000.
+    CHECK_EQ(duel.change_position(0), ActionError::None);  // flip summon
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);  // 1400 into 2000
+    CHECK(duel.trigger_window_open());
+    CHECK_EQ(ai.respond_window(duel), 1);  // gate fails: resolve, no Ring
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(!duel.trigger_window_open());
+    CHECK(duel.player(1).spell_trap_zones[0].has_value());  // Ring survives
+    CHECK_EQ(duel.player(1).spell_trap_zones[0]->id, kRingOfDestruction);
+    CHECK_EQ(duel.player(1).graveyard.size(), 0u);
+    CHECK_EQ(duel.player(0).life_points,
+             8000 - 600);  // battle loss (2000 - 1400), NOT a Ring burn
+    CHECK(!duel.monster_slot(0, 0).has_value());  // the attacker died in battle
+    CHECK_EQ(duel.player(1).life_points, 8000);   // 1400 < 2000: no burn
+}
+
+TEST(ai_ring_declines_with_an_empty_own_field) {
+    // No monster of ours: the op would resolve as a NO-OP and waste the
+    // trap, so the AI never activates it - the direct attack lands.
+    // Inert spell filler: P1 must control NO monster at all.
+    std::vector<CardInstance> d2 = {trap(kRingOfDestruction)};
+    d2.insert(d2.end(), 39, spell(kFusionSage));
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 35, 1000, 1000),
+                  {vanilla(9400, 1400, 1000)}),
+        std::move(d2));
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9400), Position::Attack,
+                                {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 (AI): sets Ring
+    DuelAI ai(1, AIConfig{5, 43});
+    CHECK(ai.run_turn(duel) > 0);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK_EQ(monster_count(duel, 1), 0);  // nothing was summoned
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0 passes
+    CHECK(ai.run_turn(duel) > 0);  // T4 P1: no attackers either (ends T4)
+    CHECK_EQ(ai.errors(), 0);
+    // T5 P0 attacks directly (the set flag cleared at T4 begin).
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::None);  // direct attack
+    CHECK(duel.trigger_window_open());
+    CHECK_EQ(ai.respond_window(duel), 1);  // empty field: resolve, no Ring
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(!duel.trigger_window_open());
+    CHECK(duel.player(1).spell_trap_zones[0].has_value());  // Ring survives
+    CHECK_EQ(duel.player(1).life_points, 8000 - 1400);      // direct landed
+    CHECK_EQ(duel.player(0).life_points, 8000);             // no burn
+}
+
+// ------------------------------------------------ full duels (batch 2)
+
+// 40-card decks that put EVERY batch-2 card into play: six Trap Masters
+// (real flip id 223 - the AIs set them and flip-summon them at level >= 3,
+// destroying random set spell/traps of the opponent), two Ring of
+// Destruction traps (the AI window policy above), and one each of Heavy
+// Storm / Graceful Charity / Mystical Space Typhoon / The Forceful Sentry
+// (the spells: Heavy Storm and Graceful activate through their gates, MST
+// and Sentry ride in hand as documented), plus the classic engine staples.
+std::vector<CardInstance> batch2_full_deck(std::uint16_t base_id) {
+    std::vector<CardInstance> d;
+    for (int i = 0; i < 8; ++i) d.push_back(vanilla(base_id + 0, 1400, 1000));
+    for (int i = 0; i < 4; ++i) d.push_back(vanilla(base_id + 1, 2000, 1500));
+    for (int i = 0; i < 2; ++i) d.push_back(vanilla(base_id + 2, 2500, 2000, 7));
+    for (int i = 0; i < 6; ++i) d.push_back(vanilla(kTrapMaster, 500, 1100));
+    d.push_back(trap(kTrapHole));
+    d.push_back(trap(kTrapHole));
+    d.push_back(trap(kMirrorForce));
+    d.push_back(trap(kMirrorForce));
+    d.push_back(trap(kRingOfDestruction));
+    d.push_back(trap(kRingOfDestruction));
+    d.push_back(spell(kHeavyStorm));
+    d.push_back(spell(kGracefulCharity));
+    d.push_back(spell(kMysticalSpaceTyphoon));
+    d.push_back(spell(kForcefulSentry));
+    d.push_back(spell(kPotOfGreed));
+    d.push_back(spell(kRaigeki));
+    d.push_back(spell(kDarkHole));
+    for (int i = 0; i < 7; ++i) d.push_back(vanilla(base_id + 4, 1000, 1000));
+    return d;  // exactly 40 cards
+}
+
+// Same S5 invariants as run_full_duel; the phase check allows Draw ONLY
+// as the deck-out end state (a held spell or trap in hand accelerates
+// deck depletion vs the classic decks).
+void run_full_duel_batch2(int level0, int level1, std::uint32_t seed) {
+    DuelConfig config;  // shuffle_decks = true: realistic seeded games
+    Duel duel(batch2_full_deck(9000), batch2_full_deck(9500), config, seed,
+              &test_table());
+    duel.start();
+    DuelAI ai0(0, AIConfig{level0, 42});
+    DuelAI ai1(1, AIConfig{level1, 43});
+    int steps = 0;
+    constexpr int kStepCap = 5000;
+    int lp0 = duel.player(0).life_points;
+    int lp1 = duel.player(1).life_points;
+    while (!duel.over() && steps < kStepCap) {
+        if (duel.trigger_window_open()) {
+            std::optional<Duel::TriggerWindowInfo> info = duel.trigger_window();
+            CHECK(info.has_value());
+            if (info.has_value()) {
+                CHECK(info->owner == 0 || info->owner == 1);
+                if (info->owner == 0) ai0.respond_window(duel);
+                else ai1.respond_window(duel);
+            }
+        } else if (duel.current_player() == 0) {
+            ai0.run_turn(duel);
+        } else {
+            ai1.run_turn(duel);
+        }
+        CHECK(monster_count(duel, 0) <= 5);
+        CHECK(monster_count(duel, 1) <= 5);
+        CHECK(duel.player(0).life_points <= lp0);  // LP never increases
+        CHECK(duel.player(1).life_points <= lp1);
+        lp0 = duel.player(0).life_points;
+        lp1 = duel.player(1).life_points;
+        const Phase p = duel.phase();
+        CHECK(p == Phase::Main1 || p == Phase::Battle ||
+              (duel.over() && p == Phase::Draw));
+        ++steps;
+    }
+    CHECK(duel.over());                    // reached a result under the cap
+    CHECK(steps < kStepCap);
+    CHECK(duel.winner() == 0 || duel.winner() == 1);
+    CHECK_EQ(ai0.errors(), 0);             // zero rejected operations
+    CHECK_EQ(ai1.errors(), 0);
+}
+
+TEST(ai_full_duel_with_batch2_cards_stays_legal_and_completes) {
+    // (6, 4): seat 0 reaches the Heavy Storm gate (level >= 6) and both
+    // seats run the Ring window policy (level >= 3).
+    run_full_duel_batch2(6, 4, 903);
+    run_full_duel_batch2(5, 5, 904);
+}

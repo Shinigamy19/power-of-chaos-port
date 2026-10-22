@@ -31,6 +31,9 @@ namespace poc::duel {
 // (Duel::has_effect public pre-check: a set Sangan or any vanilla body is
 // never flipped). Level <= 2 NEVER flips: the dumb AI leaves its set
 // bodies face-down (observable difficulty gap vs the >= 3 tier).
+// Trap Master (223) [T4b-4] rides this policy UNCHANGED: its OnFlipSelf
+// entry (destroy one random set spell/trap of the opponent) makes it
+// flip-worthy automatically - free removal, no extra gate needed.
 // The AI never calls enter_main2 [T4b-3]: it ends its turn right after
 // the Battle phase; Main Phase 2 is a human-facing feature.
 //
@@ -61,6 +64,18 @@ namespace poc::duel {
 //                                 level (hand-knowledge / random-discard
 //                                 effects are bad heuristics for now;
 //                                 documented policy).
+//   - Heavy Storm (1061) [T4b-4]: additionally gated at level >= 6, and
+//                                 only when the opponent controls >= 3
+//                                 spell/traps AND we control NONE (the
+//                                 real card wipes OUR set row too).
+//   - Graceful Charity (968) [T4b-4]: activate iff we hold <= 3 cards
+//                                 in hand at the scan (draw 3, random
+//                                 discard 2: only worth it small-handed;
+//                                 the generic level >= 3 gate applies).
+//   - Mystical Space Typhoon (1079), The Forceful Sentry (1077)
+//     [T4b-4]: NEVER activate, any level (targeting / hand-knowledge
+//                                 heuristics are out of scope, the same
+//                                 documented policy as Confiscation).
 //   - any other spell:            never (unknown effect).
 //
 // Monster summon/set: one normal summon per turn, monster zones must
@@ -121,6 +136,14 @@ namespace poc::duel {
 //   - level >= 3, OnAttackDeclared (Mirror Force): activate iff at
 //     least one face-up attack-position monster on the ATTACKER's side
 //     has atk >= 1000.
+//   - level >= 3, OnAttackDeclared (Ring of Destruction, 939) [T4b-4]:
+//     the candidate gate is evaluated PER CARD (an attack window can
+//     hold both traps; the first candidate whose gate passes fires):
+//     activate Ring iff we control a monster AND (our strongest atk
+//     <= 1000 - cheap symmetric burn - OR the attacking monster's atk
+//     exceeds our strongest - the battle would cost at least as much).
+//     With an empty own field Ring is NEVER activated (the op would
+//     resolve as a no-op and waste the trap).
 //   - a candidate set this turn is never activated (TrapJustSet
 //     legality is pre-checked, so the AI never generates engine
 //     rejections).

@@ -67,6 +67,31 @@ EffectTable EffectTable::builtin() {
     table.define(427, {EffectTiming::OnFlipSelf,  // Magician of Faith
                        {{OpKind::ReturnFirstSpellFromGyToHand, 0,
                          EffectTarget::Self}}});
+    // T4b-4 era spells/traps batch 2 (real master-catalog ids: 1061 /
+    // 939 / 223 / 1079 / 968 / 1077 — all six exist in the 1115-card
+    // master; the one ABSENT target, "Book of Moon", could not be
+    // substituted and is documented in effects.hpp).
+    table.define(1061, {EffectTiming::Ignition,  // Heavy Storm
+                        {{OpKind::DestroyAllSpellTraps, 0,
+                          EffectTarget::Both}}});
+    // Ring of Destruction: TIMING SIMPLIFICATION — registered as an
+    // OnAttackDeclared trap (this engine has no free trap window; see
+    // the timing note on EffectTiming in effects.hpp).
+    table.define(939, {EffectTiming::OnAttackDeclared,  // Ring of Destruction
+                       {{OpKind::DestroyOwnStrongestAndBurnBoth, 0,
+                         EffectTarget::Self}}});
+    table.define(223, {EffectTiming::OnFlipSelf,  // Trap Master
+                       {{OpKind::DestroyRandomSetSpellTrap, 0,
+                         EffectTarget::Opponent}}});
+    table.define(1079, {EffectTiming::Ignition,  // Mystical Space Typhoon
+                        {{OpKind::DestroyRandomSetSpellTrap, 0,
+                          EffectTarget::Opponent}}});
+    table.define(968, {EffectTiming::Ignition,  // Graceful Charity
+                       {{OpKind::Draw, 3, EffectTarget::Self},
+                        {OpKind::DiscardRandom, 2, EffectTarget::Self}}});
+    table.define(1077, {EffectTiming::Ignition,  // The Forceful Sentry
+                        {{OpKind::DiscardRandom, 1,
+                          EffectTarget::Opponent}}});
     return table;
 }
 

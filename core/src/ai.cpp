@@ -25,6 +25,13 @@ constexpr std::uint16_t kConfiscation = 1070;
 constexpr std::uint16_t kDelinquentDuo = 1071;
 constexpr std::uint16_t kCardDestruction = 1221;
 constexpr std::uint16_t kNoblemanOfCrossout = 1157;
+// T4b-4 batch 2 (real ids).
+constexpr std::uint16_t kHeavyStorm = 1061;           // gated spell
+constexpr std::uint16_t kGracefulCharity = 968;       // gated spell
+constexpr std::uint16_t kRingOfDestruction = 939;     // window policy
+// T4b-4 targeting effects: NEVER activated (documented policy in ai.hpp).
+constexpr std::uint16_t kMysticalSpaceTyphoon = 1079;
+constexpr std::uint16_t kForcefulSentry = 1077;
 
 // Documented policy thresholds (see the ai.hpp class docstring).
 constexpr int kMinLevelSetsTraps = 2;         // level >= 2 sets traps
@@ -39,6 +46,10 @@ constexpr int kMirrorForceMinAtk = 1000;      // attacker-side atk that triggers
 constexpr int kDominationMargin = 2;          // level 4..6: +2 monsters -> attack anyway
 constexpr int kMinLevelSwords = 4;            // T4b-2: Swords gate is level >= 4
 constexpr int kMinLevelFlipSummon = 3;        // T4b-3: level >= 3 flip-summons sets
+constexpr int kMinLevelHeavyStorm = 6;        // T4b-4: Heavy Storm gate is level >= 6
+constexpr int kHeavyStormOppStMin = 3;        // T4b-4: >= 3 enemy spell/traps
+constexpr int kGracefulMaxHand = 3;           // T4b-4: <= 3 cards in hand
+constexpr int kRingWeakOwnAtk = 1000;         // T4b-4: own strongest atk <= this -> Ring
 
 int required_tributes(const CardInstance &card) {
     const int level = card.props.level;
@@ -65,6 +76,16 @@ bool has_free_spell_trap_zone(const Duel &duel, int side) {
         if (!duel.player(side).spell_trap_zones[z].has_value()) return true;
     }
     return false;
+}
+
+// T4b-4: occupied spell/trap zones of a side (Heavy Storm's gate counts
+// the opponent's back row and the AI's own).
+int spell_trap_count(const Duel &duel, int side) {
+    int count = 0;
+    for (int z = 0; z < 5; ++z) {
+        if (duel.player(side).spell_trap_zones[z].has_value()) ++count;
+    }
+    return count;
 }
 
 // Strongest atk on a field (the AI reads real values, like the original).
@@ -232,11 +253,30 @@ int DuelAI::activate_spells(Duel &duel) {
                                 max_field_atk(duel, seat_) <
                                     max_field_atk(duel, 1 - seat_));
                     break;
+                case kHeavyStorm:
+                    // T4b-4: level >= 6, the opponent controls >= 3
+                    // spell/traps AND we control NONE - the real card
+                    // wipes OUR set row too, so the AI only fires it
+                    // into an empty own back row.
+                    activate = config_.level >= kMinLevelHeavyStorm &&
+                               spell_trap_count(duel, 1 - seat_) >=
+                                   kHeavyStormOppStMin &&
+                               spell_trap_count(duel, seat_) == 0;
+                    break;
+                case kGracefulCharity:
+                    // T4b-4: draw 3 + random-discard 2 is worth it only
+                    // with a SMALL hand (<= 3 cards at the scan; the
+                    // level >= 3 spell gate already applies above).
+                    activate =
+                        hand.size() <= static_cast<std::size_t>(kGracefulMaxHand);
+                    break;
                 case kConfiscation:
                 case kDelinquentDuo:
                 case kCardDestruction:
                 case kNoblemanOfCrossout:
-                    activate = false;  // hand-knowledge/random: never
+                case kMysticalSpaceTyphoon:
+                case kForcefulSentry:
+                    activate = false;  // hand-knowledge/targeting: never
                     break;
                 case kFusionSage:
                 default:
@@ -439,43 +479,68 @@ int DuelAI::respond_window(Duel &duel) {
         return actions;
     }
 
-    // First activatable candidate: pending_triggers already matches the
-    // window timing, so only the set-this-turn rule (TrapJustSet) can
-    // veto - pre-checked so the AI never generates engine rejections.
+    // First activatable candidate whose per-CARD gate passes:
+    // pending_triggers already matches the window timing, so only the
+    // set-this-turn rule (TrapJustSet) and the card's own heuristic can
+    // veto - both pre-checked so the AI never generates engine
+    // rejections. T4b-4: the heuristic is evaluated per candidate CARD
+    // because an OnAttackDeclared window now mixes Mirror Force and
+    // Ring of Destruction, whose gates differ; with a single card kind
+    // per timing the chosen zone is IDENTICAL to the previous
+    // first-candidate check (pinned by the unchanged T4b/T4b-2 tests).
     int zone = -1;
-    for (int z : duel.pending_triggers()) {
-        const auto &slot = duel.player(seat_).spell_trap_zones[z];
-        if (slot.has_value() && !slot->set_this_turn) {
-            zone = z;
-            break;
-        }
-    }
-    bool activate = zone >= 0;
-    if (config_.level <= kMaxLevelDumbWindows) {
-        activate = false;  // level <= 2: the dumb AI never activates
-    } else if (activate) {
-        if (info->timing == EffectTiming::OnSummon) {
-            const auto &summoned =
-                duel.monster_slot(info->summoned_player, info->summoned_zone);
-            const int summoned_atk =
-                summoned.has_value() ? summoned->props.atk() : 0;
-            activate = summoned_atk >= kTrapHoleMinAtk ||
+    if (config_.level > kMaxLevelDumbWindows) {
+        for (int z : duel.pending_triggers()) {
+            const auto &slot = duel.player(seat_).spell_trap_zones[z];
+            if (!slot.has_value() || slot->set_this_turn) continue;
+            bool gate = false;
+            if (info->timing == EffectTiming::OnSummon) {
+                const auto &summoned = duel.monster_slot(
+                    info->summoned_player, info->summoned_zone);
+                const int summoned_atk =
+                    summoned.has_value() ? summoned->props.atk() : 0;
+                gate = summoned_atk >= kTrapHoleMinAtk ||
                        monster_count(duel, seat_) == 0;
-        } else if (info->timing == EffectTiming::OnAttackDeclared) {
-            activate = false;
-            for (int z = 0; z < 5; ++z) {
-                const auto &slot = duel.monster_slot(info->attack_player, z);
-                if (!slot.has_value() || slot->face_down) continue;
-                if (slot->position != Position::Attack) continue;
-                if (slot->props.atk() >= kMirrorForceMinAtk) {
-                    activate = true;
-                    break;
+            } else if (info->timing == EffectTiming::OnAttackDeclared) {
+                if (slot->id == kRingOfDestruction) {
+                    // T4b-4 Ring of Destruction policy: the trap
+                    // sacrifices OUR own strongest monster and burns
+                    // BOTH players, so it fires only when we control a
+                    // monster AND (our strongest atk <= 1000 - cheap
+                    // symmetric burn - OR the attacker outguns our
+                    // strongest - the battle would cost at least as
+                    // much). Never with an empty own field: the op
+                    // would resolve as a no-op and waste the trap.
+                    const int our_strongest = max_field_atk(duel, seat_);
+                    const auto &attacker = duel.monster_slot(
+                        info->attack_player, info->attack_zone);
+                    const int attacker_atk =
+                        attacker.has_value() ? attacker->props.atk() : 0;
+                    gate = our_strongest > 0 &&
+                           (our_strongest <= kRingWeakOwnAtk ||
+                            attacker_atk > our_strongest);
+                } else {
+                    // Mirror Force heuristic (T4b, unchanged).
+                    for (int z2 = 0; z2 < 5; ++z2) {
+                        const auto &slot2 =
+                            duel.monster_slot(info->attack_player, z2);
+                        if (!slot2.has_value() || slot2->face_down) continue;
+                        if (slot2->position != Position::Attack) continue;
+                        if (slot2->props.atk() >= kMirrorForceMinAtk) {
+                            gate = true;
+                            break;
+                        }
+                    }
                 }
             }
-        } else {
-            activate = false;  // Ignition effects never sit in a window
+            // Ignition effects never sit in a window (gate stays false).
+            if (gate) {
+                zone = z;
+                break;
+            }
         }
     }
+    const bool activate = zone >= 0;
 
     if (activate) {
         const ActionError error = duel.activate_set_trap(zone);

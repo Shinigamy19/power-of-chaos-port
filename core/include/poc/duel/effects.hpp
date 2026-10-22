@@ -32,6 +32,13 @@ namespace poc::duel {
 //   response window (documented simplification: no chain in era PoC
 //   either); a destruction it causes queues self-triggers through the
 //   normal funnel, drained after the triggering action returns.
+// T4b-4 timing note: Ring of Destruction (939) is a Normal Trap in the
+// real game — activatable at any time in a chain. This engine has NO
+// free trap window, so it is registered under OnAttackDeclared (the
+// closest battle-flavored era timing: "the opponent attacks -> destroy
+// your strongest monster, both players take damage equal to its ATK").
+// Documented timing simplification, chosen over an OnSummon registration
+// because the burn plays as a battle response.
 enum class EffectTiming : std::uint8_t {
     Ignition,
     OnSummon,
@@ -121,6 +128,46 @@ enum class EffectTiming : std::uint8_t {
 //   one card; the remaining GY order is untouched (no shuffle — GYs are
 //   never shuffled anyway); no-op when the GY holds no spell.
 //   SIMPLIFICATION: the original lets you choose among the GY spells.
+// T4b-4 additions (appended; existing values keep their positions) — the
+// three new machinery ops. Like the T4b-3 flip ops these AUTO-RESOLVE by
+// op NAME (the EffectTarget field is recorded but IGNORED; the table
+// entries carry the semantically closest value) and they read REAL stats
+// even of face-down cards (local single-player data, like the AI):
+// - DestroyAllSpellTraps: BOTH sides fixed — every spell/trap card in
+//   BOTH players' spell/trap zones moves to its OWNER's graveyard (owner
+//   == controller in this engine). The activator's own row dies too (the
+//   real Heavy Storm text). Spell/trap destruction NEVER opens a window:
+//   self-triggers are a MONSTER-only timing. The activated spell itself
+//   is already off the field during resolution (removed from the hand
+//   before resolve_effect, pushed to the graveyard after), so it is
+//   never destroyed by its own effect.
+// - DestroyOwnStrongestAndBurnBoth: the effect CONTROLLER's own monster
+//   with the HIGHEST real ATK (any position, ties break to the LOWEST
+//   zone) moves to its controller's graveyard through the normal
+//   destroy_monster funnel (an OnDestroyedSelf trigger queues normally),
+//   then BOTH players lose LP equal to that monster's ATK READ AT
+//   RESOLUTION (no ATK/DEF modifiers exist in this engine yet, so this
+//   equals the printed stat today; the read happens off the destroyed
+//   copy, which keeps the value). No-op when the controller controls no
+//   monster: nothing is destroyed and NO burn happens (activating into
+//   an empty own field wastes the card — the AI pre-checks this). If the
+//   burn ends the duel the controller is checked first, so a simultaneous
+//   0/0 ends with the OPPONENT winning (this engine has no draws).
+//   Ring of Destruction: registered as an OnAttackDeclared trap (see the
+//   timing note on EffectTiming), the closest battle-flavored era window.
+// - DestroyRandomSetSpellTrap: the OPPONENT's spell/trap zones holding a
+//   FACE-DOWN card: ONE is picked uniformly at random with the Duel's own
+//   RNG and moves to its owner's graveyard (NOT the monster destruction
+//   funnel — spell/trap cards never trigger). No-op when the opponent
+//   controls no set spell/trap. SIMPLIFICATIONS vs the originals: the
+//   real Mystical Space Typhoon destroys ANY spell or trap on the field
+//   (every spell/trap card in this engine is face-down today — set is
+//   the only way to place them — so the set-only scoping is not
+//   observable yet; the face_down check is kept for future face-up
+//   support); the real Trap Master destroys only TRAP cards (this op
+//   does not check the card kind — a set spell can die to it); both
+//   originals let the player choose the target, this engine picks at
+//   random. Trap Master (OnFlipSelf) + Mystical Space Typhoon (Ignition).
 enum class OpKind : std::uint8_t {
     Draw,
     DestroyAllMonsters,
@@ -138,6 +185,10 @@ enum class OpKind : std::uint8_t {
     DestroyStrongestOpponentMonster,
     ReturnStrongestOpponentToHand,
     ReturnFirstSpellFromGyToHand,
+    // T4b-4 additions (appended; existing values keep their positions).
+    DestroyAllSpellTraps,
+    DestroyOwnStrongestAndBurnBoth,
+    DestroyRandomSetSpellTrap,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;
@@ -238,6 +289,49 @@ public:
     // Flip effects resolve INLINE (no response window, documented
     // simplification) both on flip summon and when the monster is flipped
     // by an attack; setting a monster never resolves one.
+    // T4b-4 era spells/traps batch 2 — six entries, all resolved with
+    // tools/pocextract against the same 1115-card master catalog. ONE
+    // planned target card was ABSENT and could not be substituted (see
+    // the note at the end); no name->id substitution was needed for the
+    // other six:
+    // - 1061 Heavy Storm (spell, kaiba pool): Ignition ->
+    //        DestroyAllSpellTraps (BOTH rows, faithful to the original -
+    //        your own set cards die too).
+    // - 939  Ring of Destruction (trap, kaiba pool): OnAttackDeclared ->
+    //        DestroyOwnStrongestAndBurnBoth. TIMING SIMPLIFICATION: the
+    //        real card is a Normal Trap activatable in any chain; this
+    //        engine has no free trap window, so it fires when the
+    //        OPPONENT attacks (see the timing note on EffectTiming).
+    // - 223  Trap Master (flip monster, yugi pool; 500/1100 real stats):
+    //        OnFlipSelf -> DestroyRandomSetSpellTrap (the real text
+    //        destroys ONE trap card on the field; see the op's
+    //        simplifications).
+    // - 1079 Mystical Space Typhoon (spell, in all three pools):
+    //        Ignition -> DestroyRandomSetSpellTrap (set-only scoping,
+    //        documented on the op; the real card hits any spell/trap).
+    // - 968  Graceful Charity (spell, yugi pool): Ignition -> Draw 3,
+    //        then discard 2 at RANDOM (the original lets the player
+    //        choose the discards; deck-out follows the usual draw
+    //        timing).
+    // - 1077 The Forceful Sentry (spell, kaiba pool): Ignition -> the
+    //        opponent discards 1 random card. Confiscation's GENTLER
+    //        TWIN (same engine op DiscardRandom(Opponent, 1); the real
+    //        card returns a chosen hand card to the Deck — the
+    //        random-discard and no-inspection simplifications of
+    //        Confiscation apply here too, so both twins play
+    //        identically in this engine).
+    // - ABSENT (documented, NOT substituted): "Book of Moon" does NOT
+    //        exist in the 1115-card master catalog — verified with
+    //        tools/pocextract (name scan 'book'/'moon' plus a
+    //        description scan for turn-face-down effects: The Shallow
+    //        Grave 1159 summons from the GY in face-down Defense, a
+    //        different mechanic; Curse of Fiend 1064 swaps battle
+    //        positions; Shadow of Eyes 1325 / Acid Trap Hole 684 /
+    //        Bombardment Beetle flip monsters face-UP, the opposite
+    //        direction). No card in the catalog turns an EXISTING
+    //        monster face-down, so the planned
+    //        SetStrongestOpponentFaceDown op would ship with no real
+    //        card to carry it: DROPPED rather than dead code.
     // Common era-2003 limits kept: no chain/negation (counter traps and
     // spell speed 2 responses are out of scope), immediate resolution.
     static EffectTable builtin();

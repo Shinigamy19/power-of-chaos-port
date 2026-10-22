@@ -578,6 +578,84 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 state.graveyard.erase(it);
                 break;
             }
+            // --- T4b-4: era spell/trap ops (auto-resolving, see effects.hpp)
+            case OpKind::DestroyAllSpellTraps: {
+                // BOTH spell/trap rows wiped to their OWNERS' graveyards
+                // (owner == controller in this engine; the activator's
+                // own set cards die too, the real Heavy Storm text). The
+                // activated spell is already off the field (removed from
+                // the hand before resolution), so nothing can double-
+                // destroy it. Spell/trap destruction NEVER opens a
+                // window (self-triggers are MONSTER timing only).
+                for (int p = 0; p < 2; ++p) {
+                    for (int z = 0; z < 5; ++z) {
+                        auto &slot = players_[p].spell_trap_zones[z];
+                        if (!slot.has_value()) continue;
+                        players_[p].graveyard.push_back(*slot);
+                        slot.reset();
+                    }
+                }
+                break;
+            }
+            case OpKind::DestroyOwnStrongestAndBurnBoth: {
+                // The effect CONTROLLER's own strongest monster (any
+                // position, ties break to the LOWEST zone - same pick as
+                // the T4b-3 strongest ops) dies through the normal
+                // funnel (OnDestroyedSelf triggers queue normally), then
+                // BOTH players lose its REAL atk READ AT RESOLUTION.
+                // No-op with an empty own field: nothing is destroyed
+                // and NO burn happens (the AI pre-checks this so the
+                // no-op never wastes its trap).
+                PlayerState &self = players_[owner];
+                int best = -1;
+                int best_atk = -1;
+                for (int z = 0; z < 5; ++z) {
+                    const auto &slot = self.monster_zones[z];
+                    if (!slot.has_value()) continue;
+                    const int atk = slot->props.atk();
+                    if (atk > best_atk) {
+                        best_atk = atk;
+                        best = z;
+                    }
+                }
+                if (best < 0) break;  // no monster: clean no-op
+                destroy_monster(owner, best);
+                // The burn is one atomic step: both LPs drop, then the
+                // loss check runs (controller first - a simultaneous 0
+                // ends with the opponent winning: no draws in this
+                // engine; documented).
+                self.life_points -= best_atk;
+                check_life_points(owner);
+                if (!over_) {
+                    players_[1 - owner].life_points -= best_atk;
+                    check_life_points(1 - owner);
+                }
+                break;
+            }
+            case OpKind::DestroyRandomSetSpellTrap: {
+                // The OPPONENT's spell/trap zones holding a FACE-DOWN
+                // card: ONE is picked uniformly at random with the
+                // Duel's own RNG and moves to its owner's graveyard.
+                // NOT the monster destruction funnel - spell/trap cards
+                // never trigger. No-op when nothing is set (the real
+                // Mystical Space Typhoon can also hit face-up cards;
+                // every st card in this engine is face-down today).
+                const int side = 1 - owner;
+                std::vector<int> candidates;
+                for (int z = 0; z < 5; ++z) {
+                    const auto &slot = players_[side].spell_trap_zones[z];
+                    if (slot.has_value() && slot->face_down) {
+                        candidates.push_back(z);
+                    }
+                }
+                if (candidates.empty()) break;  // nothing set: no-op
+                std::uniform_int_distribution<std::size_t> pick(
+                    0, candidates.size() - 1);
+                auto &slot = players_[side].spell_trap_zones[candidates[pick(rng_)]];
+                players_[side].graveyard.push_back(*slot);
+                slot.reset();
+                break;
+            }
         }
     }
     return revived_zone;
