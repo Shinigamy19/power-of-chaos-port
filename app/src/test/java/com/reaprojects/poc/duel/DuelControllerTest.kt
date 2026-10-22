@@ -259,6 +259,41 @@ class DuelControllerTest {
         assertTrue(published.isEmpty())
     }
 
+    // --------------------------------------------------- Main Phase 2 (T4b-3)
+
+    @Test
+    fun `enterMain2 submits the enter_main2 action and publishes the main2 state`() {
+        val before = state(current = 0)
+        val afterMain2 = state(current = 0).copy(phase = "main2")
+        fake.states.addAll(listOf(before, afterMain2))
+
+        val controller = newController()
+        controller.start()
+        controller.enterMain2()
+
+        // FakeEngine records every action(): the intent routes through the
+        // same submit() path as the other intents.
+        assertEquals(listOf(Triple(DuelController.KIND_ENTER_MAIN2, 0, 0)), fake.actions)
+        assertEquals(afterMain2, published.last())
+        assertEquals("main2", published.last().phase)
+        assertEquals(0, fake.aiRunTurnCalls)
+    }
+
+    @Test
+    fun `enterMain2 rejection surfaces onIllegal like the other intents`() {
+        fake.states.add(state())
+        fake.nextActionResult = 2  // WrongPhase ordinal
+
+        val controller = newController()
+        controller.start()
+        controller.enterMain2()
+
+        assertEquals(listOf("enter_main2" to 2), illegal)
+        // No state published after the rejection: engine state did not change.
+        assertEquals(1, published.size)
+        assertEquals(0, fake.aiRunTurnCalls)
+    }
+
     // ------------------------------------------------------ deck / options wiring
 
     @Test

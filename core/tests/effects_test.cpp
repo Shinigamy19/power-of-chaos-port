@@ -28,6 +28,11 @@ constexpr std::uint16_t kNoblemanOfCrossout = 1157;
 constexpr std::uint16_t kDelinquentDuo = 1071;
 constexpr std::uint16_t kCardDestruction = 1221;
 constexpr std::uint16_t kConfiscation = 1070;
+// T4b-3: flip monsters, all three verified present in the same 1115-card
+// master catalog (no substitution was needed; see EffectTable::builtin()).
+constexpr std::uint16_t kManEaterBug = 500;
+constexpr std::uint16_t kHaneHane = 540;
+constexpr std::uint16_t kMagicianOfFaith = 427;
 
 // Level-4 effect monster (same shape as duel_test.cpp's helper).
 CardInstance vanilla(std::uint16_t id, int atk, int def, int level = 4) {
@@ -917,4 +922,280 @@ TEST(vanilla_duel_never_opens_windows_and_keeps_t4a_behavior) {
     CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kPotOfGreed)),
              ActionError::NoEffect);
     CHECK_EQ(duel.player(0).hand.size(), 6u);  // 4 + turn-3 draw + turn-5 draw
+}
+
+// ------------------------------------------- T4b-3: flip effects (OnFlipSelf)
+
+TEST(man_eater_bug_flip_summon_destroys_the_strongest_including_a_set_monster) {
+    // P1 builds TWO monsters across two turns: a SET 2400 (the strongest,
+    // any position - the real card text says "regardless of position") and
+    // a face-up 1500. P0 sets Man-Eater Bug and flip-summons it on their
+    // following turn; the effect auto-targets the strongest.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000),
+                  {vanilla(kManEaterBug, 450, 600)}),
+        deck_with(uniform_deck(2, 37, 1000, 1000),
+                  {vanilla(9210, 2400, 2000), vanilla(9211, 1500, 1200)}),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);            // T1 P0 passes
+    CHECK_EQ(duel.set_monster(hand_index(duel, 1, 9210), {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);            // T2 P1
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, kManEaterBug), {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);            // T3 P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9211),
+                                Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);            // T4 P1
+    // T5 P0: the flip summon resolves the OnFlipSelf effect immediately.
+    CHECK_EQ(duel.change_position(0), ActionError::None);
+    CHECK(!duel.monster_slot(0, 0)->face_down);              // flipped face-up
+    CHECK(duel.monster_slot(0, 0)->position == Position::Attack);
+    // Strongest INCLUDING the set monster: the 2400 dies, the 1500 stays.
+    CHECK(!duel.monster_slot(1, 0).has_value());
+    CHECK(duel.monster_slot(1, 1).has_value());
+    CHECK_EQ(duel.monster_slot(1, 1)->id, 9211);
+    CHECK_EQ(duel.player(1).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(1).graveyard[0].id, 9210);
+    CHECK(duel.player(0).graveyard.empty());                 // nothing of ours
+    CHECK(!duel.trigger_window_open());                      // no self trigger
+    CHECK_EQ(duel.player(0).life_points, 8000);              // destruction only
+    CHECK_EQ(duel.player(1).life_points, 8000);
+}
+
+TEST(man_eater_bug_tie_breaks_to_the_lowest_zone_and_is_a_no_op_with_none) {
+    // (a) TIE: two equal-ATK monsters -> the LOWEST zone dies.
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 39, 1000, 1000),
+                      {vanilla(kManEaterBug, 450, 600)}),
+            deck_with(uniform_deck(2, 37, 1000, 1000),
+                      {vanilla(9220, 2000, 1500), vanilla(9221, 2000, 1500)}),
+            &test_table());
+        CHECK_EQ(duel.end_turn(), ActionError::None);        // T1 P0 passes
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9220),
+                                    Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);        // T2 P1
+        CHECK_EQ(duel.set_monster(hand_index(duel, 0, kManEaterBug), {}),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);        // T3 P0
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9221),
+                                    Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);        // T4 P1
+        CHECK_EQ(duel.change_position(0), ActionError::None);
+        CHECK(!duel.monster_slot(1, 0).has_value());         // lowest zone died
+        CHECK(duel.monster_slot(1, 1).has_value());
+        CHECK_EQ(duel.monster_slot(1, 1)->id, 9221);
+        CHECK_EQ(duel.player(1).graveyard.size(), 1u);
+        CHECK_EQ(duel.player(1).graveyard[0].id, 9220);
+    }
+    // (b) The opponent controls NO monster: the flip still lands, the
+    // effect is a clean no-op (no crash, nothing destroyed).
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 39, 1000, 1000),
+                      {vanilla(kManEaterBug, 450, 600)}),
+            uniform_deck(2, 40, 1000, 1000), &test_table());
+        CHECK_EQ(duel.set_monster(hand_index(duel, 0, kManEaterBug), {}),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.change_position(0), ActionError::None);
+        CHECK(!duel.monster_slot(0, 0)->face_down);          // pure flip
+        CHECK(duel.monster_slot(0, 0)->position == Position::Attack);
+        for (int z = 0; z < 5; ++z) CHECK(!duel.monster_slot(1, z).has_value());
+        CHECK(duel.player(1).graveyard.empty());
+        CHECK(!duel.trigger_window_open());
+    }
+}
+
+TEST(setting_a_flip_monster_never_resolves_its_effect) {
+    // P1's monster exists BEFORE P0 sets Man-Eater Bug: setting must not
+    // fire the destruction, and neither must the same-turn flip attempt
+    // (era rule); the effect fires only on the flip in a LATER turn.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 38, 1000, 1000),
+                  {vanilla(kManEaterBug, 450, 600)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000),
+                  {vanilla(9230, 2000, 1500)}),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);            // T1 P0 passes
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9230),
+                                Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);            // T2 P1
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, kManEaterBug), {}),
+             ActionError::None);
+    CHECK(!duel.trigger_window_open());
+    CHECK(duel.monster_slot(1, 0).has_value());  // setting fired NOTHING
+    // Same-turn flip attempt: rejected, still no effect.
+    CHECK_EQ(duel.change_position(0), ActionError::CannotChangeYet);
+    CHECK(duel.monster_slot(1, 0).has_value());
+    CHECK(duel.monster_slot(0, 0)->face_down);
+    CHECK_EQ(duel.end_turn(), ActionError::None);            // T4 P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);            // T5 P0
+    // NOW the flip is legal and the effect fires exactly once.
+    CHECK_EQ(duel.change_position(0), ActionError::None);
+    CHECK(!duel.monster_slot(1, 0).has_value());
+    CHECK_EQ(duel.player(1).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(1).graveyard[0].id, 9230);
+}
+
+TEST(flip_summon_resolves_only_on_flip_timing_table_entries) {
+    // Sangan (id 47) HAS a table entry - but with the OnDestroyedSelf
+    // timing. A flip must not run it: nothing is searched and nothing is
+    // drawn; only OnFlipSelf entries resolve on a flip.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 38, 1000, 1000),
+                  {vanilla(kSangan, 1000, 600)}),
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, kSangan), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    const std::size_t deck_before = duel.player(0).deck.size();
+    const std::size_t hand_before = duel.player(0).hand.size();
+    const std::size_t gy_before = duel.player(0).graveyard.size();
+    CHECK_EQ(duel.change_position(0), ActionError::None);    // flip is legal
+    CHECK(!duel.monster_slot(0, 0)->face_down);
+    // No OnFlipSelf entry -> the OnDestroyedSelf effect did NOT resolve.
+    CHECK_EQ(duel.player(0).deck.size(), deck_before);        // no search
+    CHECK_EQ(duel.player(0).hand.size(), hand_before);        // nothing added
+    CHECK_EQ(duel.player(0).graveyard.size(), gy_before);     // nothing moved
+}
+
+TEST(hane_hane_flip_returns_the_strongest_including_set_to_hand) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000),
+                  {vanilla(kHaneHane, 450, 500)}),
+        deck_with(uniform_deck(2, 37, 1000, 1000),
+                  {vanilla(9240, 2400, 2000), vanilla(9241, 1500, 1200)}),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);            // T1 P0 passes
+    CHECK_EQ(duel.set_monster(hand_index(duel, 1, 9240), {}),
+             ActionError::None);                              // SET 2400, zone 0
+    CHECK_EQ(duel.end_turn(), ActionError::None);            // T2 P1
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, kHaneHane), {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);            // T3 P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9241),
+                                Position::Attack, {}),
+             ActionError::None);                              // face-up 1500, zone 1
+    CHECK_EQ(duel.end_turn(), ActionError::None);            // T4 P1
+    CHECK_EQ(duel.change_position(0), ActionError::None);
+    // Strongest (2400, SET) returned to the OWNER's hand ...
+    CHECK(!duel.monster_slot(1, 0).has_value());
+    CHECK(hand_index(duel, 1, 9240) != static_cast<std::size_t>(-1));
+    // ... the weaker face-up monster is untouched ...
+    CHECK(duel.monster_slot(1, 1).has_value());
+    CHECK_EQ(duel.monster_slot(1, 1)->id, 9241);
+    // ... and a return is NOT a destruction: both GYs are unchanged.
+    CHECK(duel.player(1).graveyard.empty());
+    CHECK(duel.player(0).graveyard.empty());
+    CHECK(!duel.trigger_window_open());
+    CHECK(!duel.monster_slot(0, 0)->face_down);              // Hane-Hane flipped
+    CHECK(duel.monster_slot(0, 0)->position == Position::Attack);
+}
+
+TEST(magician_of_faith_returns_the_first_spell_from_the_graveyard) {
+    // P0's graveyard before the flip: [monster A, Pot of Greed,
+    // Confiscation]. The effect takes the FIRST SPELL (Pot), never the
+    // monster in front of it, and leaves the remaining GY order intact.
+    std::vector<CardInstance> d1 = {vanilla(kMagicianOfFaith, 300, 400),
+                                    spell(kPotOfGreed), spell(kConfiscation),
+                                    vanilla(9600, 1000, 1000)};
+    d1.insert(d1.end(), 36, vanilla(1, 1000, 1000));          // 40 cards
+    Duel duel = make_duel(std::move(d1),
+                          deck_with(uniform_deck(2, 39, 1000, 1000),
+                                    {vanilla(9610, 2400, 2000)}),
+                          &test_table());
+    // T1 P0: summon A (index 3: the hand leads with the extras).
+    CHECK_EQ(duel.normal_summon(3, Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9610),
+                                Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    // T3 P0: A dies in battle -> the MONSTER is the front of the GY.
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(0).graveyard[0].id, 9600);
+    // T4 P1 passes; T5 P0: two spells resolve into the GY, MoF is set.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kPotOfGreed)),
+             ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kConfiscation)),
+             ActionError::None);
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, kMagicianOfFaith), {}),
+             ActionError::None);
+    CHECK_EQ(duel.player(0).graveyard.size(), 3u);            // [A, Pot, Conf]
+    // T6 P1 passes; T7 P0: flip summon -> the FIRST SPELL returns.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::None);
+    CHECK(!duel.monster_slot(0, 0)->face_down);
+    CHECK(hand_index(duel, 0, kPotOfGreed) !=
+          static_cast<std::size_t>(-1));                      // Pot back in hand
+    CHECK_EQ(duel.player(0).graveyard.size(), 2u);
+    CHECK_EQ(duel.player(0).graveyard[0].id, 9600);           // monster kept
+    CHECK_EQ(duel.player(0).graveyard[1].id, kConfiscation);  // order preserved
+    CHECK(hand_index(duel, 0, kConfiscation) ==
+          static_cast<std::size_t>(-1));                      // only ONE spell
+}
+
+TEST(attack_into_a_set_flip_monster_flips_resolves_then_battles_and_queues) {
+    // P0 controls Sangan (real id 47, synthetic 2000 ATK so it is the
+    // strongest body) and a 1400 attacker; P1 SETs Man-Eater Bug. The
+    // attack flips the Bug FIRST, its effect destroys Sangan (the queued
+    // self-trigger waits), THEN the ATK-vs-ATK battle resolves with
+    // damage, and only after the battle does the self window open.
+    std::vector<CardInstance> d1 = {vanilla(kSangan, 2000, 1200),
+                                    vanilla(9650, 1400, 1000)};
+    d1.insert(d1.end(), 3, vanilla(1, 1000, 1000));   // opening hand
+    d1.insert(d1.end(), 34, vanilla(1, 1000, 1000));  // filler (search <= 1500)
+    std::vector<CardInstance> d2 = {vanilla(kManEaterBug, 450, 600)};
+    d2.insert(d2.end(), 39, vanilla(2, 1000, 1000));
+    Duel duel = make_duel(std::move(d1), std::move(d2), &test_table());
+    CHECK_EQ(duel.normal_summon(0, Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_monster(0, {}), ActionError::None);     // Bug, zone 0
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(0, Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(1, 0), ActionError::None);
+    // The flipped Bug died in battle to 1400 > 450, and the damage used
+    // the REAL ATK (the old DEF rule would have dealt none: 600 def).
+    CHECK(!duel.monster_slot(1, 0).has_value());
+    CHECK_EQ(duel.player(1).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(1).graveyard[0].id, kManEaterBug);
+    CHECK_EQ(duel.player(1).life_points, 8000 - 950);         // 1400 - 450
+    // Sangan was destroyed by the FLIP effect BEFORE the damage step
+    // (it was the strongest body; the 1400 attacker survived it).
+    CHECK(!duel.monster_slot(0, 0).has_value());
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(0).graveyard[0].id, kSangan);
+    CHECK(duel.monster_slot(0, 1).has_value());
+    CHECK(duel.monster_slot(0, 1)->attacked_this_turn);
+    // The queued self-trigger opens AFTER the battle fully resolved.
+    CHECK(duel.trigger_window_open());
+    auto info = duel.trigger_window();
+    CHECK(info.has_value());
+    if (info.has_value()) {
+        CHECK(info->timing == EffectTiming::OnDestroyedSelf);
+        CHECK_EQ(info->owner, 0);
+    }
+    CHECK(duel.pending_triggers().empty());
+    // The window blocks play until the controller answers it.
+    CHECK_EQ(duel.end_turn(), ActionError::WindowOpen);
+    const std::size_t deck_before = duel.player(0).deck.size();
+    const std::size_t hand_before = duel.player(0).hand.size();
+    CHECK_EQ(duel.activate_self_trigger(), ActionError::None);
+    CHECK(!duel.trigger_window_open());
+    CHECK_EQ(duel.player(0).hand.size(), hand_before + 1);    // the search
+    CHECK_EQ(duel.player(0).deck.size(), deck_before - 1);
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);            // Sangan stays
 }

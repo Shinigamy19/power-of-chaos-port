@@ -55,6 +55,18 @@ EffectTable EffectTable::builtin() {
                         {{OpKind::DiscardHandDraw, 0, EffectTarget::Both}}});
     table.define(1070, {EffectTiming::Ignition,  // Confiscation
                         {{OpKind::DiscardRandom, 1, EffectTarget::Opponent}}});
+    // T4b-3 flip monsters (real master-catalog ids: 500 / 540 / 427 — all
+    // three exist in the 1115-card master, NO substitution; see effects.hpp
+    // for the auto-target op rules).
+    table.define(500, {EffectTiming::OnFlipSelf,  // Man-Eater Bug
+                       {{OpKind::DestroyStrongestOpponentMonster, 0,
+                         EffectTarget::Opponent}}});
+    table.define(540, {EffectTiming::OnFlipSelf,  // Hane-Hane
+                       {{OpKind::ReturnStrongestOpponentToHand, 0,
+                         EffectTarget::Opponent}}});
+    table.define(427, {EffectTiming::OnFlipSelf,  // Magician of Faith
+                       {{OpKind::ReturnFirstSpellFromGyToHand, 0,
+                         EffectTarget::Self}}});
     return table;
 }
 

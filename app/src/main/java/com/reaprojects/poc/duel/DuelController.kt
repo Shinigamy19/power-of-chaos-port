@@ -104,6 +104,14 @@ class DuelController(
 
     fun enterBattle() = submit(KIND_ENTER_BATTLE, 0, 0)
 
+    /**
+     * Battle -> Main Phase 2 (T4b-3, era rule: legal from Battle even
+     * with zero attacks). Rejections (WrongPhase outside Battle,
+     * WindowOpen, DuelOver) reach the listener exactly like every other
+     * intent, through [submit].
+     */
+    fun enterMain2() = submit(KIND_ENTER_MAIN2, 0, 0)
+
     /** `targetZone == -1` is a direct attack. */
     fun attack(myZone: Int, targetZone: Int) = submit(KIND_ATTACK, myZone, targetZone)
 
@@ -223,6 +231,7 @@ class DuelController(
         const val KIND_SET_ST = "set_st"
         const val KIND_ACTIVATE_SPELL = "activate_spell"
         const val KIND_ENTER_BATTLE = "enter_battle"
+        const val KIND_ENTER_MAIN2 = "enter_main2"  // T4b-3: Battle -> Main Phase 2
         const val KIND_ATTACK = "attack"
         const val KIND_CHANGE_POS = "change_pos"
         const val KIND_ACTIVATE_TRAP = "activate_trap"

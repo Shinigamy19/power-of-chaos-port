@@ -90,4 +90,15 @@ class DuelStateParseTest {
         assertFalse(s.window.open)
         assertEquals(emptyList<Int>(), s.window.zones)
     }
+
+    @Test
+    fun `ActionErrors names mirror the native ActionError enum`() {
+        // Native order in core/include/poc/duel/duel.hpp ends:
+        // ... TrapJustSet, WindowOpen, AttackLocked.
+        assertEquals("TrapJustSet", ActionErrors.name(17))
+        assertEquals("WindowOpen", ActionErrors.name(18))
+        assertEquals("AttackLocked", ActionErrors.name(19))
+        // Out-of-range falls back instead of crashing.
+        assertEquals("Error#99", ActionErrors.name(99))
+    }
 }

@@ -53,7 +53,11 @@ import java.util.concurrent.Executors
  *   automatically when the required count is marked.
  * - Battle: tap "Atacar", tap your monster, then tap an enemy target (or
  *   "Directo" when their monster zones are empty).
- * - "Cambiar" flips your selected monster's battle position.
+ * - "Cambiar" flips your selected monster's battle position - on a
+ *   FACE-DOWN monster it performs a FLIP SUMMON (era-2003: illegal the
+ *   turn it was set; the engine rejects, the toast explains).
+ * - "Principal 2" (enabled only in the Battle phase, player's turn, no
+ *   window) enters Main Phase 2 - legal even with zero attacks.
  * - Trigger window: per-candidate-zone trap buttons + "No".
  * Illegal actions arrive as toasts; they never crash.
  *
@@ -117,6 +121,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var btnChange: Button
     private lateinit var btnDirect: Button
     private lateinit var btnEndTurn: Button
+    private lateinit var btnMain2: Button
     private lateinit var muteButton: ImageButton
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -324,6 +329,13 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             controller.endTurn()
             clearSelection()
         }
+        // Main Phase 2 (T4b-3): sits next to "Fin de turno"; enabled only
+        // in the Battle phase of the PLAYER's turn with no window open
+        // (era rule: legal even with zero attacks).
+        btnMain2 = actionButton("Principal 2") {
+            controller.enterMain2()
+            exitModes()
+        }
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(btnSummon)
@@ -332,6 +344,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             addView(btnAttack)
             addView(btnChange)
             addView(btnDirect)
+            addView(btnMain2)
             addView(btnEndTurn)
         }
         root.addView(
@@ -613,6 +626,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             btnAttack.isEnabled = false
             btnChange.isEnabled = false
             btnDirect.visibility = View.GONE
+            btnMain2.isEnabled = false
             btnEndTurn.isEnabled = false
             return
         }
@@ -627,6 +641,11 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         btnChange.isEnabled = state.canAct.changePos && !changeMode
         val enemyFieldEmpty = state.mon[1].all { it == null }
         btnDirect.visibility = if (attackMode && attackFromZone >= 0 && enemyFieldEmpty) View.VISIBLE else View.GONE
+        // Main Phase 2 (T4b-3): Battle phase + player's turn + no open
+        // window (can_act carries no enter_main2 key, so the phase/current
+        // fields of DuelState drive this - the engine still validates).
+        btnMain2.isEnabled = state.phase == "battle" && state.current == 0 &&
+            !state.window.open && !state.over
         btnEndTurn.isEnabled = state.canAct.endTurn
     }
 

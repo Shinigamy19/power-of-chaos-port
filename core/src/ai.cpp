@@ -38,6 +38,7 @@ constexpr int kTrapHoleMinAtk = 1500;         // summoned atk that triggers Trap
 constexpr int kMirrorForceMinAtk = 1000;      // attacker-side atk that triggers Mirror Force
 constexpr int kDominationMargin = 2;          // level 4..6: +2 monsters -> attack anyway
 constexpr int kMinLevelSwords = 4;            // T4b-2: Swords gate is level >= 4
+constexpr int kMinLevelFlipSummon = 3;        // T4b-3: level >= 3 flip-summons sets
 
 int required_tributes(const CardInstance &card) {
     const int level = card.props.level;
@@ -132,11 +133,45 @@ int DuelAI::run_turn(Duel &duel) {
 
 int DuelAI::main_phase(Duel &duel) {
     int actions = 0;
+    // T4b-3: flip summons run FIRST, at the start of Main1 (a flip effect
+    // can open a self-trigger window; the harness answers it and calls
+    // run_turn again, which re-enters here only in Main1).
+    actions += flip_set_monsters(duel);
+    if (duel.over() || duel.trigger_window_open()) return actions;
     actions += set_traps(duel);  // spell/trap setup FIRST, like the originals
     if (duel.over() || duel.trigger_window_open()) return actions;
     actions += activate_spells(duel);
     if (duel.over() || duel.trigger_window_open()) return actions;
     actions += summon_or_set_monster(duel);
+    return actions;
+}
+
+int DuelAI::flip_set_monsters(Duel &duel) {
+    // T4b-3 (see ai.hpp): level <= 2 NEVER flips - observable difficulty
+    // gap vs the >= 3 tier. Every flip pre-checks its legality through
+    // public reads, so no engine rejection (errors_) can happen here.
+    if (config_.level < kMinLevelFlipSummon) return 0;
+    int actions = 0;
+    for (int z = 0; z < 5; ++z) {
+        // A flip effect may have opened a window (its destruction queued a
+        // self-trigger): the remaining flips wait for the harness instead
+        // of generating a WindowOpen rejection.
+        if (duel.over() || duel.trigger_window_open()) break;
+        const auto &slot = duel.monster_slot(seat_, z);
+        if (!slot.has_value() || !slot->face_down) continue;
+        // Era rule: no flip the turn the monster was set. At Main1 the
+        // flag has already been cleared by begin_turn, so a face-down
+        // body with set_this_turn still true was set THIS turn (defensive
+        // guard - covers re-entrant calls before begin_turn clears it).
+        if (slot->set_this_turn) continue;
+        if (slot->position_changed_this_turn) continue;  // once per turn
+        // Only cards that actually carry a flip effect are worth flipping
+        // (public pre-check of the duel's table; Sangan-style entries of a
+        // different timing do not qualify).
+        if (!duel.has_effect(slot->id, EffectTiming::OnFlipSelf)) continue;
+        note(duel.change_position(z));  // non-None = logic error -> errors++
+        ++actions;
+    }
     return actions;
 }
 
@@ -234,6 +269,12 @@ int DuelAI::summon_or_set_monster(Duel &duel) {
     bool selected = false;
     if (config_.level < kMinLevelSmartSelection) {
         // level <= 3: the FIRST playable monster; never tribute-summons.
+        // T4b-3 pre-check fix: a no-tribute summon still needs a FREE
+        // zone - with all five zones full NOTHING is playable, so return
+        // instead of asking the engine and collecting its ZoneFull
+        // rejection in errors() (the level >= 4 branch below already folds
+        // `free > 0` into its playability test).
+        if (free == 0) return 0;
         for (std::size_t i = 0; i < me.hand.size(); ++i) {
             const CardInstance &card = me.hand[i];
             if (!card.props.is_monster()) continue;

@@ -29,6 +29,10 @@ constexpr std::uint16_t kNoblemanOfCrossout = 1157;
 constexpr std::uint16_t kDelinquentDuo = 1071;
 constexpr std::uint16_t kCardDestruction = 1221;
 constexpr std::uint16_t kConfiscation = 1070;
+// T4b-3: flip monsters (real ids, see EffectTable::builtin()).
+constexpr std::uint16_t kManEaterBug = 500;
+constexpr std::uint16_t kHaneHane = 540;
+constexpr std::uint16_t kMagicianOfFaith = 427;
 
 // Synthetic vanilla helpers (same shape as duel_test/effects_test).
 CardInstance vanilla(std::uint16_t id, int atk, int def, int level = 4) {
@@ -779,4 +783,219 @@ TEST(ai_respond_window_always_takes_the_self_trigger_search_at_any_level) {
     CHECK(!duel.trigger_window_open());  // answered in one call
     CHECK_EQ(duel.player(0).hand.size(), hand_before + 1);  // the search
     CHECK(graveyard_has(duel, 0, kSangan));  // Sangan stays in the GY
+}
+
+// ------------------------------------------------ T4b-3: AI flip policy
+
+TEST(ai_flip_summons_from_level3_only_and_never_the_turn_it_was_set) {
+    auto craft = [] {
+        return make_duel(
+            deck_with(uniform_deck(1, 37, 1400, 1000),
+                      {vanilla(kManEaterBug, 450, 600)}),
+            uniform_deck(2, 40, 1000, 1000));
+    };
+    // (a) level 3: set on a PREVIOUS turn -> flip-summoned at the start
+    // of Main1 (the monster ends the turn face-up in attack position).
+    {
+        Duel duel = craft();
+        CHECK_EQ(duel.set_monster(0, {}), ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        DuelAI ai(0, AIConfig{3, 42});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(duel.monster_slot(0, 0).has_value());
+        CHECK(!duel.monster_slot(0, 0)->face_down);
+        CHECK(duel.monster_slot(0, 0)->position == Position::Attack);
+        CHECK_EQ(duel.monster_slot(0, 0)->id, kManEaterBug);
+    }
+    // (b) level 1 (the <= 2 tier): NEVER flips - observable difficulty
+    // gap vs level 3: the monster stays set for the whole turn.
+    {
+        Duel duel = craft();
+        CHECK_EQ(duel.set_monster(0, {}), ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        DuelAI ai(0, AIConfig{1, 42});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(duel.monster_slot(0, 0).has_value());
+        CHECK(duel.monster_slot(0, 0)->face_down);  // still set
+    }
+    // (c) level 3 but the monster was set THIS turn: the AI pre-checks
+    // set_this_turn (the engine would reject with CannotChangeYet, and
+    // errors() must stay 0 - no rejection is ever generated).
+    {
+        Duel duel = craft();
+        CHECK_EQ(duel.set_monster(0, {}), ActionError::None);
+        DuelAI ai(0, AIConfig{3, 42});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(duel.monster_slot(0, 0)->face_down);  // not flipped
+    }
+}
+
+TEST(ai_never_flip_summons_a_card_without_an_on_flip_self_entry) {
+    // Sangan (id 47) HAS a table entry - but with the OnDestroyedSelf
+    // timing: only OnFlipSelf entries are worth a flip summon, so a
+    // level-3 AI leaves its set Sangan alone.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1400, 1000),
+                  {vanilla(kSangan, 1000, 600)}),
+        uniform_deck(2, 40, 1000, 1000));
+    CHECK_EQ(duel.set_monster(0, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    DuelAI ai(0, AIConfig{3, 42});
+    CHECK(ai.run_turn(duel) > 0);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(duel.monster_slot(0, 0)->face_down);  // no OnFlipSelf entry
+}
+
+TEST(ai_level2_with_a_full_field_pre_checks_the_zone_instead_of_zone_full) {
+    // Five manual bodies fill every monster zone; the level-2 AI still
+    // holds monsters in hand. The level <= 3 candidate branch must
+    // pre-check the FREE zone (like the level >= 4 branch already does)
+    // instead of asking the engine and collecting a ZoneFull rejection -
+    // errors() has to stay 0 under every board the AI can reach.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 30, 1000, 1000),
+                  {vanilla(9701, 1400, 1000), vanilla(9702, 1400, 1000),
+                   vanilla(9703, 1400, 1000), vanilla(9704, 1400, 1000),
+                   vanilla(9705, 1400, 1000), vanilla(9706, 1400, 1000),
+                   vanilla(9707, 1400, 1000)}),
+        uniform_deck(2, 40, 1000, 1000));
+    CHECK_EQ(duel.normal_summon(0, Position::Attack, {}), ActionError::None);
+    for (int i = 0; i < 4; ++i) {  // one more body per own turn
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.normal_summon(0, Position::Attack, {}), ActionError::None);
+    }
+    CHECK_EQ(monster_count(duel, 0), 5);  // field completely full
+
+    // One more turn cycle: the summon budget is free again and the field
+    // is still full, so the AI's ONLY remaining move would be a summon.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    const std::size_t hand_before = duel.player(0).hand.size();
+    DuelAI ai(0, AIConfig{2, 42});
+    CHECK(ai.run_turn(duel) > 0);
+    CHECK_EQ(ai.errors(), 0);                // RED: ZoneFull used to leak here
+    CHECK_EQ(monster_count(duel, 0), 5);     // still five bodies
+    CHECK_EQ(duel.player(0).hand.size(), hand_before);  // nothing summonable
+}
+
+// T4b-3: same shape as full_ai_deck, but the eleven weak filler slots are
+// REAL flip monsters (450/450/300 ATK -> both AIs set them face-down, the
+// engine flips them when they are attacked, and a level >= 3 AI flip-
+// summons its own at Main1 start).
+// T4b-3: 40-card decks crafted so flips are OBSERVABLE in a full game
+// (the flip observation samples END-OF-STEP state: a monster that flips
+// AND dies inside the same AI turn is invisible to it):
+// - EVERY monster is a real flip card (Man-Eater Bug / Hane-Hane /
+//   Magician of Faith: real ids, real OnFlipSelf table entries, synthetic
+//   stats like everywhere else in these tests). All are weak (atk <=
+//   1000), so both AIs set them face-down, and because they ALL carry an
+//   OnFlipSelf entry a level >= 3 AI flip-summons its own at Main1 start
+//   (the AI pre-check would skip a body without an entry).
+// - the real DEFs (600/500/400) vs 450-atk attackers make most attacks
+//   into a set body UNFAVORABLE for levels >= 4, so the set usually
+//   reaches the OWNER'S next turn, where it gets flip-summoned - and a
+//   flip-summoned monster ends the owner's turn face-up in attack
+//   position, which is exactly what the end-of-step sampler sees.
+// - no beaters and no board wipes: the games end through battle churn or
+//   deck-out; the 4 traps keep trigger windows live.
+std::vector<CardInstance> flip_full_deck(std::uint16_t base_id) {
+    std::vector<CardInstance> d;
+    for (int i = 0; i < 12; ++i) d.push_back(vanilla(kManEaterBug, 450, 600));
+    for (int i = 0; i < 12; ++i) d.push_back(vanilla(kHaneHane, 450, 500));
+    for (int i = 0; i < 9; ++i) d.push_back(vanilla(kMagicianOfFaith, 300, 400));
+    // Three NON-flip bodies per deck (deck-distinct ids): the AI's
+    // has_effect pre-check must leave THESE set bodies face-down.
+    for (int i = 0; i < 3; ++i) d.push_back(vanilla(base_id + 5, 450, 600));
+    d.push_back(trap(kTrapHole));
+    d.push_back(trap(kTrapHole));
+    d.push_back(trap(kMirrorForce));
+    d.push_back(trap(kMirrorForce));
+    return d;  // exactly 40 cards
+}
+
+// The S5 invariants over a deck that actually exercises flip monsters,
+// PLUS two T4b-3 pins: the phase NEVER becomes Main2 (the AI never calls
+// enter_main2 - it ends its turn right after Battle), and at least one
+// face-down -> face-up flip really happened along the way.
+void run_full_duel_with_flip_monsters(int level0, int level1,
+                                      std::uint32_t seed) {
+    DuelConfig config;  // shuffle_decks = true: realistic seeded games
+    Duel duel(flip_full_deck(9000), flip_full_deck(9500), config, seed,
+              &test_table());
+    duel.start();
+    DuelAI ai0(0, AIConfig{level0, 42});
+    DuelAI ai1(1, AIConfig{level1, 43});
+    int steps = 0;
+    constexpr int kStepCap = 5000;
+    int lp0 = duel.player(0).life_points;
+    int lp1 = duel.player(1).life_points;
+    bool was_down[2][5] = {};
+    std::uint16_t was_id[2][5] = {};
+    int observed_flips = 0;
+    while (!duel.over() && steps < kStepCap) {
+        if (duel.trigger_window_open()) {
+            std::optional<Duel::TriggerWindowInfo> info = duel.trigger_window();
+            CHECK(info.has_value());
+            if (info.has_value()) {
+                CHECK(info->owner == 0 || info->owner == 1);
+                if (info->owner == 0) ai0.respond_window(duel);
+                else ai1.respond_window(duel);
+            }
+        } else if (duel.current_player() == 0) {
+            ai0.run_turn(duel);
+        } else {
+            ai1.run_turn(duel);
+        }
+        CHECK(monster_count(duel, 0) <= 5);
+        CHECK(monster_count(duel, 1) <= 5);
+        CHECK(duel.player(0).life_points <= lp0);  // LP never increases
+        CHECK(duel.player(1).life_points <= lp1);
+        lp0 = duel.player(0).life_points;
+        lp1 = duel.player(1).life_points;
+        const Phase p = duel.phase();
+        // Main2 is REJECTED here on purpose: only a human can enter it
+        // (documented AI policy - the AI ends its turn after Battle).
+        // Draw appears ONLY as the deck-out end state: begin_turn's draw
+        // attempt that empties the deck leaves the phase on Draw with the
+        // duel already over (era-2003 loss timing).
+        CHECK(p == Phase::Main1 || p == Phase::Battle ||
+              (duel.over() && p == Phase::Draw));
+        // Flip observation: a slot that was face-down last step now shows
+        // the same id face-up (engine attack flip or AI flip summon).
+        for (int side = 0; side < 2; ++side) {
+            for (int z = 0; z < 5; ++z) {
+                const auto &slot = duel.monster_slot(side, z);
+                if (slot.has_value()) {
+                    if (!slot->face_down && was_down[side][z] &&
+                        was_id[side][z] == slot->id) {
+                        ++observed_flips;
+                    }
+                    was_down[side][z] = slot->face_down;
+                    was_id[side][z] = slot->id;
+                } else {
+                    was_down[side][z] = false;
+                    was_id[side][z] = 0;
+                }
+            }
+        }
+        ++steps;
+    }
+    CHECK(duel.over());                    // reached a result under the cap
+    CHECK(steps < kStepCap);
+    CHECK(duel.winner() == 0 || duel.winner() == 1);
+    CHECK_EQ(ai0.errors(), 0);             // zero rejected operations
+    CHECK_EQ(ai1.errors(), 0);
+    CHECK(observed_flips > 0);             // flips were really exercised
+}
+
+TEST(ai_full_duel_with_flip_monsters_stays_legal_and_never_enters_main2) {
+    run_full_duel_with_flip_monsters(5, 5, 901);
+    run_full_duel_with_flip_monsters(1, 9, 902);
 }

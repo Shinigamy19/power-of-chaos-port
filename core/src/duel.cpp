@@ -108,6 +108,18 @@ ActionError Duel::enter_battle() {
     return ActionError::None;
 }
 
+ActionError Duel::enter_main2() {
+    // T4b-3: Battle -> Main2, legal with ZERO attacks too (era rule).
+    // From Main1 (a turn always starts there) and from Main2 itself the
+    // Battle-only gate returns WrongPhase; DuelOver/WindowOpen follow the
+    // same ordering as enter_battle.
+    if (over_) return ActionError::DuelOver;
+    if (window_.open) return ActionError::WindowOpen;
+    if (phase_ != Phase::Battle) return ActionError::WrongPhase;
+    phase_ = Phase::Main2;
+    return ActionError::None;
+}
+
 ActionError Duel::tribute_summon(std::size_t hand_index, Position position,
                                  const std::vector<int> &tribute_zones,
                                  bool face_down) {
@@ -213,7 +225,36 @@ ActionError Duel::change_position(int zone) {
     PlayerState &state = players_[current_];
     auto &slot = state.monster_zones[zone];
     if (!slot.has_value()) return ActionError::InvalidTarget;
-    if (slot->face_down) return ActionError::CannotChangeYet;  // flip summon: T4b
+    if (slot->face_down) {
+        // --- T4b-3: FLIP SUMMON (the face-down branch used to reject
+        // with CannotChangeYet). Era-2003 legality: no flip the turn the
+        // monster was set, and at most one flip/position change per turn.
+        // The once-per-turn check reuses position_changed_this_turn (the
+        // same flag every other position change sets - no dedicated flag:
+        // a face-down monster can only carry it via an earlier flip, and
+        // after a flip it is face-up anyway, so the flag alone makes the
+        // flip legal EXACTLY once per turn).
+        if (slot->set_this_turn) return ActionError::CannotChangeYet;
+        if (slot->position_changed_this_turn) return ActionError::AlreadyChanged;
+        slot->face_down = false;
+        slot->position = Position::Attack;  // flip summons into attack
+        slot->position_changed_this_turn = true;
+        // The OnFlipSelf effect resolves IMMEDIATELY - no response window
+        // (documented simplification: effects in this engine never have a
+        // chain, era PoC included). Setting a monster never resolves one.
+        if (effects_ != nullptr) {
+            const CardEffect *effect = effects_->find(slot->id);
+            if (effect != nullptr &&
+                effect->timing == EffectTiming::OnFlipSelf) {
+                resolve_effect(current_, *effect);
+            }
+        }
+        // A destroy op inside the flip effect may have queued self-triggers
+        // (e.g. the flipped Man-Eater Bug kills the opponent's Sangan):
+        // with no other window open they open now, after the action.
+        open_next_self_trigger();
+        return ActionError::None;
+    }
     if (slot->summoned_this_turn) return ActionError::CannotChangeYet;
     if (slot->position_changed_this_turn) return ActionError::AlreadyChanged;
     slot->position = slot->position == Position::Attack ? Position::Defense
@@ -480,6 +521,63 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 state.deck.erase(best);
                 break;
             }
+            // --- T4b-3: flip-effect ops (auto-targeting, see effects.hpp) ---
+            case OpKind::DestroyStrongestOpponentMonster: {
+                // Opponent of the effect controller; HIGHEST real atk,
+                // ANY position (set monsters qualify - the real Man-Eater
+                // Bug text says "regardless of position"); strict > keeps
+                // the LOWEST zone on ties; no-op with an empty field.
+                const int side = 1 - owner;
+                int best = -1;
+                int best_atk = -1;
+                for (int z = 0; z < 5; ++z) {
+                    const auto &slot = players_[side].monster_zones[z];
+                    if (!slot.has_value()) continue;
+                    const int atk = slot->props.atk();
+                    if (atk > best_atk) {
+                        best_atk = atk;
+                        best = z;
+                    }
+                }
+                if (best >= 0) destroy_monster(side, best);  // normal funnel
+                break;
+            }
+            case OpKind::ReturnStrongestOpponentToHand: {
+                // Same pick as above (strongest incl. set, ties to the
+                // lowest zone); the card goes to its OWNER's hand (owner
+                // == controller in this engine) and the zone simply
+                // clears - a return is NOT a destruction, so no trigger.
+                const int side = 1 - owner;
+                int best = -1;
+                int best_atk = -1;
+                for (int z = 0; z < 5; ++z) {
+                    const auto &slot = players_[side].monster_zones[z];
+                    if (!slot.has_value()) continue;
+                    const int atk = slot->props.atk();
+                    if (atk > best_atk) {
+                        best_atk = atk;
+                        best = z;
+                    }
+                }
+                if (best < 0) break;  // no monster: no-op
+                PlayerState &target = players_[side];
+                target.hand.push_back(*target.monster_zones[best]);
+                target.monster_zones[best].reset();
+                break;
+            }
+            case OpKind::ReturnFirstSpellFromGyToHand: {
+                // The effect controller's OWN graveyard, FRONT first (GY
+                // order = oldest at the front): exactly one spell-type
+                // card, the remaining order is untouched (no shuffle).
+                PlayerState &state = players_[owner];
+                auto it = std::find_if(
+                    state.graveyard.begin(), state.graveyard.end(),
+                    [](const CardInstance &c) { return c.props.is_spell(); });
+                if (it == state.graveyard.end()) break;  // no spell: no-op
+                state.hand.push_back(*it);
+                state.graveyard.erase(it);
+                break;
+            }
         }
     }
     return revived_zone;
@@ -632,6 +730,14 @@ std::optional<Duel::TriggerWindowInfo> Duel::trigger_window() const {
     return info;
 }
 
+bool Duel::has_effect(std::uint16_t id, EffectTiming timing) const {
+    // T4b-3 read-only query (see duel.hpp): vanilla Duels (no table) never
+    // report an effect, so the AI's flip pre-check stays conservative.
+    if (effects_ == nullptr) return false;
+    const CardEffect *effect = effects_->find(id);
+    return effect != nullptr && effect->timing == timing;
+}
+
 void Duel::resume_pending_attack(int attacker_player, int my_zone,
                                  int opponent_zone) {
     if (over_) return;
@@ -666,6 +772,33 @@ void Duel::resolve_attack_damage(int attacker, int my_zone, int opponent_zone) {
     }
     PlayerState &target_side = players_[target_player];
     auto &target_slot = target_side.monster_zones[opponent_zone];
+
+    // T4b-3 era-2003 flip-on-attack: attacking a SET monster flips it
+    // face-up into ATTACK position BEFORE any stat comparison and resolves
+    // its OnFlipSelf effect right away (same inline resolution as a flip
+    // summon, no window). The battle below then compares ATK vs ATK -
+    // whatever the card's real DEF says. (A direct attack never reaches
+    // this branch; resume_pending_attack shares this path by design, so an
+    // attack delayed by a trigger window flips the target at damage time.)
+    if (target_slot->face_down) {
+        target_slot->face_down = false;
+        target_slot->position = Position::Attack;
+        if (effects_ != nullptr) {
+            const CardEffect *flip = effects_->find(target_slot->id);
+            if (flip != nullptr && flip->timing == EffectTiming::OnFlipSelf) {
+                resolve_effect(target_player, *flip);
+            }
+        }
+        // The flip effect may remove a combatant (Man-Eater Bug destroys
+        // the attacker, Hane-Hane returns it to the hand): re-read BOTH
+        // slots before touching stats. A missing combatant fizzles the
+        // battle with NO damage - the flip effect itself already resolved
+        // and any self-trigger it queued drains when the caller's action
+        // finishes (open_next_self_trigger, unchanged funnel).
+        if (over_) return;
+        if (!attacker_side.monster_zones[my_zone].has_value()) return;
+        if (!target_side.monster_zones[opponent_zone].has_value()) return;
+    }
 
     const bool target_defense =
         target_slot->face_down || target_slot->position == Position::Defense;

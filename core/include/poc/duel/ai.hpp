@@ -18,9 +18,21 @@ namespace poc::duel {
 //
 // ---- Implemented policy (every threshold pinned by ai_test.cpp) ----
 //
-// MAIN PHASE (order: set traps -> activate spells -> summon/set a
-// monster; interrupted early whenever a trigger window opens or the
-// duel ends, and re-entrant afterwards; only one summon per turn):
+// MAIN PHASE (order: FLIP set monsters -> set traps -> activate spells
+// -> summon/set a monster; interrupted early whenever a trigger window
+// opens or the duel ends, and re-entrant afterwards; only one summon per
+// turn):
+//
+// Flip summons [T4b-3]: at the START of Main1 a level >= 3 AI flip-
+// summons each of its OWN face-down monsters that (a) was set on a
+// PREVIOUS turn (a same-turn set is pre-checked away - era rule: no flip
+// the turn it was set - so no CannotChangeYet can ever be generated) and
+// (b) carries an OnFlipSelf entry in the duel's effect table
+// (Duel::has_effect public pre-check: a set Sangan or any vanilla body is
+// never flipped). Level <= 2 NEVER flips: the dumb AI leaves its set
+// bodies face-down (observable difficulty gap vs the >= 3 tier).
+// The AI never calls enter_main2 [T4b-3]: it ends its turn right after
+// the Battle phase; Main Phase 2 is a human-facing feature.
 //
 // Trap setting: level >= 2 sets every trap in hand (the builtin
 // table's only traps, Trap Hole and Mirror Force, are both worth
@@ -56,6 +68,8 @@ namespace poc::duel {
 // Candidate selection:
 //   - level <= 3: the FIRST monster in hand order that needs no
 //     tributes (level <= 4); tribute monsters are skipped entirely.
+//     With ALL five zones full nothing is playable either - pre-checked
+//     [T4b-3] so the engine's ZoneFull rejection is never generated.
 //   - level >= 4: the playable monster with the HIGHEST atk, where
 //     "playable" = it needs no tributes (with a free zone) or it needs
 //     tributes and we control enough monsters (5-6 stars: 1, 7+: 2).
@@ -78,6 +92,12 @@ namespace poc::duel {
 // not attacked. A target is FAVORABLE when our atk is strictly greater
 // than the target's real stat (its atk if face-up attack, its def if
 // defense or face-down - the AI reads real values, like the original).
+// T4b-3 note: the ENGINE flips a set target face-up before damage and
+// the battle then compares ATK vs ATK, while this evaluation still reads
+// the PRE-FLIP DEF - the AI decides BEFORE the flip (era-faithful: a set
+// card is hidden, the original reads its defense too), so a "favorable
+// vs def" attack on a set monster can still crash into a higher real ATK
+// afterwards. No AI change was made for that reason.
 // Direct attacks (opponent has no monsters) are always taken, any
 // level. Otherwise, per attacking monster:
 //   - level <= 3: always attack (aggressive, dumb).
@@ -116,11 +136,13 @@ public:
 
     // Plays a full turn when the engine is in Main1 (re-entrant after an
     // interrupted window: battle-only work and end_turn). Sequence:
-    // main-phase decisions, enter_battle, battle decisions, end_turn -
-    // always reaching end_turn unless the duel ends or a window opens
-    // (the harness answers the window, then calls run_turn again), EXCEPT
-    // under an active attack lock [T4b-2], where the Battle phase is
-    // skipped altogether (pre-check of attack_locked_turns).
+    // main-phase decisions (flips first, see the policy above), enter_battle, battle
+    // decisions, end_turn - always reaching end_turn unless the duel ends
+    // or a window opens (the harness answers the window, then calls
+    // run_turn again), EXCEPT under an active attack lock [T4b-2], where
+    // the Battle phase is skipped altogether (pre-check of
+    // attack_locked_turns). The AI NEVER calls enter_main2 [T4b-3]: after
+    // Battle it ends its turn (Main Phase 2 is a human-facing feature).
     // Returns the count of successfully applied engine actions; any
     // ActionError != None is a policy bug, counted in errors().
     int run_turn(Duel &duel);
@@ -140,6 +162,10 @@ public:
 
 private:
     int main_phase(Duel &duel);
+    // T4b-3: flip-summons our own legal set monsters with OnFlipSelf
+    // entries at the start of Main1 (level-gated, pre-checked - see the
+    // class policy above). Returns the action count.
+    int flip_set_monsters(Duel &duel);
     int battle_phase(Duel &duel);
     int set_traps(Duel &duel);
     int activate_spells(Duel &duel);

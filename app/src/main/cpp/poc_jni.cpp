@@ -24,8 +24,11 @@
 //             "enter_battle","attack","change_pos","end_turn"}
 // }
 // can_act is computed for seat 0 (the human) while it is their turn with
-// no trigger window open. Face-down cards carry real ids/stats (local
-// single-player data); the UI must not display hidden values.
+// no trigger window open. change_pos is ALSO true for a face-down monster
+// that may be FLIP-summoned (not set this turn, not yet changed this turn
+// - T4b-3; the engine stays the authority on rejection). Face-down cards
+// carry real ids/stats (local single-player data); the UI must not
+// display hidden values.
 //
 // -------- action(handle, kind, a, b) -> int (ActionError ordinal) ------
 // kind             a                    b
@@ -34,8 +37,10 @@
 // "set_st"         hand index           -
 // "activate_spell" hand index           -
 // "enter_battle"   -                    -
+// "enter_main2"    -                    -   (T4b-3: Battle -> Main Phase 2)
 // "attack"         own monster zone     target zone, -1 = direct attack
-// "change_pos"     own monster zone     -
+// "change_pos"     own monster zone     -   (T4b-3: a face-down target is
+//                                           FLIP-summoned when legal)
 // "activate_trap"  window owner's s/t zone (player-owned window)
 // "resolve_window" -                    -
 // "end_turn"       -                    -
@@ -248,7 +253,18 @@ CanAct compute_can_act(const Duel &duel) {
     bool has_face_up_attacker = false;
     bool has_changeable = false;
     for (const auto &slot : me.monster_zones) {
-        if (!slot.has_value() || slot->face_down) continue;
+        if (!slot.has_value()) continue;
+        if (slot->face_down) {
+            // T4b-3: a face-down monster is FLIP-summonable through
+            // change_pos iff it was not set this turn (era rule) and has
+            // not been flipped/changed this turn. This mirrors the engine
+            // gates only to enable the button; the engine stays the
+            // authority and any mismatch surfaces as a toast.
+            if (!slot->set_this_turn && !slot->position_changed_this_turn) {
+                has_changeable = true;
+            }
+            continue;
+        }
         if (slot->position == Position::Attack && !slot->attacked_this_turn) {
             has_face_up_attacker = true;
         }
@@ -576,6 +592,10 @@ Java_com_reaprojects_poc_engine_NativeEngine_action(JNIEnv *env, jobject /* this
         error = duel.activate_hand_spell(static_cast<std::size_t>(a));
     } else if (k == "enter_battle") {
         error = duel.enter_battle();
+    } else if (k == "enter_main2") {
+        // T4b-3: Battle -> Main Phase 2 (legal from Battle only, even
+        // with zero attacks; era-2003).
+        error = duel.enter_main2();
     } else if (k == "attack") {
         error = duel.attack(a, b);
     } else if (k == "change_pos") {

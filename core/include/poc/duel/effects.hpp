@@ -24,11 +24,21 @@ namespace poc::duel {
 //   activating card is already in the GY, so it is NOT answered through
 //   activate_set_trap but through Duel::activate_self_trigger; the window
 //   blocks every action exactly like the others (WindowOpen).
+// - OnFlipSelf (T4b-3): a FLIP MONSTER effect that resolves when the
+//   monster is flip-summoned (Duel::change_position on a face-down) or
+//   FLIPPED BY AN ATTACK (the era-2003 flip-on-attack in
+//   Duel::resolve_attack_damage). It NEVER fires when the monster is set
+//   face-down. Like every effect here it resolves IMMEDIATELY with no
+//   response window (documented simplification: no chain in era PoC
+//   either); a destruction it causes queues self-triggers through the
+//   normal funnel, drained after the triggering action returns.
 enum class EffectTiming : std::uint8_t {
     Ignition,
     OnSummon,
     OnAttackDeclared,
     OnDestroyedSelf,  // T4b-2 addition (appended; existing values keep their
+                     // positions)
+    OnFlipSelf,       // T4b-3 addition (appended; existing values keep their
                      // positions)
 };
 
@@ -83,6 +93,34 @@ enum class EffectTiming : std::uint8_t {
 //   SIMPLIFICATION: no shuffle after the search, like SearchDeckById. This
 //   is the effect offered through the OnDestroyedSelf timing (Sangan,
 //   Witch of the Black Forest).
+// T4b-3 additions (appended; existing values keep their positions) — the
+// three FLIP effects. All three AUTO-TARGET (era originals let the player
+// choose; this engine has no picker, the same documented simplification as
+// Monster Reborn), all three IGNORE the EffectTarget field (the side is
+// fixed by the op name), and all read REAL stats even of face-down cards
+// (local single-player data, like the AI):
+// - DestroyStrongestOpponentMonster: Opponent side fixed — destroy the
+//   opponent's monster with the HIGHEST real ATK, REGARDLESS OF POSITION
+//   (the real Man-Eater Bug text says "regardless of position", so set
+//   monsters qualify); ties break to the LOWEST zone index; no-op when the
+//   opponent controls no monster. Destruction goes through destroy_monster,
+//   so OnDestroyedSelf triggers queue normally. SIMPLIFICATION: the
+//   original lets you pick ANY monster on the field (including your own);
+//   the engine always takes the opponent's strongest.
+// - ReturnStrongestOpponentToHand: Opponent side fixed — return the
+//   opponent's monster with the HIGHEST real ATK (any position, ties to
+//   the lowest zone; the real Hane-Hane text also says "regardless of
+//   position") from the field to its OWNER's hand — this engine keeps
+//   owner == controller, so it lands in the opponent's hand. NOT a
+//   destruction: no graveyard move, no trigger, zone just clears. No-op
+//   when the opponent controls no monster. SIMPLIFICATION: the original
+//   lets you choose any monster on the field.
+// - ReturnFirstSpellFromGyToHand: Self side fixed — take the FIRST
+//   spell-type card (GY order, front = oldest) from the controller's OWN
+//   graveyard back to hand (the real Magician of Faith effect). Exactly
+//   one card; the remaining GY order is untouched (no shuffle — GYs are
+//   never shuffled anyway); no-op when the GY holds no spell.
+//   SIMPLIFICATION: the original lets you choose among the GY spells.
 enum class OpKind : std::uint8_t {
     Draw,
     DestroyAllMonsters,
@@ -96,6 +134,10 @@ enum class OpKind : std::uint8_t {
     AttackLock,
     RemoveFaceDownOpponent,
     SearchDeckByMaxAtk,
+    // T4b-3 additions (appended; existing values keep their positions).
+    DestroyStrongestOpponentMonster,
+    ReturnStrongestOpponentToHand,
+    ReturnFirstSpellFromGyToHand,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;
@@ -176,6 +218,26 @@ public:
     //        opponent's hand and lets the caster CHOOSE the discard; the
     //        engine discards at random with no hand inspection (the same
     //        random-discard simplification applies to Delinquent Duo).
+    // T4b-3 flip monsters — ALL three verified present in the same
+    // 1115-card master catalog (resolved with tools/pocextract; NO
+    // substitution was needed, pools listed for reference):
+    // - 500  Man-Eater Bug (effect monster, in the pool of ALL three
+    //        games): OnFlipSelf
+    //        -> destroy the opponent's strongest monster REGARDLESS OF
+    //        POSITION (the real card text says so; ties break to the
+    //        lowest zone; no-op with an empty opposing field).
+    // - 540  Hane-Hane (effect monster, also in all three pools):
+    //        OnFlipSelf ->
+    //        return the opponent's strongest monster (also any position,
+    //        per its own card text) to its owner's hand. NOT a
+    //        destruction (no trigger fires).
+    // - 427  Magician of Faith (effect monster, kaiba/joey pool — absent
+    //        from Yugi's 155):
+    //        OnFlipSelf -> return the FIRST spell-type card from your own
+    //        graveyard to hand (exactly one card; GY order untouched).
+    // Flip effects resolve INLINE (no response window, documented
+    // simplification) both on flip summon and when the monster is flipped
+    // by an attack; setting a monster never resolves one.
     // Common era-2003 limits kept: no chain/negation (counter traps and
     // spell speed 2 responses are out of scope), immediate resolution.
     static EffectTable builtin();

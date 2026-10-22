@@ -253,3 +253,175 @@ TEST(duel_change_position_once_per_turn_after_the_summon_turn) {
     CHECK(duel.monster_slot(0, 0)->position == Position::Defense);
     CHECK_EQ(duel.change_position(0), ActionError::AlreadyChanged);
 }
+
+// ------------------------------------------ T4b-3: flip summon (era 2003)
+
+TEST(flip_summon_is_legal_once_and_never_the_turn_the_monster_was_set) {
+    Duel duel = make_duel(deck_with(uniform_deck(1, 37, 2000, 1000),
+                                    {vanilla(9095, 1800, 1000)}),
+                          uniform_deck(2, 40, 1000, 1000));
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 9095), {}), ActionError::None);
+    CHECK(duel.monster_slot(0, 0)->face_down);
+    // Era rule: a monster CANNOT be flip-summoned the turn it was set;
+    // the rejected call consumes nothing.
+    CHECK_EQ(duel.change_position(0), ActionError::CannotChangeYet);
+    CHECK(duel.monster_slot(0, 0)->face_down);  // still set
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    // Own following turn: flip summon is legal EXACTLY once.
+    CHECK(duel.phase() == Phase::Main1);
+    CHECK_EQ(duel.change_position(0), ActionError::None);
+    CHECK(!duel.monster_slot(0, 0)->face_down);                 // face-up now
+    CHECK(duel.monster_slot(0, 0)->position == Position::Attack);
+    CHECK(duel.monster_slot(0, 0)->position_changed_this_turn); // flipped this turn
+    // Second flip (or any position change) in the same turn is rejected.
+    CHECK_EQ(duel.change_position(0), ActionError::AlreadyChanged);
+    CHECK(duel.monster_slot(0, 0)->position == Position::Attack);
+    // The flip consumed the once-per-turn change: the turn after, the
+    // face-up monster follows the ordinary change-position rules.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::None);
+    CHECK(duel.monster_slot(0, 0)->position == Position::Defense);
+}
+
+// T4b-3: attacking a SET monster flips it face-up into ATTACK position and
+// the battle then compares ATK vs ATK (era 2003), whatever the target's
+// real DEF says. One fresh deterministic duel per battle outcome.
+TEST(attack_on_a_face_down_target_flips_it_and_compares_attack_vs_attack) {
+    auto battle = [](int attacker_atk, int target_atk, int target_def,
+                     std::uint16_t attacker_id, std::uint16_t target_id) {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 37, attacker_atk, 1000),
+                      {vanilla(attacker_id, attacker_atk, 1000)}),
+            deck_with(uniform_deck(2, 37, 1000, 1000),
+                      {vanilla(target_id, target_atk, target_def)}));
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, attacker_id),
+                                    Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.set_monster(hand_index(duel, 1, target_id), {}),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.enter_battle(), ActionError::None);
+        CHECK_EQ(duel.attack(0, 0), ActionError::None);
+        return duel;
+    };
+    // (a) attacker wins: 2000 vs set 1500/500 -> destroyed AND the
+    // difference in ATK reaches life points (the old DEF rule dealt none).
+    {
+        Duel duel = battle(2000, 1500, 500, 9201, 9211);
+        CHECK(!duel.monster_slot(1, 0).has_value());      // target destroyed
+        CHECK_EQ(duel.player(1).life_points, 8000 - 500);  // 2000 - 1500
+        CHECK(duel.monster_slot(0, 0).has_value());        // attacker alive
+        CHECK(duel.monster_slot(0, 0)->attacked_this_turn);
+        CHECK_EQ(duel.player(0).graveyard.size(), 0u);
+        CHECK_EQ(duel.player(1).graveyard.size(), 1u);
+    }
+    // (b) attacker loses: 1000 vs set 2400/2000 -> attacker destroyed with
+    // the ATK difference (1400, not the DEF difference 1000) and the
+    // target SURVIVES flipped face-up in attack position.
+    {
+        Duel duel = battle(1000, 2400, 2000, 9202, 9212);
+        CHECK(!duel.monster_slot(0, 0).has_value());      // attacker destroyed
+        CHECK_EQ(duel.player(0).life_points, 8000 - 1400);
+        CHECK(duel.monster_slot(1, 0).has_value());       // target survived
+        CHECK(!duel.monster_slot(1, 0)->face_down);       // FLIPPED face-up
+        CHECK(duel.monster_slot(1, 0)->position == Position::Attack);
+        CHECK_EQ(duel.monster_slot(1, 0)->id, 9212);
+        CHECK_EQ(duel.player(1).life_points, 8000);
+    }
+    // (c) equal ATK: BOTH are destroyed and no damage is dealt (the old
+    // DEF rule would have killed only the attacker and dealt 500).
+    {
+        Duel duel = battle(1500, 1500, 2000, 9203, 9213);
+        CHECK(!duel.monster_slot(0, 0).has_value());
+        CHECK(!duel.monster_slot(1, 0).has_value());
+        CHECK_EQ(duel.player(0).life_points, 8000);
+        CHECK_EQ(duel.player(1).life_points, 8000);
+        CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+        CHECK_EQ(duel.player(1).graveyard.size(), 1u);
+    }
+    // (d) the destruction DIRECTION flips: 1800 vs set 1000/2500 -> the
+    // target dies for 800 (the old DEF rule destroyed the attacker for
+    // 700 instead).
+    {
+        Duel duel = battle(1800, 1000, 2500, 9204, 9214);
+        CHECK(!duel.monster_slot(1, 0).has_value());      // target destroyed
+        CHECK_EQ(duel.player(1).life_points, 8000 - 800);  // 1800 - 1000
+        CHECK(duel.monster_slot(0, 0).has_value());        // attacker alive
+        CHECK_EQ(duel.player(0).life_points, 8000);
+    }
+}
+
+// ------------------------------------------------ T4b-3: Main Phase 2
+
+TEST(enter_main2_is_legal_only_from_battle_and_the_turn_ends_from_main2) {
+    // P0 hand: two monsters + one spell, so every Main2 action gate can
+    // be exercised in the new phase.
+    CardInstance spell_card;
+    spell_card.id = 9303;
+    spell_card.props = CardProps::from_values(Attribute::Dark, 0,
+                                              CardProps::kSpellType,
+                                              SubType::Normal, 0, 0);
+    std::vector<CardInstance> d1 = {vanilla(9301, 1500, 1000),
+                                    vanilla(9302, 1400, 1000), spell_card};
+    d1.insert(d1.end(), 35, vanilla(1, 1000, 1000));
+    Duel duel = make_duel(std::move(d1), uniform_deck(2, 40, 1000, 1000));
+
+    // Rejected in Main1.
+    CHECK_EQ(duel.enter_main2(), ActionError::WrongPhase);
+    CHECK(duel.phase() == Phase::Main1);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    // Era rule: Main Phase 2 opens from Battle even with ZERO attacks.
+    CHECK_EQ(duel.enter_main2(), ActionError::None);
+    CHECK(duel.phase() == Phase::Main2);
+    // Rejected again once already inside Main2.
+    CHECK_EQ(duel.enter_main2(), ActionError::WrongPhase);
+    CHECK(duel.phase() == Phase::Main2);
+
+    // The existing Main1 action gates accept Main2 (pinned here because
+    // Main2 was previously unreachable): spell activation first (this duel
+    // runs without an effect table, so the activation passes the PHASE
+    // gate and stops at NoEffect - a WrongPhase would mean Main2 is
+    // rejected; the failed activation keeps the hand intact), then a
+    // normal summon. Monster set is pinned in the flip-in-Main2 test
+    // (only one normal summon/set per turn).
+    CHECK_EQ(duel.activate_hand_spell(2), ActionError::NoEffect);
+    CHECK_EQ(duel.player(0).hand.size(), 5u);  // rejected activation frees nothing
+    CHECK_EQ(duel.normal_summon(0, Position::Attack, {}), ActionError::None);
+    // end_turn from Main2 works and hands over to the opponent's Main1.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.current_player(), 1);
+    CHECK(duel.phase() == Phase::Main1);
+    // The OPPONENT cannot enter Main2 either: same single Battle-only gate
+    // (their turn always starts in Main1).
+    CHECK_EQ(duel.enter_main2(), ActionError::WrongPhase);
+    CHECK(duel.phase() == Phase::Main1);
+    // ...but from their own Battle phase it is legal for them too.
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.enter_main2(), ActionError::None);
+    CHECK(duel.phase() == Phase::Main2);
+    CHECK_EQ(duel.current_player(), 1);
+}
+
+TEST(flip_summon_is_also_legal_in_main_phase_2) {
+    Duel duel = make_duel(deck_with(uniform_deck(1, 37, 1600, 1000),
+                                    {vanilla(9310, 1600, 1000)}),
+                          uniform_deck(2, 40, 1000, 1000));
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 9310), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.enter_main2(), ActionError::None);
+    // The flip summon gate is Main1 OR Main2 (and the monster was not set
+    // this turn), so it lands here exactly like in Main1.
+    CHECK_EQ(duel.change_position(0), ActionError::None);
+    CHECK(!duel.monster_slot(0, 0)->face_down);
+    CHECK(duel.monster_slot(0, 0)->position == Position::Attack);
+    // set_monster accepts Main2 as well (its summon budget is untouched:
+    // the flip summon above is not a normal summon).
+    CHECK_EQ(duel.set_monster(1, {}), ActionError::None);
+    CHECK(duel.monster_slot(0, 1).has_value());
+    CHECK(duel.monster_slot(0, 1)->face_down);
+}

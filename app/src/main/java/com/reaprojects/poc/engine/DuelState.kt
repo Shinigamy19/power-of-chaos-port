@@ -155,6 +155,9 @@ object ActionErrors {
         "NoMonstersToTribute", "CannotChangeYet", "AlreadyChanged",
         "CannotAttackFaceDown", "CannotAttackDefense", "AlreadyAttacked",
         "InvalidTarget", "NoEffect", "TrapJustSet", "WindowOpen",
+        // Mirrors poc::duel::ActionError in duel.hpp — keep in lockstep
+        // (pinned by ActionErrorsTest).
+        "AttackLocked",
     )
 
     fun name(ordinal: Int): String = NAMES.getOrElse(ordinal) { "Error#$ordinal" }

@@ -43,8 +43,11 @@ abstract class EngineBridge {
     /**
      * Performs one player action. `kind` ∈ {summon, set_monster, set_st,
      * activate_spell, enter_battle, attack, change_pos, activate_trap,
-     * resolve_window, end_turn}; `a`/`b` are kind-specific (hand or zone
-     * index; for summon/set_monster `b` is a bitfield of tribute zones).
+     * resolve_window, end_turn, enter_main2}; `a`/`b` are kind-specific
+     * (hand or zone index; for summon/set_monster `b` is a bitfield of
+     * tribute zones; enter_main2 takes none - T4b-3 Battle -> Main
+     * Phase 2, and change_pos now performs FLIP SUMMONS on face-down
+     * monsters through the same kind).
      * Returns the ActionError ordinal (0 = None).
      */
     abstract fun action(handle: Long, kind: String, a: Int, b: Int): Int

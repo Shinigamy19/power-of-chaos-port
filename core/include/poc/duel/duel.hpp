@@ -107,11 +107,35 @@ public:
 
     ActionError end_turn();
     ActionError enter_battle();
+    // --- T4b-3: Main Phase 2 (era 2003) ---
+    // Legal ONLY from the Battle phase - even when zero attacks were
+    // declared this turn (era rule) - and only while the duel runs with
+    // no trigger window open (same gates as enter_battle). Sets the phase
+    // to Main2; every Main-phase action (normal_summon/set_monster/
+    // set_spell_trap/activate_hand_spell/change_position) and end_turn
+    // already accept Main2 (pinned by duel_test). The AI never calls this
+    // (documented in ai.hpp); it is a human-facing transition.
+    ActionError enter_main2();
     ActionError normal_summon(std::size_t hand_index, Position position,
                               const std::vector<int> &tribute_zones);
     ActionError set_monster(std::size_t hand_index,
                             const std::vector<int> &tribute_zones);
     ActionError set_spell_trap(std::size_t hand_index);
+    // Position change of the CURRENT player's monster in `zone` (Main1/
+    // Main2 only). Face-up monsters follow the era-2003 rules: illegal on
+    // the summon turn (CannotChangeYet) and once per turn (AlreadyChanged).
+    // T4b-3 FLIP SUMMON: on a FACE-DOWN monster this is the flip action.
+    // Legal iff (a) the monster was NOT set this turn (era rule: no flip
+    // the turn it was set - CannotChangeYet otherwise) and (b) it was not
+    // already flipped/changed this turn (AlreadyChanged; the flag is the
+    // same position_changed_this_turn every other position change uses -
+    // no dedicated flag). A successful flip goes face-down -> face-up in
+    // ATTACK position, marks the once-per-turn flag and resolves the
+    // monster's OnFlipSelf effect IMMEDIATELY (no response window: flip
+    // effects resolve inline like every other effect in this engine -
+    // documented simplification, era PoC had no chain either); queued
+    // self-triggers open when the action returns, through the usual
+    // queue drain. Setting a monster never resolves an effect.
     ActionError change_position(int zone);
     // opponent_zone == -1 means a direct attack.
     // T4b-2: returns AttackLocked (checked after the phase gate, before any
@@ -197,6 +221,15 @@ public:
         int attack_target{-1};    // OnAttackDeclared: target zone or -1
     };
     std::optional<TriggerWindowInfo> trigger_window() const;
+
+    // --- T4b-3: read-only effect-table query (AI + tests) ---
+    // True iff the DUEL's effect table defines an entry for `id` whose
+    // timing is exactly `timing` (false for a vanilla Duel with no table).
+    // Needed because the table itself is private and the AI must know
+    // which of ITS face-down monsters carry an OnFlipSelf entry before
+    // flip-summoning them (ai.cpp pre-checks legality through public
+    // reads only - no engine rejection is ever generated).
+    bool has_effect(std::uint16_t id, EffectTiming timing) const;
 
 private:
     // One trigger window at a time (era-2003: no chain stack). For
