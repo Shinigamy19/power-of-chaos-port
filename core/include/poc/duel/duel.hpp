@@ -71,6 +71,9 @@ enum class ActionError : std::uint8_t {
     NoEffect,      // card has no entry (or no Ignition entry) in the table
     TrapJustSet,   // trap cannot activate the turn it was set
     WindowOpen,    // a trigger window must be resolved first
+    // T4b-2 addition (appended; existing values keep their positions).
+    AttackLocked,  // the player is under an attack lock (Swords of
+                   // Revealing Light): no attacking this turn
 };
 
 // Era-2003 Power of Chaos duel rules: turn structure, normal/tribute
@@ -111,7 +114,28 @@ public:
     ActionError set_spell_trap(std::size_t hand_index);
     ActionError change_position(int zone);
     // opponent_zone == -1 means a direct attack.
+    // T4b-2: returns AttackLocked (checked after the phase gate, before any
+    // zone/monster legality) while the CURRENT player's attack lock is
+    // active; a rejected attack consumes nothing (no `attacked` flag, no
+    // trigger window, no damage).
     ActionError attack(int my_zone, int opponent_zone);
+
+    // --- T4b-2: attack lock (Swords of Revealing Light) ---
+    // Number of `player`'s REMAINING turns in which that player may not
+    // attack; 0 = unlocked. The lock is set by the AttackLock op. RULE: the
+    // count is consumed at the start of the LOCKED player's own turn in
+    // begin_turn, but the first locked turn after the set runs on the count
+    // as set (a pending flag absorbs that first begin), so a lock of N
+    // reads N, N-1, ... 1 across exactly N of the locked player's turns and
+    // reaches 0 when their (N+1)-th turn begins. attack() rejects with
+    // AttackLocked while the value is > 0. Set during the OPPONENT's turn
+    // this blocks exactly the opponent's next N turns, matching the card.
+    // Re-activating a lock while one is active replaces it with a fresh
+    // count. No JNI/UI exposure in this slice: the player sees the plain
+    // "Acción no válida" toast for an AttackLocked rejection.
+    int attack_locked_turns(int player) const {
+        return attack_locked_turns_[player];
+    }
 
     // --- T4b: effects and trigger windows ---
     // Activate a normal spell from hand (Main1/Main2 only). Its Ignition
@@ -136,6 +160,23 @@ public:
     // automatically (and resolves or fizzles) in both this path and after
     // an activation.
     ActionError resolve_trigger_window();
+
+    // --- T4b-2: OnDestroyedSelf windows (Sangan / Witch of the Black
+    // Forest) ---
+    // Answer the OPEN OnDestroyedSelf window: resolves the queued trigger's
+    // effect for its controller (the destroyed card itself stays in the
+    // graveyard — it is already there), pops that trigger and closes the
+    // window. If more monsters were destroyed in the same action, the
+    // window IMMEDIATELY re-opens for the next queued trigger (FIFO order:
+    // the order the monsters were destroyed, see destroy_monster), so
+    // several simultaneous triggers are processed one at a time. Declining
+    // works through resolve_trigger_window (pops that trigger only).
+    // Precondition: only the WINDOW OWNER may call this (like
+    // respond_window, the caller routes its own windows; the method takes
+    // no zone/player argument because the window names the single eligible
+    // trigger). Returns NoEffect when no such window is open, and
+    // WrongPhase when no window is open at all.
+    ActionError activate_self_trigger();
 
     // --- T5: read-only view of the open trigger window (AI + tests) ---
     // `trigger_window_open` and `pending_triggers` expose neither the
@@ -177,12 +218,33 @@ private:
     ActionError tribute_summon(std::size_t hand_index, Position position,
                                const std::vector<int> &tribute_zones,
                                bool face_down);
+    // T4b-2: the SINGLE funnel where a monster is destroyed (battle damage
+    // AND every destroy effect path route through here), so OnDestroyedSelf
+    // triggers behave uniformly for both: the card moves to its
+    // controller's GY first, then its trigger (if the table defines one)
+    // is QUEUED for the controller. Tribute costs do NOT come through here
+    // (tribute_summon moves its cost inline): tributing is not a
+    // destruction, so it never opens a self window — documented scope of
+    // the "destroyed" timing.
     void destroy_monster(int player, int zone);
     void check_life_points(int player);
     // T4b helpers.
     // Opens an OnSummon window for `summoned_player`'s opponent if any of
     // their face-down spell/trap zones holds an OnSummon effect.
     void maybe_open_summon_window(int summoned_player, int summoned_zone);
+    // T4b-2: one queued OnDestroyedSelf trigger (the destroyed monster's
+    // controller + card id; the card itself sits in that player's GY).
+    struct SelfTrigger {
+        int player{-1};
+        std::uint16_t id{0};
+    };
+    // Opens the window for the FRONT queued self-trigger if the duel is
+    // running and no window is open. Every action that can queue triggers
+    // (through destroy_monster) calls this when it finishes, so a trigger
+    // queued INSIDE another window's resolution waits its turn instead of
+    // clobbering the open window; once no window is open the queue drains
+    // one entry per answered window.
+    void open_next_self_trigger();
     // Resolves every op of `effect` with `owner` as controller (immediately,
     // no chain). Returns the zone of a monster special summoned by the
     // effect, or -1.
@@ -208,6 +270,20 @@ private:
     std::mt19937 rng_;
     const EffectTable *effects_{nullptr};
     TriggerWindow window_;
+    // T4b-2: attack lock (see the public getter for the full rule).
+    // attack_locked_turns_[p] = p's remaining attack-less turns (> 0 =
+    // locked); attack_lock_pending_[p] marks a lock whose first locked
+    // turn has not begun yet (that begin_turn clears the flag WITHOUT
+    // consuming a count, which is what makes a lock of N block exactly N
+    // of p's turns while every decrement still happens in p's own
+    // begin_turn).
+    int attack_locked_turns_[2]{0, 0};
+    bool attack_lock_pending_[2]{false, false};
+    // T4b-2: OnDestroyedSelf triggers queued in destruction order; the
+    // FRONT entry is the trigger of the currently open self window (while
+    // the queue is non-empty and no other window is open — every queuing
+    // action drains through open_next_self_trigger before returning).
+    std::vector<SelfTrigger> self_triggers_;
 };
 
 }  // namespace poc::duel

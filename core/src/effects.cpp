@@ -32,6 +32,29 @@ EffectTable EffectTable::builtin() {
     table.define(1056, {EffectTiming::OnAttackDeclared,  // Mirror Force
                         {{OpKind::DestroyOpponentMonsters, 1,
                           EffectTarget::Opponent}}});
+    // T4b-2 era staples (real master-catalog ids; substitutions: none —
+    // all seven cards exist in the 1115-card catalog, see effects.hpp).
+    // Effect monsters: self-destruction triggers (answered through
+    // Duel::activate_self_trigger, not from hand).
+    table.define(47, {EffectTiming::OnDestroyedSelf,  // Sangan
+                      {{OpKind::SearchDeckByMaxAtk, 150, EffectTarget::Self}}});
+    table.define(573, {EffectTiming::OnDestroyedSelf,  // Witch of the Black Forest
+                       {{OpKind::SearchDeckByMaxAtk, 150,
+                         EffectTarget::Self}}});
+    // Spells (Ignition, activated from hand).
+    table.define(347, {EffectTiming::Ignition,  // Swords of Revealing Light
+                       {{OpKind::AttackLock, 3, EffectTarget::Opponent}}});
+    table.define(1157, {EffectTiming::Ignition,  // Nobleman of Crossout
+                        {{OpKind::RemoveFaceDownOpponent, 0,
+                          EffectTarget::Opponent}}});
+    table.define(1071, {EffectTiming::Ignition,  // Delinquent Duo (order per
+                                            // the original: opponent first)
+                        {{OpKind::DiscardRandom, 1, EffectTarget::Opponent},
+                         {OpKind::DiscardRandom, 1, EffectTarget::Self}}});
+    table.define(1221, {EffectTiming::Ignition,  // Card Destruction
+                        {{OpKind::DiscardHandDraw, 0, EffectTarget::Both}}});
+    table.define(1070, {EffectTiming::Ignition,  // Confiscation
+                        {{OpKind::DiscardRandom, 1, EffectTarget::Opponent}}});
     return table;
 }
 

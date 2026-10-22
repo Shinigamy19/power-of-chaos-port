@@ -38,6 +38,17 @@ namespace poc::duel {
 //                                 we have a free monster zone.
 //   - Fusion Sage (1040):         NEVER (no fusion summon support yet;
 //                                 documented gap).
+//   - Swords of Revealing Light (347) [T4b-2]: additionally gated at
+//                                 level >= 4, and only when the opponent
+//                                 controls >= 1 monster AND we control
+//                                 none, or our strongest monster is
+//                                 weaker than theirs (outgunned: locking
+//                                 is worth 3 turns only then).
+//   - Confiscation (1070), Delinquent Duo (1071), Card Destruction
+//     (1221), Nobleman of Crossout (1157) [T4b-2]: NEVER activate, any
+//                                 level (hand-knowledge / random-discard
+//                                 effects are bad heuristics for now;
+//                                 documented policy).
 //   - any other spell:            never (unknown effect).
 //
 // Monster summon/set: one normal summon per turn, monster zones must
@@ -59,7 +70,11 @@ namespace poc::duel {
 // A tribute candidate is always summoned face-up attack (documented
 // simplification).
 //
-// BATTLE PHASE: iterate our face-up attack-position monsters that have
+// BATTLE PHASE: skipped ENTIRELY (no enter_battle, straight to end_turn)
+// whenever attack_locked_turns(my_seat) > 0 [T4b-2]: the engine would
+// reject every attack with AttackLocked, so the AI pre-checks the public
+// getter and never generates that rejection. Otherwise: iterate our
+// face-up attack-position monsters that have
 // not attacked. A target is FAVORABLE when our atk is strictly greater
 // than the target's real stat (its atk if face-up attack, its def if
 // defense or face-down - the AI reads real values, like the original).
@@ -75,6 +90,11 @@ namespace poc::duel {
 // TRIGGER WINDOWS (respond_window; called only for windows this AI
 // owns; exactly one of activate/resolve runs and the window is closed
 // on return):
+//   - OnDestroyedSelf (Sangan/Witch) [T4b-2]: ALWAYS activate, at EVERY
+//     level including 1 (the search costs nothing). The activation
+//     returns with the window still open when more self-triggers were
+//     queued behind this one — the harness calls respond_window again
+//     for the remainder.
 //   - level <= 2: always resolve without activating (dumb AI).
 //   - level >= 3, OnSummon (Trap Hole): activate iff the summoned
 //     monster's atk >= 1500 OR we control no monster.
@@ -98,7 +118,9 @@ public:
     // interrupted window: battle-only work and end_turn). Sequence:
     // main-phase decisions, enter_battle, battle decisions, end_turn -
     // always reaching end_turn unless the duel ends or a window opens
-    // (the harness answers the window, then calls run_turn again).
+    // (the harness answers the window, then calls run_turn again), EXCEPT
+    // under an active attack lock [T4b-2], where the Battle phase is
+    // skipped altogether (pre-check of attack_locked_turns).
     // Returns the count of successfully applied engine actions; any
     // ActionError != None is a policy bug, counted in errors().
     int run_turn(Duel &duel);

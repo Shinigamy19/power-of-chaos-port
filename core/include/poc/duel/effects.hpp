@@ -18,7 +18,19 @@ namespace poc::duel {
 //   (e.g. Trap Hole). Face-down monster sets do not trigger it.
 // - OnAttackDeclared: a set spell/trap that triggers when the OPPONENT
 //   declares an attack, BEFORE any damage (e.g. Mirror Force).
-enum class EffectTiming : std::uint8_t { Ignition, OnSummon, OnAttackDeclared };
+// - OnDestroyedSelf (T4b-2): a MONSTER effect that offers itself after the
+//   monster was destroyed (battle or card effect) and moved to its
+//   CONTROLLER's graveyard (e.g. Sangan, Witch of the Black Forest). The
+//   activating card is already in the GY, so it is NOT answered through
+//   activate_set_trap but through Duel::activate_self_trigger; the window
+//   blocks every action exactly like the others (WindowOpen).
+enum class EffectTiming : std::uint8_t {
+    Ignition,
+    OnSummon,
+    OnAttackDeclared,
+    OnDestroyedSelf,  // T4b-2 addition (appended; existing values keep their
+                     // positions)
+};
 
 // The small fixed op vocabulary the engine understands. Each op documents
 // the EffectTarget it consumes:
@@ -43,6 +55,34 @@ enum class EffectTiming : std::uint8_t { Ignition, OnSummon, OnAttackDeclared };
 //   find (the builtin Fusion Sage entry uses the real Polymerization id
 //   1003); `param` 0 = the first monster on top of the deck. SIMPLIFICATION:
 //   the deck is not shuffled after the search (the original shuffles).
+// T4b-2 additions (appended; existing values keep their positions):
+// - DiscardRandom: Self or Opponent — that side's controller discards
+//   `param` cards from hand, chosen uniformly at random with the Duel's
+//   own RNG, each card going straight to its owner's graveyard; stops
+//   early if the hand empties first. SIMPLIFICATION: the original lets a
+//   player choose the discard (Confiscation even reveals the hand first —
+//   no hand inspection exists here); the engine always discards at random.
+// - DiscardHandDraw: Both (also accepts Self/Opponent) — each targeted side
+//   discards its ENTIRE hand to the graveyard and then draws back exactly
+//   the count it had, so the hand size round-trips; deck-out applies per
+//   redraw attempt with the usual draw-phase timing. With Both the effect
+//   CONTROLLER resolves first, then the opponent (and the opponent side is
+//   skipped if the redraw already ended the duel). Card Destruction.
+// - AttackLock: Self or Opponent — the named side may not attack for
+//   `param` of THAT player's own turns (0 clears the lock). See the
+//   attack-lock rule documented on Duel::begin_turn for the exact
+//   decrement timing; Swords of Revealing Light uses Opponent / 3.
+// - RemoveFaceDownOpponent: Opponent — the opponent's FACE-DOWN monsters
+//   are removed from the duel entirely (zone cleared, NOT sent to any
+//   graveyard, so no destruction trigger fires). Face-up monsters are
+//   untouched. Nobleman of Crossout.
+// - SearchDeckByMaxAtk: Self — `param` is the ATK threshold in units of 10
+//   (150 = 1500): add the monster with the HIGHEST atk that is at or under
+//   the threshold from the controller's OWN deck to hand. Ties are broken
+//   by deck order (first found wins); no-op when nothing qualifies.
+//   SIMPLIFICATION: no shuffle after the search, like SearchDeckById. This
+//   is the effect offered through the OnDestroyedSelf timing (Sangan,
+//   Witch of the Black Forest).
 enum class OpKind : std::uint8_t {
     Draw,
     DestroyAllMonsters,
@@ -50,6 +90,12 @@ enum class OpKind : std::uint8_t {
     DestroySummonedMonster,
     SpecialSummonFromGraveyard,
     SearchDeckById,
+    // T4b-2 additions (appended; existing values keep their positions).
+    DiscardRandom,
+    DiscardHandDraw,
+    AttackLock,
+    RemoveFaceDownOpponent,
+    SearchDeckByMaxAtk,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;
@@ -99,6 +145,39 @@ public:
     // - 1002 Trap Hole (trap): on summon, destroy the summoned monster.
     // - 1056 Mirror Force (trap): on attack declaration, destroy the
     //        attacker's attack-position monsters (controller = defender).
+    // T4b-2 era staples — ALL seven target cards exist in the 1115-card
+    // master catalog, so NO name->id substitution was needed (any pool
+    // card is legal for the engine table; pools listed for reference):
+    // - 47   Sangan (effect monster): OnDestroyedSelf -> search your deck
+    //        for the strongest monster with ATK <= 1500 (kaiba/joey pool).
+    //        SIMPLIFICATION vs the original: Sangan SPECIAL SUMMONS that
+    //        monster; this engine adds it to the hand instead (there is no
+    //        deck special-summon op yet), matching Witch of the Black Forest.
+    // - 573  Witch of the Black Forest (effect monster): same
+    //        OnDestroyedSelf search <= 1500 (kaiba/joey pool).
+    // - 347  Swords of Revealing Light (spell): Ignition -> AttackLock on
+    //        the OPPONENT for 3 of their turns (yugi pool). SIMPLIFICATION:
+    //        the original also flips all opponent face-down monsters and
+    //        reveals them for 3 turns; only the attack lock is implemented
+    //        (and there is no face-down reveal state yet).
+    // - 1157 Nobleman of Crossout (spell): Ignition -> remove the
+    //        opponent's face-down monsters from the duel (kaiba/joey pool).
+    //        SIMPLIFICATION: the original banishes only ONE face-down
+    //        monster AND, when the removed card is a Normal Monster, also
+    //        removes copies from the opponent's deck; here every face-down
+    //        monster is removed and decks are never searched.
+    // - 1071 Delinquent Duo (spell): Ignition -> opponent discards 1
+    //        random card, then you discard 1 (kaiba/joey pool); random
+    //        discards + no "you choose" detail, see DiscardRandom.
+    // - 1221 Card Destruction (spell): Ignition -> BOTH players discard
+    //        their entire hand and draw the same count (yugi pool).
+    // - 1070 Confiscation (spell): Ignition -> opponent discards 1 random
+    //        card (kaiba pool). SIMPLIFICATION: the original reveals the
+    //        opponent's hand and lets the caster CHOOSE the discard; the
+    //        engine discards at random with no hand inspection (the same
+    //        random-discard simplification applies to Delinquent Duo).
+    // Common era-2003 limits kept: no chain/negation (counter traps and
+    // spell speed 2 responses are out of scope), immediate resolution.
     static EffectTable builtin();
 
 private:

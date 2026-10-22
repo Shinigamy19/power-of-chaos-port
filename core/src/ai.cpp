@@ -16,6 +16,15 @@ constexpr std::uint16_t kDarkHole = 335;
 constexpr std::uint16_t kRaigeki = 336;
 constexpr std::uint16_t kMonsterReborn = 1008;
 constexpr std::uint16_t kFusionSage = 1040;  // documented gap: never activated
+// T4b-2 era staples (real ids).
+constexpr std::uint16_t kSwordsOfRevealingLight = 347;
+// Hand-knowledge / random-discard effects: NEVER activated (documented
+// policy in ai.hpp), listed explicitly so the intent is auditable instead
+// of silently falling through to "unknown effect".
+constexpr std::uint16_t kConfiscation = 1070;
+constexpr std::uint16_t kDelinquentDuo = 1071;
+constexpr std::uint16_t kCardDestruction = 1221;
+constexpr std::uint16_t kNoblemanOfCrossout = 1157;
 
 // Documented policy thresholds (see the ai.hpp class docstring).
 constexpr int kMinLevelSetsTraps = 2;         // level >= 2 sets traps
@@ -28,6 +37,7 @@ constexpr int kWeakMonsterAtk = 1000;         // atk <= this may set defense ins
 constexpr int kTrapHoleMinAtk = 1500;         // summoned atk that triggers Trap Hole
 constexpr int kMirrorForceMinAtk = 1000;      // attacker-side atk that triggers Mirror Force
 constexpr int kDominationMargin = 2;          // level 4..6: +2 monsters -> attack anyway
+constexpr int kMinLevelSwords = 4;            // T4b-2: Swords gate is level >= 4
 
 int required_tributes(const CardInstance &card) {
     const int level = card.props.level;
@@ -99,6 +109,14 @@ int DuelAI::run_turn(Duel &duel) {
     if (duel.phase() == Phase::Main1) {
         actions += main_phase(duel);
         if (duel.over() || duel.trigger_window_open()) return actions;
+        // T4b-2 pre-check: under an attack lock (Swords) the Battle phase
+        // is pointless — the engine would reject with AttackLocked — so
+        // the turn ends right after Main1 and that error never happens.
+        if (duel.attack_locked_turns(static_cast<int>(seat_)) > 0) {
+            note(duel.end_turn());
+            ++actions;
+            return actions;
+        }
         note(duel.enter_battle());
         ++actions;
         if (duel.over()) return actions;
@@ -168,6 +186,22 @@ int DuelAI::activate_spells(Duel &duel) {
                 case kMonsterReborn:
                     activate = graveyard_has_monster(duel, seat_) &&
                                has_free_monster_zone(duel, seat_);
+                    break;
+                case kSwordsOfRevealingLight:
+                    // Level gate (Swords needs >= 4) + only worth locking
+                    // when outgunned: the opponent has monsters AND we
+                    // control none, or our strongest is weaker.
+                    activate = config_.level >= kMinLevelSwords &&
+                               bodies_opp >= 1 &&
+                               (bodies_mine == 0 ||
+                                max_field_atk(duel, seat_) <
+                                    max_field_atk(duel, 1 - seat_));
+                    break;
+                case kConfiscation:
+                case kDelinquentDuo:
+                case kCardDestruction:
+                case kNoblemanOfCrossout:
+                    activate = false;  // hand-knowledge/random: never
                     break;
                 case kFusionSage:
                 default:
@@ -275,6 +309,10 @@ int DuelAI::battle_phase(Duel &duel) {
     int actions = 0;
     const int opp = 1 - seat_;
     bool declined[5] = {false, false, false, false, false};
+    // T4b-2 defensive pre-check: a lock can only be set in a Main Phase,
+    // so it should never be active here — but re-check it anyway so no
+    // AttackLocked rejection can be generated under any circumstance.
+    if (duel.attack_locked_turns(static_cast<int>(seat_)) > 0) return actions;
     while (!duel.over() && !duel.trigger_window_open()) {
         // Next attacker: face-up, attack position, has not attacked.
         int zone = -1;
@@ -343,6 +381,23 @@ int DuelAI::respond_window(Duel &duel) {
     }
     int actions = 0;
 
+    // T4b-2: OnDestroyedSelf windows (Sangan/Witch) name the trigger
+    // themselves — the card is in the GY, there is no zone candidate — and
+    // are ALWAYS activated, at EVERY level (the search costs nothing).
+    // A successful activation may leave the window open for the NEXT
+    // queued trigger; that remainder is answered by the harness's next
+    // respond_window call, not by a defensive close.
+    if (info->timing == EffectTiming::OnDestroyedSelf) {
+        const ActionError error = duel.activate_self_trigger();
+        note(error);
+        ++actions;
+        if (error != ActionError::None && duel.trigger_window_open()) {
+            note(duel.resolve_trigger_window());  // defensive close
+            ++actions;
+        }
+        return actions;
+    }
+
     // First activatable candidate: pending_triggers already matches the
     // window timing, so only the set-this-turn rule (TrapJustSet) can
     // veto - pre-checked so the AI never generates engine rejections.
@@ -382,11 +437,13 @@ int DuelAI::respond_window(Duel &duel) {
     }
 
     if (activate) {
-        note(duel.activate_set_trap(zone));
+        const ActionError error = duel.activate_set_trap(zone);
+        note(error);
         ++actions;
-        if (duel.trigger_window_open()) {
-            // Defensive close: activation failed unexpectedly; never
-            // leave the duel stalled on an unanswered window.
+        // Defensive close ONLY on a failed activation: a successful one
+        // can legitimately leave a queued T4b-2 self-trigger window open
+        // (answered by the harness's next respond_window call).
+        if (error != ActionError::None && duel.trigger_window_open()) {
             note(duel.resolve_trigger_window());
             ++actions;
         }

@@ -66,6 +66,16 @@ void Duel::clear_turn_flags(PlayerState &state) {
 }
 
 void Duel::begin_turn() {
+    // T4b-2 attack lock: the LOCKED player's own turn consumes the count.
+    // The pending flag marks a lock whose first locked turn has not begun
+    // yet — that first begin clears it WITHOUT a decrement, so the full
+    // count governs turn 1 and a lock of N blocks exactly N of this
+    // player's turns (reads N..1 across those turns; 0 from turn N+1 on).
+    if (attack_lock_pending_[current_]) {
+        attack_lock_pending_[current_] = false;
+    } else if (attack_locked_turns_[current_] > 0) {
+        --attack_locked_turns_[current_];
+    }
     clear_turn_flags(players_[current_]);
     phase_ = Phase::Draw;
     const bool skip = first_turn_ && config_.first_player_skips_draw;
@@ -214,8 +224,22 @@ ActionError Duel::change_position(int zone) {
 
 void Duel::destroy_monster(int player, int zone) {
     PlayerState &state = players_[player];
-    state.graveyard.push_back(*state.monster_zones[zone]);
+    const CardInstance destroyed = *state.monster_zones[zone];
+    state.graveyard.push_back(destroyed);
     state.monster_zones[zone].reset();
+    // T4b-2: after the move to the GY, a monster with an OnDestroyedSelf
+    // table effect queues a self-trigger for its CONTROLLER. The window
+    // itself is NOT opened here: destroy_monster also runs inside another
+    // window's resolution (Trap Hole, Mirror Force), so the trigger waits
+    // in the queue and open_next_self_trigger opens it when the current
+    // action finishes (uniform for battle and effect destruction).
+    if (effects_ != nullptr) {
+        const CardEffect *effect = effects_->find(destroyed.id);
+        if (effect != nullptr &&
+            effect->timing == EffectTiming::OnDestroyedSelf) {
+            self_triggers_.push_back({player, destroyed.id});
+        }
+    }
 }
 
 void Duel::check_life_points(int player) {
@@ -243,6 +267,20 @@ void Duel::maybe_open_summon_window(int summoned_player, int summoned_zone) {
             return;
         }
     }
+}
+
+void Duel::open_next_self_trigger() {
+    // Queue drains only while idle: one window at a time, and never after
+    // the duel ended (a self search cannot matter once the game is over).
+    if (over_ || window_.open || self_triggers_.empty()) return;
+    if (effects_ == nullptr) {
+        self_triggers_.clear();  // defensive: no table, no trigger effects
+        return;
+    }
+    window_ = TriggerWindow{};
+    window_.timing = EffectTiming::OnDestroyedSelf;
+    window_.open = true;
+    window_.owner = self_triggers_.front().player;
 }
 
 int Duel::resolve_effect(int owner, const CardEffect &effect) {
@@ -337,6 +375,111 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 state.deck.erase(it);
                 break;
             }
+            // --- T4b-2: era-staple ops ---
+            case OpKind::DiscardRandom: {
+                // The named side's controller discards `param` random cards
+                // with the Duel's own RNG; stops early if the hand empties.
+                auto discard_side = [&](int side) {
+                    PlayerState &target = players_[side];
+                    for (std::int16_t i = 0; i < op.param &&
+                                            !target.hand.empty();
+                         ++i) {
+                        std::uniform_int_distribution<std::size_t> pick(
+                            0, target.hand.size() - 1);
+                        const std::size_t index = pick(rng_);
+                        target.graveyard.push_back(target.hand[index]);
+                        target.hand.erase(target.hand.begin() +
+                                          static_cast<long>(index));
+                    }
+                };
+                if (op.target == EffectTarget::Both) {
+                    discard_side(owner);
+                    discard_side(1 - owner);
+                } else {
+                    discard_side(op.target == EffectTarget::Opponent
+                                     ? 1 - owner
+                                     : owner);
+                }
+                break;
+            }
+            case OpKind::DiscardHandDraw: {
+                // Discard the ENTIRE hand, then draw back the same count
+                // (hand size round-trips; deck-out per redraw attempt with
+                // the draw-phase timing). With Both the effect controller
+                // resolves first, then the opponent — and the opponent side
+                // is skipped if the redraw already ended the duel.
+                auto round_trip = [&](int side) {
+                    PlayerState &target = players_[side];
+                    const std::size_t count = target.hand.size();
+                    target.graveyard.insert(target.graveyard.end(),
+                                            target.hand.begin(),
+                                            target.hand.end());
+                    target.hand.clear();
+                    for (std::size_t i = 0; i < count && !over_; ++i) {
+                        draw_or_lose(side);
+                    }
+                };
+                if (op.target == EffectTarget::Both) {
+                    round_trip(owner);
+                    if (!over_) round_trip(1 - owner);
+                } else {
+                    round_trip(op.target == EffectTarget::Opponent
+                                   ? 1 - owner
+                                   : owner);
+                }
+                break;
+            }
+            case OpKind::AttackLock: {
+                // Locks the named side (Self/Opponent/Both) out of combat
+                // for `param` of their own turns; 0 clears the lock.
+                auto set_lock = [&](int side) {
+                    attack_locked_turns_[side] = op.param;
+                    attack_lock_pending_[side] = op.param > 0;
+                };
+                if (op.target == EffectTarget::Both) {
+                    set_lock(owner);
+                    set_lock(1 - owner);
+                } else {
+                    set_lock(op.target == EffectTarget::Opponent
+                                 ? 1 - owner
+                                 : owner);
+                }
+                break;
+            }
+            case OpKind::RemoveFaceDownOpponent: {
+                // Exiles the named side's FACE-DOWN monsters: the zone is
+                // cleared without touching any graveyard, so no
+                // OnDestroyedSelf trigger fires (removal is not a
+                // destruction). Face-up monsters are untouched.
+                const int side = op.target == EffectTarget::Self
+                                     ? owner
+                                     : 1 - owner;
+                for (auto &slot : players_[side].monster_zones) {
+                    if (slot.has_value() && slot->face_down) slot.reset();
+                }
+                break;
+            }
+            case OpKind::SearchDeckByMaxAtk: {
+                // Strongest monster in the OWN deck with atk <= param * 10;
+                // ties keep the FIRST in deck order (strict >); no shuffle
+                // after the search (documented, like SearchDeckById).
+                PlayerState &state = players_[owner];
+                const int threshold = static_cast<int>(op.param) * 10;
+                auto best = state.deck.end();
+                for (auto it = state.deck.begin(); it != state.deck.end();
+                     ++it) {
+                    if (!it->props.is_monster()) continue;
+                    if (it->props.atk() > threshold) continue;
+                    if (best == state.deck.end() ||
+                        it->props.atk() > best->props.atk()) {
+                        best = it;
+                    }
+                }
+                if (best == state.deck.end()) break;  // nothing qualifies
+                state.hand.push_back(*best);
+                state.deck.erase(best);
+                break;
+            }
         }
     }
     return revived_zone;
@@ -364,6 +507,12 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index) {
     // A special summon (e.g. Monster Reborn) can open the opponent's
     // OnSummon window after the activation has fully resolved.
     if (revived_zone >= 0) maybe_open_summon_window(current_, revived_zone);
+    // T4b-2: a destroy effect (e.g. Dark Hole) queued self-triggers during
+    // resolution; with no other window open they open now. When both could
+    // apply (unreachable with the builtin table: no card destroys AND
+    // revives) the OnSummon window opens first and the queued self-trigger
+    // follows when it closes.
+    open_next_self_trigger();
     return ActionError::None;
 }
 
@@ -411,6 +560,10 @@ ActionError Duel::activate_set_trap(int zone) {
     if (was_attack_window) {
         resume_pending_attack(attack_player, attack_zone, attack_target);
     }
+    // T4b-2: the trap's destruction may have queued self-triggers (they
+    // waited while this window was open); a pending attack resumes first,
+    // then the queue drains.
+    open_next_self_trigger();
     return ActionError::None;
 }
 
@@ -419,13 +572,50 @@ ActionError Duel::resolve_trigger_window() {
     if (!window_.open) return ActionError::WrongPhase;
     const bool was_attack_window =
         window_.timing == EffectTiming::OnAttackDeclared;
+    // T4b-2: declining an OnDestroyedSelf window discards THAT queued
+    // trigger (the remainder, if any, re-opens right after).
+    const bool was_self_window =
+        window_.timing == EffectTiming::OnDestroyedSelf;
     const int attack_player = window_.attack_player;
     const int attack_zone = window_.attack_zone;
     const int attack_target = window_.attack_target;
     window_ = TriggerWindow{};  // close with no activation
+    if (was_self_window && !self_triggers_.empty()) {
+        self_triggers_.erase(self_triggers_.begin());
+    }
     if (was_attack_window) {
         resume_pending_attack(attack_player, attack_zone, attack_target);
     }
+    open_next_self_trigger();  // T4b-2: remaining queued triggers
+    return ActionError::None;
+}
+
+ActionError Duel::activate_self_trigger() {
+    if (over_) return ActionError::DuelOver;
+    // No window -> wrong timing (same contract as activate_set_trap).
+    if (!window_.open) return ActionError::WrongPhase;
+    // A window of a different timing must not answer through this method
+    // (same NoEffect contract as activate_set_trap's timing mismatch).
+    if (window_.timing != EffectTiming::OnDestroyedSelf) {
+        return ActionError::NoEffect;
+    }
+    if (self_triggers_.empty() || effects_ == nullptr) {
+        return ActionError::NoEffect;  // defensive: no queued trigger
+    }
+    const SelfTrigger trigger = self_triggers_.front();
+    const CardEffect *effect = effects_->find(trigger.id);
+    if (effect == nullptr || effect->timing != EffectTiming::OnDestroyedSelf) {
+        return ActionError::NoEffect;  // defensive: entry vanished
+    }
+    // The destroyed card sits in `trigger.player`'s GY and the window has
+    // blocked every action since it was queued, so it cannot have left.
+    // Effects of this timing run AFTER the destruction completed.
+    resolve_effect(trigger.player, *effect);
+    self_triggers_.erase(self_triggers_.begin());
+    window_ = TriggerWindow{};
+    // Several monsters destroyed in one action: the window re-opens
+    // immediately for the NEXT queued trigger (FIFO destruction order).
+    open_next_self_trigger();
     return ActionError::None;
 }
 
@@ -510,6 +700,10 @@ ActionError Duel::attack(int my_zone, int opponent_zone) {
     if (over_) return ActionError::DuelOver;
     if (window_.open) return ActionError::WindowOpen;
     if (phase_ != Phase::Battle) return ActionError::WrongPhase;
+    // T4b-2: attack lock (Swords). Checked after the phase gate, before
+    // any zone/monster legality; a rejection consumes nothing (no
+    // `attacked` flag, no defender window, no damage).
+    if (attack_locked_turns_[current_] > 0) return ActionError::AttackLocked;
     if (my_zone < 0 || my_zone >= 5) return ActionError::InvalidTarget;
 
     PlayerState &attacker_side = players_[current_];
@@ -556,6 +750,10 @@ ActionError Duel::attack(int my_zone, int opponent_zone) {
 
     attacker_slot->attacked_this_turn = true;
     resolve_attack_damage(current_, my_zone, opponent_zone);
+    // T4b-2: the destruction this battle caused may have queued self
+    // triggers (the defender's/attacker's Sangan style effects); with no
+    // other window open they open now — after the damage fully resolved.
+    open_next_self_trigger();
     return ActionError::None;
 }
 

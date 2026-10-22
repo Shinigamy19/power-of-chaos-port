@@ -19,6 +19,15 @@ constexpr std::uint16_t kFusionSage = 1040;      // ROTA substitution
 constexpr std::uint16_t kPolymerization = 1003;  // Fusion Sage's search target
 constexpr std::uint16_t kTrapHole = 1002;
 constexpr std::uint16_t kMirrorForce = 1056;
+// T4b-2: era-staple ids resolved from the same 1115-card master catalog
+// (any pool card is legal for the engine table; see EffectTable::builtin()).
+constexpr std::uint16_t kSangan = 47;
+constexpr std::uint16_t kWitchOfTheBlackForest = 573;
+constexpr std::uint16_t kSwordsOfRevealingLight = 347;
+constexpr std::uint16_t kNoblemanOfCrossout = 1157;
+constexpr std::uint16_t kDelinquentDuo = 1071;
+constexpr std::uint16_t kCardDestruction = 1221;
+constexpr std::uint16_t kConfiscation = 1070;
 
 // Level-4 effect monster (same shape as duel_test.cpp's helper).
 CardInstance vanilla(std::uint16_t id, int atk, int def, int level = 4) {
@@ -256,6 +265,483 @@ TEST(normal_spell_rejected_outside_main_phases_and_for_vanilla_cards) {
     CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1)),
              ActionError::InvalidCardType);
     CHECK_EQ(duel.activate_hand_spell(99), ActionError::HandIndexOutOfRange);
+}
+
+// --------------------------------------------- T4b-2: new operations
+
+TEST(discard_random_stops_at_the_hand_size_and_never_touches_the_deck) {
+    // param 9 with only 5 cards in hand: the hand empties and the op stops.
+    EffectTable table;
+    table.define(9910, {EffectTiming::Ignition,
+                        {{OpKind::DiscardRandom, 9, EffectTarget::Opponent}}});
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(9910)}),
+        uniform_deck(2, 40, 1000, 1000), &table);
+    CHECK_EQ(duel.player(0).hand.size(), 5u);
+    CHECK_EQ(duel.player(1).hand.size(), 5u);
+    CHECK_EQ(duel.activate_hand_spell(0), ActionError::None);
+    CHECK_EQ(duel.player(1).hand.size(), 0u);      // 5 requested, 5 available
+    CHECK_EQ(duel.player(1).graveyard.size(), 5u);
+    CHECK_EQ(duel.player(1).deck.size(), 35u);     // discards never draw
+    CHECK_EQ(duel.player(0).hand.size(), 4u);      // 5 - the activated spell
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(0).graveyard[0].id, 9910);
+    CHECK_EQ(duel.player(0).life_points, 8000);
+    CHECK_EQ(duel.player(1).life_points, 8000);
+
+    // param 2 with a full hand: exactly two random cards leave it.
+    EffectTable small;
+    small.define(9911, {EffectTiming::Ignition,
+                        {{OpKind::DiscardRandom, 2, EffectTarget::Opponent}}});
+    Duel duel2 = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(9911)}),
+        uniform_deck(2, 40, 1000, 1000), &small);
+    CHECK_EQ(duel2.activate_hand_spell(0), ActionError::None);
+    CHECK_EQ(duel2.player(1).hand.size(), 3u);
+    CHECK_EQ(duel2.player(1).graveyard.size(), 2u);
+    CHECK_EQ(duel2.player(1).deck.size(), 35u);
+}
+
+TEST(discard_hand_draw_round_trips_the_hand_and_can_deck_out) {
+    EffectTable table;
+    table.define(9920, {EffectTiming::Ignition,
+                        {{OpKind::DiscardHandDraw, 0, EffectTarget::Self}}});
+    // (a) round trip: the 4 cards in hand are discarded, then the SAME count
+    // is drawn back (the deck pays for it); Self leaves the opponent alone.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(9920)}),
+        uniform_deck(2, 40, 2000, 2000), &table);
+    CHECK_EQ(duel.player(0).hand.size(), 5u);
+    CHECK_EQ(duel.player(0).deck.size(), 35u);
+    CHECK_EQ(duel.activate_hand_spell(0), ActionError::None);
+    CHECK_EQ(duel.player(0).hand.size(), 4u);      // 5 - spell; discard+draw = 4
+    CHECK_EQ(duel.player(0).deck.size(), 31u);     // 35 - 4 redraws
+    CHECK_EQ(duel.player(0).graveyard.size(), 5u); // 4 discarded + the spell
+    CHECK_EQ(duel.player(0).graveyard[4].id, 9920);
+    CHECK_EQ(duel.player(1).hand.size(), 5u);      // Self target: P1 untouched
+    CHECK_EQ(duel.player(1).graveyard.size(), 0u);
+
+    // (b) deck-out: the redraw empties the deck and the NEXT draw attempt
+    // loses exactly like the draw phase (drawing the last card succeeds).
+    std::vector<CardInstance> small = {spell(9920)};
+    small.insert(small.end(), 4, vanilla(1, 1000, 1000));  // opening hand
+    small.insert(small.end(), 2, vanilla(1, 1000, 1000));  // only 2 to redraw
+    Duel short_duel = make_duel(std::move(small),
+                                uniform_deck(2, 40, 1000, 1000), &table);
+    CHECK_EQ(short_duel.player(0).deck.size(), 2u);
+    CHECK_EQ(short_duel.activate_hand_spell(0), ActionError::None);
+    CHECK(short_duel.over());
+    CHECK_EQ(short_duel.winner(), 1);
+    CHECK_EQ(short_duel.player(0).hand.size(), 2u);    // two draws succeeded
+    CHECK_EQ(short_duel.player(0).deck.size(), 0u);
+    CHECK_EQ(short_duel.player(0).graveyard.size(), 5u);
+}
+
+TEST(attack_lock_blocks_exactly_three_of_the_locked_players_turns) {
+    EffectTable table;
+    table.define(9930, {EffectTiming::Ignition,
+                        {{OpKind::AttackLock, 3, EffectTarget::Opponent}}});
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 2000, 1000), {spell(9930)}),
+        deck_with(uniform_deck(2, 39, 1400, 1000),
+                  {vanilla(9600, 1400, 1000)}),
+        &table);
+    // T1 P0 (first player, no opening draw): cast the lock on the opponent.
+    CHECK_EQ(duel.activate_hand_spell(0), ActionError::None);
+    CHECK_EQ(duel.attack_locked_turns(1), 3);   // reads back the set count
+    CHECK_EQ(duel.attack_locked_turns(0), 0);   // the caster is never locked
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+
+    // T2 P1: locked turn 1 of 3 (the count still reads 3: the first locked
+    // turn runs on the count as set, see begin_turn's rule).
+    CHECK_EQ(duel.current_player(), 1);
+    CHECK_EQ(duel.attack_locked_turns(1), 3);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9600), Position::Attack,
+                                {}),
+             ActionError::None);
+    // Outside the Battle phase the phase gate wins (the lock is checked
+    // after the phase, like every other per-action legality).
+    CHECK_EQ(duel.attack(0, -1), ActionError::WrongPhase);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);  // entering is legal
+    CHECK_EQ(duel.attack(0, -1), ActionError::AttackLocked);
+    CHECK(!duel.monster_slot(1, 0)->attacked_this_turn);  // rejection is free
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+
+    // T3 P0: the caster's side is never locked.
+    CHECK_EQ(duel.attack_locked_turns(0), 0);
+    CHECK_EQ(duel.attack_locked_turns(1), 3);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+
+    // T4 P1: locked turn 2 (decremented in P1's own begin_turn).
+    CHECK_EQ(duel.attack_locked_turns(1), 2);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::AttackLocked);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T5 P0
+
+    // T6 P1: locked turn 3, the last one.
+    CHECK_EQ(duel.attack_locked_turns(1), 1);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::AttackLocked);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T7 P0
+
+    // T8 P1: expired after exactly three of ITS turns — the attack lands.
+    CHECK_EQ(duel.attack_locked_turns(1), 0);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::None);  // direct attack
+    CHECK_EQ(duel.player(0).life_points, 8000 - 1400);
+}
+
+TEST(remove_face_down_opponent_exiles_only_face_down_monsters) {
+    EffectTable table;
+    table.define(9940, {EffectTiming::Ignition,
+                        {{OpKind::RemoveFaceDownOpponent, 0,
+                          EffectTarget::Opponent}}});
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(9940)}),
+        deck_with(uniform_deck(2, 37, 1200, 1200),
+                  {vanilla(9700, 1500, 1000), vanilla(9710, 1800, 1000)}),
+        &table);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0
+    CHECK_EQ(duel.set_monster(hand_index(duel, 1, 9700), {}),
+             ActionError::None);  // face-down, zone 0
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9710), Position::Attack,
+                                {}),
+             ActionError::None);  // face-up, zone 1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 P1
+    // T5 P0: Nobleman-style removal.
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 9940)),
+             ActionError::None);
+    CHECK(!duel.monster_slot(1, 0).has_value());  // face-down: removed
+    CHECK(duel.monster_slot(1, 1).has_value());   // face-up: untouched
+    CHECK_EQ(duel.monster_slot(1, 1)->id, 9710);
+    CHECK(duel.player(1).graveyard.empty());      // exiled, NOT to the GY
+    CHECK_EQ(duel.player(1).hand.size(), 5u);     // 5 + 2 draws - 2 monsters
+}
+
+TEST(search_deck_by_max_atk_picks_the_strongest_at_or_under_the_threshold) {
+    EffectTable table;
+    table.define(9950, {EffectTiming::Ignition,
+                        {{OpKind::SearchDeckByMaxAtk, 150,
+                          EffectTarget::Self}}});
+    std::vector<CardInstance> d1 = {spell(9950)};
+    d1.insert(d1.end(), 4, vanilla(1, 1000, 1000));  // opening hand
+    d1.push_back(vanilla(9120, 1200, 1000));         // deck: 1200
+    d1.push_back(vanilla(9150, 1500, 1000));         // 1500, on the line
+    d1.push_back(vanilla(9140, 1400, 1000));         // 1400
+    d1.push_back(vanilla(9160, 1600, 1000));         // 1600: over the line
+    d1.push_back(vanilla(9151, 1500, 1000));         // tie loser (later)
+    d1.insert(d1.end(), 30, vanilla(1, 1000, 1000));
+    Duel duel = make_duel(std::move(d1), uniform_deck(2, 40, 1000, 1000),
+                          &table);
+    CHECK_EQ(duel.player(0).deck.size(), 35u);
+    CHECK_EQ(duel.activate_hand_spell(0), ActionError::None);
+    CHECK_EQ(duel.player(0).hand.size(), 5u);   // 4 + the searched monster
+    // Strongest atk <= 1500; the later 1500 tie does not win (deck order).
+    CHECK_EQ(duel.player(0).hand[4].id, 9150);
+    CHECK_EQ(duel.player(0).deck.size(), 34u);
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(0).graveyard[0].id, 9950);
+}
+
+TEST(search_deck_by_max_atk_is_a_no_op_when_nothing_qualifies) {
+    EffectTable table;
+    table.define(9950, {EffectTiming::Ignition,
+                        {{OpKind::SearchDeckByMaxAtk, 150,
+                          EffectTarget::Self}}});
+    // Every monster in the deck is 1600: none is at or under 1500.
+    std::vector<CardInstance> d1 = {spell(9950)};
+    d1.insert(d1.end(), 4, vanilla(9160, 1600, 1000));
+    d1.insert(d1.end(), 35, vanilla(9161, 1600, 1000));
+    Duel duel = make_duel(std::move(d1), uniform_deck(2, 40, 1000, 1000),
+                          &table);
+    CHECK_EQ(duel.activate_hand_spell(0), ActionError::None);
+    CHECK_EQ(duel.player(0).hand.size(), 4u);   // 5 - spell, nothing added
+    CHECK_EQ(duel.player(0).deck.size(), 35u);  // deck untouched
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+}
+
+// ------------------------------------ T4b-2: OnDestroyedSelf trigger window
+
+TEST(sangan_destroyed_by_battle_opens_a_self_trigger_for_its_controller) {
+    std::vector<CardInstance> d1 = {vanilla(kSangan, 1000, 600)};
+    d1.insert(d1.end(), 4, vanilla(1, 1000, 1000));
+    d1.push_back(vanilla(9150, 1400, 1000));  // search target in the deck
+    d1.insert(d1.end(), 34, vanilla(1, 1000, 1000));
+    std::vector<CardInstance> d2 = {vanilla(9911, 2000, 1500)};
+    d2.insert(d2.end(), 39, vanilla(2, 1500, 1500));
+    Duel duel = make_duel(std::move(d1), std::move(d2), &test_table());
+    // T1 P0 summons Sangan; T2 P1 destroys it by battle.
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, kSangan),
+                                Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9911), Position::Attack,
+                                {}),
+             ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    // The battle COMPLETED first: Sangan sits in the GY and the battle
+    // damage landed; the self window opens after the destruction.
+    CHECK(!duel.monster_slot(0, 0).has_value());
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(0).graveyard[0].id, kSangan);
+    CHECK_EQ(duel.player(0).life_points, 8000 - 1000);
+    CHECK(duel.trigger_window_open());
+    auto info = duel.trigger_window();
+    CHECK(info.has_value());
+    if (info.has_value()) {
+        CHECK(info->timing == EffectTiming::OnDestroyedSelf);
+        CHECK_EQ(info->owner, 0);  // the CONTROLLER gets the window
+    }
+    // No set spell/trap is involved, so there is no zone-candidate path.
+    CHECK(duel.pending_triggers().empty());
+    // While the window is open every action is blocked (reuse WindowOpen).
+    CHECK_EQ(duel.end_turn(), ActionError::WindowOpen);
+    CHECK_EQ(duel.enter_battle(), ActionError::WindowOpen);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 2), Position::Attack, {}),
+             ActionError::WindowOpen);
+    CHECK_EQ(duel.attack(0, 0), ActionError::WindowOpen);
+    CHECK_EQ(duel.activate_hand_spell(0), ActionError::WindowOpen);
+    // The controller answers with the dedicated method: the search resolves
+    // while the window closes; Sangan itself stays in the GY.
+    const std::size_t deck_before = duel.player(0).deck.size();
+    CHECK_EQ(duel.activate_self_trigger(), ActionError::None);
+    CHECK(!duel.trigger_window_open());
+    CHECK_EQ(duel.player(0).hand.size(), 5u);   // 4 + the searched card
+    CHECK_EQ(duel.player(0).hand[4].id, 9150);  // 1400 <= 1500
+    CHECK_EQ(duel.player(0).deck.size(), deck_before - 1);
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);  // Sangan still in the GY
+    CHECK_EQ(duel.player(0).graveyard[0].id, kSangan);
+    // Play continues with the window gone.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+}
+
+TEST(dark_hole_queues_self_triggers_one_at_a_time_in_destruction_order) {
+    // P0 controls Sangan (47), P1 controls Witch (573) and a second Sangan.
+    // Dark Hole destroys all three in one resolution: DestroyAllMonsters
+    // scans the effect CONTROLLER's zones 0..4 first, then the opponent's,
+    // so the FIFO queue offers (P0, Sangan) then (P1, Witch) then
+    // (P1, Sangan) — one window at a time, re-opening for the remainder.
+    std::vector<CardInstance> d1 = {vanilla(kSangan, 1000, 600),
+                                    spell(kDarkHole)};
+    d1.insert(d1.end(), 3, vanilla(1, 1000, 1000));
+    d1.insert(d1.end(), 2, vanilla(1, 1000, 1000));  // T3/T5 draws
+    d1.push_back(vanilla(9150, 1400, 1000));         // P0's search target
+    d1.insert(d1.end(), 32, vanilla(1, 1000, 1000));
+    std::vector<CardInstance> d2 = {vanilla(kWitchOfTheBlackForest, 1000, 600),
+                                    vanilla(kSangan, 1000, 600)};
+    d2.insert(d2.end(), 3, vanilla(2, 1200, 1200));
+    d2.insert(d2.end(), 35, vanilla(2, 1200, 1200));
+    Duel duel = make_duel(std::move(d1), std::move(d2), &test_table());
+    // T1 P0 summons Sangan; T2 P1 summons Witch; T3 P0 passes;
+    // T4 P1 summons the second Sangan; T5 P0 casts Dark Hole.
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, kSangan),
+                                Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, kWitchOfTheBlackForest),
+                                Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, kSangan),
+                                Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 P1
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kDarkHole)),
+             ActionError::None);
+    CHECK(!duel.monster_slot(0, 0).has_value());
+    CHECK(!duel.monster_slot(1, 0).has_value());
+    CHECK(!duel.monster_slot(1, 1).has_value());
+    CHECK_EQ(duel.player(0).graveyard.size(), 2u);  // Sangan + Dark Hole
+    CHECK_EQ(duel.player(1).graveyard.size(), 2u);  // Witch + Sangan
+    // First window: P0's Sangan (destruction order).
+    auto info = duel.trigger_window();
+    CHECK(info.has_value());
+    if (info.has_value()) {
+        CHECK(info->timing == EffectTiming::OnDestroyedSelf);
+        CHECK_EQ(info->owner, 0);
+    }
+    const std::size_t p0_hand = duel.player(0).hand.size();  // 5
+    CHECK_EQ(duel.activate_self_trigger(), ActionError::None);
+    CHECK_EQ(duel.player(0).hand.size(), p0_hand + 1);  // P0's search
+    CHECK_EQ(duel.player(0).hand.back().id, 9150);
+    // Second window re-opens for the remainder: P1's Witch.
+    CHECK(duel.trigger_window_open());
+    info = duel.trigger_window();
+    CHECK(info.has_value());
+    if (info.has_value()) CHECK_EQ(info->owner, 1);
+    const std::size_t p1_hand = duel.player(1).hand.size();  // 5
+    // Declining pops THAT trigger only; the third one re-opens next.
+    CHECK_EQ(duel.resolve_trigger_window(), ActionError::None);
+    CHECK(duel.trigger_window_open());
+    info = duel.trigger_window();
+    CHECK(info.has_value());
+    if (info.has_value()) CHECK_EQ(info->owner, 1);  // P1's Sangan now
+    CHECK_EQ(duel.player(1).hand.size(), p1_hand);   // decline: no search
+    CHECK_EQ(duel.activate_self_trigger(), ActionError::None);
+    CHECK(!duel.trigger_window_open());
+    CHECK_EQ(duel.player(1).hand.size(), p1_hand + 1);  // P1's search
+    CHECK_EQ(duel.player(0).hand.size(), p0_hand + 1);  // P0 unchanged since
+    CHECK(duel.pending_triggers().empty());
+    // Both monsters remain in their owners' GYs (the effect never moves
+    // the activating card; it was already there).
+    CHECK_EQ(duel.player(1).graveyard.size(), 2u);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // play continues
+}
+
+TEST(set_sangan_destroyed_by_an_effect_still_opens_the_self_trigger) {
+    // The window opens from the single destruction funnel (destroy_monster)
+    // for EVERY path, so a monster destroyed while SET face-down by an
+    // effect (Dark Hole) offers its trigger exactly like a face-up one.
+    std::vector<CardInstance> d1 = {vanilla(kSangan, 1000, 600)};
+    d1.insert(d1.end(), 4, vanilla(1, 1000, 1000));
+    d1.push_back(vanilla(9150, 1400, 1000));  // search target in the deck
+    d1.insert(d1.end(), 34, vanilla(1, 1000, 1000));
+    std::vector<CardInstance> d2 = {spell(kDarkHole)};
+    d2.insert(d2.end(), 39, vanilla(2, 1500, 1500));
+    Duel duel = make_duel(std::move(d1), std::move(d2), &test_table());
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, kSangan), {}),
+             ActionError::None);  // face-down set
+    CHECK(!duel.trigger_window_open());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 1, kDarkHole)),
+             ActionError::None);
+    CHECK(!duel.monster_slot(0, 0).has_value());
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);  // set Sangan -> GY
+    CHECK(duel.trigger_window_open());  // offered to its CONTROLLER (P0)
+    auto info = duel.trigger_window();
+    CHECK(info.has_value());
+    if (info.has_value()) {
+        CHECK(info->timing == EffectTiming::OnDestroyedSelf);
+        CHECK_EQ(info->owner, 0);
+    }
+    CHECK_EQ(duel.activate_self_trigger(), ActionError::None);
+    CHECK(!duel.trigger_window_open());
+    CHECK_EQ(duel.player(0).hand.size(), 5u);  // 4 + the searched card
+    CHECK_EQ(duel.player(0).hand.back().id, 9150);
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);  // Sangan stays in GY
+}
+
+TEST(activate_self_trigger_rejects_outside_a_self_window) {
+    // (a) no window at all.
+    Duel fresh = make_duel(uniform_deck(1, 40, 1000, 1000),
+                           uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(fresh.activate_self_trigger(), ActionError::WrongPhase);
+    // (b) a window of a DIFFERENT timing (OnSummon via Trap Hole) must not
+    // answer either, and the rejected call leaves the window untouched.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1000, 1000),
+                  {trap(kTrapHole), vanilla(9001, 1000, 1000)}),
+        deck_with(uniform_deck(2, 37, 1000, 1000),
+                  {vanilla(9010, 1000, 1000)}),
+        &test_table());
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kTrapHole)),
+             ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9001), Position::Attack,
+                                {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9010), Position::Attack,
+                                {}),
+             ActionError::None);
+    CHECK(duel.trigger_window_open());  // P1's summon opened P0's window
+    CHECK_EQ(duel.activate_self_trigger(), ActionError::NoEffect);
+    CHECK(duel.trigger_window_open());  // rejected: window unchanged
+    CHECK_EQ(duel.resolve_trigger_window(), ActionError::None);
+    CHECK(!duel.trigger_window_open());
+    CHECK(duel.monster_slot(1, 0).has_value());  // the summon survived
+}
+
+// --------------------------------------- T4b-2: real-id card effects
+
+TEST(swords_of_revealing_light_real_id_sets_the_opponent_attack_lock) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000),
+                  {spell(kSwordsOfRevealingLight)}),
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0,
+                                                 kSwordsOfRevealingLight)),
+             ActionError::None);
+    CHECK_EQ(duel.attack_locked_turns(1), 3);  // "3 of your opponent's turns"
+    CHECK_EQ(duel.attack_locked_turns(0), 0);
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(0).graveyard[0].id, kSwordsOfRevealingLight);
+    // The first locked turn keeps the full count (see the expiry test).
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.attack_locked_turns(1), 3);
+}
+
+TEST(nobleman_of_crossout_real_id_exiles_only_face_down_monsters) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000),
+                  {spell(kNoblemanOfCrossout)}),
+        deck_with(uniform_deck(2, 37, 1200, 1200),
+                  {vanilla(9700, 1500, 1000), vanilla(9710, 1800, 1000)}),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0
+    CHECK_EQ(duel.set_monster(hand_index(duel, 1, 9700), {}),
+             ActionError::None);  // face-down, zone 0
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9710), Position::Attack,
+                                {}),
+             ActionError::None);  // face-up, zone 1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 P1
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0,
+                                                 kNoblemanOfCrossout)),
+             ActionError::None);
+    CHECK(!duel.monster_slot(1, 0).has_value());  // face-down: exiled
+    CHECK(duel.monster_slot(1, 1).has_value());   // face-up: alive
+    CHECK_EQ(duel.monster_slot(1, 1)->id, 9710);
+    CHECK(duel.player(1).graveyard.empty());      // exiled, NOT to the GY
+}
+
+TEST(delinquent_duo_real_id_discards_one_card_from_each_hand) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kDelinquentDuo)}),
+        uniform_deck(2, 40, 1200, 1200), &test_table());
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kDelinquentDuo)),
+             ActionError::None);
+    CHECK_EQ(duel.player(1).hand.size(), 4u);  // opponent discards first
+    CHECK_EQ(duel.player(1).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(0).hand.size(), 3u);  // 5 - spell - own discard
+    CHECK_EQ(duel.player(0).graveyard.size(), 2u);
+    CHECK_EQ(duel.player(0).graveyard[1].id, kDelinquentDuo);  // spell last
+    CHECK_EQ(duel.player(0).deck.size(), 35u);  // discards never draw
+    CHECK_EQ(duel.player(1).deck.size(), 35u);
+}
+
+TEST(card_destruction_real_id_round_trips_both_hands) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kCardDestruction)}),
+        uniform_deck(2, 40, 1200, 1200), &test_table());
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kCardDestruction)),
+             ActionError::None);
+    CHECK_EQ(duel.player(0).hand.size(), 4u);     // 5 - spell; discard+draw
+    CHECK_EQ(duel.player(0).deck.size(), 31u);    // 35 - 4 redraws
+    CHECK_EQ(duel.player(0).graveyard.size(), 5u);  // 4 discarded + spell
+    CHECK_EQ(duel.player(0).graveyard[4].id, kCardDestruction);
+    CHECK_EQ(duel.player(1).hand.size(), 5u);     // 5 discarded, 5 redrawn
+    CHECK_EQ(duel.player(1).deck.size(), 30u);    // 35 - 5 redraws
+    CHECK_EQ(duel.player(1).graveyard.size(), 5u);
+}
+
+TEST(confiscation_real_id_discards_one_card_from_the_opponent) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kConfiscation)}),
+        uniform_deck(2, 40, 1200, 1200), &test_table());
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kConfiscation)),
+             ActionError::None);
+    CHECK_EQ(duel.player(1).hand.size(), 4u);  // exactly one random discard
+    CHECK_EQ(duel.player(1).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(0).hand.size(), 4u);  // 5 - the activated spell
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(0).graveyard[0].id, kConfiscation);
 }
 
 // ------------------------------------------------------------- trap hole

@@ -22,6 +22,13 @@ constexpr std::uint16_t kMonsterReborn = 1008;
 constexpr std::uint16_t kFusionSage = 1040;  // documented "never activate"
 constexpr std::uint16_t kTrapHole = 1002;
 constexpr std::uint16_t kMirrorForce = 1056;
+// T4b-2: era-staple ids (see EffectTable::builtin()).
+constexpr std::uint16_t kSangan = 47;
+constexpr std::uint16_t kSwordsOfRevealingLight = 347;
+constexpr std::uint16_t kNoblemanOfCrossout = 1157;
+constexpr std::uint16_t kDelinquentDuo = 1071;
+constexpr std::uint16_t kCardDestruction = 1221;
+constexpr std::uint16_t kConfiscation = 1070;
 
 // Synthetic vanilla helpers (same shape as duel_test/effects_test).
 CardInstance vanilla(std::uint16_t id, int atk, int def, int level = 4) {
@@ -566,4 +573,210 @@ TEST(ai_config_level_is_clamped_to_poC_range) {
     DuelAI low(1, AIConfig{-3, 1});
     CHECK_EQ(high.level(), 9);   // observed PoC opponent range is 1..9
     CHECK_EQ(low.level(), 1);
+}
+
+// --------------------------------------- T4b-2: attack lock + new spells
+
+TEST(ai_skips_battle_while_attack_locked_and_never_generates_the_rejection) {
+    // P1 casts Swords (real id 347) on turn 2, locking P0 for three of
+    // P0's turns. The AI must pre-check attack_locked_turns(my_seat),
+    // skip the Battle phase entirely and never produce AttackLocked.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1400, 1000), {vanilla(9400, 1400, 1000)}),
+        deck_with(uniform_deck(2, 37, 1000, 1000),
+                  {spell(kSwordsOfRevealingLight)}));
+    // T1 P0 (manual setup): a monster worth attacking with.
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9400), Position::Attack,
+                                {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    // T2 P1: Swords locks P0.
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 1,
+                                                 kSwordsOfRevealingLight)),
+             ActionError::None);
+    CHECK_EQ(duel.attack_locked_turns(0), 3);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+
+    DuelAI ai(0, AIConfig{5, 42});
+    // T3 P0: locked turn 1 of 3 -> Main1 only, no battle, no damage.
+    CHECK(ai.run_turn(duel) > 0);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK_EQ(duel.current_player(), 1);            // turn ended normally
+    CHECK_EQ(duel.player(1).life_points, 8000);    // no attack happened
+    CHECK(!duel.monster_slot(0, 0)->attacked_this_turn);
+    CHECK_EQ(duel.attack_locked_turns(0), 3);      // first locked turn keeps 3
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 P1 passes
+
+    // T5 P0: locked turn 2 of 3.
+    CHECK(ai.run_turn(duel) > 0);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK_EQ(duel.player(1).life_points, 8000);
+    CHECK_EQ(duel.attack_locked_turns(0), 2);      // decremented in P0's begin
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T6 P1 passes
+
+    // T7 P0: locked turn 3 of 3.
+    CHECK(ai.run_turn(duel) > 0);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK_EQ(duel.player(1).life_points, 8000);
+    CHECK_EQ(duel.attack_locked_turns(0), 1);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T8 P1 passes
+
+    // T9 P0: expired after exactly three of ITS turns -> the AI attacks.
+    CHECK_EQ(duel.attack_locked_turns(0), 0);
+    CHECK_EQ(duel.current_player(), 0);
+    CHECK(duel.phase() == Phase::Main1);
+    CHECK_EQ(monster_count(duel, 0), 4);  // summoned during T3/T5/T7
+    CHECK(ai.run_turn(duel) > 0);
+    CHECK_EQ(ai.errors(), 0);
+    // All FIVE face-up attackers take the direct attack (direct attacks
+    // are always taken, any level): one more summon on T9, then 5 x 1400.
+    CHECK_EQ(monster_count(duel, 0), 5);
+    CHECK_EQ(duel.player(1).life_points, 8000 - 5 * 1400);
+    CHECK_EQ(duel.current_player(), 1);  // turn ended normally
+    CHECK(duel.monster_slot(0, 0)->attacked_this_turn);  // the attack ran
+}
+
+TEST(ai_activates_swords_only_at_level4_against_a_threatening_field) {
+    // (a) level 4, opponent controls a monster, we control none -> activate.
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 39, 0, 0),
+                      {spell(kSwordsOfRevealingLight)}),
+            deck_with(uniform_deck(2, 38, 1000, 1000),
+                      {vanilla(9500, 1400, 1000)}));
+        CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 passes
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9500),
+                                    Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
+        DuelAI ai(0, AIConfig{4, 42});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(graveyard_has(duel, 0, kSwordsOfRevealingLight));  // used
+        CHECK_EQ(duel.attack_locked_turns(1), 3);  // opponent locked
+    }
+    // (b) level 3: the Swords gate is level >= 4 -> kept in hand.
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 39, 0, 0),
+                      {spell(kSwordsOfRevealingLight)}),
+            deck_with(uniform_deck(2, 38, 1000, 1000),
+                      {vanilla(9500, 1400, 1000)}));
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9500),
+                                    Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        DuelAI ai(0, AIConfig{3, 42});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(hand_index(duel, 0, kSwordsOfRevealingLight) !=
+              static_cast<std::size_t>(-1));  // still in hand
+        CHECK_EQ(duel.attack_locked_turns(1), 0);
+    }
+}
+
+TEST(ai_never_activates_swords_without_an_outgunned_board) {
+    // (a) we control the STRONGER monster -> no lock needed, keep it.
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 37, 1400, 1000),
+                      {spell(kSwordsOfRevealingLight),
+                       vanilla(9600, 2000, 1500)}),
+            deck_with(uniform_deck(2, 38, 1000, 1000),
+                      {vanilla(9500, 1400, 1000)}));
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9600),
+                                    Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9500),
+                                    Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        DuelAI ai(0, AIConfig{9, 42});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(hand_index(duel, 0, kSwordsOfRevealingLight) !=
+              static_cast<std::size_t>(-1));  // 2000 > 1400: kept
+        CHECK_EQ(duel.attack_locked_turns(1), 0);
+    }
+    // (b) the opponent controls NO monster -> nothing to lock, keep it.
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 39, 1400, 1000),
+                      {spell(kSwordsOfRevealingLight)}),
+            uniform_deck(2, 40, 1000, 1000));
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        DuelAI ai(0, AIConfig{9, 42});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(hand_index(duel, 0, kSwordsOfRevealingLight) !=
+              static_cast<std::size_t>(-1));
+        CHECK_EQ(duel.attack_locked_turns(1), 0);
+    }
+}
+
+TEST(ai_never_activates_random_or_hand_knowledge_spells) {
+    // Confiscation, Delinquent Duo, Card Destruction and Nobleman of
+    // Crossout are NEVER activated at any level: they rely on hand
+    // knowledge / random discards (documented policy). Nobleman even sees
+    // a legal face-down target on the board here.
+    std::vector<CardInstance> d1 = {spell(kConfiscation), spell(kDelinquentDuo),
+                                    spell(kCardDestruction),
+                                    spell(kNoblemanOfCrossout),
+                                    vanilla(9400, 1400, 1000)};
+    d1.insert(d1.end(), 35, vanilla(1, 1400, 1000));
+    Duel duel = make_duel(
+        std::move(d1),
+        deck_with(uniform_deck(2, 38, 1000, 1000),
+                  {vanilla(9500, 1000, 1000)}));
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 passes
+    CHECK_EQ(duel.set_monster(hand_index(duel, 1, 9500), {}),
+             ActionError::None);  // face-down: a legal Nobleman target
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
+    DuelAI ai(0, AIConfig{9, 42});
+    CHECK(ai.run_turn(duel) > 0);
+    CHECK_EQ(ai.errors(), 0);
+    // All four spells are still in hand; none was activated.
+    CHECK(hand_index(duel, 0, kConfiscation) != static_cast<std::size_t>(-1));
+    CHECK(hand_index(duel, 0, kDelinquentDuo) != static_cast<std::size_t>(-1));
+    CHECK(hand_index(duel, 0, kCardDestruction) != static_cast<std::size_t>(-1));
+    CHECK(hand_index(duel, 0, kNoblemanOfCrossout) !=
+          static_cast<std::size_t>(-1));
+    CHECK_EQ(duel.player(0).graveyard.size(), 0u);
+    CHECK_EQ(duel.attack_locked_turns(1), 0);
+}
+
+TEST(ai_respond_window_always_takes_the_self_trigger_search_at_any_level) {
+    // Sangan (real id 47) destroyed by battle: the AI owns the
+    // OnDestroyedSelf window and ALWAYS takes the free search - level 1,
+    // the "dumb" tier, included.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1400, 1000),
+                  {vanilla(kSangan, 1000, 600)}),
+        deck_with(uniform_deck(2, 37, 1500, 1500), {vanilla(9500, 2000, 1500)}));
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, kSangan),
+                                Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9500), Position::Attack,
+                                {}),
+             ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);  // Sangan destroyed
+    CHECK(duel.trigger_window_open());
+    auto info = duel.trigger_window();
+    CHECK(info.has_value());
+    if (info.has_value()) {
+        CHECK(info->timing == EffectTiming::OnDestroyedSelf);
+        CHECK_EQ(info->owner, 0);
+    }
+    DuelAI ai(0, AIConfig{1, 42});
+    const std::size_t hand_before = duel.player(0).hand.size();
+    CHECK_EQ(ai.respond_window(duel), 1);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(!duel.trigger_window_open());  // answered in one call
+    CHECK_EQ(duel.player(0).hand.size(), hand_before + 1);  // the search
+    CHECK(graveyard_has(duel, 0, kSangan));  // Sangan stays in the GY
 }
