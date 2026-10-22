@@ -126,5 +126,87 @@ class LoadCatalogTests(unittest.TestCase):
             cards.load_catalog(bin_dir)
 
 
+def _write_spa(bin_dir: Path, texts: list[str], *, encoding: str = "utf-8") -> None:
+    """Write card_descspa.bin + card_indxspa.bin mirroring the eng packing."""
+    blob = b""
+    offsets = []
+    for text in texts:
+        offsets.append(len(blob))
+        if not text:
+            blob += b"\x00\x00"
+        else:
+            blob += text.encode(encoding) + b"\x00\x00\x00"
+    (bin_dir / "card_descspa.bin").write_bytes(blob)
+    index_blob = struct.pack(f"<{len(offsets)}I", *offsets)
+    (bin_dir / "card_indxspa.bin").write_bytes(index_blob.ljust(8192, b"\x00"))
+
+
+class SpanishDescriptionTests(unittest.TestCase):
+    """S11.7: card_descspa.bin/card_indxspa.bin decoded alongside eng."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_spanish_description_loaded_when_spa_files_present(self):
+        bin_dir = build_bin_dir(self.root)
+        _write_spa(bin_dir, ["", "Un dragón de prueba.\nSegunda línea.", "Hechizo rápido."])
+        back, monster, spell = cards.load_catalog(bin_dir)
+        self.assertEqual(back.description_es, "")
+        self.assertEqual(monster.description_es, "Un dragón de prueba.\nSegunda línea.")
+        self.assertEqual(spell.description_es, "Hechizo rápido.")
+        # English text is untouched by the spa decode.
+        self.assertEqual(monster.description, "A test dragon.")
+
+    def test_spa_text_encoded_cp1252_decodes_accents(self):
+        bin_dir = build_bin_dir(self.root)
+        _write_spa(
+            bin_dir,
+            ["", "Una criatura vengativa con acentos: áéíóúñ ¿¡", ""],
+            encoding="cp1252",
+        )
+        (_ , monster, _) = cards.load_catalog(bin_dir)
+        self.assertEqual(
+            monster.description_es, "Una criatura vengativa con acentos: áéíóúñ ¿¡"
+        )
+
+    def test_missing_spa_files_yield_empty_spanish(self):
+        bin_dir = build_bin_dir(self.root)  # no spa binaries at all
+        for card in cards.load_catalog(bin_dir):
+            self.assertEqual(card.description_es, "")
+
+    def test_half_present_spa_files_yield_empty_spanish(self):
+        # desc without indx (or vice versa) is treated as absent, not fatal.
+        bin_dir = build_bin_dir(self.root)
+        _write_spa(bin_dir, ["", "Texto.", ""])
+        (bin_dir / "card_indxspa.bin").unlink()
+        for card in cards.load_catalog(bin_dir):
+            self.assertEqual(card.description_es, "")
+
+    def test_spa_offset_beyond_blob_raises(self):
+        bin_dir = build_bin_dir(self.root)
+        _write_spa(bin_dir, ["", "Texto.", ""])
+        (bin_dir / "card_indxspa.bin").write_bytes(struct.pack("<III", 0, 5, 10_000))
+        with self.assertRaisesRegex(ValueError, "card_indxspa.bin"):
+            cards.load_catalog(bin_dir)
+
+    def test_short_spa_index_raises(self):
+        bin_dir = build_bin_dir(self.root)
+        _write_spa(bin_dir, ["", "Texto.", ""])
+        (bin_dir / "card_indxspa.bin").write_bytes(struct.pack("<I", 0))
+        with self.assertRaisesRegex(ValueError, "card_indxspa.bin"):
+            cards.load_catalog(bin_dir)
+
+    def test_to_dict_exposes_spanish_description(self):
+        bin_dir = build_bin_dir(self.root)
+        _write_spa(bin_dir, ["", "Texto español.", ""])
+        as_dict = cards.load_catalog(bin_dir)[1].to_dict()
+        self.assertEqual(as_dict["description_es"], "Texto español.")
+        self.assertEqual(as_dict["description"], "A test dragon.")
+
+
 if __name__ == "__main__":
     unittest.main()

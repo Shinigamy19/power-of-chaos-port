@@ -10,6 +10,20 @@ app loads:
     cards/          <id>.bmp|.png (full art) + <id>_mini.bmp|.png (thumb)
     decks/          every *.ydc of the game, relative paths preserved
     audio/          every *.wav of Voice.dat (only with --voice), verbatim
+    chrome/         original UI art (T11a, spec S11): everything in the
+                    data tree that is NOT card art / decks / audio —
+                    the per-character tree (y/ in yt, k/ in kt, j/ in jt:
+                    title, duel field, phase, life, janken/RPS, bust-up
+                    cut-ins, deck editor, card list, tutorial …) and
+                    cursor/. ``.yga`` images are decoded and re-encoded
+                    as PNG (same basename); every other file (.bmp, .txt,
+                    unknown extensions like .sue) is copied byte
+                    verbatim. NO dedup: every file is copied even when
+                    contents repeat elsewhere (fidelity over cleverness).
+                    Excluded: ``bin#/``, ``card/``, ``mini/`` (bundled as
+                    catalog + cards/), ``*.ydc`` (bundled as decks/) and
+                    ``*.db`` (Windows Explorer thumbnails.db junk, not
+                    game data — see report L9).
 
 Pool semantics (``core/include/poc/duel/collection.hpp``): the games
 mask bit is bit0=Yugi, bit1=Kaiba, bit2=Joey and encodes FORWARD-only
@@ -64,6 +78,11 @@ ACTIVE_FILTER = {"yugi": TAG_YUGI, "kaiba": TAG_YUGI | TAG_KAIBA, "joey": 0x7}
 
 CARD_BACK = "card_ura.bmp"  # placeholder filename = "no art shipped"
 LIST_CARD = Path("card") / "list_card.txt"
+
+# Chrome (T11a): skip what is already bundled elsewhere; .db = Windows
+# thumbnails (OLE) junk per report L9. Everything else ships under chrome/.
+CHROME_SKIP_DIRS = frozenset({"bin#", "card", "mini"})
+CHROME_SKIP_SUFFIXES = frozenset({".ydc", ".db"})
 
 
 # ------------------------------------------------------------ pure logic
@@ -128,7 +147,13 @@ def set_field(pack: int) -> str | list[str]:
 def catalog_records(
     catalog: list[cards.Card], entries: list[tuple[int, int]]
 ) -> list[dict]:
-    """catalog.json array for the ACTIVE pool, same order as pools.bin."""
+    """catalog.json array for the ACTIVE pool, same order as pools.bin.
+
+    ``description`` is the SPANISH text (spec S11.7 — the app UI is
+    Spanish), falling back to English only when a card has no Spanish
+    text (e.g. the empty "Back" record); ``description_en`` always keeps
+    the original English text.
+    """
     by_id = {card.id: card for card in catalog}
     records = []
     for card_id, _mask in entries:
@@ -137,7 +162,8 @@ def catalog_records(
             {
                 "id": card.id,
                 "name": card.name,
-                "description": card.description,
+                "description": card.description_es or card.description,
+                "description_en": card.description,
                 "attribute": card.attribute,
                 "level": card.level,
                 "type_code": card.type,
@@ -241,6 +267,86 @@ def _find_files(root: Path, suffix: str) -> list[Path]:
     )
 
 
+def chrome_source_files(source: Path) -> list[Path]:
+    """Every data-tree file that is NOT already bundled elsewhere (T11a).
+
+    Excludes the top-level ``bin#/``, ``card/`` and ``mini/`` directories
+    (catalog + card art), any ``*.ydc`` (bundled under ``decks/``) and
+    any ``*.db`` (Windows thumbnails junk). Everything under the
+    per-character tree and ``cursor/`` — including unknown extensions
+    like ``.sue`` — is chrome. No content-based dedup: each file ships.
+    """
+    files = []
+    for path in sorted(p for p in source.rglob("*") if p.is_file()):
+        rel = path.relative_to(source)
+        if rel.parts and rel.parts[0] in CHROME_SKIP_DIRS:
+            continue
+        if path.suffix.lower() in CHROME_SKIP_SUFFIXES:
+            continue
+        files.append(path)
+    return files
+
+
+def _emit_chrome(source: Path, out: Path) -> dict:
+    """Bundle chrome art under ``out/chrome`` preserving relative paths.
+
+    ``.yga`` files are decoded with :mod:`pocextract.yga` and written as
+    PNG (same basename, ``.png``); a decode failure is fail-soft: the
+    file is copied verbatim and listed in ``failures``. All other files
+    are byte-verbatim copies. Returns the manifest ``chrome`` section:
+    counts, per-extension/per-directory tallies, a ``{path, size}`` file
+    list (deliberately NO per-file sha256 — the section tracks ~1-2k
+    files per game and full hashing would triple the manifest for no
+    runtime gain; the pre-existing sections keep their full sha256) and
+    the failure list.
+    """
+    entries: list[dict] = []
+    by_extension: dict[str, int] = {}
+    by_directory: dict[str, int] = {}
+    png_count = 0
+    failures: list[str] = []
+    total_bytes = 0
+    for src in chrome_source_files(source):
+        rel = src.relative_to(source)
+        suffix = src.suffix.lower().lstrip(".")
+        if suffix == "yga":
+            target_rel = rel.with_suffix(".png")
+            try:
+                width, height, bgra = yga.decode_yga(src.read_bytes())
+                target = out / "chrome" / target_rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                yga.write_png(width, height, bgra, target)
+                png_count += 1
+                suffix = "png"
+            except ValueError as exc:
+                failures.append(f"{rel.as_posix()}: {exc}")
+                target_rel = rel  # keep the truthful .yga extension
+                target = out / "chrome" / target_rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, target)
+        else:
+            target_rel = rel
+            target = out / "chrome" / target_rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, target)
+        size = target.stat().st_size
+        total_bytes += size
+        bundle_rel = (Path("chrome") / target_rel).as_posix()
+        entries.append({"path": bundle_rel, "size": size})
+        by_extension[suffix] = by_extension.get(suffix, 0) + 1
+        directory = target_rel.parent.as_posix()
+        by_directory[directory] = by_directory.get(directory, 0) + 1
+    return {
+        "file_count": len(entries),
+        "png_count": png_count,
+        "total_bytes": total_bytes,
+        "by_extension": dict(sorted(by_extension.items())),
+        "by_directory": dict(sorted(by_directory.items())),
+        "files": entries,
+        "failures": failures,
+    }
+
+
 def build_pack(
     data_dir: str | Path,
     out_dir: str | Path,
@@ -342,14 +448,21 @@ def build_pack(
                 shutil.copyfile(wav, target)
                 audio_count += 1
 
+        # ---- chrome art (T11a): per-character tree + cursor, PNG for .yga
+        chrome = _emit_chrome(source, out)
+
         # ---- manifest
         files = []
         total_bytes = 0
         for path in sorted(p for p in out.rglob("*") if p.is_file()):
-            rel = path.relative_to(out).as_posix()
+            rel = path.relative_to(out)
+            if rel.parts and rel.parts[0] == "chrome":
+                continue  # chrome has its own manifest section (no per-file sha)
+            rel_str = rel.as_posix()
             size = path.stat().st_size
             total_bytes += size
-            files.append({"path": rel, "sha256": _sha256(path), "size": size})
+            files.append({"path": rel_str, "sha256": _sha256(path), "size": size})
+        total_bytes += chrome["total_bytes"]
         manifest = {
             "game": game,
             "format_version": FORMAT_VERSION,
@@ -361,12 +474,15 @@ def build_pack(
                 "decks": len(decks),
                 "decks_failed": len(deck_failures),
                 "audio": audio_count,
-                "files": len(files) + 1,  # + manifest.json itself
+                "chrome": chrome["file_count"],
+                "chrome_png": chrome["png_count"],
+                "files": len(files) + chrome["file_count"] + 1,  # + manifest.json itself
             },
             "total_bytes": total_bytes,
             "unmapped": unmapped,
             "deck_failures": deck_failures,
             "files": files,
+            "chrome": chrome,
         }
         (out / "manifest.json").write_text(
             json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"

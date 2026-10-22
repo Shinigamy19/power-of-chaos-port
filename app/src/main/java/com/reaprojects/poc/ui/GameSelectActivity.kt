@@ -133,6 +133,18 @@ class GameSelectActivity : Activity() {
             textSize = 11f
             gravity = Gravity.CENTER
         })
+        // Make the forward-sharing explicit (S10): Kaiba already includes
+        // Yugi's cards in its default pool - no toggle needed there.
+        column.addView(TextView(this).apply {
+            text = when (game) {
+                "yugi" -> "Ganadas aquí: usables en Kaiba y Joey"
+                "kaiba" -> "Incluye las cartas de Yugi que ganes"
+                else -> "Incluye cartas de Yugi y Kaiba (Full Deck amplía a todas)"
+            }
+            textSize = 11f
+            gravity = Gravity.CENTER
+            alpha = 0.75f
+        })
 
         val status = TextView(this).apply { textSize = 12f; gravity = Gravity.CENTER }
         statusViews[game] = status

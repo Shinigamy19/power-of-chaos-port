@@ -5,7 +5,9 @@
 - yga      <file.yga> -o out.png         decode one .yga image to PNG
 - catalog  <extracted-data-dir>          JSON summary of the card catalog
 - build-pack --data-dir DIR|Data.dat --game G -o DIR [--voice Voice.dat]
-                                         build a per-game content pack (S8)
+                                         build a per-game content pack (S8);
+                                         adds chrome/ UI art (T11a/S11) and
+                                         Spanish card descriptions (S11.7)
 """
 
 from __future__ import annotations
@@ -68,7 +70,8 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     p_pack = sub.add_parser(
-        "build-pack", help="build a per-game content pack bundle (spec S8)"
+        "build-pack",
+        help="build a per-game content pack bundle (S8; chrome art + ES text, S11)",
     )
     p_pack.add_argument(
         "--data-dir",

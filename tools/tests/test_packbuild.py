@@ -138,6 +138,35 @@ def build_e2e_tree(root: Path) -> Path:
     decks.mkdir(parents=True, exist_ok=True)
     (decks / "cpu01.ydc").write_bytes(build_ydc())
     (decks / "bad.ydc").write_bytes(b"\x01" + b"\x00" * 7 + b"\x02\x00\x64\x00")  # 2 blocks only
+
+    # ---- chrome art (T11a): per-character tree + cursor, NOT bundled elsewhere
+    field = data / "y" / "duel" / "field"
+    field.mkdir(parents=True, exist_ok=True)
+    (field / "fie_eye.yga").write_bytes(fake_yga(2, 2))
+    janken = data / "y" / "janken"
+    janken.mkdir(parents=True, exist_ok=True)
+    (janken / "bg.bmp").write_bytes(fake_bmp(b"C"))
+    cursor = data / "cursor"
+    cursor.mkdir(parents=True, exist_ok=True)
+    (cursor / "cursor00.yga").write_bytes(fake_yga(1, 1))
+    (cursor / "cursor_e.txt").write_text("hotspot=1,2\n", encoding="utf-8")
+    # Windows junk (documented exclusion) and a .sue unknown-but-copied file.
+    deck_c = data / "y" / "deck_c"
+    deck_c.mkdir(parents=True, exist_ok=True)
+    (deck_c / "thumb.db").write_bytes(b"thumbs")
+    (data / "cursor" / "extra.sue").write_bytes(b"SUE!")
+
+    # ---- Spanish description bins (T11a / S11.7)
+    spa_texts = ["", "Y-monstruo.", "K-monstruo.", "B-monstruo.", "J-monstruo.", "U."]
+    spa_blob = b""
+    spa_offsets = []
+    for text in spa_texts:
+        spa_offsets.append(len(spa_blob))
+        spa_blob += (text.encode("cp1252") + b"\x00\x00\x00") if text else b"\x00\x00"
+    (data / "bin#" / "card_descspa.bin").write_bytes(spa_blob)
+    (data / "bin#" / "card_indxspa.bin").write_bytes(
+        struct.pack(f"<{len(spa_offsets)}I", *spa_offsets).ljust(8192, b"\x00")
+    )
     return data
 
 
@@ -244,7 +273,7 @@ class CatalogJsonTests(unittest.TestCase):
         records = packbuild.catalog_records(self.catalog, entries)
         self.assertEqual(len(records), 3)
         expected_keys = {
-            "id", "name", "description", "attribute", "level",
+            "id", "name", "description", "description_en", "attribute", "level",
             "type_code", "sub_type", "atk", "def", "set",
         }
         for record in records:
@@ -327,15 +356,21 @@ class BuildPackTests(unittest.TestCase):
         on_disk = {
             p.relative_to(out).as_posix()
             for p in out.rglob("*")
-            if p.is_file() and p.name != "manifest.json"
+            if p.is_file()
+            and p.name != "manifest.json"
+            and "chrome" not in p.relative_to(out).parts  # chrome has its own section
         }
         self.assertEqual(set(listed), on_disk)
         for rel, entry in listed.items():
             blob = (out / rel).read_bytes()
             self.assertEqual(entry["sha256"], hashlib.sha256(blob).hexdigest(), rel)
             self.assertEqual(entry["size"], len(blob), rel)
+        chrome_files = {
+            p for p in out.rglob("*")
+            if p.is_file() and p.relative_to(out).parts[0] == "chrome"
+        }
         self.assertEqual(
-            manifest["counts"]["files"], len(on_disk) + 1  # manifest.json itself
+            manifest["counts"]["files"], len(on_disk) + len(chrome_files) + 1
         )
 
     def test_no_art_ids_are_skipped_and_counted(self):
@@ -463,6 +498,89 @@ class BuildPackTests(unittest.TestCase):
             (out / "cards" / "100_mini.png").read_bytes()[:8], b"\x89PNG\r\n\x1a\n"
         )
         self.assertFalse((out / "cards" / "100.bmp").exists())
+
+
+class ChromeBundleTests(unittest.TestCase):
+    """T11a: chrome art (per-character tree + cursor) bundled under chrome/."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+        self.data = build_e2e_tree(self.root)
+        self.out = self.root / "out-chrome"
+        self.manifest = packbuild.build_pack(self.data, self.out, game="yugi")
+
+    def test_chrome_preserves_relative_structure(self):
+        self.assertEqual(
+            (self.out / "chrome" / "y" / "janken" / "bg.bmp").read_bytes(),
+            fake_bmp(b"C"),
+        )
+        self.assertEqual(
+            (self.out / "chrome" / "cursor" / "cursor_e.txt").read_text(encoding="utf-8"),
+            "hotspot=1,2\n",
+        )
+        self.assertEqual(
+            (self.out / "chrome" / "cursor" / "extra.sue").read_bytes(), b"SUE!"
+        )
+
+    def test_chrome_yga_is_converted_to_png_with_header_dims(self):
+        png = self.out / "chrome" / "y" / "duel" / "field" / "fie_eye.png"
+        self.assertEqual(check_png(png.read_bytes()), (2, 2))
+        self.assertFalse((self.out / "chrome" / "y" / "duel" / "field" / "fie_eye.yga").exists())
+        cursor_png = self.out / "chrome" / "cursor" / "cursor00.png"
+        self.assertEqual(check_png(cursor_png.read_bytes()), (1, 1))
+
+    def test_chrome_excludes_already_bundled_categories(self):
+        chrome = self.out / "chrome"
+        self.assertFalse((chrome / "y" / "file").exists())  # decks -> decks/
+        self.assertFalse((chrome / "card").exists())
+        self.assertFalse((chrome / "mini").exists())
+        self.assertFalse((chrome / "bin#").exists())
+        self.assertFalse((chrome / "y" / "deck_c" / "thumb.db").exists())
+
+    def test_manifest_chrome_section_shape(self):
+        chrome = self.manifest["chrome"]
+        files = chrome["files"]
+        paths = {f["path"] for f in files}
+        self.assertIn("chrome/y/duel/field/fie_eye.png", paths)
+        self.assertIn("chrome/y/janken/bg.bmp", paths)
+        self.assertIn("chrome/cursor/cursor00.png", paths)
+        for entry in files:
+            self.assertEqual(set(entry), {"path", "size"})
+            self.assertEqual(
+                entry["size"],
+                (self.out / entry["path"]).stat().st_size,
+                entry["path"],
+            )
+        self.assertEqual(chrome["file_count"], len(files))
+        self.assertEqual(chrome["png_count"], 2)
+        self.assertEqual(chrome["by_extension"], {"bmp": 1, "png": 2, "sue": 1, "txt": 1})
+        self.assertEqual(chrome["by_directory"]["y/duel/field"], 1)
+        self.assertEqual(chrome["by_directory"]["cursor"], 3)
+        self.assertEqual(chrome["failures"], [])
+        self.assertEqual(self.manifest["counts"]["chrome"], len(files))
+
+    def test_manifest_total_bytes_include_chrome(self):
+        on_disk = sum(
+            p.stat().st_size for p in self.out.rglob("*") if p.is_file()
+        )  # manifest.json already written with prior total
+        # total_bytes in the manifest excludes manifest.json itself; recompute.
+        without_manifest = on_disk - (self.out / "manifest.json").stat().st_size
+        self.assertEqual(self.manifest["total_bytes"], without_manifest)
+
+    def test_catalog_description_is_spanish_with_english_kept(self):
+        catalog = json.loads((self.out / "catalog.json").read_text(encoding="utf-8"))
+        by_id = {r["id"]: r for r in catalog}
+        self.assertEqual(by_id[100]["description"], "Y-monstruo.")   # spa primary
+        self.assertEqual(by_id[100]["description_en"], "Y.")         # eng preserved
+
+    def test_pools_bytes_unaffected_by_chrome(self):
+        # pools.bin layout/content does not depend on chrome emission.
+        pools = (self.out / "pools.bin").read_bytes()
+        (count,) = struct.unpack_from("<H", pools, 0)
+        self.assertEqual(count, 2)
+        self.assertEqual(len(pools), 2 + 3 * 2)
 
 
 class BuildPackCliTests(unittest.TestCase):

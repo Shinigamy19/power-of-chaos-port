@@ -9,6 +9,14 @@ Files read (all little-endian):
 - ``card_nameeng.bin``- 64-byte zero-padded UTF-8 name per card
 - ``card_indxeng.bin``- u32 description offset per card (padded to 8192 B)
 - ``card_desceng.bin``- NUL-terminated UTF-8 descriptions in one blob
+- ``card_indxspa.bin``/``card_descspa.bin`` - the same index/blob pair for
+  the SPANISH descriptions (spec S11.7). Optional: when the pair is
+  present every record also carries ``description_es``; when absent (or
+  half-present, treated as absent) it is the empty string. Real Spanish
+  text is CP1252-encoded (verified on all 1101 non-empty records of
+  Yugi the Destiny: only 418 decode as UTF-8, all decode as CP1252), so
+  spa text is decoded UTF-8 first, then CP1252, then Latin-1 (the last
+  resort never fails); the English path stays strict UTF-8 as before.
 - ``card_prop.bin``   - u32 property bitfield per card: attribute@29..31,
   level@25..28, type@20..24, sub-type@18..19, ATK@9..17, DEF@0..8
   (ATK/DEF hold units of 10; Spell/Trap use sub-type + ATK's top bit as a
@@ -106,6 +114,7 @@ class Card:
     spell_trap_type: str
     version_raw: int
     property_raw: int
+    description_es: str = ""
 
     @property
     def in_yugi(self) -> bool:
@@ -124,6 +133,7 @@ class Card:
             "id": self.id,
             "name": self.name,
             "description": self.description,
+            "description_es": self.description_es,
             "attribute": self.attribute,
             "type": self.type,
             "subtype": self.subtype,
@@ -178,6 +188,50 @@ def _read_description(desc: bytes, offset: int, card_no: int) -> str:
     return desc[offset:end].decode("utf-8")
 
 
+def _load_spa_descriptions(bin_dir: Path, count: int) -> list[str]:
+    """Spanish descriptions from ``card_indxspa.bin``/``card_descspa.bin``.
+
+    The pair is optional: when either file is missing the whole Spanish
+    side is treated as absent and every record gets ``""`` (the bundle
+    builder then falls back to English). Real data is CP1252-encoded, so
+    each record is decoded UTF-8 first (synthetic/toolset-style data),
+    then CP1252, then Latin-1 as the never-failing last resort.
+    """
+    index_path = bin_dir / "card_indxspa.bin"
+    desc_path = bin_dir / "card_descspa.bin"
+    if not (index_path.is_file() and desc_path.is_file()):
+        return [""] * count
+    index_blob = index_path.read_bytes()
+    if len(index_blob) < count * 4:
+        raise ValueError(
+            f"card_indxspa.bin: {len(index_blob)} bytes too small for {count} records"
+        )
+    offsets = struct.unpack(f"<{count}I", index_blob[: count * 4])
+    desc = desc_path.read_bytes()
+    descriptions: list[str] = []
+    for i, offset in enumerate(offsets):
+        if offset >= len(desc):
+            raise ValueError(
+                f"card_indxspa.bin: offset {offset} beyond description blob "
+                f"({len(desc)} bytes) at card {i}"
+            )
+        end = desc.find(b"\x00", offset)
+        if end < 0:
+            raise ValueError(
+                f"card_descspa.bin: unterminated description at card {i}"
+            )
+        raw = desc[offset:end]
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            try:
+                text = raw.decode("cp1252")
+            except UnicodeDecodeError:
+                text = raw.decode("latin-1")
+        descriptions.append(text)
+    return descriptions
+
+
 def load_catalog(extracted_bin_dir: str | Path) -> list[Card]:
     """Load every card from an extracted data dir's ``bin#`` folder.
 
@@ -228,6 +282,7 @@ def load_catalog(extracted_bin_dir: str | Path) -> list[Card]:
         )
     offsets = struct.unpack(f"<{count}I", index_blob[: count * 4])
     desc = (bin_dir / "card_desceng.bin").read_bytes()
+    descriptions_es = _load_spa_descriptions(bin_dir, count)
 
     catalog: list[Card] = []
     for i in range(count):
@@ -252,6 +307,7 @@ def load_catalog(extracted_bin_dir: str | Path) -> list[Card]:
                 spell_trap_type=st_type,
                 version_raw=packs[i],
                 property_raw=props[i],
+                description_es=descriptions_es[i],
             )
         )
     return catalog
