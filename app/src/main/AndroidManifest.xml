@@ -20,9 +20,12 @@
             </intent-filter>
         </activity>
 
+        <!-- exported=true is required so the S9 verification harness can
+             start the duel from adb (demo auto-play); it declares no
+             intent filter, so only explicit component starts reach it. -->
         <activity
             android:name=".ui.DuelActivity"
-            android:exported="false"
+            android:exported="true"
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden" />
 
