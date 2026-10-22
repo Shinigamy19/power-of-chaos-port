@@ -96,6 +96,11 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private var tributeNeeded = -1       // >= 0 while choosing tributes
     private var tributeAction = ""       // KIND_SUMMON or KIND_SET_MONSTER
     private var attackMode = false
+    // One-tap battle entry: ATACAR pressed in Main1 enters the Battle phase
+    // first, then this flag drops straight into attack mode when the
+    // refreshed battle-phase state arrives (bug fixed on device: nothing
+    // called enter_battle, so interactive battles were unreachable).
+    private var pendingAttackAfterBattle = false
     private var attackFromZone = -1
     private var changeMode = false
     private var dialogShown = false
@@ -310,11 +315,19 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             if (index >= 0) controller.activateSpell(index)
         }
         btnAttack = actionButton("Atacar") {
-            attackMode = true
-            changeMode = false
-            attackFromZone = -1
-            refreshBanner()
-            refreshField()
+            val current = state
+            if (current != null && current.phase == "main1" && current.canAct.enterBattle) {
+                // Enter the Battle phase first; attack mode arms on the next
+                // battle-phase publish (see updateButtons).
+                pendingAttackAfterBattle = true
+                controller.enterBattle()
+            } else {
+                attackMode = true
+                changeMode = false
+                attackFromZone = -1
+                refreshBanner()
+                refreshField()
+            }
         }
         btnChange = actionButton("Cambiar") {
             changeMode = true
@@ -429,6 +442,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 attackFromZone = zone
                 refreshBanner()
                 refreshField()
+                // btnDirect visibility is computed in updateButtons (it now
+                // depends on attackFromZone); without this the "Directo"
+                // button stayed GONE until the next state publish.
+                updateButtons(state)
             }
             attackMode && player == 1 && monsterRow && attackFromZone >= 0 -> {
                 controller.attack(attackFromZone, zone)
@@ -468,6 +485,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         tributeNeeded = -1
         tributeMarks.clear()
         attackMode = false
+        pendingAttackAfterBattle = false
         attackFromZone = -1
         changeMode = false
         refreshBanner()
@@ -632,12 +650,27 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         }
         val card = selectedCard()
         val choosingTributes = tributeNeeded >= 0
+        // Arm attack mode after the ATACAR-initiated battle entry lands.
+        if (pendingAttackAfterBattle && state.current == 0) {
+            if (state.phase == "battle") {
+                pendingAttackAfterBattle = false
+                attackMode = true
+                attackFromZone = -1
+                refreshBanner()
+            } else if (state.phase != "main1") {
+                pendingAttackAfterBattle = false
+            }
+        }
         btnSummon.isEnabled = choosingTributes ||
             (card != null && isMonster(card) && state.canAct.summon)
         btnSet.isEnabled = choosingTributes ||
             (card != null && (if (isMonster(card)) state.canAct.setMonster else state.canAct.setSt))
         btnActivate.isEnabled = card != null && isSpell(card) && state.canAct.activateSpell
-        btnAttack.isEnabled = state.canAct.attack && !attackMode
+        // ATACAR: attackable in Battle, or the battle entry in Main1 (engine
+        // allows entering Battle even with an empty field; the mode's banner
+        // then explains what to tap).
+        btnAttack.isEnabled = !attackMode &&
+            (state.canAct.attack || state.canAct.enterBattle)
         btnChange.isEnabled = state.canAct.changePos && !changeMode
         val enemyFieldEmpty = state.mon[1].all { it == null }
         btnDirect.visibility = if (attackMode && attackFromZone >= 0 && enemyFieldEmpty) View.VISIBLE else View.GONE
