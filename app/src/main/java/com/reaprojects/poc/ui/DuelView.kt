@@ -12,11 +12,18 @@ import android.view.View
 import com.reaprojects.poc.engine.DuelState
 
 /**
- * T11c/S11.2 (L31 exact parity): the duel field layer of the virtual
- * 800x600 frame. This REPLACES the old GLSurfaceView batcher: a plain
- * Canvas view living INSIDE the frame-transformed container, so it draws
- * at the original coordinates ([DuelFrame]) and its taps resolve through
- * the very same geometry - no separate hit math to drift out of sync.
+ * T11c/S11.2 (L31 exact parity, L38 full-bleed): the duel field layer of
+ * the virtual 800x600 frame. This REPLACES the old GLSurfaceView batcher:
+ * a plain Canvas view living INSIDE the frame-transformed container, so it
+ * draws at the original coordinates ([DuelFrame]) and its taps resolve
+ * through the very same geometry - no separate hit math to drift out of
+ * sync.
+ *
+ * L38: the container scales this layer PER-AXIS (sx, sy), so sprites and
+ * text drawn here counter-scale their width by [aspectCounter] around
+ * their slot center ([withAspect]) - net aspect stays uniform at sy.
+ * Zone hitboxes and their grid frames stay UNCOMPENSATED: they stretch
+ * together with the painted field art underneath, which is intended.
  *
  * Draws only cards/piles/counters; the marble background, panel and all
  * chrome come from the original bitmaps layered underneath by
@@ -38,6 +45,16 @@ class DuelView(
     }
 
     var slotTapListener: SlotTapListener? = null
+
+    /**
+     * L38 counter-scale (= sy/sx of the container transform), published
+     * by [DuelActivity.applyFrameTransform]. Sprite/text draws wrap in
+     * [withAspect] so their width is drawn at `width * aspectCounter`
+     * around the slot center: the container's sx then yields a net
+     * uniform scale `aspectCounter * sx = sy`. 1 before the first
+     * transform (nothing is scaled yet either), so draws stay consistent.
+     */
+    var aspectCounter: Float = 1f
 
     @Volatile
     private var state: DuelState? = null
@@ -71,6 +88,13 @@ class DuelView(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        // HIT INVERSE (L38 per axis): the events arrive in FRAME
+        // coordinates already - the container's inverse matrix is applied
+        // by Android's touch dispatch (ViewGroup dispatches through the
+        // child's inverse transform, exactly the mechanism the letterbox
+        // build relied on), so under sx/sy each coordinate is mapped as
+        // x/sx, y/sy before we see it. FrameMapper.toFrameX/toFrameY pin
+        // that same per-axis inverse on the JVM.
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             DuelFrame.hitZone(event.x, event.y)?.let { ref ->
                 slotTapListener?.onSlotTap(ref.player, ref.zone, ref.monsterRow)
@@ -80,6 +104,21 @@ class DuelView(
         // No zone hit: do NOT consume, so empty-field taps fall through to
         // the frame container (contextual field popup / dismissal).
         return false
+    }
+
+    /**
+     * L38 sprite compensation: run [draw] translated to (cx, cy) with
+     * x scaled by [aspectCounter] - a sprite drawn CENTERED at the origin
+     * comes out with net uniform aspect (`counter*sx = sy` on screen)
+     * while its anchor/center keeps its proportional frame position.
+     * Zone grid frames/highlights deliberately do NOT use this.
+     */
+    private inline fun withAspect(canvas: Canvas, cx: Float, cy: Float, draw: Canvas.() -> Unit) {
+        canvas.save()
+        canvas.translate(cx, cy)
+        canvas.scale(aspectCounter, 1f)
+        canvas.draw()
+        canvas.restore()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -92,15 +131,25 @@ class DuelView(
         // Field piles + counters (deck drawn when cards remain). The
         // count labels sit under their piles at the measured offsets
         // (T11c-cal2: deck counts centered-right below the deck stack,
-        // graveyard counts near the GY back's lower-left).
+        // graveyard counts near the GY back's lower-left); each label is
+        // aspect-compensated around its anchor so the digits keep their
+        // uniform net size while the anchor stretches proportionally (L38).
         drawPile(canvas, DuelFrame.OPP_DECK, state.deck[1] > 0)
         drawPile(canvas, DuelFrame.OPP_GY, state.gy[1].isNotEmpty())
         drawPile(canvas, DuelFrame.MY_DECK, state.deck[0] > 0)
         drawPile(canvas, DuelFrame.MY_GY, state.gy[0].isNotEmpty())
-        canvas.drawText("${state.deck[1]}", DuelFrame.OPP_DECK.left + DuelFrame.OPP_DECK_COUNT_DX, DuelFrame.OPP_DECK.bottom + DuelFrame.OPP_DECK_COUNT_DY, countPaint)
-        canvas.drawText("${state.gy[1].size}", DuelFrame.OPP_GY.left + DuelFrame.OPP_GY_COUNT_DX, DuelFrame.OPP_GY.bottom + DuelFrame.OPP_GY_COUNT_DY, countPaint)
-        canvas.drawText("${state.deck[0]}", DuelFrame.MY_DECK.left + DuelFrame.MY_DECK_COUNT_DX, DuelFrame.MY_DECK.bottom + DuelFrame.MY_DECK_COUNT_DY, countPaint)
-        canvas.drawText("${state.gy[0].size}", DuelFrame.MY_GY.left + DuelFrame.MY_GY_COUNT_DX, DuelFrame.MY_GY.bottom + DuelFrame.MY_GY_COUNT_DY, countPaint)
+        withAspect(canvas, DuelFrame.OPP_DECK.left + DuelFrame.OPP_DECK_COUNT_DX, DuelFrame.OPP_DECK.bottom + DuelFrame.OPP_DECK_COUNT_DY) {
+            drawText("${state.deck[1]}", 0f, 0f, countPaint)
+        }
+        withAspect(canvas, DuelFrame.OPP_GY.left + DuelFrame.OPP_GY_COUNT_DX, DuelFrame.OPP_GY.bottom + DuelFrame.OPP_GY_COUNT_DY) {
+            drawText("${state.gy[1].size}", 0f, 0f, countPaint)
+        }
+        withAspect(canvas, DuelFrame.MY_DECK.left + DuelFrame.MY_DECK_COUNT_DX, DuelFrame.MY_DECK.bottom + DuelFrame.MY_DECK_COUNT_DY) {
+            drawText("${state.deck[0]}", 0f, 0f, countPaint)
+        }
+        withAspect(canvas, DuelFrame.MY_GY.left + DuelFrame.MY_GY_COUNT_DX, DuelFrame.MY_GY.bottom + DuelFrame.MY_GY_COUNT_DY) {
+            drawText("${state.gy[0].size}", 0f, 0f, countPaint)
+        }
         // Zone cards, opponent rows first.
         for (player in intArrayOf(1, 0)) {
             for (zone in 0..4) {
@@ -114,10 +163,9 @@ class DuelView(
                         val (atk, def) = statsOf(mon.id) ?: (null to null)
                         if (atk != null) {
                             val rect = DuelFrame.zoneRect(player, zone, monsterRow = true)
-                            canvas.drawText(
-                                "$atk / ${def ?: 0}",
-                                rect.left + 4f, rect.bottom + 12f, labelPaint,
-                            )
+                            withAspect(canvas, rect.left + 4f, rect.bottom + 12f) {
+                                drawText("$atk / ${def ?: 0}", 0f, 0f, labelPaint)
+                            }
                         }
                     }
                 }
@@ -129,7 +177,10 @@ class DuelView(
                 }
             }
         }
-        // Highlight marks (tributes / attack source).
+        // Highlight marks (tributes / attack source). L38: drawn from the
+        // zone rects WITHOUT aspect compensation - the grid frames stretch
+        // with the painted field art, and the marks must sit on those
+        // stretched cells.
         for (zone in highlights) {
             val rect = DuelFrame.zoneRect(0, zone, monsterRow = true)
             canvas.drawRect(rect.left + 2f, rect.top + 2f, rect.right - 2f, rect.bottom - 2f, borderPaint)
@@ -140,28 +191,42 @@ class DuelView(
         val bitmap = if (down) backBitmap else art(id) ?: backBitmap
         val cx = (rect.left + rect.right) / 2f
         val cy = (rect.top + rect.bottom) / 2f
-        if (rotate) {
-            // Defense position: 90° rotated, centered on the slot.
-            rotationMatrix.reset()
-            rotationMatrix.postRotate(90f, bitmap.width / 2f, bitmap.height / 2f)
-            val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, rotationMatrix, true)
-            val h = rect.width * (rotated.height / rotated.width.toFloat())
-            canvas.drawBitmap(
-                rotated, null,
-                RectF(cx - rect.height / 2f, cy - h / 2f, cx + rect.height / 2f, cy + h / 2f),
-                cardPaint,
-            )
-        } else {
-            // Fit-center, aspect preserved (mini art is 50x72).
-            val scale = minOf(rect.width / bitmap.width, rect.height / bitmap.height)
-            val w = bitmap.width * scale
-            val h = bitmap.height * scale
-            canvas.drawBitmap(bitmap, null, RectF(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2), cardPaint)
+        // L38: drawn through withAspect centered on the slot, so the net
+        // screen aspect stays uniform (width * counter * sx = width * sy).
+        withAspect(canvas, cx, cy) {
+            if (rotate) {
+                // Defense position: 90° rotated, centered on the slot.
+                rotationMatrix.reset()
+                rotationMatrix.postRotate(90f, bitmap.width / 2f, bitmap.height / 2f)
+                val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, rotationMatrix, true)
+                val h = rect.width * (rotated.height / rotated.width.toFloat())
+                drawBitmap(
+                    rotated, null,
+                    RectF(-rect.height / 2f, -h / 2f, rect.height / 2f, h / 2f),
+                    cardPaint,
+                )
+            } else {
+                // Fit-center, aspect preserved (mini art is 50x72).
+                val scale = minOf(rect.width / bitmap.width, rect.height / bitmap.height)
+                val w = bitmap.width * scale
+                val h = bitmap.height * scale
+                drawBitmap(bitmap, null, RectF(-w / 2, -h / 2, w / 2, h / 2), cardPaint)
+            }
         }
     }
 
     private fun drawBack(canvas: Canvas, rect: FrameRect) {
-        canvas.drawBitmap(backBitmap, null, android.graphics.RectF(rect.left, rect.top, rect.right, rect.bottom), backPaint)
+        // L38: same sprite compensation as drawCard - centered in the
+        // slot, width scaled by aspectCounter (piles + opponent hand).
+        val cx = (rect.left + rect.right) / 2f
+        val cy = (rect.top + rect.bottom) / 2f
+        withAspect(canvas, cx, cy) {
+            drawBitmap(
+                backBitmap, null,
+                RectF(-rect.width / 2f, -rect.height / 2f, rect.width / 2f, rect.height / 2f),
+                backPaint,
+            )
+        }
     }
 
     private fun drawPile(canvas: Canvas, rect: FrameRect, show: Boolean) {

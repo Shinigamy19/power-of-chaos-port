@@ -7,45 +7,72 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * T11c/S11 (L31): the duel screen composes inside a virtual 800x600 frame
- * with UNIFORM scale + centering (letterbox, never stretched). Every
+ * T11c/S11 (L31 exact parity, L38 amended to FULL-BLEED): the duel screen
+ * composes inside a virtual 800x600 frame mapped onto the view with
+ * PER-AXIS scale (sx = w/800, sy = h/600, no letterbox offsets). Every
  * element sits at the coordinates measured from the original game's
- * 800x600 live capture, so the mapping view<->frame must be exact and
- * round-trip stable.
+ * 800x600 live capture, so the mapping view<->frame must be exact,
+ * round-trip stable and - per axis - invertible for hit testing.
+ *
+ * Spec-change note (L38): the letterbox assertions these tests replaced
+ * pinned s = min(w/800, h/600) + centering offsets (480/795). They are
+ * edited IN PLACE to the sanctioned per-axis math; the round-trip and
+ * DuelFrame geometry blocks keep their structure untouched.
  */
 class FrameMapperTest {
 
     private val eps = 0.001f
 
     @Test
-    fun `landscape 2400x1080 scales 1_8 with pillarbox sides`() {
+    fun `landscape 2400x1080 maps per axis 3_0 by 1_8 with no letterbox`() {
         val t = FrameMapper.compute(2400, 1080)
-        assertEquals(1.8f, t.scale, eps)
-        // (2400 - 800*1.8) / 2 = 480 px pillarbox on each side.
-        // NOTE: the task brief said "~360px"; the correct arithmetic is
-        // 2400-1440=960 total -> 480 per side. Pinned here.
-        assertEquals(480f, t.offsetX, eps)
-        assertEquals(0f, t.offsetY, eps)
+        assertEquals(3.0f, t.sx, eps)
+        assertEquals(1.8f, t.sy, eps)
+        // L38 full-bleed: zero offsets - the frame corners land exactly
+        // on the view edges (the letterbox build had 480 px bars here).
+        assertEquals(0f, t.toViewX(0f), eps)
+        assertEquals(2400f, t.toViewX(800f), eps)
+        // Per-axis hit inverse: screen -> frame divides by EACH axis.
+        // The old uniform math gave (720-480)/1.8 = 133.33 for x; the
+        // per-axis result 720/3.0 = 240 is pinned here.
+        assertEquals(240f, t.toFrameX(720f), eps)
+        assertEquals(500f, t.toFrameY(900f), eps)
     }
 
     @Test
     fun `native 800x600 is identity`() {
         val t = FrameMapper.compute(800, 600)
-        assertEquals(1f, t.scale, eps)
-        assertEquals(0f, t.offsetX, eps)
-        assertEquals(0f, t.offsetY, eps)
+        assertEquals(1f, t.sx, eps)
+        assertEquals(1f, t.sy, eps)
+        assertEquals(1f, t.aspectCounter, eps)
         assertEquals(123f, t.toViewX(123f), eps)
         assertEquals(456f, t.toViewY(456f), eps)
     }
 
     @Test
-    fun `portrait 1080x2400 letterboxes vertically`() {
+    fun `portrait 1080x2400 maps per axis 1_35 by 4_0`() {
         val t = FrameMapper.compute(1080, 2400)
-        // min(1080/800, 2400/600) = min(1.35, 4.0) = 1.35.
-        assertEquals(1.35f, t.scale, eps)
-        assertEquals(0f, t.offsetX, eps)
-        // (2400 - 600*1.35) / 2 = 795 px bars top and bottom.
-        assertEquals(795f, t.offsetY, eps)
+        assertEquals(1.35f, t.sx, eps)
+        assertEquals(4.0f, t.sy, eps)
+        // No letterbox bars: the frame fills the view corner to corner.
+        assertEquals(0f, t.toViewX(0f), eps)
+        assertEquals(0f, t.toViewY(0f), eps)
+        // Per-axis inverse differs from the old uniform math:
+        // old (400-795)/1.35 = -292.6, new 400/4.0 = 100.
+        assertEquals(100f, t.toFrameY(400f), eps)
+    }
+
+    @Test
+    fun `aspect counter is sy over sx so the net scale is uniform`() {
+        // L38: aspect-locked children set scaleX = counter about their
+        // center -> net x-scale = counter * sx must equal sy (uniform
+        // aspect at the height-based scale).
+        val land = FrameMapper.compute(2400, 1080)
+        assertEquals(0.6f, land.aspectCounter, eps)
+        assertEquals(land.sy, land.aspectCounter * land.sx, eps)
+        val port = FrameMapper.compute(1080, 2400)
+        assertEquals(4f / 1.35f, port.aspectCounter, eps)
+        assertEquals(port.sy, port.aspectCounter * port.sx, eps)
     }
 
     @Test
@@ -62,10 +89,10 @@ class FrameMapperTest {
     }
 
     @Test
-    fun `frame corners land exactly inside the letterboxed area`() {
-        val t = FrameMapper.compute(1920, 1080) // scale 1.8, offsetX 240
-        assertEquals(240f, t.toViewX(0f), eps)
-        assertEquals(1680f, t.toViewX(800f), eps)
+    fun `frame corners fill the whole view - full bleed`() {
+        val t = FrameMapper.compute(1920, 1080) // sx 2.4, sy 1.8 - no bars
+        assertEquals(0f, t.toViewX(0f), eps)
+        assertEquals(1920f, t.toViewX(800f), eps)
         assertEquals(0f, t.toViewY(0f), eps)
         assertEquals(1080f, t.toViewY(600f), eps)
     }

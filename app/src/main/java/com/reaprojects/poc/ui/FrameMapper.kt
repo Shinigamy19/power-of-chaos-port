@@ -1,24 +1,44 @@
 package com.reaprojects.poc.ui
 
 /**
- * T11c/S11 (amended by L31 - exact parity): the duel screen is composed
- * INSIDE a virtual 800x600 frame (the original game's native resolution)
- * and transformed once onto the view with UNIFORM scale + centering
- * (letterbox, never stretched). Every element therefore sits at the
+ * T11c/S11 (L31 exact parity, L38 amended to FULL-BLEED): the duel
+ * screen composes INSIDE a virtual 800x600 frame (the original game's
+ * native resolution) and transformed ONCE onto the view with PER-AXIS
+ * scale (sx = viewW/800, sy = viewH/600) - no letterbox, no offsets,
+ * content origin at the screen origin. Every element still sits at the
  * coordinates measured from the original's live 800x600 capture
- * (`s9/orig_title.png`), and Android touch dispatch follows the view
- * transform automatically.
+ * (`s9/orig_title.png`): the organic marble backgrounds stretch to fill
+ * the whole screen (intended, L38) while aspect-locked children
+ * counter-scale by [FrameTransform.aspectCounter] to keep their original
+ * proportions at the height-based scale sy. Android touch dispatch
+ * follows the view transform, so touches arrive here per axis
+ * (x/sx, y/sy); [FrameTransform.toFrameX]/[toFrameY] pin that inverse
+ * on the JVM.
  *
  * Pure Kotlin on purpose: JVM-tested (FrameMapperTest), no Android deps.
  */
 
-/** Uniform frame->view mapping for one view size. */
-data class FrameTransform(val scale: Float, val offsetX: Float, val offsetY: Float) {
+/**
+ * Full-bleed frame<->view mapping for one view size (L38): [sx] maps
+ * frame x -> screen x, [sy] maps frame y -> screen y; there are NO
+ * letterbox offsets (the letterbox build's `scale`/`offsetX`/`offsetY`
+ * are gone with the spec change).
+ */
+data class FrameTransform(val sx: Float, val sy: Float) {
 
-    fun toFrameX(viewX: Float): Float = (viewX - offsetX) / scale
-    fun toFrameY(viewY: Float): Float = (viewY - offsetY) / scale
-    fun toViewX(frameX: Float): Float = frameX * scale + offsetX
-    fun toViewY(frameY: Float): Float = frameY * scale + offsetY
+    /**
+     * Counter-scale that restores a UNIFORM net aspect under the
+     * non-uniform container: a child with scaleX = [aspectCounter]
+     * (pivot centered) renders with net x-scale
+     * `aspectCounter * sx == sy`, equal to its y-scale. For 2400x1080:
+     * sx=3.0, sy=1.8, counter=0.6.
+     */
+    val aspectCounter: Float get() = sy / sx
+
+    fun toFrameX(viewX: Float): Float = viewX / sx
+    fun toFrameY(viewY: Float): Float = viewY / sy
+    fun toViewX(frameX: Float): Float = frameX * sx
+    fun toViewY(frameY: Float): Float = frameY * sy
 }
 
 object FrameMapper {
@@ -27,17 +47,17 @@ object FrameMapper {
     const val FRAME_HEIGHT = 600
 
     /**
-     * s = min(w/800, h/600) plus the centering offsets of the letterboxed
-     * frame. Requires a laid-out (positive) view size.
+     * Full-bleed per-axis scale: sx = viewW/800, sy = viewH/600, zero
+     * offsets (L38). Requires a laid-out (positive) view size.
      */
     fun compute(viewWidth: Int, viewHeight: Int): FrameTransform {
         require(viewWidth > 0 && viewHeight > 0) {
             "view size must be laid out first: ${viewWidth}x$viewHeight"
         }
-        val scale = minOf(viewWidth / FRAME_WIDTH.toFloat(), viewHeight / FRAME_HEIGHT.toFloat())
-        val offsetX = (viewWidth - FRAME_WIDTH * scale) / 2f
-        val offsetY = (viewHeight - FRAME_HEIGHT * scale) / 2f
-        return FrameTransform(scale, offsetX, offsetY)
+        return FrameTransform(
+            viewWidth / FRAME_WIDTH.toFloat(),
+            viewHeight / FRAME_HEIGHT.toFloat(),
+        )
     }
 }
 
@@ -248,6 +268,10 @@ object DuelFrame {
  * and the Canvas layer lay out with - one source of truth for drawing,
  * hit-testing and the JVM-pinned layout tests (DuelLayoutTest).
  *
+ * The rects are the RAW stretched layout (x_screen = x_frame*sx,
+ * y_screen = y_frame*sy, L38 full-bleed); for the NET visual rect of an
+ * aspect-LOCKED element use [DuelLayout.aspectLockedRect].
+ *
  * Pure Kotlin on purpose: JVM-tested, no Android deps.
  */
 data class DuelScreenRects(
@@ -267,7 +291,7 @@ data class DuelScreenRects(
 
 object DuelLayout {
 
-    /** Every key element's rect in VIEW pixels for one view size. */
+    /** Every key element's rect in VIEW pixels for one view size (RAW stretched layout). */
     fun screenRects(viewWidth: Int, viewHeight: Int): DuelScreenRects {
         val t = FrameMapper.compute(viewWidth, viewHeight)
         fun map(rect: FrameRect) = FrameRect(
@@ -288,6 +312,32 @@ object DuelLayout {
             oppGy = map(DuelFrame.OPP_GY),
             myDeck = map(DuelFrame.MY_DECK),
             myGy = map(DuelFrame.MY_GY),
+        )
+    }
+
+    /**
+     * L38 aspect lock: the NET screen rect of an element whose view got
+     * `scaleX = aspectCounter` (pivot centered) inside the non-uniformly
+     * scaled container. The container stretches the CENTER proportionally
+     * (cx*sx, cy*sy) while the counter-scale keeps a UNIFORM visual size
+     * at the height-based scale sy:
+     *
+     * - net width  = frameW * counter * sx = frameW * sy
+     * - net height = frameH * 1        * sy = frameH * sy
+     *
+     * This is the geometry [DuelActivity.lockAspect] produces for views
+     * and DuelView's `withAspect` canvas wrapper produces for sprites;
+     * pin it against hand cards / piles in DuelLayoutTest.
+     */
+    fun aspectLockedRect(viewWidth: Int, viewHeight: Int, rect: FrameRect): FrameRect {
+        val t = FrameMapper.compute(viewWidth, viewHeight)
+        val cx = (rect.left + rect.right) / 2f
+        val cy = (rect.top + rect.bottom) / 2f
+        val halfW = rect.width * t.sy / 2f
+        val halfH = rect.height * t.sy / 2f
+        return FrameRect(
+            cx * t.sx - halfW, cy * t.sy - halfH,
+            cx * t.sx + halfW, cy * t.sy + halfH,
         )
     }
 }

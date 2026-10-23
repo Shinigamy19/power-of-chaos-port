@@ -4,10 +4,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * T11c-cal2 (S11.2 / L33-L35): pins the SCREEN-space rects of the duel
- * screen's key elements for the 2400x1080 emulator (uniform s=1.8,
- * letterbox offsetX=480) against the reference re-measured pixel-by-pixel
- * on the original's live 800x600 capture (`s9/orig_title.png`):
+ * T11c-cal2 (S11.2 / L33-L35), amended by L38 FULL-BLEED: pins the
+ * SCREEN-space rects of the duel screen's key elements for the 2400x1080
+ * emulator (per-axis sx=3.0, sy=1.8, NO letterbox offsets) against the
+ * reference re-measured pixel-by-pixel on the original's live 800x600
+ * capture (`s9/orig_title.png`):
  *
  * - hand cards: art 93x135 at x0=271, pitch 103, top=529 (card frame
  *   grey border starts x=269-271, art at 273..365 + 10 px seam to the
@@ -22,8 +23,15 @@ import org.junit.Test
  *   cell borders at 407/485/560/638/717 -> pitch 77.4; row tops
  *   87/189/307/406.
  *
- * Any layout math that drifts from the once-transformed 800x600
- * container fails here on the JVM.
+ * [DuelLayout.screenRects] maps the RAW stretched layout (x_screen =
+ * x_frame*sx); the NET visual rect of an aspect-LOCKED element (L38
+ * counter-scale) is [DuelLayout.aspectLockedRect]. Any layout math that
+ * drifts from the once-transformed 800x600 container fails here on the
+ * JVM.
+ *
+ * Spec-change note (L38): the letterbox expectations these blocks
+ * replaced (480 px bars, s=1.8 uniform) are edited IN PLACE to the
+ * sanctioned per-axis math, keeping each assertion's structure.
  */
 class DuelLayoutTest {
 
@@ -37,48 +45,76 @@ class DuelLayoutTest {
     }
 
     @Test
-    fun `bg full and field canvas fill the letterboxed 1440x1080 content`() {
+    fun `bg full and field canvas fill the whole 2400x1080 screen`() {
         val r = DuelLayout.screenRects(2400, 1080)
-        // 800x600 frame at s=1.8 -> 1440x1080 centered between 480 px bars.
-        assertRect("bgFull", FrameRect(480f, 0f, 1920f, 1080f), r.bgFull)
-        assertRect("fieldCanvas", FrameRect(480f, 0f, 1920f, 1080f), r.fieldCanvas)
+        // L38 full-bleed: 800x600 frame at sx=3.0 / sy=1.8 -> the whole
+        // screen; the 480 px letterbox bars are gone (root black never shows).
+        assertRect("bgFull", FrameRect(0f, 0f, 2400f, 1080f), r.bgFull)
+        assertRect("fieldCanvas", FrameRect(0f, 0f, 2400f, 1080f), r.fieldCanvas)
     }
 
     @Test
     fun `detail clip maps to the leftmost 118 frame px`() {
         val r = DuelLayout.screenRects(2400, 1080)
-        // 118 * 1.8 = 212.4 -> clip right edge at 480 + 212.4 = 692.4.
-        assertRect("detailClip", FrameRect(480f, 0f, 692.4f, 1080f), r.detailClip)
+        // 118 * sx = 118 * 3.0 = 354 -> clip right edge at x=354
+        // (uniform letterbox had 480 + 118*1.8 = 692.4).
+        assertRect("detailClip", FrameRect(0f, 0f, 354f, 1080f), r.detailClip)
     }
 
     @Test
-    fun `field art spans 894 to 1920 - the L33 offset-1 regression`() {
+    fun `field art stretches 690 to 2400 - full bleed right side`() {
         val r = DuelLayout.screenRects(2400, 1080)
         // fie_normal is 570 frame px wide starting at x=230:
-        // 480 + 230*1.8 = 894 .. 480 + 800*1.8 = 1920. The emulator pass
-        // showed it ending at 1506 (a 340 px squeezed view) - pinned here.
-        assertRect("fieldArt", FrameRect(894f, 0f, 1920f, 1080f), r.fieldArt)
+        // 230*3 = 690 .. 800*3 = 2400, i.e. the art now reaches the
+        // right screen edge (letterbox stopped it at 1920; the L34
+        // width-as-right squeeze bug showed 1506) - pinned here.
+        assertRect("fieldArt", FrameRect(690f, 0f, 2400f, 1080f), r.fieldArt)
     }
 
     @Test
-    fun `hand row viewport and first card land at 167x243 from 93x135`() {
+    fun `hand row viewport and first card stretch to proportional positions`() {
         val r = DuelLayout.screenRects(2400, 1080)
-        // Scroll viewport: frame (261,525)-(800,668).
-        assertRect("handRow", FrameRect(949.8f, 945f, 1920f, 1202.4f), r.handRow)
-        // First card: frame (271,529)-(364,664) -> 93*1.8=167.4 wide,
-        // 135*1.8=243 tall. The dp() bug showed ~378 px wide cards.
-        assertRect("handFirstCard", FrameRect(967.8f, 952.2f, 1135.2f, 1195.2f), r.handFirstCard)
-        assertEquals("handFirstCard.width", 167.4f, r.handFirstCard.width, eps)
-        assertEquals("handFirstCard.height", 243f, r.handFirstCard.height, eps)
-        // Pitch 103 -> second card starts 185.4 px further right.
-        assertEquals("handSecondCard.left", 1153.2f, DuelLayout.screenRects(2400, 1080).handSecondCard.left, eps)
+        // Scroll viewport: frame (261,525)-(800,668) -> x*3.0, y*1.8.
+        assertRect("handRow", FrameRect(783f, 945f, 2400f, 1202.4f), r.handRow)
+        // RAW layout rect of card 1 BEFORE the aspect lock: 93*3 = 279
+        // wide stretched (the NET locked size 167.4x243 is pinned below).
+        assertRect("handFirstCard", FrameRect(813f, 952.2f, 1092f, 1195.2f), r.handFirstCard)
+        assertEquals("handFirstCard.width", 279f, r.handFirstCard.width, eps)
+        // Pitch 103 -> second card starts 103*3 = 309 px further right.
+        assertEquals("handSecondCard.left", 1122f, r.handSecondCard.left, eps)
+    }
+
+    @Test
+    fun `aspect-locked hand card renders 167x243 at proportional x`() {
+        // L38: child scaleX = aspectCounter (= sy/sx) about its center ->
+        // NET uniform size at scale sy (93*1.8 = 167.4 wide, 135*1.8 = 243
+        // tall) with the CENTER at the proportional screen x
+        // (317.5 * 3.0 = 952.5). This is the geometry lockAspect() and
+        // DuelView's sprite compensation produce.
+        val r = DuelLayout.aspectLockedRect(2400, 1080, DuelFrame.handCardRect(0))
+        assertRect("lockedHandFirstCard", FrameRect(868.8f, 952.2f, 1036.2f, 1195.2f), r)
+        assertEquals("locked.width", 167.4f, r.width, eps)
+        assertEquals("locked.height", 243f, r.height, eps)
+        assertEquals("locked.centerX", 952.5f, (r.left + r.right) / 2f, eps)
+    }
+
+    @Test
+    fun `aspect-locked canvas pile renders 90 wide at proportional center`() {
+        // DuelView compensates sprite draws with the SAME math (width *
+        // counter centered on the slot): the 50x72 opp deck back renders
+        // 90x129.6 centered at (282*3, 132*1.8) = (846, 237.6), while the
+        // zone grid it sits in stretches uncompensated with the field art.
+        val r = DuelLayout.aspectLockedRect(2400, 1080, DuelFrame.OPP_DECK)
+        assertRect("lockedOppDeck", FrameRect(801f, 172.8f, 891f, 302.4f), r)
+        assertEquals("lockedOppDeck.width", 90f, r.width, eps)
     }
 
     @Test
     fun `end pair sits flush in the bottom-right corner`() {
         val r = DuelLayout.screenRects(2400, 1080)
-        // Frame (636,504)-(796,542) -> (1624.8,907.2)-(1912.8,975.6).
-        assertRect("endPair", FrameRect(1624.8f, 907.2f, 1912.8f, 975.6f), r.endPair)
+        // Frame (636,504)-(796,542) -> (1908,907.2)-(2388,975.6): still
+        // the bottom-right corner under full bleed (2400-2388 = 12 px).
+        assertRect("endPair", FrameRect(1908f, 907.2f, 2388f, 975.6f), r.endPair)
     }
 
     @Test
@@ -89,12 +125,12 @@ class DuelLayoutTest {
         assertRect("oppGy", FrameRect(735f, 104f, 785f, 176f), DuelFrame.OPP_GY)
         assertRect("myDeck", FrameRect(743f, 416f, 793f, 488f), DuelFrame.MY_DECK)
         assertRect("myGy", FrameRect(265f, 424f, 315f, 496f), DuelFrame.MY_GY)
-        // And on screen at s=1.8.
+        // And on screen under full-bleed per-axis mapping (x*3.0, y*1.8).
         val r = DuelLayout.screenRects(2400, 1080)
-        assertRect("oppDeckScreen", FrameRect(942.6f, 172.8f, 1032.6f, 302.4f), r.oppDeck)
-        assertRect("oppGyScreen", FrameRect(1803f, 187.2f, 1893f, 316.8f), r.oppGy)
-        assertRect("myDeckScreen", FrameRect(1817.4f, 748.8f, 1907.4f, 878.4f), r.myDeck)
-        assertRect("myGyScreen", FrameRect(957f, 763.2f, 1047f, 892.8f), r.myGy)
+        assertRect("oppDeckScreen", FrameRect(771f, 172.8f, 921f, 302.4f), r.oppDeck)
+        assertRect("oppGyScreen", FrameRect(2205f, 187.2f, 2355f, 316.8f), r.oppGy)
+        assertRect("myDeckScreen", FrameRect(2229f, 748.8f, 2379f, 878.4f), r.myDeck)
+        assertRect("myGyScreen", FrameRect(795f, 763.2f, 945f, 892.8f), r.myGy)
     }
 
     @Test

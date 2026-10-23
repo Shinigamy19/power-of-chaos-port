@@ -42,9 +42,11 @@ import java.util.concurrent.Executors
 
 /**
  * The playable duel screen rebuilt for EXACT visual parity (S11 as amended
- * by L31): the whole screen composes inside a virtual 800x600 frame
- * ([FrameMapper] - uniform scale + letterbox) at the coordinates measured
- * from the original game's live capture, using the original chrome art:
+ * by L31, then by L38 FULL-BLEED): the whole screen composes inside a
+ * virtual 800x600 frame ([FrameMapper] - per-axis scale sx/sy, no
+ * letterbox, content origin at the screen origin) at the coordinates
+ * measured from the original game's live capture, using the original
+ * chrome art:
  *
  * - Left assembly: `duel/detail/detail.bmp` (230x600, paints the panel
  *   frame + BOTH winged-orb/canister life widgets) + the inspected card
@@ -58,6 +60,11 @@ import java.util.concurrent.Executors
  * - Field: `duel/field/fie_normal.bmp` (570x600 at x=230 - tiles the
  *   screen with detail.bmp exactly) with the card layer [DuelView]
  *   (Canvas) drawing at the same frame coordinates.
+ * - L38 full-bleed: the two background bitmaps STRETCH to fill the whole
+ *   screen (organic marble - stretching is intended), while every
+ *   element with a fixed proportion (cards, pills, LP, text, buttons,
+ *   popups, banner, overlays) is [lockAspect]-ed to keep its original
+ *   proportions at the height-based scale sy, positioned proportionally.
  * - Interaction: the right-side button column is GONE; taps open the
  *   original-style contextual popup ([PopupPresenter] + [showPopup]) with
  *   the LEGAL actions, and the same [DuelController] calls as before.
@@ -140,6 +147,12 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     /** Size guard for the one-shot frame transform (L35 ANR rule). */
     private var transformedForWidth = -1
     private var transformedForHeight = -1
+
+    /** L38 aspect lock: persistent views counter-scaled on size change. */
+    private val aspectLocked = mutableListOf<View>()
+
+    /** Current counter = sy/sx of the applied transform (1 until first layout). */
+    private var aspectCounter = 1f
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -246,8 +259,9 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     /**
      * Builds the virtual 800x600 frame: original chrome bitmaps at their
      * measured positions, then transforms the whole container onto the
-     * view with the letterbox scale from [FrameMapper] (touch follows the
-     * transform for free).
+     * view with the full-bleed PER-AXIS scale from [FrameMapper] (L38 -
+     * touch follows the transform for free) and applies the aspect lock
+     * to every proportion-keeping child.
      */
     private fun buildUi() {
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
@@ -293,9 +307,14 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         // Life-point widgets: crystal art over detail.bmp's orb holder +
         // LP text over the canisters (digits rendered as text so any value
         // stays exact - documented deviation from lp_123.bmp digit art).
+        // Crystals are NOT aspect-locked: they must track the STRETCHED
+        // orb holder painted in detail.bmp (L38), the digits keep their
+        // proportions (locked).
         lpOpp = lpText()
+        lockAspect(lpOpp)
         frameContainer.addView(lpOpp, frameLayoutParams(DuelFrame.LP_TEXT_OPP))
         lpMe = lpText()
+        lockAspect(lpMe)
         frameContainer.addView(lpMe, frameLayoutParams(DuelFrame.LP_TEXT_ME))
         crystal(DuelFrame.LP_CRYSTAL_OPP)
         crystal(DuelFrame.LP_CRYSTAL_ME)
@@ -314,9 +333,11 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 gravity = Gravity.CENTER
                 visibility = View.GONE
             }
+            lockAspect(label)
             frameContainer.addView(label, frameLayout(cx - 14f, cy - 22f, 28f, 44f))
             pillLabels += label
             val image = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+            lockAspect(image)
             frameContainer.addView(image, frameLayout(cx - 15f, cy - 30f, 30f, 60f))
             pillViews += image
         }
@@ -326,16 +347,24 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         // Phase banner (original e_<code>_<b|r> art), ~1.5 s per change.
         // Rect centered at the MEASURED banner position (407,290).
         banner = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+        lockAspect(banner)
         frameContainer.addView(banner, frameLayout(14f, 140f, 786f, 300f))
 
         // Detail panel: clipped to the original 118 px so the card art is
         // cut exactly like the reference (native 200x290 at (3,62)).
+        // L38 aspect-lock audit for the panel text: a locked child's net
+        // visual width is W*counter*sx = W*sy = W*1.8 on 2400x1080, which
+        // is EXACTLY what the uniform s=1.8 baseline rendered (name 112,
+        // desc 110, stats 112 already laid out across the 118 panel) -
+        // therefore NO laid width needed adjusting; only the horizontal
+        // position changes (center moves to its proportional screen x).
         val panel = FrameLayout(this).apply {
             clipChildren = true
             clipToPadding = true
         }
         frameContainer.addView(panel, frameLayout(0f, 0f, DuelFrame.DETAIL_PANEL_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()))
         detailCard = ImageView(this)
+        lockAspect(detailCard)
         panel.addView(detailCard, frameLayoutParams(DuelFrame.DETAIL_CARD))
         detailName = TextView(this).apply {
             setTextColor(Color.YELLOW)
@@ -343,12 +372,14 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             setShadowLayer(2f, 1f, 1f, Color.BLACK)
             maxLines = 1
         }
+        lockAspect(detailName)
         panel.addView(detailName, frameLayout(4f, DuelFrame.DETAIL_NAME_TOP, 112f, 20f))
         detailDesc = TextView(this).apply {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
             setShadowLayer(1.5f, 1f, 1f, Color.BLACK)
         }
+        lockAspect(detailDesc)
         panel.addView(detailDesc, frameLayout(4f, DuelFrame.DETAIL_DESC_TOP, 110f, DuelFrame.DETAIL_DESC_BOTTOM - DuelFrame.DETAIL_DESC_TOP))
         detailStats = TextView(this).apply {
             setTextColor(Color.WHITE)
@@ -356,6 +387,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             setShadowLayer(1.5f, 1f, 1f, Color.BLACK)
             visibility = View.GONE
         }
+        lockAspect(detailStats)
         panel.addView(detailStats, frameLayout(4f, DuelFrame.DETAIL_STATS_TOP, 112f, 18f))
 
         // Own hand: full-width bottom row, horizontally scrollable.
@@ -381,6 +413,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             gravity = Gravity.CENTER
             visibility = View.GONE
         }
+        lockAspect(hintBar)
         frameContainer.addView(hintBar, frameLayout(140f, 436f, 656f, 38f))
 
         // Bottom-right Principal 2 / Fin de turno pair (documented
@@ -393,6 +426,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             addView(endMain2, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(2, 0, 2, 0) })
             addView(endTurn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(2, 0, 2, 0) })
         }
+        // Lock the ROW, not each button: one counter-scale keeps the pair
+        // contiguous and uniformly sized (locking the buttons separately
+        // would leave a stretched gap between them).
+        lockAspect(endRow)
         frameContainer.addView(endRow, frameLayoutParams(DuelFrame.END_CONTROLS))
 
         opponentOverlay = TextView(this).apply {
@@ -403,6 +440,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             text = "Turno del oponente..."
             visibility = View.GONE
         }
+        lockAspect(opponentOverlay)
         frameContainer.addView(opponentOverlay, frameLayout(160f, 270f, 480f, 60f))
 
         // Popup host: contextual menus live here, inside the transform.
@@ -421,6 +459,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             gravity = Gravity.CENTER
             visibility = View.GONE
         }
+        lockAspect(demoOverlay)
         frameContainer.addView(demoOverlay, frameLayout(0f, 250f, FrameMapper.FRAME_WIDTH.toFloat(), 100f))
 
         // Master mute (S7/T7): persists via SharedPreferences; kept small
@@ -432,6 +471,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 16f)
             setOnClickListener { toggleMute() }
         }
+        lockAspect(muteButton)
         frameContainer.addView(muteButton, frameLayout(764f, 2f, 34f, 34f))
 
         if (demoMode) {
@@ -440,8 +480,8 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         }
 
         setContentView(root)
-        // Uniform scale + letterbox, applied ONCE per laid-out size (L35
-        // ANR rule: no invalidate->layout->invalidate cycle - setting
+        // Full-bleed per-axis scale (L38), applied ONCE per laid-out size
+        // (L35 ANR rule: no invalidate->layout->invalidate cycle - setting
         // scale/translation never requests layout, and the size guard
         // makes the application idempotent).
         root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
@@ -449,7 +489,19 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         }
     }
 
-    /** One-shot frame transform per view size; never a layout cycle. */
+    /**
+     * One-shot frame transform per view size; never a layout cycle.
+     *
+     * L38 FULL-BLEED: per-axis scale (sx horizontally, sy vertically)
+     * with the content origin AT the screen origin - translation stays
+     * 0,0 (the letterbox offsets are gone with the spec change), so the
+     * two background ImageViews and the DuelView canvas stretch to cover
+     * the entire screen. Then the aspect counter (= sy/sx) is
+     * (re)applied to every [lockAspect]-ed child so it keeps its
+     * original proportions: net scale becomes uniform `sy`
+     * (counter*sx horizontally, 1*sy vertically), while positions keep
+     * their frame-coord layout params (centers stretch proportionally).
+     */
     private fun applyFrameTransform(root: FrameLayout) {
         val w = root.width
         val h = root.height
@@ -458,12 +510,39 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         val t = FrameMapper.compute(w, h)
         frameContainer.pivotX = 0f
         frameContainer.pivotY = 0f
-        frameContainer.scaleX = t.scale
-        frameContainer.scaleY = t.scale
-        frameContainer.translationX = t.offsetX
-        frameContainer.translationY = t.offsetY
+        frameContainer.scaleX = t.sx
+        frameContainer.scaleY = t.sy
+        frameContainer.translationX = 0f
+        frameContainer.translationY = 0f
+        aspectCounter = t.aspectCounter
+        for (view in aspectLocked) {
+            view.scaleX = aspectCounter
+            view.scaleY = 1f
+        }
+        duelView.aspectCounter = aspectCounter
         transformedForWidth = w
         transformedForHeight = h
+    }
+
+    /**
+     * L38 aspect lock: keep this child's original proportions inside the
+     * non-uniformly scaled container. The container maps frame x by sx
+     * and frame y by sy; `scaleX = sy/sx` (pivot defaults to the view's
+     * center) makes the NET x-scale `counter*sx = sy`, uniform with the
+     * y-scale, so the element renders exactly like the uniform-sy
+     * baseline while its position stretches proportionally.
+     *
+     * Persistent views are registered and re-applied whenever the size
+     * changes; dynamic views (hand cards re-created per state publish,
+     * popup wrappers) pass `register = false` and take the counter that
+     * is current at creation - they are re-created on the next publish /
+     * popup cycle, so a mid-session size change only leaves them stale
+     * until then (activity recreation re-runs everything anyway).
+     */
+    private fun lockAspect(view: View, register: Boolean = true) {
+        if (register && view !in aspectLocked) aspectLocked += view
+        view.scaleX = aspectCounter
+        view.scaleY = 1f
     }
 
     /**
@@ -780,6 +859,11 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             panel.addView(row)
         }
         val wrapper = FrameLayout(this).apply { addView(panel) }
+        // L38: the popup keeps its 180-frame-px proportions (net width
+        // 180*sy) at the anchor's proportional position. Dynamic view:
+        // counter taken at creation; the popup is dismissed/recreated on
+        // the next state publish.
+        lockAspect(wrapper, register = false)
         val lp = FrameLayout.LayoutParams(180, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
             leftMargin = (anchor.right + 4f).coerceAtMost(800f - 182f).toInt().coerceAtLeast(2)
             topMargin = anchor.top.toInt().coerceIn(2, 600 - 220)
@@ -923,6 +1007,11 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 setImageBitmap(fullArt(id))
                 setOnClickListener { selectHand(index) }
             }
+            // L38: net size stays 93x135 * sy (~167x243 on 2400x1080) at
+            // the card's proportional screen x; the strip's pitch itself
+            // stretches with the container (proportional spacing). Dynamic
+            // view: counter taken at creation, re-locked on every render.
+            lockAspect(image, register = false)
             handStrip.addView(image)
         }
     }
