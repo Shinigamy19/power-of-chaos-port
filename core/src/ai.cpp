@@ -32,6 +32,9 @@ constexpr std::uint16_t kRingOfDestruction = 939;     // window policy
 // T4b-4 targeting effects: NEVER activated (documented policy in ai.hpp).
 constexpr std::uint16_t kMysticalSpaceTyphoon = 1079;
 constexpr std::uint16_t kForcefulSentry = 1077;
+// T4b-5 batch 3 (real ids).
+constexpr std::uint16_t kMagicCylinder = 1214;          // window policy
+constexpr std::uint16_t kHarpiesFeatherDuster = 671;    // gated spell
 
 // Documented policy thresholds (see the ai.hpp class docstring).
 constexpr int kMinLevelSetsTraps = 2;         // level >= 2 sets traps
@@ -50,6 +53,10 @@ constexpr int kMinLevelHeavyStorm = 6;        // T4b-4: Heavy Storm gate is leve
 constexpr int kHeavyStormOppStMin = 3;        // T4b-4: >= 3 enemy spell/traps
 constexpr int kGracefulMaxHand = 3;           // T4b-4: <= 3 cards in hand
 constexpr int kRingWeakOwnAtk = 1000;         // T4b-4: own strongest atk <= this -> Ring
+constexpr int kMinLevelFeatherDuster = 6;     // T4b-5: Feather Duster gate >= 6
+constexpr int kFeatherDusterOppStMin = 3;     // T4b-5: >= 3 enemy spell/traps
+constexpr int kMinLevelCylinder = 4;          // T4b-5: Cylinder gate is >= 4
+constexpr int kCylinderMinDirectAtk = 500;    // T4b-5: direct atk >= this threatens
 
 int required_tributes(const CardInstance &card) {
     const int level = card.props.level;
@@ -270,6 +277,15 @@ int DuelAI::activate_spells(Duel &duel) {
                     activate =
                         hand.size() <= static_cast<std::size_t>(kGracefulMaxHand);
                     break;
+                case kHarpiesFeatherDuster:
+                    // T4b-5: level >= 6 and the opponent controls >= 3
+                    // spell/traps. Unlike Heavy Storm the real card wipes
+                    // only the OPPONENT's row, so an own set card does
+                    // NOT veto the gate.
+                    activate = config_.level >= kMinLevelFeatherDuster &&
+                               spell_trap_count(duel, 1 - seat_) >=
+                                   kFeatherDusterOppStMin;
+                    break;
                 case kConfiscation:
                 case kDelinquentDuo:
                 case kCardDestruction:
@@ -484,8 +500,8 @@ int DuelAI::respond_window(Duel &duel) {
     // set-this-turn rule (TrapJustSet) and the card's own heuristic can
     // veto - both pre-checked so the AI never generates engine
     // rejections. T4b-4: the heuristic is evaluated per candidate CARD
-    // because an OnAttackDeclared window now mixes Mirror Force and
-    // Ring of Destruction, whose gates differ; with a single card kind
+    // because an OnAttackDeclared window now mixes Mirror Force, Ring of
+    // Destruction and (T4b-5) Magic Cylinder, whose gates differ; with a single card kind
     // per timing the chosen zone is IDENTICAL to the previous
     // first-candidate check (pinned by the unchanged T4b/T4b-2 tests).
     int zone = -1;
@@ -519,6 +535,35 @@ int DuelAI::respond_window(Duel &duel) {
                     gate = our_strongest > 0 &&
                            (our_strongest <= kRingWeakOwnAtk ||
                             attacker_atk > our_strongest);
+                } else if (slot->id == kMagicCylinder) {
+                    // T4b-5 Magic Cylinder policy (see ai.hpp): level >= 4
+                    // AND the attack is THREATENING - a direct attack with
+                    // atk >= 500, or the attacker would WIN its battle
+                    // against the target (attacker atk > the target's
+                    // real stat with the same pre-flip evaluation the
+                    // battle phase uses). A battle WE would win is let
+                    // through: resolving it destroys their monster, while
+                    // cancelling would spare it.
+                    const auto &attacker = duel.monster_slot(
+                        info->attack_player, info->attack_zone);
+                    const int attacker_atk =
+                        attacker.has_value() ? attacker->props.atk() : 0;
+                    bool threatening = false;
+                    if (info->attack_target < 0) {
+                        threatening = attacker_atk >= kCylinderMinDirectAtk;
+                    } else {
+                        const auto &target = duel.monster_slot(
+                            seat_, info->attack_target);
+                        if (target.has_value()) {
+                            const int real_stat =
+                                (target->face_down ||
+                                 target->position == Position::Defense)
+                                    ? target->props.def()
+                                    : target->props.atk();
+                            threatening = attacker_atk > real_stat;
+                        }
+                    }
+                    gate = config_.level >= kMinLevelCylinder && threatening;
                 } else {
                     // Mirror Force heuristic (T4b, unchanged).
                     for (int z2 = 0; z2 < 5; ++z2) {

@@ -168,6 +168,47 @@ enum class EffectTiming : std::uint8_t {
 //   does not check the card kind — a set spell can die to it); both
 //   originals let the player choose the target, this engine picks at
 //   random. Trap Master (OnFlipSelf) + Mystical Space Typhoon (Ignition).
+// T4b-5 additions (appended; existing values keep their positions) — the
+// pending-attack CANCEL mechanic plus two more auto-resolving ops. Like
+// the T4b-3/T4b-4 ops these AUTO-RESOLVE by op NAME (the EffectTarget
+// field is recorded but IGNORED) and the two battle ops read the live
+// OnAttackDeclared WINDOW CONTEXT (window_.attack_player/attack_zone —
+// the same source DestroySummonedMonster uses for its summon context):
+// - CancelPendingAttack: marks the STILL-PENDING attack for cancellation.
+//   Activate_set_trap sees the flag right after the activation resolves,
+//   SKIPS resume_pending_attack entirely (the attack resolves to NOTHING:
+//   no damage, no destruction, no target flip) and — PINNED RULE — still
+//   marks an intact attacker as having attacked (the attack was declared,
+//   the monster spent its attack; a bounced/destroyed attacker keeps the
+//   flag moot because it is off the field). The flag is consumed (and
+//   cleared) by that same activation's window close; a stray set outside
+//   an attack-window activation is cleared defensively when the next
+//   attack window opens, so it can never leak into a later attack. The
+//   battle phase continues normally afterwards (other monsters may still
+//   attack; Main2 and end of turn stay legal). Magic Cylinder.
+// - BurnAttackerOwner: the PENDING ATTACKER's controller loses LP equal
+//   to the attacking monster's real ATK READ AT RESOLUTION (no ATK/DEF
+//   modifiers exist yet, so this equals the printed stat today). No-op
+//   outside an attack window or with an empty attacker slot. If the burn
+//   ends the duel the usual loss check applies. Magic Cylinder ("inflict
+//   damage equal to the attacking monster's ATK to your opponent's Life
+//   Points" — from the trap controller's seat, the opponent IS the
+//   attacking player).
+// - DestroyOpponentSpellTraps: the effect CONTROLLER's OPPONENT's
+//   spell/trap row only — every card in it moves to its OWNER's
+//   graveyard (owner == controller in this engine) and our own row is
+//   never touched (the real Harpie's Feather Duster text). Heavy Storm's
+//   both-sides op does NOT substitute. No window opens (spell/trap
+//   destruction never triggers). No-op when the opponent's row is empty.
+// - ReturnFirstTrapFromGyToHand: the effect CONTROLLER's OWN graveyard,
+//   FRONT first (GY order = oldest at the front): exactly ONE TRAP-type
+//   card back to hand, the remaining GY order untouched. This is the
+//   kind-discriminated twin of ReturnFirstSpellFromGyToHand (Magician of
+//   Faith): both share ONE file-local implementation in duel.cpp
+//   parameterized by card kind — the existing spell entry and its tests
+//   are byte-identical. No-op when the GY holds no trap. Mask of
+//   Darkness (OnFlipSelf); SIMPLIFICATION: the original lets you choose
+//   among the GY traps.
 enum class OpKind : std::uint8_t {
     Draw,
     DestroyAllMonsters,
@@ -189,6 +230,11 @@ enum class OpKind : std::uint8_t {
     DestroyAllSpellTraps,
     DestroyOwnStrongestAndBurnBoth,
     DestroyRandomSetSpellTrap,
+    // T4b-5 additions (appended; existing values keep their positions).
+    CancelPendingAttack,
+    BurnAttackerOwner,
+    DestroyOpponentSpellTraps,
+    ReturnFirstTrapFromGyToHand,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;
@@ -332,6 +378,55 @@ public:
     //        monster face-down, so the planned
     //        SetStrongestOpponentFaceDown op would ship with no real
     //        card to carry it: DROPPED rather than dead code.
+    // T4b-5 batch 3 — three entries, resolved with tools/pocextract
+    // against the same 1115-card master catalog. THREE planned targets
+    // did NOT make it (two ABSENT/MISALIGNED premises, one card-class
+    // mismatch — all documented loudly at the end; no name->id
+    // substitution was needed for the three shipping cards):
+    // - 1214 Magic Cylinder (normal trap, in all three pools):
+    //        OnAttackDeclared -> CancelPendingAttack +
+    //        BurnAttackerOwner (cancel first, then the burn; order is
+    //        not load-bearing — the flag is consumed on window close).
+    //        The attack is negated (resolves to NOTHING) and the
+    //        attacking player burns its own monster's ATK. Era-faithful
+    //        to the real card ("Negate the attack ... inflict damage
+    //        equal to the attacking monster's ATK").
+    // - 101  Mask of Darkness (flip effect monster, in all three pools):
+    //        OnFlipSelf -> ReturnFirstTrapFromGyToHand (the kind-
+    //        generalized Magician of Faith machinery, shared
+    //        implementation).
+    // - 671  Harpie's Feather Duster (normal spell, in all three pools):
+    //        Ignition -> DestroyOpponentSpellTraps (OPPONENT's row only;
+    //        the real card text, and the reason Heavy Storm's both-sides
+    //        op could not substitute).
+    // - DROPPED, "The Warrior Returning Alive": ABSENT from the 1115-card
+    //        master (name scans 'returning' / 'alive' / 'return' over
+    //        every catalog name find no such card; the two 'return'
+    //        hits are Return of the Doomed 1421 and Card of Safe Return
+    //        1429, different effects). The planned
+    //        ReturnFirstWarriorFromGyToHand op would ship with no real
+    //        carrier: NOT implemented (never dead code).
+    // - DROPPED, Wall of Illusion 1049: PRESENT but it is a LEVEL-4
+    //        FIEND MONSTER (ATK 1000), NOT a trap. Its real effect
+    //        ("The monster attacking this creature is returned to its
+    //        owner's hand. Any damage resulting from the attack is
+    //        calculated normally.") is a monster "when attacked" trigger
+    //        that resolves AFTER damage — it fits NEITHER the
+    //        OnAttackDeclared SET-TRAP window (a monster cannot be set
+    //        in the spell/trap row, so an entry here would be dead
+    //        code) NOR the cancel mechanic (it does not negate the
+    //        attack). Implementing it needs a NEW monster timing with
+    //        post-damage resolution (follow-up scope), so the planned
+    //        ReturnAttackerToHand op is NOT part of this batch.
+    // - DROPPED, Fissure 1001: PRESENT, but the real card destroys the
+    //        opponent's face-up LOWEST-ATK monster ("Destroys 1
+    //        opponent's face-up monster with the lowest ATK"), while the
+    //        existing DestroyStrongestOpponentMonster (Man-Eater Bug)
+    //        destroys the HIGHEST real ATK REGARDLESS OF POSITION —
+    //        MISALIGNED, so the planned reuse would ship a rules-wrong
+    //        Fissure. No sanctioned op covers "lowest + face-up only"
+    //        (follow-up: a dedicated DestroyLowestAtkOpponentFaceUp op),
+    //        so Fissure is NOT part of this batch.
     // Common era-2003 limits kept: no chain/negation (counter traps and
     // spell speed 2 responses are out of scope), immediate resolution.
     static EffectTable builtin();

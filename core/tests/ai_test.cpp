@@ -33,6 +33,10 @@ constexpr std::uint16_t kConfiscation = 1070;
 constexpr std::uint16_t kManEaterBug = 500;
 constexpr std::uint16_t kHaneHane = 540;
 constexpr std::uint16_t kMagicianOfFaith = 427;
+// T4b-5: batch 3 (real ids, see EffectTable::builtin()).
+constexpr std::uint16_t kMagicCylinder = 1214;
+constexpr std::uint16_t kHarpiesFeatherDuster = 671;
+constexpr std::uint16_t kMaskOfDarkness = 101;
 
 // Synthetic vanilla helpers (same shape as duel_test/effects_test).
 CardInstance vanilla(std::uint16_t id, int atk, int def, int level = 4) {
@@ -1413,4 +1417,277 @@ TEST(ai_full_duel_with_batch2_cards_stays_legal_and_completes) {
     // seats run the Ring window policy (level >= 3).
     run_full_duel_batch2(6, 4, 903);
     run_full_duel_batch2(5, 5, 904);
+}
+
+// ------------------------------- Magic Cylinder window policy (1214) [T4b-5]
+
+TEST(ai_magic_cylinder_activates_at_level4_vs_a_threatening_attack) {
+    // Policy [T4b-5]: level >= 4 AND the attack is THREATENING - the
+    // attacking monster would win its battle against our target (the same
+    // pre-flip real-stat evaluation the battle phase uses). Here the AI's
+    // 900/800 body is set face-down (800 def < 2000) and the 2000 attacks
+    // it: the window resolves with Magic Cylinder - the attack is negated
+    // (our body survives) and the ATTACKER burns its own 2000.
+    // Inert spell filler: the 900 body must be P1's ONLY monster.
+    std::vector<CardInstance> d2 = {trap(kMagicCylinder),
+                                    vanilla(9370, 900, 800)};
+    d2.insert(d2.end(), 37, spell(kFusionSage));
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 35, 1000, 1000),
+                  {vanilla(9400, 2000, 1500)}),
+        std::move(d2));
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9400), Position::Attack,
+                                {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 (AI)
+    DuelAI ai(1, AIConfig{5, 43});
+    CHECK(ai.run_turn(duel) > 0);  // sets Cylinder, sets the 900 face-down
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(duel.monster_slot(1, 0).has_value());
+    CHECK(duel.monster_slot(1, 0)->face_down);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0 passes
+    CHECK(ai.run_turn(duel) > 0);  // T4 P1: nothing left to do (ends T4)
+    CHECK_EQ(ai.errors(), 0);
+    // T5 P0: run_turn already ended T4; the set flag cleared at T4 begin.
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);  // window before damage
+    CHECK(duel.trigger_window_open());
+    CHECK_EQ(ai.respond_window(duel), 1);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(!duel.trigger_window_open());
+    CHECK_EQ(duel.player(0).life_points, 8000 - 2000);  // attacker burned
+    CHECK_EQ(duel.player(1).life_points, 8000);         // no battle damage
+    CHECK(duel.monster_slot(1, 0).has_value());         // our body survived
+    CHECK(duel.monster_slot(0, 0)->attacked_this_turn); // attack spent
+    CHECK(graveyard_has(duel, 1, kMagicCylinder));
+}
+
+TEST(ai_magic_cylinder_declines_below_level4_or_a_won_battle) {
+    // (a) level 3: the >= 4 gate fails - the window resolves WITHOUT
+    // activation and the battle runs its normal course (the engine flips
+    // the set 900 into ATK and the 2000 wins).
+    {
+        std::vector<CardInstance> d2 = {trap(kMagicCylinder),
+                                        vanilla(9370, 900, 800)};
+        d2.insert(d2.end(), 37, spell(kFusionSage));
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 35, 1000, 1000),
+                      {vanilla(9400, 2000, 1500)}),
+            std::move(d2));
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9400),
+                                    Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 (AI)
+        DuelAI ai(1, AIConfig{3, 43});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0 passes
+        CHECK(ai.run_turn(duel) > 0);                  // T4 P1 (ends T4)
+        CHECK_EQ(ai.errors(), 0);
+        CHECK_EQ(duel.enter_battle(), ActionError::None);  // T5 P0
+        CHECK_EQ(duel.attack(0, 0), ActionError::None);
+        CHECK(duel.trigger_window_open());
+        CHECK_EQ(ai.respond_window(duel), 1);  // gate fails: resolve
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(!duel.trigger_window_open());
+        CHECK(duel.player(1).spell_trap_zones[0].has_value());  // Cylinder
+        CHECK_EQ(duel.player(1).spell_trap_zones[0]->id, kMagicCylinder);
+        CHECK_EQ(duel.player(0).life_points, 8000);  // battle ran instead
+        CHECK_EQ(duel.player(1).life_points, 8000 - 1100);  // 2000 - 900
+        CHECK(!duel.monster_slot(1, 0).has_value());  // our body died
+        CHECK_EQ(duel.player(1).graveyard.size(), 1u);
+        CHECK_EQ(duel.player(1).graveyard[0].id, 9370);
+        CHECK(duel.monster_slot(0, 0)->attacked_this_turn);
+    }
+    // (b) level 5 but the AI's target would WIN the battle (2500 def vs a
+    // 2000 attacker, pre-flip evaluation): not threatening - decline and
+    // keep the trap set. (The engine then flips the body and its REAL 1000
+    // ATK loses the battle - the documented pre-flip AI evaluation.)
+    {
+        std::vector<CardInstance> d2 = {trap(kMagicCylinder),
+                                        vanilla(9380, 1000, 2500)};
+        d2.insert(d2.end(), 37, spell(kFusionSage));
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 35, 1000, 1000),
+                      {vanilla(9400, 2000, 1500)}),
+            std::move(d2));
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9400),
+                                    Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 (AI)
+        DuelAI ai(1, AIConfig{5, 43});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0 passes
+        CHECK(ai.run_turn(duel) > 0);                  // T4 P1 (ends T4)
+        CHECK_EQ(ai.errors(), 0);
+        CHECK_EQ(duel.enter_battle(), ActionError::None);  // T5 P0
+        CHECK_EQ(duel.attack(0, 0), ActionError::None);
+        CHECK(duel.trigger_window_open());
+        CHECK_EQ(ai.respond_window(duel), 1);  // won battle: resolve
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(!duel.trigger_window_open());
+        CHECK(duel.player(1).spell_trap_zones[0].has_value());  // Cylinder
+        CHECK_EQ(duel.player(1).spell_trap_zones[0]->id, kMagicCylinder);
+        CHECK_EQ(duel.player(0).life_points, 8000);  // battle loss, no burn
+        CHECK_EQ(duel.player(1).life_points, 8000 - 1000);  // 2000 - 1000
+        CHECK(!duel.monster_slot(1, 0).has_value());  // flipped body died
+    }
+}
+
+// --------------------- Harpie's Feather Duster spell gate (671) [T4b-5]
+
+TEST(ai_activates_harpies_feather_duster_at_level6_with_three_enemy_st) {
+    // Gate: level >= 6 AND the opponent controls >= 3 spell/traps. Unlike
+    // Heavy Storm the real card leaves OUR row alone, so an own set card
+    // does NOT veto the gate - and survives the wipe. The AI also sets
+    // its own Trap Hole first (set_traps runs before activate_spells).
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 35, 1000, 1000),
+                  {trap(kTrapHole), trap(kTrapHole), trap(kMirrorForce)}),
+        deck_with(uniform_deck(2, 37, 1400, 1000),
+                  {spell(kHarpiesFeatherDuster), trap(kTrapHole)}));
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kTrapHole)),
+             ActionError::None);  // T1 P0: three set spell/traps
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kTrapHole)),
+             ActionError::None);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kMirrorForce)),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 (AI)
+    DuelAI ai(1, AIConfig{6, 43});
+    CHECK(ai.run_turn(duel) > 0);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(graveyard_has(duel, 1, kHarpiesFeatherDuster));  // activated
+    CHECK(hand_index(duel, 1, kHarpiesFeatherDuster) ==
+          static_cast<std::size_t>(-1));                   // left the hand
+    for (int z = 0; z < 5; ++z) {
+        CHECK(!duel.player(0).spell_trap_zones[z].has_value());  // wiped
+    }
+    CHECK_EQ(duel.player(0).graveyard.size(), 3u);
+    CHECK(duel.player(1).spell_trap_zones[0].has_value());  // OUR row lived
+    CHECK_EQ(duel.player(1).spell_trap_zones[0]->id, kTrapHole);
+    CHECK_EQ(duel.player(1).graveyard.size(), 1u);  // just the spell
+}
+
+TEST(ai_keeps_harpies_feather_duster_below_level6_or_with_few_enemy_st) {
+    // (a) level 5: the >= 6 gate fails -> kept in hand (enemy row full).
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 35, 1000, 1000),
+                      {trap(kTrapHole), trap(kTrapHole), trap(kMirrorForce)}),
+            deck_with(uniform_deck(2, 38, 1400, 1000),
+                      {spell(kHarpiesFeatherDuster)}));
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kTrapHole)),
+                 ActionError::None);  // T1 P0: three set spell/traps
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kTrapHole)),
+                 ActionError::None);
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kMirrorForce)),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 (AI)
+        DuelAI ai(1, AIConfig{5, 43});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(hand_index(duel, 1, kHarpiesFeatherDuster) !=
+              static_cast<std::size_t>(-1));  // kept
+        CHECK_EQ(duel.player(0).graveyard.size(), 0u);  // row intact
+        CHECK_EQ(duel.player(1).graveyard.size(), 0u);
+    }
+    // (b) level 6 but only TWO enemy spell/traps: the count gate fails.
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 37, 1000, 1000),
+                      {trap(kTrapHole), trap(kMirrorForce)}),
+            deck_with(uniform_deck(2, 38, 1400, 1000),
+                      {spell(kHarpiesFeatherDuster)}));
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kTrapHole)),
+                 ActionError::None);  // T1 P0: two set spell/traps
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kMirrorForce)),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 (AI)
+        DuelAI ai(1, AIConfig{6, 43});
+        CHECK(ai.run_turn(duel) > 0);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(hand_index(duel, 1, kHarpiesFeatherDuster) !=
+              static_cast<std::size_t>(-1));  // kept
+        CHECK_EQ(duel.player(0).graveyard.size(), 0u);  // row intact
+    }
+}
+
+// ------------------------------------------------ full duels (batch 3)
+
+// 40-card decks that put EVERY batch-3 card into play: five Mask of
+// Darkness flips (real id 101 - the AIs set them and flip-summon them at
+// level >= 3, returning the first graveyard trap when one is there), four
+// Magic Cylinder traps (the window policy above), two Harpie's Feather
+// Dusters (the spell gate above) plus the classic engine staples.
+std::vector<CardInstance> batch3_full_deck(std::uint16_t base_id) {
+    std::vector<CardInstance> d;
+    for (int i = 0; i < 6; ++i) d.push_back(vanilla(base_id + 0, 1400, 1000));
+    for (int i = 0; i < 4; ++i) d.push_back(vanilla(base_id + 1, 2000, 1500));
+    for (int i = 0; i < 2; ++i) d.push_back(vanilla(base_id + 2, 2500, 2000, 7));
+    for (int i = 0; i < 5; ++i) d.push_back(vanilla(kMaskOfDarkness, 900, 400));
+    d.push_back(trap(kTrapHole));
+    d.push_back(trap(kTrapHole));
+    d.push_back(trap(kMirrorForce));
+    d.push_back(trap(kMirrorForce));
+    for (int i = 0; i < 4; ++i) d.push_back(trap(kMagicCylinder));
+    d.push_back(spell(kHarpiesFeatherDuster));
+    d.push_back(spell(kHarpiesFeatherDuster));
+    d.push_back(spell(kPotOfGreed));
+    d.push_back(spell(kRaigeki));
+    d.push_back(spell(kDarkHole));
+    for (int i = 0; i < 4; ++i) d.push_back(vanilla(base_id + 4, 1000, 1000));
+    return d;  // exactly 40 cards
+}
+
+// Same S5 invariants as run_full_duel_batch2 (see its harness above).
+void run_full_duel_batch3(int level0, int level1, std::uint32_t seed) {
+    DuelConfig config;  // shuffle_decks = true: realistic seeded games
+    Duel duel(batch3_full_deck(9000), batch3_full_deck(9500), config, seed,
+              &test_table());
+    duel.start();
+    DuelAI ai0(0, AIConfig{level0, 42});
+    DuelAI ai1(1, AIConfig{level1, 43});
+    int steps = 0;
+    constexpr int kStepCap = 5000;
+    int lp0 = duel.player(0).life_points;
+    int lp1 = duel.player(1).life_points;
+    while (!duel.over() && steps < kStepCap) {
+        if (duel.trigger_window_open()) {
+            std::optional<Duel::TriggerWindowInfo> info = duel.trigger_window();
+            CHECK(info.has_value());
+            if (info.has_value()) {
+                CHECK(info->owner == 0 || info->owner == 1);
+                if (info->owner == 0) ai0.respond_window(duel);
+                else ai1.respond_window(duel);
+            }
+        } else if (duel.current_player() == 0) {
+            ai0.run_turn(duel);
+        } else {
+            ai1.run_turn(duel);
+        }
+        CHECK(monster_count(duel, 0) <= 5);
+        CHECK(monster_count(duel, 1) <= 5);
+        CHECK(duel.player(0).life_points <= lp0);  // LP never increases
+        CHECK(duel.player(1).life_points <= lp1);
+        lp0 = duel.player(0).life_points;
+        lp1 = duel.player(1).life_points;
+        const Phase p = duel.phase();
+        CHECK(p == Phase::Main1 || p == Phase::Battle ||
+              (duel.over() && p == Phase::Draw));
+        ++steps;
+    }
+    CHECK(duel.over());                    // reached a result under the cap
+    CHECK(steps < kStepCap);
+    CHECK(duel.winner() == 0 || duel.winner() == 1);
+    CHECK_EQ(ai0.errors(), 0);             // zero rejected operations
+    CHECK_EQ(ai1.errors(), 0);
+}
+
+TEST(ai_full_duel_with_batch3_cards_stays_legal_and_completes) {
+    // (6, 4): both seats reach the Magic Cylinder window gate (level >= 4)
+    // and seat 0 reaches the Feather Duster gate (level >= 6); the flips
+    // run at level >= 3 on both sides.
+    run_full_duel_batch3(6, 4, 913);
+    run_full_duel_batch3(5, 5, 914);
 }

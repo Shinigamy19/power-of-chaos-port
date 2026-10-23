@@ -34,6 +34,9 @@ namespace poc::duel {
 // Trap Master (223) [T4b-4] rides this policy UNCHANGED: its OnFlipSelf
 // entry (destroy one random set spell/trap of the opponent) makes it
 // flip-worthy automatically - free removal, no extra gate needed.
+// Mask of Darkness (101) [T4b-5] rides the SAME policy unchanged (its
+// costless OnFlipSelf returns the first graveyard trap to hand - free
+// recursion, no extra gate needed).
 // The AI never calls enter_main2 [T4b-3]: it ends its turn right after
 // the Battle phase; Main Phase 2 is a human-facing feature.
 //
@@ -72,10 +75,21 @@ namespace poc::duel {
 //                                 in hand at the scan (draw 3, random
 //                                 discard 2: only worth it small-handed;
 //                                 the generic level >= 3 gate applies).
+//   - Harpie's Feather Duster (671) [T4b-5]: additionally gated at
+//                                 level >= 6, and only when the opponent
+//                                 controls >= 3 spell/traps. Unlike
+//                                 Heavy Storm the real card leaves OUR
+//                                 row alone, so an own set card does NOT
+//                                 veto the activation.
 //   - Mystical Space Typhoon (1079), The Forceful Sentry (1077)
 //     [T4b-4]: NEVER activate, any level (targeting / hand-knowledge
 //                                 heuristics are out of scope, the same
 //                                 documented policy as Confiscation).
+//                                 Fissure (1001) never appears here: it
+//                                 is ABSENT from the engine table [T4b-5,
+//                                 misaligned lowest-ATK text - see
+//                                 effects.hpp], so it falls into the
+//                                 "unknown effect: never" default.
 //   - any other spell:            never (unknown effect).
 //
 // Monster summon/set: one normal summon per turn, monster zones must
@@ -144,6 +158,16 @@ namespace poc::duel {
 //     exceeds our strongest - the battle would cost at least as much).
 //     With an empty own field Ring is NEVER activated (the op would
 //     resolve as a no-op and waste the trap).
+//   - level >= 4, OnAttackDeclared (Magic Cylinder, 1214) [T4b-5]:
+//     same per-card evaluation. Activate iff the attack is THREATENING:
+//     a direct attack whose attacker has atk >= 500, OR the attacking
+//     monster would WIN its battle against the target (attacker atk >
+//     the target's real stat, the same PRE-FLIP evaluation the battle
+//     phase uses - def for a defense/set body, atk otherwise). Rationale
+//     pinned: cancelling a battle WE would win would spare their monster
+//     (resolving the battle destroys it), while a threatening attack is
+//     negated and their monster burns its own atk to them. Level <= 3
+//     NEVER activates it (dumb AI).
 //   - a candidate set this turn is never activated (TrapJustSet
 //     legality is pre-checked, so the AI never generates engine
 //     rejections).

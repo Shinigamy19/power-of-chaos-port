@@ -1567,3 +1567,337 @@ TEST(forceful_sentry_discards_one_random_card_from_the_opponent) {
     CHECK_EQ(duel.player(0).graveyard.size(), 1u);
     CHECK_EQ(duel.player(0).graveyard[0].id, kForcefulSentry);
 }
+
+// ------------------------------------------- T4b-5: batch 3
+//
+// Presence of EVERY target card verified with tools/pocextract against the
+// same 1115-card master catalog (full evidence in EffectTable::builtin()):
+//   Magic Cylinder 1214         PRESENT (normal trap)        -> ships
+//   Mask of Darkness 101        PRESENT (flip effect monster)-> ships
+//   Harpie's Feather Duster 671 PRESENT (normal spell)       -> ships
+//   "The Warrior Returning Alive" ABSENT (name scans 'returning'/'alive'/
+//     'return' across all 1115 names find no such card) -> DROPPED loudly
+//     (the planned ReturnFirstWarriorFromGyToHand op ships with no real
+//     carrier, so it is not implemented - never dead code).
+//   Wall of Illusion 1049 PRESENT but is a LEVEL-4 FIEND MONSTER (not a
+//     trap): its real effect bounces the attacker AFTER damage ("damage
+//     calculated normally"), so it fits NEITHER the OnAttackDeclared
+//     set-trap window (monsters cannot be set there) NOR the cancel
+//     mechanic (it does not negate) -> DROPPED loudly (follow-up would
+//     need a monster "when attacked" timing).
+//   Fissure 1001 PRESENT but destroys the opponent's face-up LOWEST-ATK
+//     monster (real card text), while DestroyStrongestOpponentMonster
+//     destroys the HIGHEST (any position) -> MISALIGNED; no sanctioned op
+//     exists -> DROPPED loudly (follow-up: a dedicated
+//     DestroyLowestAtkOpponentFaceUp op).
+
+constexpr std::uint16_t kMagicCylinder = 1214;
+constexpr std::uint16_t kMaskOfDarkness = 101;
+constexpr std::uint16_t kHarpiesFeatherDuster = 671;
+
+// --------------------------- op: CancelPendingAttack + BurnAttackerOwner
+
+TEST(magic_cylinder_negates_the_attack_and_burns_the_attacker_with_its_own_atk) {
+    // P0 sets Magic Cylinder (1214); P1's 2000 attacks P0's 1000 - the
+    // battle would destroy our monster and deal 1000. The window opens
+    // BEFORE damage; activating Cylinder negates the attack (it resolves
+    // to NOTHING: no battle, no destruction) and burns the ATTACKING
+    // player for its own monster's real ATK. PINNED RULE: the declared
+    // attack is still SPENT (attacked_this_turn = true) even though the
+    // damage never happened.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1000, 1000),
+                  {trap(kMagicCylinder), vanilla(9100, 1000, 1000)}),
+        deck_with(uniform_deck(2, 38, 1000, 1000),
+                  {vanilla(9901, 2000, 1500)}),
+        &test_table());
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kMagicCylinder)),
+             ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9100), Position::Attack,
+                                {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9901), Position::Attack,
+                                {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0: flag clears
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 P1
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);  // window BEFORE damage
+    CHECK(duel.trigger_window_open());
+    CHECK_EQ(duel.pending_triggers(), std::vector<int>{0});
+    CHECK_EQ(duel.player(0).life_points, 8000);
+    CHECK_EQ(duel.player(1).life_points, 8000);
+    CHECK(!duel.monster_slot(1, 0)->attacked_this_turn);  // pending: not spent
+    CHECK_EQ(duel.activate_set_trap(0), ActionError::None);
+    CHECK(!duel.trigger_window_open());
+    // The attack resolved to NOTHING: no battle, no destruction on either
+    // side (our 1000 would have died to 2000; their 2000 survives too).
+    // The only graveyard card is the SPENT cylinder itself.
+    CHECK(duel.monster_slot(0, 0).has_value());
+    CHECK(duel.monster_slot(1, 0).has_value());
+    CHECK_EQ(duel.player(1).graveyard.size(), 0u);  // nothing of P1 died
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);  // just the trap
+    CHECK_EQ(duel.player(0).graveyard[0].id, kMagicCylinder);
+    // The attacker BURNS its own 2000 to its own controller.
+    CHECK_EQ(duel.player(0).life_points, 8000);
+    CHECK_EQ(duel.player(1).life_points, 8000 - 2000);
+    // The declared attack IS spent (pinned cancel rule); the battle phase
+    // continues - Main Phase 2 and end of turn both remain legal.
+    CHECK(duel.monster_slot(1, 0)->attacked_this_turn);
+    CHECK_EQ(duel.attack(0, 0), ActionError::AlreadyAttacked);
+    CHECK_EQ(duel.enter_main2(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK(!duel.over());
+}
+
+TEST(a_cancelled_attack_spends_only_that_attacker_and_battle_continues) {
+    // P1 controls TWO monsters: the first attack is cancelled by Cylinder
+    // (only THAT attacker's attack is spent), the second attack of the
+    // SAME Battle phase resolves with normal T4a damage - the cancel is
+    // per attack, and the spent trap opens no second window.
+    std::vector<CardInstance> d2 = {vanilla(9901, 2000, 1500),
+                                    vanilla(9902, 1400, 1200)};
+    d2.insert(d2.end(), 38, vanilla(2, 1000, 1000));
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1000, 1000),
+                  {trap(kMagicCylinder), vanilla(9100, 1000, 1000)}),
+        std::move(d2), &test_table());
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kMagicCylinder)),
+             ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9100), Position::Attack,
+                                {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1: 2000, zone 0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9901), Position::Attack,
+                                {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0: flag clears
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 P1: 1400, zone 1
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9902), Position::Attack,
+                                {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T5 P0
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T6 P1
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);  // 2000 -> window
+    CHECK(duel.trigger_window_open());
+    CHECK_EQ(duel.activate_set_trap(0), ActionError::None);
+    CHECK_EQ(duel.player(1).life_points, 8000 - 2000);  // cylinder burn
+    CHECK(duel.monster_slot(0, 0).has_value());         // our body survived
+    CHECK(duel.monster_slot(1, 0)->attacked_this_turn); // first attacker spent
+    CHECK(!duel.monster_slot(1, 1)->attacked_this_turn);
+    // The second monster attacks immediately: no window is left (the trap
+    // was spent), so the normal T4a battle resolves 1400 vs 1000.
+    CHECK_EQ(duel.attack(1, 0), ActionError::None);
+    CHECK(!duel.trigger_window_open());
+    CHECK(!duel.monster_slot(0, 0).has_value());  // 9100 destroyed in battle
+    CHECK_EQ(duel.player(0).graveyard.size(), 2u);  // cylinder then 9100
+    CHECK_EQ(duel.player(0).graveyard[0].id, kMagicCylinder);
+    CHECK_EQ(duel.player(0).graveyard[1].id, 9100);
+    CHECK_EQ(duel.player(0).life_points, 8000 - 400);  // battle difference
+    CHECK(duel.monster_slot(1, 1)->attacked_this_turn);  // second spent too
+    CHECK_EQ(duel.player(1).graveyard.size(), 0u);  // nothing of P1 died
+}
+
+TEST(cancel_with_a_simultaneously_queued_self_trigger_still_drains) {
+    // Custom table: an OnAttackDeclared trap that DESTROYS the attacker's
+    // strongest monster (a Sangan - its OnDestroyedSelf trigger queues
+    // INSIDE the window's resolution) and then CANCELS the attack. After
+    // the cancel the queued self-trigger opens normally (the drain runs
+    // after the pending attack was skipped) and the intact attacker has
+    // spent its attack.
+    EffectTable table;
+    table.define(kSangan, {EffectTiming::OnDestroyedSelf,
+                           {{OpKind::SearchDeckByMaxAtk, 150,
+                             EffectTarget::Self}}});
+    table.define(9960, {EffectTiming::OnAttackDeclared,
+                        {{OpKind::DestroyStrongestOpponentMonster, 0,
+                          EffectTarget::Opponent},
+                         {OpKind::CancelPendingAttack, 0,
+                          EffectTarget::Self}}});
+    std::vector<CardInstance> d1 = {trap(9960), vanilla(9100, 1000, 1000)};
+    d1.insert(d1.end(), 3, vanilla(1, 1000, 1000));  // opening hand
+    d1.insert(d1.end(), 34, vanilla(1, 1000, 1000));
+    std::vector<CardInstance> d2 = {vanilla(kSangan, 1500, 600),
+                                    vanilla(9901, 1400, 1000)};
+    d2.insert(d2.end(), 3, vanilla(2, 1000, 1000));  // opening hand
+    d2.insert(d2.end(), 3, vanilla(2, 1000, 1000));  // T2/T4/T6 draws
+    d2.push_back(vanilla(9150, 1400, 1000));         // search target in deck
+    d2.insert(d2.end(), 31, vanilla(2, 1000, 1000));
+    Duel duel = make_duel(std::move(d1), std::move(d2), &table);
+    CHECK_EQ(duel.set_spell_trap(0), ActionError::None);  // the trap, zone 0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9100), Position::Attack,
+                                {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1: Sangan zone 0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, kSangan),
+                                Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0: flag clears
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 P1: 9901 zone 1
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9901), Position::Attack,
+                                {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T5 P0
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T6 P1
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(1, 0), ActionError::None);  // 1400 -> window
+    CHECK(duel.trigger_window_open());
+    CHECK_EQ(duel.activate_set_trap(0), ActionError::None);
+    // The activation destroyed P1's strongest (Sangan 1500 > 9901 1400,
+    // NOT the attacking copy) and cancelled the attack.
+    CHECK(!duel.monster_slot(1, 0).has_value());  // Sangan sacrificed
+    CHECK(duel.monster_slot(1, 1).has_value());   // attacker intact ...
+    CHECK(duel.monster_slot(1, 1)->attacked_this_turn);  // ... and spent
+    CHECK(duel.monster_slot(0, 0).has_value());          // our body alive
+    CHECK_EQ(duel.player(0).life_points, 8000);  // no battle damage at all
+    CHECK_EQ(duel.player(1).life_points, 8000);
+    CHECK_EQ(duel.player(1).graveyard.size(), 1u);  // Sangan, NOT a battle
+    CHECK_EQ(duel.player(1).graveyard[0].id, kSangan);
+    // The QUEUED self-trigger drained after the cancel: the window that
+    // opens is P1's OnDestroyedSelf, answerable through its own method.
+    CHECK(duel.trigger_window_open());
+    auto info = duel.trigger_window();
+    CHECK(info.has_value());
+    if (info.has_value()) {
+        CHECK(info->timing == EffectTiming::OnDestroyedSelf);
+        CHECK_EQ(info->owner, 1);
+    }
+    CHECK(duel.pending_triggers().empty());
+    const std::size_t deck_before = duel.player(1).deck.size();
+    const std::size_t hand_before = duel.player(1).hand.size();
+    CHECK_EQ(duel.activate_self_trigger(), ActionError::None);
+    CHECK(!duel.trigger_window_open());
+    CHECK_EQ(duel.player(1).hand.size(), hand_before + 1);  // the search
+    CHECK_EQ(duel.player(1).hand.back().id, 9150);  // strongest <= 1500
+    CHECK_EQ(duel.player(1).deck.size(), deck_before - 1);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // play continues
+}
+
+// ------------------------- op: ReturnFirstTrapFromGyToHand (generalization)
+
+TEST(mask_of_darkness_flip_returns_the_first_trap_skipping_monsters_spells) {
+    // The Magician of Faith machinery generalized by card KIND: the GY
+    // holds [Pot (spell), Trap Hole, Heavy Storm (spell), 9100 (monster)]
+    // and the flip takes exactly the FIRST TRAP-type card (Trap Hole) -
+    // the spells in front of and behind it and the monster are all
+    // skipped - leaving the rest in order.
+    std::vector<CardInstance> d1 = {vanilla(kMaskOfDarkness, 900, 400),
+                                    spell(kPotOfGreed), spell(kHeavyStorm),
+                                    trap(kTrapHole), vanilla(9100, 1000, 1000)};
+    d1.insert(d1.end(), 35, vanilla(1, 1000, 1000));  // 40 cards
+    Duel duel = make_duel(std::move(d1), uniform_deck(2, 40, 2000, 1500),
+                          &test_table());
+    // T1 P0: summon 9100, set Trap Hole, cast Pot, then Heavy Storm -
+    // the storm wipes OUR own set Trap Hole into our own graveyard (the
+    // real card text), building the GY [Pot, Trap Hole, Heavy Storm].
+    CHECK_EQ(duel.normal_summon(4, Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kTrapHole)),
+             ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kPotOfGreed)),
+             ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kHeavyStorm)),
+             ActionError::None);
+    CHECK_EQ(duel.player(0).graveyard.size(), 3u);
+    CHECK_EQ(duel.player(0).graveyard[0].id, kPotOfGreed);
+    CHECK_EQ(duel.player(0).graveyard[1].id, kTrapHole);
+    CHECK_EQ(duel.player(0).graveyard[2].id, kHeavyStorm);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 2), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);  // 2000 vs 1000
+    CHECK_EQ(duel.player(0).graveyard.size(), 4u);   // 9100 died last
+    CHECK_EQ(duel.player(0).graveyard[3].id, 9100);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0: set the flip
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, kMaskOfDarkness), {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 P1 passes
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T5 P0: flip is legal
+    CHECK_EQ(duel.change_position(0), ActionError::None);
+    CHECK(!duel.monster_slot(0, 0)->face_down);
+    CHECK(duel.monster_slot(0, 0)->position == Position::Attack);
+    // FIRST trap (Trap Hole) back in hand; the remaining GY keeps its
+    // exact order and no other card moved.
+    CHECK(hand_index(duel, 0, kTrapHole) != static_cast<std::size_t>(-1));
+    CHECK_EQ(duel.player(0).graveyard.size(), 3u);
+    CHECK_EQ(duel.player(0).graveyard[0].id, kPotOfGreed);
+    CHECK_EQ(duel.player(0).graveyard[1].id, kHeavyStorm);
+    CHECK_EQ(duel.player(0).graveyard[2].id, 9100);
+    CHECK(!duel.trigger_window_open());
+}
+
+TEST(mask_of_darkness_flip_is_a_clean_no_op_without_any_trap_in_the_gy) {
+    // The graveyard holds only a SPELL (Pot of Greed): the flip still
+    // lands, but nothing is returned (the kind filter finds no trap).
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 38, 1000, 1000),
+                  {vanilla(kMaskOfDarkness, 900, 400), spell(kPotOfGreed)}),
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kPotOfGreed)),
+             ActionError::None);
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, kMaskOfDarkness), {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    const std::size_t hand_before = duel.player(0).hand.size();
+    CHECK_EQ(duel.change_position(0), ActionError::None);  // flip lands
+    CHECK(!duel.monster_slot(0, 0)->face_down);
+    CHECK_EQ(duel.player(0).hand.size(), hand_before);  // nothing returned
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);      // just Pot of Greed
+    CHECK_EQ(duel.player(0).graveyard[0].id, kPotOfGreed);
+    CHECK(!duel.trigger_window_open());
+}
+
+// ------------------------- op: DestroyOpponentSpellTraps (opponent row only)
+
+TEST(harpies_feather_duster_wipes_only_the_opponents_row) {
+    // Heavy Storm's both-sides op does NOT substitute: the real Harpie's
+    // Feather Duster (671) destroys only the OPPONENT's spell/trap row -
+    // our own set card survives and is never at risk. Destruction goes to
+    // each card's OWNER's graveyard and opens no window.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1000, 1000),
+                  {spell(kHarpiesFeatherDuster), trap(kTrapHole)}),
+        deck_with(uniform_deck(2, 36, 1200, 1200),
+                  {trap(kTrapHole), trap(kMirrorForce),
+                   vanilla(9801, 1400, 1000)}),
+        &test_table());
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kTrapHole)),
+             ActionError::None);  // our own row: must survive
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kTrapHole)),
+             ActionError::None);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kMirrorForce)),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0,
+                                                 kHarpiesFeatherDuster)),
+             ActionError::None);
+    for (int z = 0; z < 5; ++z) {
+        CHECK(!duel.player(1).spell_trap_zones[z].has_value());  // wiped
+    }
+    CHECK(duel.player(0).spell_trap_zones[0].has_value());  // OUR row intact
+    CHECK_EQ(duel.player(0).spell_trap_zones[0]->id, kTrapHole);
+    CHECK_EQ(duel.player(1).graveyard.size(), 2u);  // to the OWNER's GY
+    CHECK(duel.player(1).graveyard[0].id == kTrapHole ||
+          duel.player(1).graveyard[0].id == kMirrorForce);
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);  // just the spell
+    CHECK_EQ(duel.player(0).graveyard[0].id, kHarpiesFeatherDuster);
+    CHECK(!duel.trigger_window_open());  // st destruction opens nothing
+
+    // (b) an empty opponent row: the spell still resolves (card to the
+    // graveyard) and the op is a clean no-op.
+    Duel empty = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000),
+                  {spell(kHarpiesFeatherDuster)}),
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(empty.activate_hand_spell(hand_index(empty, 0,
+                                                  kHarpiesFeatherDuster)),
+             ActionError::None);
+    CHECK_EQ(empty.player(1).graveyard.size(), 0u);  // nothing to destroy
+    CHECK_EQ(empty.player(0).graveyard.size(), 1u);
+    CHECK_EQ(empty.player(0).graveyard[0].id, kHarpiesFeatherDuster);
+    CHECK(!empty.trigger_window_open());
+}

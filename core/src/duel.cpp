@@ -4,6 +4,29 @@
 
 namespace poc::duel {
 
+namespace {
+
+// T4b-5: the SINGLE implementation behind ReturnFirstSpellFromGyToHand
+// (Magician of Faith) and ReturnFirstTrapFromGyToHand (Mask of Darkness) -
+// the documented kind-discriminated generalization of the T4b-3 op. Takes
+// the FIRST card of the requested kind from the FRONT of the graveyard
+// (GY order = oldest first) back to hand, exactly one card; the remaining
+// GY order is untouched (no shuffle). Returns false (a clean no-op) when
+// the graveyard holds no card of that kind.
+bool return_first_gy_card_of_kind(PlayerState &state, bool want_trap) {
+    auto it = std::find_if(state.graveyard.begin(), state.graveyard.end(),
+                           [want_trap](const CardInstance &c) {
+                               return want_trap ? c.props.is_trap()
+                                                : c.props.is_spell();
+                           });
+    if (it == state.graveyard.end()) return false;
+    state.hand.push_back(*it);
+    state.graveyard.erase(it);
+    return true;
+}
+
+}  // namespace
+
 const char *engine_version() {
     return "poc-core 0.2.0-duel";
 }
@@ -570,16 +593,15 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 break;
             }
             case OpKind::ReturnFirstSpellFromGyToHand: {
-                // The effect controller's OWN graveyard, FRONT first (GY
-                // order = oldest at the front): exactly one spell-type
-                // card, the remaining order is untouched (no shuffle).
-                PlayerState &state = players_[owner];
-                auto it = std::find_if(
-                    state.graveyard.begin(), state.graveyard.end(),
-                    [](const CardInstance &c) { return c.props.is_spell(); });
-                if (it == state.graveyard.end()) break;  // no spell: no-op
-                state.hand.push_back(*it);
-                state.graveyard.erase(it);
+                // The effect controller's OWN graveyard, first SPELL-type
+                // card (shared kind-discriminated implementation, T4b-5).
+                return_first_gy_card_of_kind(players_[owner], false);
+                break;
+            }
+            case OpKind::ReturnFirstTrapFromGyToHand: {
+                // Same shared implementation, TRAP-type twin (Mask of
+                // Darkness); see the helper for the exact semantics.
+                return_first_gy_card_of_kind(players_[owner], true);
                 break;
             }
             // --- T4b-4: era spell/trap ops (auto-resolving, see effects.hpp)
@@ -660,6 +682,50 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 slot.reset();
                 break;
             }
+            // --- T4b-5: pending-attack cancel + batch-3 ops ---
+            case OpKind::CancelPendingAttack: {
+                // Marks the STILL-PENDING attack for cancellation;
+                // activate_set_trap consumes (and clears) the flag when it
+                // closes the attack window, skipping the resume and pinning
+                // attacked_this_turn on an intact attacker. Only
+                // meaningful during an OnAttackDeclared trap activation
+                // (the only resolution in which it is ever set by the
+                // builtin table); attack() defensively clears a stray set
+                // when the next window opens.
+                pending_attack_cancelled_ = true;
+                break;
+            }
+            case OpKind::BurnAttackerOwner: {
+                // Magic Cylinder: the PENDING attacker's controller loses
+                // LP equal to the attacking monster's real ATK read at
+                // resolution. Window context (the same source
+                // DestroySummonedMonster uses); no-op outside an attack
+                // window or with an empty attacker slot.
+                const int p = window_.attack_player;
+                const int z = window_.attack_zone;
+                if (p < 0 || z < 0 || !players_[p].monster_zones[z].has_value()) {
+                    break;
+                }
+                const int atk = players_[p].monster_zones[z]->props.atk();
+                players_[p].life_points -= atk;
+                check_life_points(p);
+                break;
+            }
+            case OpKind::DestroyOpponentSpellTraps: {
+                // Harpie's Feather Duster: the effect CONTROLLER's
+                // OPPONENT's spell/trap row only - every card moves to its
+                // OWNER's graveyard and our own row survives (the real card
+                // text; Heavy Storm's both-sides op does not substitute).
+                // No window (spell/trap destruction never triggers).
+                const int side = 1 - owner;
+                for (int z = 0; z < 5; ++z) {
+                    auto &slot = players_[side].spell_trap_zones[z];
+                    if (!slot.has_value()) continue;
+                    players_[side].graveyard.push_back(*slot);
+                    slot.reset();
+                }
+                break;
+            }
         }
     }
     return revived_zone;
@@ -738,7 +804,26 @@ ActionError Duel::activate_set_trap(int zone) {
     const int attack_target = window_.attack_target;
     window_ = TriggerWindow{};  // any activation auto-closes the window
     if (was_attack_window) {
-        resume_pending_attack(attack_player, attack_zone, attack_target);
+        // T4b-5: the activation may have CANCELLED the pending attack (the
+        // CancelPendingAttack op, Magic Cylinder). A cancelled attack
+        // resolves to NOTHING - no resume, no damage, no destruction - but
+        // an intact attacker still SPENT its attack: the same
+        // attacked_this_turn pin resume_pending_attack applies, applied
+        // here (a bounced/destroyed attacker is off the field, so the flag
+        // cannot and need not be set). Without a cancel everything resumes
+        // exactly like before.
+        const bool cancelled = pending_attack_cancelled_;
+        pending_attack_cancelled_ = false;
+        if (cancelled) {
+            PlayerState &attacker_side = players_[attack_player];
+            auto &attacker_slot = attacker_side.monster_zones[attack_zone];
+            if (attacker_slot.has_value() && !attacker_slot->face_down &&
+                attacker_slot->position == Position::Attack) {
+                attacker_slot->attacked_this_turn = true;
+            }
+        } else {
+            resume_pending_attack(attack_player, attack_zone, attack_target);
+        }
     }
     // T4b-2: the trap's destruction may have queued self-triggers (they
     // waited while this window was open); a pending attack resumes first,
@@ -950,6 +1035,12 @@ ActionError Duel::attack(int my_zone, int opponent_zone) {
             const CardEffect *effect = effects_->find(slot->id);
             if (effect != nullptr &&
                 effect->timing == EffectTiming::OnAttackDeclared) {
+                // T4b-5 defensive reset: the cancel marker is consumed by
+                // the activation that sets it; clearing it here makes a
+                // stray set (a CancelPendingAttack op in a NON-attack
+                // window's effect) structurally unable to cancel a future
+                // attack.
+                pending_attack_cancelled_ = false;
                 window_.timing = EffectTiming::OnAttackDeclared;
                 window_.open = true;
                 window_.owner = target_player;

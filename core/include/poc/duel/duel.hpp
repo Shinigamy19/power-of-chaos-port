@@ -185,6 +185,13 @@ public:
     // Valid only while a window is open; resolves the effect, sends the
     // trap to its owner's graveyard and closes the window. Timing must match
     // the window; traps set this turn are rejected with TrapJustSet.
+    // T4b-5: activating from an OnAttackDeclared window may CANCEL the
+    // pending attack (an effect carrying the CancelPendingAttack op, e.g.
+    // Magic Cylinder): the attack then resolves to NOTHING — resume is
+    // skipped, no damage and no destruction happen — while an intact
+    // attacker is still marked attacked_this_turn (the attack was
+    // declared; PINNED). Without a cancel the pending attack resumes
+    // exactly as before.
     ActionError activate_set_trap(int zone);
     // Close the open window with no activation. A pending attack resumes
     // automatically (and resolves or fizzles) in both this path and after
@@ -309,6 +316,15 @@ private:
     std::mt19937 rng_;
     const EffectTable *effects_{nullptr};
     TriggerWindow window_;
+    // T4b-5: pending-attack CANCEL marker (see activate_set_trap and the
+    // CancelPendingAttack op). Set ONLY while an OnAttackDeclared trap's
+    // effect resolves (op CancelPendingAttack) and consumed (read + CLEARED)
+    // by that same activation's window close in activate_set_trap, which
+    // then skips resume_pending_attack and marks an intact attacker as
+    // having attacked. Defensive invariant: attack() clears the flag when
+    // it OPENS an attack window, so a stray set outside an attack-window
+    // resolution can never leak into a later attack.
+    bool pending_attack_cancelled_{false};
     // T4b-2: attack lock (see the public getter for the full rule).
     // attack_locked_turns_[p] = p's remaining attack-less turns (> 0 =
     // locked); attack_lock_pending_[p] marks a lock whose first locked

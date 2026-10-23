@@ -92,6 +92,21 @@ EffectTable EffectTable::builtin() {
     table.define(1077, {EffectTiming::Ignition,  // The Forceful Sentry
                         {{OpKind::DiscardRandom, 1,
                           EffectTarget::Opponent}}});
+    // T4b-5 batch 3 (real master-catalog ids: 1214 / 101 / 671 — all
+    // three exist in the 1115-card master; the three DROP decisions are
+    // documented in effects.hpp: "The Warrior Returning Alive" ABSENT,
+    // Wall of Illusion a monster with a post-damage bounce, Fissure's
+    // lowest-ATK text misaligned with the strongest-destroy op).
+    table.define(1214, {EffectTiming::OnAttackDeclared,  // Magic Cylinder
+                        {{OpKind::CancelPendingAttack, 0, EffectTarget::Self},
+                         {OpKind::BurnAttackerOwner, 0,
+                          EffectTarget::Opponent}}});
+    table.define(101, {EffectTiming::OnFlipSelf,  // Mask of Darkness
+                       {{OpKind::ReturnFirstTrapFromGyToHand, 0,
+                         EffectTarget::Self}}});
+    table.define(671, {EffectTiming::Ignition,  // Harpie's Feather Duster
+                       {{OpKind::DestroyOpponentSpellTraps, 0,
+                         EffectTarget::Opponent}}});
     return table;
 }
 
