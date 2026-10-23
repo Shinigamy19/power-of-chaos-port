@@ -590,17 +590,31 @@ class DeckEditorActivity : Activity() {
         }
     }
 
-    /** One browse tile: waku_l frame over mini art + "poseidas - en mazo" counters. */
+    /**
+     * One browse tile: mini art FULLY VIVID on an OPAQUE dark backing,
+     * waku_l frame on top, "poseidas - en mazo" counters below.
+     *
+     * T11e pale-ghost fix (two causes): (1) unowned tiles used to render
+     * at `alpha = 0.4`, washing art + frame + counters into the parchment
+     * wallpaper behind (a fresh collection dims the WHOLE grid); ownership
+     * is communicated by the counters and the disabled tap instead — full
+     * vivid matches the original's look (documented choice). (2) the
+     * host had no background, so parchment bled through the letterbox
+     * gaps of the 50x72 mini FIT_CENTERed in the 60x78 tile; a solid
+     * dark backing keeps the tile opaque to its edges. Frame stays last
+     * (drawn over the art).
+     */
     private fun tileView(row: DeckEditorRow, col: Int, rowIdx: Int): View {
         val rect = DeckEditorFrame.tileRect(col, rowIdx)
         val host = FrameLayout(this).apply {
             layoutParams = frameLayoutParams(rect.left, rect.top, DeckEditorFrame.TILE_W, DeckEditorFrame.TILE_PITCH_Y)
-            alpha = if (row.enabled) 1f else 0.4f
             isClickable = row.enabled
             isEnabled = row.enabled
         }
         val mini = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
+            // Opaque backing: no parchment through the fit-center gaps.
+            setBackgroundColor(0xFF16100A.toInt())
             layoutParams = frameLayoutParams(0f, 0f, DeckEditorFrame.TILE_W, DeckEditorFrame.TILE_H)
             setImageBitmap(cardArt.mini(row.id))
         }

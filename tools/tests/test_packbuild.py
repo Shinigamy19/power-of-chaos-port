@@ -373,6 +373,44 @@ class BuildPackTests(unittest.TestCase):
             manifest["counts"]["files"], len(on_disk) + len(chrome_files) + 1
         )
 
+    # ---- T11e: the official card back (card_ura.bmp) ships as cards/back*
+
+    def test_card_back_bundled_under_stable_names_when_source_ships_it(self):
+        """`card/card_ura.bmp` -> `cards/back.bmp`, `mini/card_ura.bmp` ->
+        `cards/back_mini.bmp`, each byte-identical to its source, both
+        listed in the manifest `files` section with a real sha256."""
+        out, manifest = self._build("yugi")
+        self.assertEqual(
+            (out / "cards" / "back.bmp").read_bytes(),
+            (self.data / "card" / "card_ura.bmp").read_bytes(),
+        )
+        self.assertEqual(
+            (out / "cards" / "back_mini.bmp").read_bytes(),
+            (self.data / "mini" / "card_ura.bmp").read_bytes(),
+        )
+        listed = {f["path"]: f for f in manifest["files"]}
+        for rel in ("cards/back.bmp", "cards/back_mini.bmp"):
+            self.assertIn(rel, listed)
+            self.assertEqual(
+                listed[rel]["sha256"],
+                hashlib.sha256((out / rel).read_bytes()).hexdigest(),
+                rel,
+            )
+        self.assertEqual(manifest["counts"]["card_back"], 2)
+
+    def test_no_back_emitted_when_source_has_no_card_ura(self):
+        """A tree without card_ura.bmp emits NO back files (documented:
+        the app falls back to its procedural back for that bundle)."""
+        (self.data / "card" / "card_ura.bmp").unlink()
+        (self.data / "mini" / "card_ura.bmp").unlink()
+        out, manifest = self._build("yugi")
+        self.assertFalse((out / "cards" / "back.bmp").exists())
+        self.assertFalse((out / "cards" / "back_mini.bmp").exists())
+        self.assertEqual(manifest["counts"]["card_back"], 0)
+        listed = {f["path"] for f in manifest["files"]}
+        self.assertNotIn("cards/back.bmp", listed)
+        self.assertNotIn("cards/back_mini.bmp", listed)
+
     def test_no_art_ids_are_skipped_and_counted(self):
         # 300 (joey) has art; 400 has none and is untagged so never in a pool.
         # Give the joey pool an unart-ed member: build a tree where 300 maps
@@ -396,7 +434,10 @@ class BuildPackTests(unittest.TestCase):
         out, manifest = self._build("yugi")
         self.assertEqual(manifest["unmapped"], [100, 250])
         self.assertEqual(manifest["counts"]["art_mapped"], 0)
-        self.assertFalse((out / "cards").exists())
+        # cards/ may exist holding ONLY the fixed-name back (T11e); what must
+        # NOT exist is any ID-keyed art (there is no map to emit it from).
+        self.assertFalse((out / "cards" / "100.bmp").exists())
+        self.assertFalse((out / "cards" / "100_mini.bmp").exists())
 
     def test_decks_are_copied_and_failures_counted(self):
         out, manifest = self._build("yugi")

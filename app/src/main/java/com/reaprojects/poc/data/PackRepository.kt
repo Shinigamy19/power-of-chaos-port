@@ -37,7 +37,8 @@ class PackMissingException(message: String) : Exception(message)
  *
  * Bundle layout (packbuild.py): manifest.json, pools.bin (u16 count + per
  * record u16 id + u8 games mask), catalog.json (flat array of decoded card
- * records), cards/<id>[_mini].bmp|png, decks/**/*.ydc.
+ * records), cards/<id>[_mini].bmp|png plus cards/back[_mini].bmp (T11e:
+ * the official card back), decks/**/*.ydc.
  */
 class PackRepository(private val roots: List<File>, private val engine: EngineBridge) {
 
@@ -58,6 +59,20 @@ class PackRepository(private val roots: List<File>, private val engine: EngineBr
         }
         return if (found != null) File(found, game) else File(roots.first(), game)
     }
+
+    /**
+     * The official card-back file of [game]'s bundle (T11e): `cards/back.bmp`
+     * (200x290 full) or `cards/back_mini.bmp` (50x72), which packbuild.py
+     * emits from each game's own `card_ura.bmp`. `.bmp` first, then `.png`
+     * (same extension order as the card-art decoders). When the requested
+     * pack ships no back, any OTHER installed pack is scanned before giving
+     * up — the three games' backs are byte-identical (sha256-verified in
+     * T11e), so that yields correct art rather than none. Null = no pack
+     * ships the back (pre-T11e bundle): the screens fall back to their
+     * documented procedural back art.
+     */
+    fun cardBackFile(game: String, mini: Boolean): File? =
+        findCardBack(roots, game, mini)
 
     fun load(game: String): Pack {
         val dir = packDir(game)
@@ -170,6 +185,61 @@ class PackRepository(private val roots: List<File>, private val engine: EngineBr
             }
             return out
         }
+
+        /**
+         * Locates a bundle's official card-back file (T11e): `cards/back.bmp`
+         * (200x290) / `cards/back_mini.bmp` (50x72), emitted by packbuild.py
+         * from each game's own `card_ura.bmp`. Probes `.bmp` first, then
+         * `.png` — the same extension order as the card-art decoders.
+         *
+         * With [game] set, that pack's own copies win (roots in order);
+         * when it ships none (pre-T11e bundle) or [game] is null, every
+         * installed pack is scanned instead — the three games' backs are
+         * byte-identical (sha256-verified in T11e), so a caller without
+         * pack context (the duel view) still resolves correct art. Null =
+         * no pack ships the back; callers fall back to procedural art.
+         */
+        fun findCardBack(roots: List<File>, game: String?, mini: Boolean): File? {
+            // Base name WITHOUT extension: probe appends .bmp then .png
+            // (the same extension dance as the card-art decoders).
+            val base = if (mini) "back_mini" else "back"
+            fun probe(dir: File): File? {
+                for (ext in arrayOf("bmp", "png")) {
+                    val candidate = File(File(dir, "cards"), "$base.$ext")
+                    if (candidate.isFile) return candidate
+                }
+                return null
+            }
+            if (game != null) {
+                for (root in roots) probe(File(root, game))?.let { return it }
+            }
+            for (root in roots) {
+                val packs = root.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name }
+                    ?: continue
+                for (dir in packs) probe(dir)?.let { return it }
+            }
+            return null
+        }
+
+        /**
+         * T11e back-size rule: true when the mini back (50x72 native) can
+         * fill a draw slot of [slotWidth] x [slotHeight] frame px WITHOUT
+         * upscaling (fit-center scale <= 1) — piles (50x72) and the
+         * opponent hand (67x60, height-limited to 0.83) use it. Larger
+         * slots like the field zones (77.4x96) would scale the mini 1.33x
+         * into blur, so they get the full 200x290 back instead.
+         */
+        fun preferMiniBack(slotWidth: Float, slotHeight: Float): Boolean {
+            val fitCenterScale = minOf(
+                slotWidth / BACK_MINI_WIDTH,
+                slotHeight / BACK_MINI_HEIGHT,
+            )
+            return fitCenterScale <= 1f
+        }
+
+        /** Native size (frame px) of the official mini card back (T11e). */
+        const val BACK_MINI_WIDTH = 50f
+        const val BACK_MINI_HEIGHT = 72f
 
         /**
          * Merges mask maps from several packs (same id: masks OR-ed).

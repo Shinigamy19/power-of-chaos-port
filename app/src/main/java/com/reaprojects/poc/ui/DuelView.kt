@@ -2,6 +2,7 @@ package com.reaprojects.poc.ui
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
@@ -9,7 +10,9 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.View
+import com.reaprojects.poc.data.PackRepository
 import com.reaprojects.poc.engine.DuelState
+import java.io.File
 
 /**
  * T11c/S11.2 (L31 exact parity, L38 full-bleed): the duel field layer of
@@ -28,9 +31,15 @@ import com.reaprojects.poc.engine.DuelState
  * Draws only cards/piles/counters; the marble background, panel and all
  * chrome come from the original bitmaps layered underneath by
  * [DuelActivity]. Card art comes from the bundle via the `art` lambda
- * (mini art, the 50x72 thumbnails); backs are procedural (no original
- * card-back bitmap exists in the packs - `list/back_*` are navigation
- * buttons; documented simplification).
+ * (mini art, the 50x72 thumbnails); backs use the pack's REAL official
+ * back (T11e — `cards/back.bmp` 200x290 / `cards/back_mini.bmp` 50x72,
+ * emitted by packbuild from the game's own `card_ura.bmp`; the older
+ * "no card-back bitmap exists" note was wrong — `list/back_*` are
+ * navigation buttons, but `card_ura.bmp` IS the back). Size per target
+ * slot via [PackRepository.preferMiniBack], aspect-fit centered through
+ * the same [withAspect] path as [drawCard]. The procedural vortex
+ * remains ONLY as fallback when no installed bundle ships the back
+ * (pre-T11e bundle — documented).
  */
 class DuelView(
     context: Context,
@@ -78,7 +87,29 @@ class DuelView(
         textSize = 12f
         setShadowLayer(2f, 1f, 1f, Color.BLACK)
     }
-    private val backBitmap: Bitmap = buildBack()
+
+    /**
+     * T11e real-back loader, self-contained because this view's only
+     * construction site passes no pack context: the pack roots are the
+     * same two every screen uses (external files dir -> internal
+     * filesDir, L19b), resolved lazily on FIRST DRAW so the L35 rule
+     * (no file I/O before the window is up) still holds, then
+     * [PackRepository.findCardBack] scans the packs for `cards/back[_mini].bmp`.
+     * Scanning without a game key is safe: the three games ship
+     * byte-identical backs (sha256-verified T11e). Decode happens once
+     * per size on the main thread — the same established pattern as
+     * `DuelActivity.miniArt`. Bitmaps cached per size including misses
+     * (null = no pack ships the back -> procedural fallback).
+     * Main-thread-only (onDraw), like every other draw path here.
+     */
+    private val realBacks = HashMap<Boolean, Bitmap?>()
+    private val realBackLoaded = HashSet<Boolean>()
+    private val packRoots: List<File> by lazy {
+        listOfNotNull(context.getExternalFilesDir(null), context.filesDir)
+    }
+
+    /** Procedural vortex, built ONLY when no installed pack ships a back. */
+    private val proceduralBack: Bitmap by lazy { buildBack() }
     private val rotationMatrix = Matrix()
 
     fun update(state: DuelState?, highlights: Set<Int>) {
@@ -188,7 +219,7 @@ class DuelView(
     }
 
     private fun drawCard(canvas: Canvas, rect: FrameRect, id: Int, down: Boolean, rotate: Boolean) {
-        val bitmap = if (down) backBitmap else art(id) ?: backBitmap
+        val bitmap = if (down) backFor(rect) else art(id) ?: backFor(rect)
         val cx = (rect.left + rect.right) / 2f
         val cy = (rect.top + rect.bottom) / 2f
         // L38: drawn through withAspect centered on the slot, so the net
@@ -216,17 +247,45 @@ class DuelView(
     }
 
     private fun drawBack(canvas: Canvas, rect: FrameRect) {
-        // L38: same sprite compensation as drawCard - centered in the
-        // slot, width scaled by aspectCounter (piles + opponent hand).
+        val bitmap = backFor(rect)
+        // L38 sprite compensation + T11e aspect-fit: the REAL back is drawn
+        // centered in the slot preserving aspect (same fit-center path as
+        // drawCard), so piles (50x72 slots) and the opponent hand (67x60)
+        // both show undistorted art; width scaled by aspectCounter.
         val cx = (rect.left + rect.right) / 2f
         val cy = (rect.top + rect.bottom) / 2f
         withAspect(canvas, cx, cy) {
-            drawBitmap(
-                backBitmap, null,
-                RectF(-rect.width / 2f, -rect.height / 2f, rect.width / 2f, rect.height / 2f),
-                backPaint,
-            )
+            val scale = minOf(rect.width / bitmap.width, rect.height / bitmap.height)
+            val w = bitmap.width * scale
+            val h = bitmap.height * scale
+            drawBitmap(bitmap, null, RectF(-w / 2, -h / 2, w / 2, h / 2), backPaint)
         }
+    }
+
+    /**
+     * T11e: the back for a slot of this size — the pack's REAL official
+     * back, mini (50x72) when it fills the slot at native scale or below
+     * ([PackRepository.preferMiniBack]), full (200x290) for larger slots
+     * like the face-down field zones, so nothing upscales into blur.
+     * Falls back to the OTHER real size when only one shipped, and ONLY
+     * when no installed pack ships any back (pre-T11e bundle) to the
+     * procedural vortex (documented).
+     */
+    private fun backFor(rect: FrameRect): Bitmap {
+        val wantMini = PackRepository.preferMiniBack(rect.width, rect.height)
+        return realBack(wantMini)
+            ?: realBack(!wantMini)
+            ?: proceduralBack
+    }
+
+    /** Cached real back per size; misses cached too (documented fallback). */
+    private fun realBack(mini: Boolean): Bitmap? {
+        if (mini in realBackLoaded) return realBacks[mini]
+        val file = PackRepository.findCardBack(packRoots, game = null, mini = mini)
+        val bitmap = file?.let { BitmapFactory.decodeFile(it.absolutePath) }
+        realBackLoaded += mini
+        realBacks[mini] = bitmap
+        return bitmap
     }
 
     private fun drawPile(canvas: Canvas, rect: FrameRect, show: Boolean) {

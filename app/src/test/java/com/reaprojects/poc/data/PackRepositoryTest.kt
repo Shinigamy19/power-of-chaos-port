@@ -3,6 +3,8 @@ package com.reaprojects.poc.data
 import com.reaprojects.poc.fake.FakeEngine
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -148,6 +150,113 @@ class PackRepositoryTest {
             assertTrue("ext path: ${e.message}", e.message!!.contains(File(ext, "kaiba").absolutePath))
             assertTrue("int path: ${e.message}", e.message!!.contains(File(int, "kaiba").absolutePath))
         }
+    }
+
+    @Test
+    fun `cardBackFile resolves the bundled official back from the pack cards dir`() {
+        // T11e: packbuild emits card_ura.bmp as cards/back[_mini].bmp.
+        val dir = writeBundle()
+        File(dir, "cards").mkdirs()
+        File(dir, "cards/back.bmp").writeBytes(byteArrayOf(0x42, 0x4D, 1))
+        File(dir, "cards/back_mini.bmp").writeBytes(byteArrayOf(0x42, 0x4D, 2))
+        val repo = PackRepository(tmp.root, engine)
+        assertEquals(
+            File(dir, "cards/back.bmp").absolutePath,
+            repo.cardBackFile("yugi", mini = false)!!.absolutePath,
+        )
+        assertEquals(
+            File(dir, "cards/back_mini.bmp").absolutePath,
+            repo.cardBackFile("yugi", mini = true)!!.absolutePath,
+        )
+        assertArrayEquals(
+            byteArrayOf(0x42, 0x4D, 2),
+            repo.cardBackFile("yugi", mini = true)!!.readBytes(),
+        )
+    }
+
+    @Test
+    fun `cardBackFile returns null for bundles that ship no back`() {
+        // Documented: pre-T11e bundles fall back to procedural back art.
+        writeBundle()
+        val repo = PackRepository(tmp.root, engine)
+        assertNull(repo.cardBackFile("yugi", mini = false))
+        assertNull(repo.cardBackFile("yugi", mini = true))
+    }
+
+    @Test
+    fun `cardBackFile prefers bmp then png like decodeCard`() {
+        val dir = writeBundle()
+        File(dir, "cards").mkdirs()
+        File(dir, "cards/back_mini.png").writeBytes(byteArrayOf(0x50, 0x4E))
+        val repo = PackRepository(tmp.root, engine)
+        assertEquals("png", repo.cardBackFile("yugi", mini = true)!!.extension)
+        // Adding the .bmp makes it win, mirroring decodeCard's extension order.
+        File(dir, "cards/back_mini.bmp").writeBytes(byteArrayOf(0x42, 0x4D))
+        assertEquals("bmp", repo.cardBackFile("yugi", mini = true)!!.extension)
+    }
+
+    @Test
+    fun `cardBackFile falls back to a later root that contains the pack`() {
+        val external = tmp.newFolder("external")
+        val internal = tmp.newFolder("internal")
+        val dir = writeBundle(root = internal)
+        File(dir, "cards").mkdirs()
+        File(dir, "cards/back_mini.bmp").writeBytes(byteArrayOf(0x42, 0x4D))
+        val repo = PackRepository(listOf(external, internal), engine)
+        assertEquals(
+            File(dir, "cards/back_mini.bmp").absolutePath,
+            repo.cardBackFile("yugi", mini = true)!!.absolutePath,
+        )
+    }
+
+    @Test
+    fun `findCardBack scans every installed pack when the game is unknown`() {
+        // The duel view gets no pack context: it must find the back in any pack.
+        val dir = writeBundle()
+        File(dir, "cards").mkdirs()
+        File(dir, "cards/back.bmp").writeBytes(byteArrayOf(0x42, 0x4D, 9))
+        val found = PackRepository.findCardBack(listOf(tmp.root), game = null, mini = false)
+        assertEquals(File(dir, "cards/back.bmp").absolutePath, found!!.absolutePath)
+    }
+
+    @Test
+    fun `findCardBack prefers the requested game's own bytes`() {
+        val yugiDir = writeBundle(game = "yugi")
+        val kaibaDir = writeBundle(game = "kaiba")
+        for ((dir, tag) in listOf(yugiDir to 1, kaibaDir to 2)) {
+            File(dir, "cards").mkdirs()
+            File(dir, "cards/back_mini.bmp").writeBytes(byteArrayOf(0x42, 0x4D, tag.toByte()))
+        }
+        val roots = listOf(tmp.root)
+        assertArrayEquals(
+            byteArrayOf(0x42, 0x4D, 2),
+            PackRepository.findCardBack(roots, game = "kaiba", mini = true)!!.readBytes(),
+        )
+        assertArrayEquals(
+            byteArrayOf(0x42, 0x4D, 1),
+            PackRepository.findCardBack(roots, game = "yugi", mini = true)!!.readBytes(),
+        )
+    }
+
+    @Test
+    fun `findCardBack falls back to another pack when the own pack ships none`() {
+        writeBundle(game = "yugi") // pre-T11e pack: no back files
+        val kaibaDir = writeBundle(game = "kaiba")
+        File(kaibaDir, "cards").mkdirs()
+        File(kaibaDir, "cards/back.bmp").writeBytes(byteArrayOf(0x42, 0x4D, 7))
+        val found = PackRepository.findCardBack(listOf(tmp.root), game = "yugi", mini = false)
+        assertArrayEquals(byteArrayOf(0x42, 0x4D, 7), found!!.readBytes())
+    }
+
+    @Test
+    fun `preferMiniBack keeps the mini at or below native scale and picks the full beyond`() {
+        // Piles 50x72 = exactly native -> mini. Opponent hand 67x60 is
+        // height-limited to 0.833 fit-center scale -> mini. Field zone
+        // 77.4x96 would upscale the mini 1.33x into blur -> full 200x290.
+        assertTrue(PackRepository.preferMiniBack(50f, 72f))
+        assertTrue(PackRepository.preferMiniBack(67f, 60f))
+        assertFalse(PackRepository.preferMiniBack(77.4f, 96f))
+        assertFalse(PackRepository.preferMiniBack(200f, 290f))
     }
 
     @Test

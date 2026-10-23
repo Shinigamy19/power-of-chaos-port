@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -37,8 +38,11 @@ import java.util.concurrent.Executors
  * duel screen). The original `list/list_bg.bmp` IS the whole screen - its
  * cells are PAINTED (9x5 grid measured at (230,108), 50x71 cells, 55x87
  * pitch) - so tiles land on them like the duel field: owned cards show
- * mini art, unowned pool cards show the procedural back (no original back
- * bitmap exists, L32) dimmed. The header counter "NN / MMM" and
+ * mini art, unowned pool cards show the pack's REAL mini card back
+ * (T11e — `cards/back_mini.bmp`, the official card_ura.bmp; the older
+ * "no original back bitmap exists" note was wrong) dimmed as the S10
+ * lock affordance. The procedural spiral remains only as fallback for
+ * pre-T11e bundles. The header counter "NN / MMM" and
  * "Página X / Y" digits render with the original strips (get_font /
  * page_font, green-chroma keyed, sliced at width/10); the page-box slash
  * is PAINTED in list_bg, while the counter's slash is matched text
@@ -584,14 +588,24 @@ class CollectionActivity : Activity() {
     // ---------------------------------------------------------------- chrome
 
     /**
-     * Procedural card back: no original back bitmap exists in the packs
-     * (L32 - `list/back_*` are navigation buttons), so this mirrors the
-     * duel screen's dark-red vortex style with the same palette.
+     * T11e: the pack's REAL mini card back (`cards/back_mini.bmp`, the
+     * official card_ura.bmp) shown for unowned pool tiles, decoded once.
+     * Falls back to the procedural vortex ONLY when no installed bundle
+     * ships a back (pre-T11e bundle — documented).
      */
     private var cachedBack: Bitmap? = null
 
     private fun cardBack(): Bitmap {
         cachedBack?.let { return it }
+        val real = repo.cardBackFile(game, mini = true)
+            ?.let { BitmapFactory.decodeFile(it.absolutePath) }
+        val bitmap = real ?: proceduralBack()
+        cachedBack = bitmap
+        return bitmap
+    }
+
+    /** Procedural fallback (pre-T11e bundles): mirrors the duel screen's vortex. */
+    private fun proceduralBack(): Bitmap {
         val width = CollectionFrame.CELL_W.toInt()
         val height = CollectionFrame.CELL_H.toInt()
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -611,7 +625,6 @@ class CollectionActivity : Activity() {
         val cx = width / 2f
         val cy = height / 2f
         for (r in listOf(6f, 10f, 14f, 18f)) canvas.drawCircle(cx, cy, r, inner)
-        cachedBack = bitmap
         return bitmap
     }
 

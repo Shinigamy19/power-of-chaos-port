@@ -8,6 +8,8 @@ app loads:
     pools.bin       u16 LE count + per record (u16 LE id, u8 games mask)
     catalog.json    JSON array of card props for the ACTIVE pool
     cards/          <id>.bmp|.png (full art) + <id>_mini.bmp|.png (thumb)
+                    + back.bmp/back_mini.bmp (the official card back,
+                    T11e — from the game's own card_ura.bmp)
     decks/          every *.ydc of the game, relative paths preserved
     audio/          every *.wav of Voice.dat (only with --voice), verbatim
     chrome/         original UI art (T11a, spec S11): everything in the
@@ -44,8 +46,11 @@ to card_id.bin record N — verified 1115/1115 in all three games. The
 bracket is the card id zero-padded except two documented collisions of
 the zero-padded space: the "Back" record (id 0xFFFF -> [0000]) and, in
 yt, record 816 (Blue-Eyes White Dragon, id 0 -> [0000], art
-LOB001.bmp). The placeholder ``card_ura.bmp`` (the card BACK) means
-the game ships no art for that card. Full art lives in
+LOB001.bmp). The placeholder ``card_ura.bmp`` means the game ships no
+art for that card; the SAME file is the official card BACK and, since
+T11e, is additionally bundled as ``cards/back.bmp`` (full, 200x290) and
+``cards/back_mini.bmp`` (mini, 50x72) — byte-identical across the three
+games, verified by sha256. Full art lives in
 ``card/<file>`` (200x290 24-bpp BMP), thumbnails in ``mini/<file>``
 (50x72). BMP art is copied byte verbatim (Android decodes BMP
 natively); ``.yga`` art is decoded with :mod:`pocextract.yga` and
@@ -76,8 +81,15 @@ TAG_NAMES = {TAG_YUGI: "yugi", TAG_KAIBA: "kaiba", TAG_JOEY: "joey"}
 # Which tag bits make up each game's ACTIVE pool over its own catalog.
 ACTIVE_FILTER = {"yugi": TAG_YUGI, "kaiba": TAG_YUGI | TAG_KAIBA, "joey": 0x7}
 
-CARD_BACK = "card_ura.bmp"  # placeholder filename = "no art shipped"
+CARD_BACK = "card_ura.bmp"  # placeholder for per-card art AND the official card BACK
 LIST_CARD = Path("card") / "list_card.txt"
+
+# T11e: the official card back (the black/orange KONAMI + Yu-Gi-Oh! vortex)
+# ships as card_ura.bmp in every game (entry 0000 "Back" of list_card.txt,
+# byte-identical across yt/kt/jt) and is bundled under stable app-facing
+# names so the UI never re-derives the game-specific source path.
+BACK_FULL = "back.bmp"
+BACK_MINI = "back_mini.bmp"
 
 # Chrome (T11a): skip what is already bundled elsewhere; .db = Windows
 # thumbnails (OLE) junk per report L9. Everything else ships under chrome/.
@@ -261,6 +273,29 @@ def _emit_art(data_dir: Path, out_dir: Path, card_id: int, filename: str) -> str
     return suffix
 
 
+def _emit_back(source: Path, out_dir: Path) -> int:
+    """Bundle the official card back (T11e): ``card_ura.bmp`` -> stable names.
+
+    Copies ``card/card_ura.bmp`` to ``cards/back.bmp`` and
+    ``mini/card_ura.bmp`` to ``cards/back_mini.bmp``, byte-verbatim.
+    Each source is emitted independently; returns how many were emitted
+    (0 = this tree ships no back — documented: the app falls back to its
+    procedural back art for such a bundle).
+    """
+    emitted = 0
+    cards_dir = out_dir / "cards"
+    for src_rel, dst_name in (
+        (Path("card") / CARD_BACK, BACK_FULL),
+        (Path("mini") / CARD_BACK, BACK_MINI),
+    ):
+        src = source / src_rel
+        if src.is_file():
+            cards_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, cards_dir / dst_name)
+            emitted += 1
+    return emitted
+
+
 def _find_files(root: Path, suffix: str) -> list[Path]:
     return sorted(
         p for p in root.rglob("*") if p.is_file() and p.suffix.lower() == suffix
@@ -424,6 +459,9 @@ def build_pack(
                 else:
                     art_mapped += 1
 
+        # ---- official card back (T11e): card_ura.bmp -> cards/back[_mini].bmp
+        back_emitted = _emit_back(source, out)
+
         # ---- opponent/player decks
         decks = _find_files(source, ".ydc")
         valid_ids = {card.id for card in catalog}
@@ -471,6 +509,7 @@ def build_pack(
                 "catalog": len(entries),
                 "art_mapped": art_mapped,
                 "art_missing": art_missing,
+                "card_back": back_emitted,
                 "decks": len(decks),
                 "decks_failed": len(deck_failures),
                 "audio": audio_count,
