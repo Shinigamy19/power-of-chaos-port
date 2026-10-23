@@ -701,7 +701,9 @@ class DeckEditorActivity : Activity() {
 
     private fun chromeAny(vararg paths: String): Bitmap? {
         for (path in paths) for (candidate in localized(path)) {
-            chromeArt.load(candidate)?.let { return it }
+            // Chrome buttons only (EXPORTAR/IMPORTAR/ATRÁS idle+push, T13):
+            // auto-key removes their green/magenta screen backgrounds.
+            chromeArt.loadAutoKeyed(candidate)?.let { return it }
         }
         return null
     }

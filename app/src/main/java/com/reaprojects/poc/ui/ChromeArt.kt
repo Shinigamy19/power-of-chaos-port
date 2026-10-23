@@ -17,21 +17,47 @@ import java.io.File
  * [loadColorKey] supports the original's green-screen overlays: the
  * art uses pure `#00FF00` as transparency (verified on joey's
  * `joey_logo.bmp`), so those pixels are keyed out to alpha 0.
+ *
+ * [loadAutoKeyed] (T13) picks the key per asset instead of hardcoding
+ * green: it samples the four corners (2x2 pixels each) and keys out the
+ * ONE key color all key-colored corner samples agree on - `#00FF00` green
+ * (joey/yugi deck buttons) or `#FF00FF` magenta (kaiba list arrows).
+ * A corner baked with real background instead of a key (kaiba's
+ * `pe_yaji_*` ship one list-background corner) does NOT veto the key;
+ * only zero key samples or BOTH key colors present leave the bitmap
+ * plain. The decision lives in the pure [detectKeyColor].
  */
 class ChromeArt(private val packDirs: List<File>, private val charDir: String) {
 
     private val cache = HashMap<String, Bitmap?>()
 
     /** Plain art load; null when no pack ships the path. */
-    fun load(relative: String): Bitmap? = get(relative, colorKey = false)
+    fun load(relative: String): Bitmap? = get(relative, null)
 
     /** Same as [load] but every `#00FF00` pixel becomes transparent. */
-    fun loadColorKey(relative: String): Bitmap? = get(relative, colorKey = true)
+    fun loadColorKey(relative: String): Bitmap? = get(relative, GREEN_KEY)
+
+    /**
+     * Auto-keyed art load (T13): decode as [load], sample the four corners
+     * (2x2 each) via [cornerSamples], and decide with [detectKeyColor].
+     * When a key color is detected the keyed copy comes from the regular
+     * color-key path (cached per path+color); when detection is null the
+     * PLAIN bitmap is returned unchanged - same instance, no copy.
+     */
+    fun loadAutoKeyed(relative: String): Bitmap? {
+        val plain = load(relative) ?: return null
+        val width = plain.width
+        val height = plain.height
+        val pixels = IntArray(width * height)
+        plain.getPixels(pixels, 0, width, 0, 0, width, height)
+        val key = detectKeyColor(cornerSamples(pixels, width, height)) ?: return plain
+        return get(relative, key)
+    }
 
     @Synchronized
-    private fun get(relative: String, colorKey: Boolean): Bitmap? {
-        val key = "$relative|$colorKey"
-        if (cache.containsKey(key)) return cache[key]
+    private fun get(relative: String, keyColor: Int?): Bitmap? {
+        val cacheKey = "$relative|$keyColor"
+        if (cache.containsKey(cacheKey)) return cache[cacheKey]
         var found: Bitmap? = null
         outer@ for (dir in packDirs) {
             for (ext in arrayOf("bmp", "png")) {
@@ -42,28 +68,81 @@ class ChromeArt(private val packDirs: List<File>, private val charDir: String) {
                 }
             }
         }
-        if (found != null && colorKey) found = chromaGreen(found)
-        cache[key] = found
+        if (found != null && keyColor != null) found = chromaKey(found, keyColor)
+        cache[cacheKey] = found
         return found
     }
 
     companion object {
-        /** Pure green, the original's overlay transparency color. */
+        /** Pure green, joey/yugi's overlay transparency color. */
         const val GREEN_KEY = 0x00FF00
 
-        /** Returns [source] with every exact GREEN_KEY pixel turned transparent. */
-        fun chromaGreen(source: Bitmap): Bitmap {
+        /** Pure magenta, kaiba's per-game overlay transparency color. */
+        const val MAGENTA_KEY = 0xFF00FF
+
+        /**
+         * Pure decision behind [loadAutoKeyed]: [corners] holds the sampled
+         * corner pixels (ARGB; only the low 24 RGB bits are compared, alpha
+         * is ignored). Returns the ONE key color every key-colored sample
+         * agrees on; null when no sample is a key color (plain passthrough)
+         * or when both known keys appear (corners disagree).
+         */
+        fun detectKeyColor(corners: IntArray): Int? {
+            var key: Int? = null
+            for (sample in corners) {
+                val rgb = sample and 0x00FFFFFF
+                if (rgb != GREEN_KEY && rgb != MAGENTA_KEY) continue
+                if (key == null) key = rgb else if (key != rgb) return null
+            }
+            return key
+        }
+
+        /**
+         * Pure sampling: the 2x2 block of each of the four corners of a
+         * row-major ARGB buffer, in TL, TR, BL, BR order (4 * cw * ch
+         * values; blocks shrink to the image on 1-pixel-wide/tall art).
+         */
+        fun cornerSamples(pixels: IntArray, width: Int, height: Int): IntArray {
+            val cw = minOf(2, width)
+            val ch = minOf(2, height)
+            val xs = intArrayOf(0, width - cw, 0, width - cw)
+            val ys = intArrayOf(0, 0, height - ch, height - ch)
+            val out = IntArray(4 * cw * ch)
+            var at = 0
+            for (corner in 0 until 4) {
+                for (dy in 0 until ch) {
+                    val row = (ys[corner] + dy) * width + xs[corner]
+                    for (dx in 0 until cw) out[at++] = pixels[row + dx]
+                }
+            }
+            return out
+        }
+
+        /** Returns [source] with every exact [keyColor] RGB pixel transparent. */
+        fun chromaKey(source: Bitmap, keyColor: Int): Bitmap {
             val width = source.width
             val height = source.height
             val pixels = IntArray(width * height)
             source.getPixels(pixels, 0, width, 0, 0, width, height)
-            for (i in pixels.indices) {
-                // Bitmap pixel format is ARGB: mask keeps RGB, drops alpha.
-                if ((pixels[i] and 0x00FFFFFF) == GREEN_KEY) pixels[i] = 0
-            }
+            val keyed = keyPixels(pixels, keyColor)
             val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            out.setPixels(pixels, 0, width, 0, 0, width, height)
+            out.setPixels(keyed, 0, width, 0, 0, width, height)
             return out
         }
+
+        /** Returns [source] with every exact GREEN_KEY pixel turned transparent. */
+        fun chromaGreen(source: Bitmap): Bitmap = chromaKey(source, GREEN_KEY)
+
+        /**
+         * Pure transform used by [chromaKey]: a COPY of [pixels] with every
+         * pixel whose RGB equals [keyColor] set to 0 (transparent); the
+         * input array is never mutated and non-key pixels are preserved
+         * bit for bit.
+         */
+        fun keyPixels(pixels: IntArray, keyColor: Int): IntArray =
+            IntArray(pixels.size) { i ->
+                // Bitmap pixel format is ARGB: mask keeps RGB, drops alpha.
+                if ((pixels[i] and 0x00FFFFFF) == keyColor) 0 else pixels[i]
+            }
     }
 }

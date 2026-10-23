@@ -634,9 +634,10 @@ class CollectionActivity : Activity() {
     private fun localized(base: String): List<String> =
         listOf(base.replace("{l}", "s"), base.replace("{l}", ""), base.replace("{l}", "e"))
 
-    private fun chromeAny(vararg paths: String): Bitmap? {
+    private fun chromeAny(vararg paths: String, keyed: Boolean = false): Bitmap? {
         for (path in paths) for (candidate in localized(path)) {
-            chromeArt.load(candidate)?.let { return it }
+            val art = if (keyed) chromeArt.loadAutoKeyed(candidate) else chromeArt.load(candidate)
+            art?.let { return it }
         }
         return null
     }
@@ -646,12 +647,12 @@ class CollectionActivity : Activity() {
         val chrome = Games.listChrome(game)
         val bgBm = chromeAny("list/list_bg", "list/list_bg#s0", "list/list_bg#e0")
         val titleBm = chromeAny(chrome.titlePath)
-        val backOff = chromeAny(chrome.backOffPath)
-        val backOn = chromeAny(chrome.backOnPath)
-        val prevIdle = chromeAny("${chrome.prevPath}1", chrome.prevPath)
-        val prevPush = chromeAny("${chrome.prevPath}2")
-        val nextIdle = chromeAny("${chrome.nextPath}1", chrome.nextPath)
-        val nextPush = chromeAny("${chrome.nextPath}2")
+        val backOff = chromeAny(chrome.backOffPath, keyed = true)
+        val backOn = chromeAny(chrome.backOnPath, keyed = true)
+        val prevIdle = chromeAny("${chrome.prevPath}1", chrome.prevPath, keyed = true)
+        val prevPush = chromeAny("${chrome.prevPath}2", keyed = true)
+        val nextIdle = chromeAny("${chrome.nextPath}1", chrome.nextPath, keyed = true)
+        val nextPush = chromeAny("${chrome.nextPath}2", keyed = true)
         val pageBm = chromeAny(chrome.pageFontPath)?.let { keyGreen(it) }
         val counterBm = chromeAny(chrome.counterPath)?.let { keyGreen(it) }
         mainHandler.post {
