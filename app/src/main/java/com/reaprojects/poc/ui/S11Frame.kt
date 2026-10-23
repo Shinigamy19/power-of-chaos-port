@@ -1,0 +1,217 @@
+package com.reaprojects.poc.ui
+
+/**
+ * T11d/S11 frame geometry for the two re-skinned screens, composed in the
+ * virtual 800x600 frame and transformed with the SAME L38 full-bleed
+ * per-axis policy as the duel screen ([FrameMapper]: sx = w/800,
+ * sy = h/600, zero offsets; proportion-bearing children get
+ * `scaleX = aspectCounter` pivot-centered). Backgrounds stretch edge to
+ * edge; tiles, counters and button labels are aspect-locked.
+ *
+ * Evidence sources per element are documented inline: bitmap sizes read
+ * from BMP headers, painted cells measured by a pixel scan of
+ * `list/list_bg.bmp`, and per-slot coordinates read from the bundled
+ * `deck_c` and `list` .txt configs (6-digit XXXYYY x-then-y).
+ *
+ * Pure Kotlin on purpose: JVM-tested (S11FrameTest), no Android deps.
+ */
+
+/**
+ * S11.5 card list (`list/list_bg.bmp` + `list/list_scene.txt`).
+ *
+ * The 800x600 `list_bg.bmp` paints the whole screen INCLUDING the card
+ * grid; a pixel scan of its dark cell borders measured: first cell
+ * (230,108), cell 50x71, pitch 55x87, 9 columns (last border x=720),
+ * 5 rows (last border y=527) -> 45 cells per page, which is why the
+ * original's 155-card pool pages as 1/4 exactly like the reference
+ * screenshot. `list_scene.txt`'s `card_waku_s.bmp 230108` (the 58x80
+ * green-chroma selection frame) independently confirms the origin.
+ */
+object CollectionFrame {
+
+    /** Title `list_name_e.bmp` 267x68 at (6,7) - `list_scene.txt 006007`. */
+    val title = FrameRect(6f, 7f, 273f, 75f)
+
+    const val GRID_X0 = 230f
+    const val GRID_Y0 = 108f
+    const val CELL_W = 50f
+    const val CELL_H = 71f
+    const val PITCH_X = 55f
+    const val PITCH_Y = 87f
+    const val GRID_COLS = 9
+    const val GRID_ROWS = 5
+
+    /** 9x5 painted cells = 45 cards per page (measured, see class doc). */
+    const val PAGE_SIZE = GRID_COLS * GRID_ROWS
+
+    fun cellRect(col: Int, row: Int): FrameRect {
+        val left = GRID_X0 + col * PITCH_X
+        val top = GRID_Y0 + row * PITCH_Y
+        return FrameRect(left, top, left + CELL_W, top + CELL_H)
+    }
+
+    /** Grid index of the painted cell containing (x,y), or null in the gutters. */
+    fun cellIndex(x: Float, y: Float): Int? {
+        if (x < GRID_X0 || y < GRID_Y0) return null
+        val col = ((x - GRID_X0) / PITCH_X).toInt()
+        val row = ((y - GRID_Y0) / PITCH_Y).toInt()
+        if (col !in 0 until GRID_COLS || row !in 0 until GRID_ROWS) return null
+        // Reject the gutters: cells are 50x71 inside a 55x87 pitch.
+        val localX = x - (GRID_X0 + col * PITCH_X)
+        val localY = y - (GRID_Y0 + row * PITCH_Y)
+        if (localX >= CELL_W || localY >= CELL_H) return null
+        return row * GRID_COLS + col
+    }
+
+    /**
+     * `card_waku_s.bmp` 58x80 selection frame. `list_scene.txt 230108`
+     * anchors it AT the cell origin in the original's uniform scale; the
+     * rect is re-centered on the cell here so the L38 aspect lock (uniform
+     * sy size, stretched center) still hugs the 50x71 tile instead of
+     * drifting right/bottom under the non-uniform container.
+     */
+    fun selectionFrame(index: Int): FrameRect {
+        val cell = cellRect(index % GRID_COLS, index / GRID_COLS)
+        val cx = (cell.left + cell.right) / 2f
+        val cy = (cell.top + cell.bottom) / 2f
+        return FrameRect(cx - 29f, cy - 40f, cx + 29f, cy + 40f)
+    }
+
+    /**
+     * Page arrows `pe_yaji_l1.bmp` / `pe_yaji_r1.bmp` 89x50 at the yugi
+     * `list_scene.txt` coordinates 368537 / 553537.
+     */
+    val pagePrev = FrameRect(368f, 537f, 457f, 587f)
+    val pageNext = FrameRect(553f, 537f, 642f, 587f)
+
+    /**
+     * Page-counter digit anchors: `list_scene.txt` `page_font.bmp 480561`
+     * (current page) and `527561` (total); the "/" between them is PAINTED
+     * in list_bg's bottom box (measured box x 464..567, y 550..595).
+     * Digit cell size comes from the strip at runtime (width/10 x height).
+     */
+    const val PAGE_CURRENT_X = 480f
+    const val PAGE_TOTAL_X = 527f
+    const val PAGE_DIGIT_Y = 561f
+
+    /**
+     * Owned counter "NN / MMM" digits (get_font): yugi anchors it at
+     * (761,80) - the 120px strip would overflow the right edge there, so
+     * the anchor is treated as the counter's RIGHT region and the row is
+     * right-aligned to [COUNTER_RIGHT]; per-game anchors live in
+     * [Games.listChrome].
+     */
+    fun backButton(game: String): FrameRect {
+        val c = Games.listChrome(game)
+        val art = Games.backArtSize(game)
+        return FrameRect(
+            c.backX.toFloat(), c.backY.toFloat(),
+            (c.backX + art.first).toFloat(), (c.backY + art.second).toFloat(),
+        )
+    }
+
+    /** Detail description area: `list/list_detail.txt` null.bmp corners 011381 / 196587. */
+    val detailText = FrameRect(11f, 381f, 196f, 587f)
+
+    /** Full-card art box: the painted panel top-left of the description area; art is 200x290 native. */
+    val detailArt = FrameRect(8f, 88f, 208f, 378f)
+
+    /**
+     * "Other games" toggle slot (S10): the strip between the title band and
+     * the grid (title bottom 75, grid top 108), clear of the counter at the
+     * right. Inference from the painted list_bg, documented as such.
+     */
+    val foreignToggle = FrameRect(285f, 78f, 485f, 104f)
+}
+
+/**
+ * S11.4 deck construction (art under `deck_c/kabegami` plus the
+ * `deck_c` button configs `btn_*.txt`).
+ *
+ * Layout facts from evidence:
+ * - `kaban.bmp` (the list panel) is 189x600 and `right.bmp` (its
+ *   scrollbar) 31x600 - `kaban_list.txt` lists them in that order, so
+ *   the deck list takes the left column 0..189 and the scrollbar sits
+ *   at 189..220; the browser therefore starts at x=230, the same x the
+ *   list screen's painted grid starts at.
+ * - The `btn_*.txt` configs (6-digit XXXYYY) place Export/Import top
+ *   left and Back bottom left ON that column: yugi export 007059,
+ *   import 112059, back 060553 (see [Games.deckButtons]).
+ * - `kabegami_c.bmp` 467x600 is the parchment wallpaper, stretched
+ *   full-bleed (L38 organic-background policy); its painted
+ *   Deck/SideDeck/FusionDeck labels land at x 625..788, y 445..595
+ *   after the stretch, so the tile grid must stop above y=445.
+ * - Tiles use `waku_l_*.bmp` 56x78 (green chroma key) - the frame that
+ *   fits the 50x72 mini card art natively - drawn into the 60x78 slot
+ *   (4 frame px of horizontal stretch on the border only).
+ */
+object DeckEditorFrame {
+
+    /** `kaban.bmp` 189x600 deck-list panel (kaban_list.txt first entry). */
+    val deckListPanel = FrameRect(0f, 0f, 189f, 600f)
+
+    /** `right.bmp` 31x600 scrollbar right of the panel. */
+    val listScrollbar = FrameRect(189f, 0f, 220f, 600f)
+
+    /**
+     * Deck-list content clip: below the Export/Import buttons (btn_*.txt
+     * y + art height <= 88 for every game) and above Back (y=548 min).
+     * The kaban art behind is covered by an opaque parchment fill so the
+     * painted slot outlines never double up under the scrolling rows.
+     */
+    val listContent = FrameRect(4f, 95f, 185f, 548f)
+
+    val headerTitle = FrameRect(8f, 6f, 412f, 32f)
+    val headerStatus = FrameRect(418f, 6f, 640f, 32f)
+    val headerLegend = FrameRect(646f, 6f, 795f, 32f)
+
+    /** Three type tabs (Monstruos / Hechizos / Trampas), each ~86 wide. */
+    val tabsRow = FrameRect(230f, 44f, 490f, 74f)
+
+    /** Filter strip (query + owned-only), hidden until Filtrar is toggled. */
+    val filterStrip = FrameRect(500f, 44f, 795f, 74f)
+
+    fun tabRect(index: Int): FrameRect {
+        val width = tabsRow.width / 3f
+        val left = tabsRow.left + index * width
+        return FrameRect(left, tabsRow.top, left + width, tabsRow.bottom)
+    }
+
+    const val GRID_X0 = 230f
+    const val GRID_Y0 = 84f
+    const val GRID_COLS = 8
+    const val GRID_ROWS = 4
+
+    /**
+     * Tile pitch is tight on X on purpose: the aspect lock makes tiles
+     * render at `W*sy` while the pitch stretches at `sx`, so a wide frame
+     * gap becomes an even wider screen gap (60px at pitch 70 / sx=3.0 vs
+     * sy=1.8). Pitch 64 leaves 4 frame px -> 12 screen px beside a
+     * 108-px-wide tile (~11%), visually a normal grid.
+     */
+    const val TILE_W = 60f
+    const val TILE_H = 78f
+    const val TILE_PITCH_X = 64f
+    const val TILE_PITCH_Y = 89f
+
+    /** Count strip under each tile ("poseidas - en mazo", legend in the header). */
+    const val TILE_COUNT_H = TILE_PITCH_Y - TILE_H   // 11 frame px
+
+    const val PAGE_SIZE = GRID_COLS * GRID_ROWS     // 32
+
+    fun tileRect(col: Int, row: Int): FrameRect {
+        val left = GRID_X0 + col * TILE_PITCH_X
+        val top = GRID_Y0 + row * TILE_PITCH_Y
+        return FrameRect(left, top, left + TILE_W, top + TILE_H)
+    }
+
+    /** Page controls under the grid, left of the wallpaper labels (x>=625). */
+    val pagePrev = FrameRect(230f, 444f, 262f, 474f)
+    val pageLabel = FrameRect(266f, 444f, 400f, 474f)
+    val pageNext = FrameRect(404f, 444f, 436f, 474f)
+
+    /** Styled button row: Filtrar / GUARDAR / CANCELAR (no original art for these labels). */
+    val buttonFilter = FrameRect(230f, 484f, 350f, 516f)
+    val buttonSave = FrameRect(356f, 484f, 476f, 516f)
+    val buttonCancel = FrameRect(482f, 484f, 602f, 516f)
+}

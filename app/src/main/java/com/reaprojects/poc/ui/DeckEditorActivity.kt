@@ -2,15 +2,26 @@ package com.reaprojects.poc.ui
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
+import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
-import android.widget.Button
+import android.view.ViewConfiguration
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -24,19 +35,29 @@ import com.reaprojects.poc.deck.DeckStore
 import com.reaprojects.poc.deck.DeckValidator
 import com.reaprojects.poc.engine.NativeEngine
 import java.io.File
+import java.util.concurrent.Executors
 
 /**
- * Deck editor (S6): two-pane landscape screen over plain Views. Left =
- * the current game's pool (owned cards show copies owned/in deck;
- * UNOWNED pool cards stay visible but disabled — the S10 progression
- * display), with a filter box and an owned-only toggle. Right = the
- * working deck with a "NN/40-60 · válido/inválido" header driven by
- * [DeckValidator]. All list/tap logic lives in [DeckEditorPresenter]
- * (JVM-tested); this class only wires Views.
+ * Deck construction screen (S11.4, T11d re-skin): composes in the virtual
+ * 800x600 frame like the duel screen (L38 FULL-BLEED: per-axis
+ * [FrameMapper] scale, zero offsets; proportion-bearing children get the
+ * pivot-centered aspect lock). The parchment wallpaper `kabegami_c` is
+ * stretched edge to edge, the left column is the deck list on the original
+ * `kaban.bmp` panel (189 wide + 31-wide `right.bmp` scrollbar, per
+ * `kaban_list.txt`), and the middle-right holds the type-section browser:
+ * Monstruos / Hechizos / Trampas tabs over a paged grid of `waku_l`-framed
+ * mini cards with "poseidas - en mazo" counters (measurements in
+ * [DeckEditorFrame]).
  *
- * A deck loaded from a file saved for ANOTHER game is validated against
- * the LOADING game's pool and its specific illegal ids are shown in a
- * dialog — never silently dropped (S10 cross-game rejection).
+ * Export/Import/Back sit at the exact `deck_c/btn_*.txt` coordinates with
+ * the original EXPORTAR/IMPORTAR/ATRAS art (Spanish `_s` variants first,
+ * text fallback until art loads); Filtrar / GUARDAR / CANCELAR are styled
+ * buttons (no original art carries those labels).
+ *
+ * All list/tap/paging logic lives in [DeckEditorPresenter] (JVM-tested);
+ * this class only wires Views. Functionality is unchanged: filter +
+ * owned-only toggle, add/remove with the 3-copy cap and Spanish toasts,
+ * cross-game deck rejection, GUARDAR/CANCELAR semantics, DeckStore JSON.
  */
 class DeckEditorActivity : Activity() {
 
@@ -45,12 +66,16 @@ class DeckEditorActivity : Activity() {
     private lateinit var collection: CollectionStore
     private lateinit var deckStore: DeckStore
     private lateinit var cardArt: CardArt
+    private lateinit var chromeArt: ChromeArt
+    private val executor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private lateinit var game: String
     private var gameBit = 1
     private var maskById: Map<Int, Int> = emptyMap()
     private var poolIds: List<Int> = emptyList()
     private var names: Map<Int, String> = emptyMap()
+    private var typeById: Map<Int, String> = emptyMap()
     private var owned: Map<Int, Int> = emptyMap()
     private var loadedDeck: DeckModel? = null
 
@@ -58,17 +83,47 @@ class DeckEditorActivity : Activity() {
     private var deckCounts: Map<Int, Int> = emptyMap()
     private var ownedOnlyOn = false
 
-    private lateinit var header: TextView
-    private lateinit var leftList: LinearLayout
-    private lateinit var rightList: LinearLayout
+    /** Browser state (S11.4): current type section + page inside it. */
+    private var section = DeckSection.MONSTER
+    private var page = 0
+    private var filterVisible = false
+
+    // ------------------------------------------------------------- frame views
+    private lateinit var frameContainer: FrameLayout
+    private lateinit var wallpaper: ImageView
+    private lateinit var kabanArt: ImageView
+    private lateinit var scrollbarArt: ImageView
+    private lateinit var headerTitle: TextView
+    private lateinit var headerStatus: TextView
+    private lateinit var deckListScroll: ScrollView
+    private lateinit var deckListContent: LinearLayout
+    private lateinit var browserHost: SwipeHost
+    private lateinit var filterStrip: LinearLayout
     private lateinit var filterInput: EditText
+    private lateinit var ownedToggle: CheckBox
+    private val sectionTabs = mutableListOf<TextView>()
+    private lateinit var pageLabel: TextView
+    private lateinit var exportBtn: TextView
+    private lateinit var importBtn: TextView
+    private lateinit var backBtn: TextView
+
+    /** One-shot frame transform state (L35 ANR rule: bounded, never a loop). */
+    private var transformedForWidth = -1
+    private var transformedForHeight = -1
+    private val aspectLocked = mutableListOf<View>()
+    private var aspectCounter = 1f
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         game = intent.getStringExtra(EXTRA_GAME) ?: "yugi"
         gameBit = Games.bit(game)
-        NativeEngine.ensureLoaded()
 
+        // L35 rule: the window goes up FIRST. buildUi performs no file I/O
+        // and no bitmap decode, so the first frame renders with placeholder
+        // chrome while the data below loads.
+        buildUi()
+
+        NativeEngine.ensureLoaded()
         collection = CollectionStore(NativeEngine, File(filesDir, "collection.bin"))
             .also { it.load() }
         repo = PackRepository(listOfNotNull(getExternalFilesDir(null), filesDir), NativeEngine)
@@ -86,19 +141,25 @@ class DeckEditorActivity : Activity() {
 
         deckStore = DeckStore.forApp(filesDir)
         cardArt = CardArt(listOf(repo.packDir(game)))
+        // ChromeArt wants the PACK dir's chrome/<y|k|j> tree (L30 lesson).
+        chromeArt = ChromeArt(listOf(repo.packDir(game)), Games.chromeDir(game))
         maskById = PackRepository.poolsMasks(pack.poolsBin)
         poolIds = maskById.keys.toList()
         names = pack.catalog.associate { it.id to it.name }
+        typeById = pack.catalog.associate { it.id to it.typeCode }
         owned = collection.copiesById()
         loadWorkingDeck()
 
-        buildUi()
         renderAll()
         maybeShowCrossGameDialog()
+
+        // Original chrome bitmaps decoded off the UI thread, posted back.
+        executor.execute { loadChromeArt() }
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        executor.shutdownNow()
         if (::collection.isInitialized) collection.close()
     }
 
@@ -148,151 +209,431 @@ class DeckEditorActivity : Activity() {
 
     // --------------------------------------------------------------- layout
 
+    /**
+     * Builds the virtual 800x600 frame (no I/O here - L35) and registers
+     * the root layout listener that applies the one-shot full-bleed
+     * transform with the aspect lock (same machinery as DuelActivity).
+     */
     private fun buildUi() {
-        val root = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
 
-        // Left pane: collection list of this game's pool.
-        val left = LinearLayout(this).apply {
+        frameContainer = FrameLayout(this)
+        root.addView(
+            frameContainer,
+            frameLayoutParams(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
+        )
+
+        // Parchment wallpaper (placeholder until loadChromeArt decodes it).
+        wallpaper = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            setBackgroundColor(0xFFEAD5A8.toInt())
+        }
+        frameContainer.addView(
+            wallpaper,
+            frameLayoutParams(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
+        )
+
+        // Deck list: kaban panel art + scrollbar behind an opaque cover
+        // (the painted slot outlines never double up under scrolling rows).
+        kabanArt = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            setBackgroundColor(0xFFF1D49B.toInt())
+        }
+        frameContainer.addView(kabanArt, frameLayoutParams(DeckEditorFrame.deckListPanel))
+        scrollbarArt = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            setBackgroundColor(0xFF8A6A3A.toInt())
+        }
+        frameContainer.addView(scrollbarArt, frameLayoutParams(DeckEditorFrame.listScrollbar))
+
+        val clip = FrameLayout(this).apply { setBackgroundColor(0xFFF1D49B.toInt()) }
+        deckListScroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        deckListContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+        }
+        deckListScroll.addView(
+            deckListContent,
+            FrameLayout.LayoutParams(DeckEditorFrame.listContent.width.toInt(), FrameLayout.LayoutParams.WRAP_CONTENT),
+        )
+        clip.addView(deckListScroll, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        // Browser host BELOW the deck clip and the chrome controls: tiles
+        // receive taps/swipes, while tabs/buttons/fields stay on top.
+        browserHost = SwipeHost(this) { delta -> changePage(delta) }
+        frameContainer.addView(
+            browserHost,
+            frameLayoutParams(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
+        )
+        frameContainer.addView(clip, frameLayoutParams(DeckEditorFrame.listContent))
+
+        // Header strip: title + deck counter/validator status + legend.
+        headerTitle = TextView(this).apply {
+            text = "Construcción de Deck · ${Games.label(game)}"
+            setTextColor(0xFF6B1508.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER_VERTICAL
+            setShadowLayer(1.5f, 1f, 1f, 0xFFEAD5A8.toInt())
+        }
+        frameContainer.addView(headerTitle, frameLayoutParams(DeckEditorFrame.headerTitle))
+        lockAspect(headerTitle)
+        headerStatus = TextView(this).apply {
+            setTextColor(0xFF6B1508.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        frameContainer.addView(headerStatus, frameLayoutParams(DeckEditorFrame.headerStatus))
+        lockAspect(headerStatus)
+        val legend = TextView(this).apply {
+            text = "poseídas · en mazo"
+            setTextColor(0xFF7A3A16.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 9f)
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        frameContainer.addView(legend, frameLayoutParams(DeckEditorFrame.headerLegend))
+        lockAspect(legend)
+
+        // Export / Import / Back at their btn_*.txt coordinates; styled
+        // text until the original art loads (text fallback, S11 spec).
+        val btns = Games.deckButtons(game)
+        exportBtn = navButton("Exportar", 95, 28) { saveDeck() }
+        frameContainer.addView(
+            exportBtn,
+            frameLayoutParams(btns.exportX.toFloat(), btns.exportY.toFloat(), 95f, 28f),
+        )
+        importBtn = navButton("Importar", 95, 28) { reloadDeck() }
+        frameContainer.addView(
+            importBtn,
+            frameLayoutParams(btns.importX.toFloat(), btns.importY.toFloat(), 95f, 28f),
+        )
+        backBtn = navButton("Atrás", 95, 39) { finish() }
+        frameContainer.addView(
+            backBtn,
+            frameLayoutParams(btns.backX.toFloat(), btns.backY.toFloat(), 95f, 39f),
+        )
+
+        // Type-section tabs: Monstruos / Hechizos / Trampas.
+        DeckSection.entries.forEachIndexed { index, sec ->
+            val tab = TextView(this).apply {
+                text = sec.label
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setTextColor(0xFF4A120A.toInt())
+                setOnClickListener {
+                    if (section != sec) {
+                        section = sec
+                        page = 0
+                        renderBrowser()
+                    }
+                }
+            }
+            sectionTabs += tab
+            frameContainer.addView(tab, frameLayoutParams(DeckEditorFrame.tabRect(index)))
+            lockAspect(tab)
+        }
+
+        // Filter strip (Filtrar toggles it): same EditText + owned-only
+        // CheckBox semantics as the previous two-pane screen.
+        filterStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            background = panelDrawable()
+            setPadding(4, 2, 4, 2)
         }
         filterInput = EditText(this).apply {
             hint = "Filtrar cartas"
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
-                override fun afterTextChanged(s: Editable?) = renderLeftPane()
+                override fun afterTextChanged(s: Editable?) {
+                    page = 0
+                    renderBrowser()
+                }
             })
         }
-        val ownedToggle = CheckBox(this).apply {
+        ownedToggle = CheckBox(this).apply {
             text = "Solo poseídas"
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 9f)
             setOnCheckedChangeListener { _, checked ->
                 ownedOnlyOn = checked
-                renderLeftPane()
+                page = 0
+                renderBrowser()
             }
         }
-        val filterRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(filterInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(ownedToggle)
-        }
-        left.addView(filterRow)
-        leftList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        left.addView(ScrollView(this).apply { addView(leftList) })
+        filterStrip.addView(filterInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        filterStrip.addView(ownedToggle)
+        frameContainer.addView(filterStrip, frameLayoutParams(DeckEditorFrame.filterStrip))
+        lockAspect(filterStrip)
 
-        val divider = View(this).apply {
-            setBackgroundColor(0xFF444444.toInt())
-            layoutParams = LinearLayout.LayoutParams(dp(1), LinearLayout.LayoutParams.MATCH_PARENT)
+        // Pager + styled action row (Filtrar / GUARDAR / CANCELAR).
+        val prev = pagerButton("‹") { changePage(-1) }
+        frameContainer.addView(prev, frameLayoutParams(DeckEditorFrame.pagePrev))
+        lockAspect(prev)
+        pageLabel = TextView(this).apply {
+            gravity = Gravity.CENTER
+            setTextColor(0xFF6B1508.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
         }
+        frameContainer.addView(pageLabel, frameLayoutParams(DeckEditorFrame.pageLabel))
+        lockAspect(pageLabel)
+        val next = pagerButton("›") { changePage(1) }
+        frameContainer.addView(next, frameLayoutParams(DeckEditorFrame.pageNext))
+        lockAspect(next)
 
-        // Right pane: current deck + save/cancel.
-        val right = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+        styledButton("Filtrar", DeckEditorFrame.buttonFilter) { toggleFilter() }
+        styledButton("GUARDAR", DeckEditorFrame.buttonSave) { saveDeck() }
+        styledButton("CANCELAR", DeckEditorFrame.buttonCancel) { finish() }
+
+        root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            if (v === root) applyFrameTransform(root)
         }
-        header = TextView(this).apply { textSize = 16f; setPadding(dp(6), dp(4), dp(6), dp(4)) }
-        right.addView(header)
-        rightList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        right.addView(ScrollView(this).apply { addView(rightList) })
-        right.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(Button(this@DeckEditorActivity).apply {
-                text = "Guardar"
-                setOnClickListener { saveDeck() }
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(Button(this@DeckEditorActivity).apply {
-                text = "Cancelar"
-                setOnClickListener { finish() }
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        })
-
-        root.addView(left)
-        root.addView(divider)
-        root.addView(right)
         setContentView(root)
+    }
+
+    /** Text button used before (or without) the original art. */
+    private fun navButton(label: String, w: Int, h: Int, action: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
+            setTextColor(0xFF3A1004.toInt())
+            background = buttonDrawable()
+            setOnClickListener { action() }
+            layoutParams = frameLayoutParams(0f, 0f, w.toFloat(), h.toFloat())
+            lockAspect(this)
+        }
+
+    private fun pagerButton(glyph: String, action: () -> Unit): TextView =
+        TextView(this).apply {
+            text = glyph
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 20f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFF7A1E0A.toInt())
+            background = buttonDrawable()
+            setOnClickListener { action() }
+            lockAspect(this)
+        }
+
+    private fun styledButton(label: String, rect: FrameRect, action: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFF3A1004.toInt())
+            background = buttonDrawable()
+            setOnClickListener { action() }
+            frameContainer.addView(this, frameLayoutParams(rect))
+            lockAspect(this)
+        }
+
+    private fun buttonDrawable() = GradientDrawable().apply {
+        setColor(0xE8C89A5C.toInt())
+        setStroke(2, 0xFF6B3A12.toInt())
+        cornerRadius = 6f
+    }
+
+    private fun panelDrawable() = GradientDrawable().apply {
+        setColor(0xF0F1DCB0.toInt())
+        setStroke(1, 0xFF8A6234.toInt())
+        cornerRadius = 4f
+    }
+
+    // ------------------------------------------------------------- transform
+
+    /** One-shot full-bleed per-axis transform per view size (L38, L35-bounded). */
+    private fun applyFrameTransform(root: FrameLayout) {
+        val w = root.width
+        val h = root.height
+        if (w <= 0 || h <= 0) return
+        if (w == transformedForWidth && h == transformedForHeight) return
+        val t = FrameMapper.compute(w, h)
+        frameContainer.pivotX = 0f
+        frameContainer.pivotY = 0f
+        frameContainer.scaleX = t.sx
+        frameContainer.scaleY = t.sy
+        frameContainer.translationX = 0f
+        frameContainer.translationY = 0f
+        aspectCounter = t.aspectCounter
+        for (view in aspectLocked) {
+            if (view.isAttachedToWindow) {
+                view.scaleX = aspectCounter
+                view.scaleY = 1f
+            }
+        }
+        transformedForWidth = w
+        transformedForHeight = h
+    }
+
+    /** L38 aspect lock: net uniform scale at sy, pivot centered (DuelActivity pattern). */
+    private fun lockAspect(view: View, register: Boolean = true) {
+        if (register && view !in aspectLocked) aspectLocked += view
+        view.scaleX = aspectCounter
+        view.scaleY = 1f
+    }
+
+    /** Frame placement: (left, top) position PLUS size in frame px (never right/bottom). */
+    private fun frameLayoutParams(left: Float, top: Float, width: Float, height: Float) =
+        FrameLayout.LayoutParams(width.toInt().coerceAtLeast(1), height.toInt().coerceAtLeast(1)).apply {
+            leftMargin = left.toInt()
+            topMargin = top.toInt()
+        }
+
+    /** Frame placement from a measured [FrameRect] (left/top/width/height). */
+    private fun frameLayoutParams(rect: FrameRect) =
+        frameLayoutParams(rect.left, rect.top, rect.width, rect.height)
+
+    /** Drop lock registrations of rows/tiles a re-render already replaced. */
+    private fun pruneLocks(subtree: android.view.ViewGroup) {
+        aspectLocked.removeAll { subtree.indexOfChild(it) >= 0 }
     }
 
     // ------------------------------------------------------------- rendering
 
     private fun renderAll() {
         renderHeader()
-        renderLeftPane()
-        renderRightPane()
+        renderDeckList()
+        renderBrowser()
     }
 
     private fun renderHeader() {
-        header.text = DeckEditorPresenter.headerText(deckCards(), maskById, gameBit)
+        headerStatus.text = DeckEditorPresenter.headerText(deckCards(), maskById, gameBit)
     }
 
-    private fun renderLeftPane() {
-        val rows = DeckEditorPresenter.rows(
+    private fun renderDeckList() {
+        pruneLocks(deckListContent)
+        deckListContent.removeAllViews()
+        val grouped = DeckEditorPresenter.sectionedDeckRows(names, deckCounts, typeById)
+        if (grouped.isEmpty()) {
+            deckListContent.addView(
+                rowText("Sin cartas: toca una carta del navegador para agregarla.", bold = false, 10f),
+            )
+            return
+        }
+        for ((sec, rows) in grouped) {
+            val total = rows.sumOf { it.count }
+            deckListContent.addView(rowText("${sec.label} · $total", bold = true, 11f))
+            for (row in rows) {
+                deckListContent.addView(
+                    rowText("${row.name} ×${row.count}", bold = false, 11f).apply {
+                        setOnClickListener {
+                            deckCounts = DeckEditorPresenter.remove(deckCounts, row.id)
+                            renderAll()
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    private fun rowText(text: String, bold: Boolean, size: Float): TextView =
+        TextView(this).apply {
+            this.text = text
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
+            setTextColor(0xFF5A1E08.toInt())
+            if (bold) typeface = Typeface.DEFAULT_BOLD
+            setPadding(6, 5, 6, 5)
+            gravity = Gravity.CENTER_VERTICAL
+            lockAspect(this)
+        }
+
+    private fun renderBrowser() {
+        pruneLocks(browserHost)
+        browserHost.removeAllViews()
+        val rows = DeckEditorPresenter.sectionRows(
+            section = section,
             poolIds = poolIds,
+            typeById = typeById,
             names = names,
             owned = owned,
             deckCounts = deckCounts,
             query = filterInput.text?.toString().orEmpty(),
             ownedOnly = ownedOnlyOn,
         )
-        leftList.removeAllViews()
-        for (row in rows) {
-            val info = TextView(this).apply {
-                text = "${row.name}\nPoseídas: ${row.owned} · En mazo: ${row.inDeck}"
-                textSize = 14f
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            val cell = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(4), dp(2), dp(4), dp(2))
-                isClickable = row.enabled
-                isEnabled = row.enabled
-                alpha = if (row.enabled) 1f else 0.4f
-                addView(ImageView(this@DeckEditorActivity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(52)).apply { rightMargin = dp(8) }
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                    setImageBitmap(cardArt.mini(row.id))
-                })
-                addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                if (row.enabled) {
-                    setOnClickListener { onCardTapped(row.id) }
-                } else {
-                    // Visible but locked: the S10 progression display.
-                    contentDescription = "No posees ${row.name}"
-                }
-            }
-            leftList.addView(cell)
-        }
+        val pages = DeckEditorPresenter.pageCount(rows.size, DeckEditorFrame.PAGE_SIZE)
+        page = page.coerceIn(0, pages - 1)
+        pageLabel.text = "Página ${page + 1} / $pages"
         if (rows.isEmpty()) {
-            leftList.addView(TextView(this).apply {
+            val empty = TextView(this).apply {
                 text = "Ninguna carta coincide con el filtro."
-                textSize = 14f
-                setPadding(dp(6), dp(6), dp(6), dp(6))
-            })
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
+                setTextColor(0xFF5A1E08.toInt())
+                gravity = Gravity.CENTER
+                lockAspect(this)
+            }
+            browserHost.addView(
+                empty,
+                frameLayoutParams(
+                    DeckEditorFrame.GRID_X0, DeckEditorFrame.GRID_Y0,
+                    560f, DeckEditorFrame.GRID_ROWS * DeckEditorFrame.TILE_PITCH_Y,
+                ),
+            )
+        }
+        val pageRows = DeckEditorPresenter.pageSlice(rows, page, DeckEditorFrame.PAGE_SIZE)
+        for ((index, row) in pageRows.withIndex()) {
+            val col = index % DeckEditorFrame.GRID_COLS
+            val rowIdx = index / DeckEditorFrame.GRID_COLS
+            browserHost.addView(tileView(row, col, rowIdx))
+        }
+        // Tab selection styling.
+        DeckSection.entries.forEachIndexed { i, sec ->
+            val tab = sectionTabs[i]
+            val active = sec == section
+            tab.background = GradientDrawable().apply {
+                setColor(if (active) 0xF0B87830.toInt() else 0xB0E0C896.toInt())
+                setStroke(1, 0xFF6B3A12.toInt())
+                cornerRadius = 5f
+            }
         }
     }
 
-    private fun renderRightPane() {
-        rightList.removeAllViews()
-        val rows = DeckEditorPresenter.deckRows(names, deckCounts)
-        if (rows.isEmpty()) {
-            rightList.addView(TextView(this).apply {
-                text = "Sin cartas: toca las de la izquierda para agregarlas."
-                textSize = 14f
-                setPadding(dp(6), dp(6), dp(6), dp(6))
-            })
+    /** One browse tile: waku_l frame over mini art + "poseidas - en mazo" counters. */
+    private fun tileView(row: DeckEditorRow, col: Int, rowIdx: Int): View {
+        val rect = DeckEditorFrame.tileRect(col, rowIdx)
+        val host = FrameLayout(this).apply {
+            layoutParams = frameLayoutParams(rect.left, rect.top, DeckEditorFrame.TILE_W, DeckEditorFrame.TILE_PITCH_Y)
+            alpha = if (row.enabled) 1f else 0.4f
+            isClickable = row.enabled
+            isEnabled = row.enabled
         }
-        for (row in rows) {
-            rightList.addView(TextView(this).apply {
-                text = "${row.name} ×${row.count}"
-                textSize = 15f
-                setPadding(dp(6), dp(6), dp(6), dp(6))
-                setOnClickListener {
-                    deckCounts = DeckEditorPresenter.remove(deckCounts, row.id)
-                    renderAll()
-                }
-            })
+        val mini = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = frameLayoutParams(0f, 0f, DeckEditorFrame.TILE_W, DeckEditorFrame.TILE_H)
+            setImageBitmap(cardArt.mini(row.id))
         }
+        host.addView(mini)
+        chromeArtFrame()?.let { frame ->
+            val overlay = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_XY
+                layoutParams = frameLayoutParams(0f, 0f, DeckEditorFrame.TILE_W, DeckEditorFrame.TILE_H)
+                setImageBitmap(frame)
+                isClickable = false
+            }
+            host.addView(overlay)
+        }
+        host.addView(
+            TextView(this).apply {
+                text = "${row.owned}·${row.inDeck}"
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, 9f)
+                setTextColor(0xFF6B1508.toInt())
+                layoutParams = frameLayoutParams(
+                    0f, DeckEditorFrame.TILE_H,
+                    DeckEditorFrame.TILE_W, DeckEditorFrame.TILE_COUNT_H,
+                )
+            },
+        )
+        if (row.enabled) {
+            host.setOnClickListener { onCardTapped(row.id) }
+        } else {
+            // Visible but locked: the S10 progression display.
+            host.contentDescription = "No posees ${row.name}"
+        }
+        lockAspect(host)
+        return host
     }
 
     private fun onCardTapped(id: Int) {
@@ -302,6 +643,102 @@ class DeckEditorActivity : Activity() {
                 renderAll()
             }
             is AddResult.Rejected -> Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun changePage(delta: Int) {
+        val rows = DeckEditorPresenter.sectionRows(
+            section = section, poolIds = poolIds, typeById = typeById,
+            names = names, owned = owned, deckCounts = deckCounts,
+            query = filterInput.text?.toString().orEmpty(), ownedOnly = ownedOnlyOn,
+        )
+        val pages = DeckEditorPresenter.pageCount(rows.size, DeckEditorFrame.PAGE_SIZE)
+        val next = (page + delta).coerceIn(0, pages - 1)
+        if (next != page) {
+            page = next
+            renderBrowser()
+        }
+    }
+
+    private fun toggleFilter() {
+        filterVisible = !filterVisible
+        filterStrip.visibility = if (filterVisible) View.VISIBLE else View.GONE
+    }
+
+    // ---------------------------------------------------------------- chrome
+
+    /** waku_l_1 (56x78, green chroma) cached after the first load. */
+    private var wakuFrame: Bitmap? = null
+    private var wakuLoaded = false
+
+    private fun chromeArtFrame(): Bitmap? {
+        if (!wakuLoaded) {
+            wakuFrame = chromeArt.loadColorKey("deck_c/kabegami/waku_l_1")
+            wakuLoaded = true
+        }
+        return wakuFrame
+    }
+
+    /** Language-suffixed candidates: Spanish art first (port renders es).
+     *  `{l}` carries its own position: `export_1_{l}` -> `export_1_s`,
+     *  `{l}_back1` -> `s_back1` (joey names the language as a prefix). */
+    private fun localized(base: String): List<String> =
+        listOf(base.replace("{l}", "s"), base.replace("{l}", ""), base.replace("{l}", "e"))
+
+    private fun chromeAny(vararg paths: String): Bitmap? {
+        for (path in paths) for (candidate in localized(path)) {
+            chromeArt.load(candidate)?.let { return it }
+        }
+        return null
+    }
+
+    /** Decoded off the UI thread (L35), applied on the main thread. */
+    private fun loadChromeArt() {
+        val wallpaperBm = chromeArt.load(Games.deckWallpaper(game))
+        val kabanBm = chromeArt.load("deck_c/kabegami/kaban")
+        val scrollbarBm = chromeArt.load("deck_c/kabegami/right")
+        val exportIdle = chromeAny("deck_c/kabegami/export_1_{l}")
+        val exportPush = chromeAny("deck_c/kabegami/export_2_{l}")
+        val importIdle = chromeAny("deck_c/kabegami/import_1_{l}")
+        val importPush = chromeAny("deck_c/kabegami/import_2_{l}")
+        val backIdle = chromeAny("deck_c/kabegami/back_1_{l}")
+        val backPush = chromeAny("deck_c/kabegami/back_2_{l}")
+        mainHandler.post {
+            if (isFinishing || isDestroyed) return@post
+            wallpaperBm?.let { wallpaper.setImageBitmap(it) }
+            kabanBm?.let { kabanArt.setImageBitmap(it) }
+            scrollbarBm?.let { scrollbarArt.setImageBitmap(it) }
+            exportIdle?.let { applyButtonArt(exportBtn, it, exportPush) }
+            importIdle?.let { applyButtonArt(importBtn, it, importPush) }
+            backIdle?.let { applyButtonArt(backBtn, it, backPush) }
+            // Re-render so the tiles pick up the waku_l frame.
+            renderBrowser()
+        }
+    }
+
+    /**
+     * Swap a styled fallback for the original art: background + exact art
+     * size, press state via the _2/"push" variant, click preserved.
+     */
+    private fun applyButtonArt(view: TextView, idle: Bitmap, pressed: Bitmap?) {
+        val idleDrawable = BitmapDrawable(resources, idle)
+        val pressedDrawable = pressed?.let { BitmapDrawable(resources, it) }
+        view.text = ""
+        view.background = idleDrawable
+        val lp = view.layoutParams as FrameLayout.LayoutParams
+        lp.width = idle.width
+        lp.height = idle.height
+        view.layoutParams = lp
+        view.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> if (pressedDrawable != null) v.background = pressedDrawable
+                MotionEvent.ACTION_UP -> {
+                    v.background = idleDrawable
+                    v.performClick()
+                }
+                MotionEvent.ACTION_CANCEL -> v.background = idleDrawable
+            }
+            true
         }
     }
 
@@ -322,14 +759,23 @@ class DeckEditorActivity : Activity() {
             .show()
     }
 
+    /**
+     * Import button action: reload the saved deck from [DeckStore] (the
+     * original's Import = load). Composed of the existing load/render
+     * functions - no new persistence path.
+     */
+    private fun reloadDeck() {
+        loadWorkingDeck()
+        renderAll()
+        Toast.makeText(this, "Mazo recargado del guardado.", Toast.LENGTH_SHORT).show()
+    }
+
     private fun persist(cards: List<Int>) {
         deckStore.save(game, cards)
         Toast.makeText(this, "Mazo guardado: ${cards.size} cartas", Toast.LENGTH_SHORT).show()
         // Back to GameSelectActivity, whose onResume refreshes the status line.
         finish()
     }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
         const val EXTRA_GAME = "game"
@@ -338,6 +784,56 @@ class DeckEditorActivity : Activity() {
             context.startActivity(
                 Intent(context, DeckEditorActivity::class.java).putExtra(EXTRA_GAME, game),
             )
+        }
+    }
+
+    /**
+     * Full-frame host that intercepts clear horizontal drags to page the
+     * browser (S11.4), while taps keep flowing to the tiles below: only a
+     * drag past the touch slop with |dx|>|dy| is intercepted, which cancels
+     * the child click (no add-on-swipe accidents).
+     */
+    private class SwipeHost(context: Context, private val onSwipe: (Int) -> Unit) : FrameLayout(context) {
+
+        private val slop = ViewConfiguration.get(context).scaledTouchSlop
+        private var startX = 0f
+        private var startY = 0f
+        private var swiping = false
+
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = ev.x
+                    startY = ev.y
+                    swiping = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.x - startX
+                    val dy = ev.y - startY
+                    if (kotlin.math.abs(dx) > slop && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
+                        swiping = true
+                        return true
+                    }
+                }
+            }
+            return super.onInterceptTouchEvent(ev)
+        }
+
+        override fun onTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_UP -> {
+                    if (swiping) {
+                        onSwipe(if (ev.x - startX < 0f) 1 else -1)
+                        swiping = false
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    swiping = false
+                    return true
+                }
+            }
+            return true
         }
     }
 }

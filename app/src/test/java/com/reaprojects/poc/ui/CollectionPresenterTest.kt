@@ -81,4 +81,34 @@ class CollectionPresenterTest {
         assertEquals(listOf("Yugi the Destiny"), CollectionPresenter.gameNames(0b001))
         assertEquals(emptyList<String>(), CollectionPresenter.gameNames(0))
     }
+
+    // ------------------------------------------------- paging + counter (S11.5)
+
+    @Test
+    fun `page count fits the painted 9x5 grid and never drops below one`() {
+        // 45 cells per page is the measured list_bg grid -> yugi's 155 cards = 4 pages
+        // ("pág 1/4" in the reference screenshot).
+        assertEquals(45, CollectionPresenter.PAGE_SIZE)
+        assertEquals(4, CollectionPresenter.pageCount(155, CollectionPresenter.PAGE_SIZE))
+        assertEquals(1, CollectionPresenter.pageCount(45, CollectionPresenter.PAGE_SIZE))
+        assertEquals(2, CollectionPresenter.pageCount(46, CollectionPresenter.PAGE_SIZE))
+        assertEquals(1, CollectionPresenter.pageCount(0, CollectionPresenter.PAGE_SIZE))
+    }
+
+    @Test
+    fun `page slice walks the filtered pool rows in order and clamps`() {
+        val rows = CollectionPresenter.rows(poolIds, owned, masks, yugiBit, names)
+        val more = rows + rows.map { it.copy(id = it.id + 1000) }  // 6 rows -> 2 pages at size 3
+        assertEquals(listOf(1, 2, 3), CollectionPresenter.pageSlice(more, 0, 3).map { it.id })
+        assertEquals(listOf(1001, 1002, 1003), CollectionPresenter.pageSlice(more, 1, 3).map { it.id })
+        assertEquals(listOf(1001, 1002, 1003), CollectionPresenter.pageSlice(more, 42, 3).map { it.id })
+        assertEquals(listOf(1, 2, 3), CollectionPresenter.pageSlice(more, -1, 3).map { it.id })
+        assertTrue(CollectionPresenter.pageSlice(emptyList<CollectionRow>(), 0, 45).isEmpty())
+    }
+
+    @Test
+    fun `counter text renders owned over pool total`() {
+        assertEquals("32 / 155", CollectionPresenter.counterText(32, 155))
+        assertEquals("0 / 155", CollectionPresenter.counterText(0, 155))
+    }
 }

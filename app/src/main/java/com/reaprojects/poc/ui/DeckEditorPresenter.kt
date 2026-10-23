@@ -15,6 +15,17 @@ data class DeckEditorRow(
 /** One row of the deck editor's deck pane ("name xN"). */
 data class DeckCountRow(val id: Int, val name: String, val count: Int)
 
+/**
+ * S11.4 type sections: the original deck screen groups cards by type
+ * ("grillas por tipo con contadores"). Three sections from the catalog's
+ * `type_code` - Spell, Trap, and everything else (monsters).
+ */
+enum class DeckSection(val label: String) {
+    MONSTER("Monstruos"),
+    SPELL("Hechizos"),
+    TRAP("Trampas"),
+}
+
 /** Outcome of tapping a card in the collection pane. */
 sealed class AddResult {
     data class Added(val deckCounts: Map<Int, Int>) : AddResult()
@@ -88,6 +99,63 @@ object DeckEditorPresenter {
         deckCounts.map { (id, count) ->
             DeckCountRow(id, names[id] ?: "Carta #$id", count)
         }
+
+    // ------------------------------------------------------- type sections (S11.4)
+
+    /**
+     * Catalog `type_code` -> section: "Spell"/"Trap" (exact, any case)
+     * select those sections; every other type code (Dragon, Spellcaster,
+     * ...) is a monster, so unknown/null types fall back to monsters.
+     */
+    fun sectionOf(typeCode: String?): DeckSection = when {
+        typeCode.equals("Spell", ignoreCase = true) -> DeckSection.SPELL
+        typeCode.equals("Trap", ignoreCase = true) -> DeckSection.TRAP
+        else -> DeckSection.MONSTER
+    }
+
+    /**
+     * One type section's browse rows. Delegates to [rows] first so the
+     * query / owned-only filter rules stay single-sourced, then keeps the
+     * section's ids (pool order preserved).
+     */
+    fun sectionRows(
+        section: DeckSection,
+        poolIds: List<Int>,
+        typeById: Map<Int, String>,
+        names: Map<Int, String>,
+        owned: Map<Int, Int>,
+        deckCounts: Map<Int, Int>,
+        query: String = "",
+        ownedOnly: Boolean = false,
+    ): List<DeckEditorRow> = rows(
+        poolIds = poolIds, names = names, owned = owned, deckCounts = deckCounts,
+        query = query, ownedOnly = ownedOnly,
+    ).filter { sectionOf(typeById[it.id]) == section }
+
+    /** Deck rows grouped by section in section order (empty sections omitted). */
+    fun sectionedDeckRows(
+        names: Map<Int, String>,
+        deckCounts: Map<Int, Int>,
+        typeById: Map<Int, String>,
+    ): List<Pair<DeckSection, List<DeckCountRow>>> {
+        val rows = deckRows(names, deckCounts)
+        return DeckSection.entries
+            .map { section -> section to rows.filter { sectionOf(typeById[it.id]) == section } }
+            .filter { it.second.isNotEmpty() }
+    }
+
+    // ------------------------------------------------------------ paging (S11.4)
+
+    /** Pages needed for [total] items at [pageSize] per page (1 for empty/degenerate). */
+    fun pageCount(total: Int, pageSize: Int): Int =
+        if (total <= 0 || pageSize <= 0) 1 else (total + pageSize - 1) / pageSize
+
+    /** One page of [items] in order; out-of-range pages clamp into [0, pages). */
+    fun <T> pageSlice(items: List<T>, page: Int, pageSize: Int): List<T> {
+        val size = if (pageSize <= 0) 1 else pageSize
+        val start = page.coerceIn(0, pageCount(items.size, size) - 1) * size
+        return items.subList(start, minOf(start + size, items.size))
+    }
 
     /** Header "NN/40-60 · válido" / "NN/40-60 · inválido: <motivo>". */
     fun headerText(cards: List<Int>, poolMaskById: Map<Int, Int>, gameBit: Int): String {

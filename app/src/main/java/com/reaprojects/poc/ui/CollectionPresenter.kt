@@ -70,6 +70,25 @@ object CollectionPresenter {
     /** Header "Colección: NN/POOL". */
     fun headerText(poolSize: Int, ownedInPool: Int): String = "Colección: $ownedInPool/$poolSize"
 
+    // ------------------------------------------------------ paging + counter (S11.5)
+
+    /** Cards per page: the painted 9x5 list_bg grid (measured, S11Frame). */
+    const val PAGE_SIZE = CollectionFrame.PAGE_SIZE
+
+    /** Pages needed for [total] items at [pageSize] per page (1 for empty/degenerate). */
+    fun pageCount(total: Int, pageSize: Int): Int =
+        if (total <= 0 || pageSize <= 0) 1 else (total + pageSize - 1) / pageSize
+
+    /** One page of [items] in order; out-of-range pages clamp into [0, pages). */
+    fun <T> pageSlice(items: List<T>, page: Int, pageSize: Int): List<T> {
+        val size = if (pageSize <= 0) 1 else pageSize
+        val start = page.coerceIn(0, pageCount(items.size, size) - 1) * size
+        return items.subList(start, minOf(start + size, items.size))
+    }
+
+    /** "NN / MMM" owned-over-pool counter rendered with the original digit strips. */
+    fun counterText(ownedInPool: Int, poolTotal: Int): String = "$ownedInPool / $poolTotal"
+
     /** Full game names for the mask's set bits, in game order. */
     fun gameNames(mask: Int): List<String> =
         Games.ALL.filterIndexed { index, _ -> (mask and (1 shl index)) != 0 }.map { it.second }

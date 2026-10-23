@@ -113,4 +113,80 @@ class DeckEditorPresenterTest {
         assertTrue("header: $header", header.contains("3 cartas"))
         assertFalse("an invalid deck must not end with the plain valid marker", header.endsWith("· válido"))
     }
+
+    // ------------------------------------------------------- type sections (S11.4)
+
+    private val typeById = mapOf(1 to "Dragon", 2 to "Spell", 3 to "Trap")
+
+    @Test
+    fun `sectionOf maps catalog type codes onto the three sections`() {
+        assertEquals(DeckSection.MONSTER, DeckEditorPresenter.sectionOf("Dragon"))
+        assertEquals(DeckSection.MONSTER, DeckEditorPresenter.sectionOf("Spellcaster"))
+        assertEquals(DeckSection.SPELL, DeckEditorPresenter.sectionOf("Spell"))
+        assertEquals(DeckSection.TRAP, DeckEditorPresenter.sectionOf("Trap"))
+        // Case-insensitive and unknown/null types fall back to monsters.
+        assertEquals(DeckSection.SPELL, DeckEditorPresenter.sectionOf("spell"))
+        assertEquals(DeckSection.MONSTER, DeckEditorPresenter.sectionOf(null))
+        assertEquals(DeckSection.MONSTER, DeckEditorPresenter.sectionOf("???"))
+    }
+
+    @Test
+    fun `section rows keep only that section while preserving filter semantics`() {
+        val owned = mapOf(1 to 2, 2 to 1, 3 to 1)
+        val monsters = DeckEditorPresenter.sectionRows(
+            DeckSection.MONSTER, poolIds, typeById, names, owned, emptyMap(),
+        )
+        assertEquals(listOf(1), monsters.map { it.id })
+        val spells = DeckEditorPresenter.sectionRows(
+            DeckSection.SPELL, poolIds, typeById, names, owned, emptyMap(),
+        )
+        assertEquals(listOf(2), spells.map { it.id })
+        // The existing query and owned-only filters flow through unchanged.
+        val filtered = DeckEditorPresenter.sectionRows(
+            DeckSection.SPELL, poolIds, typeById, names, owned = emptyMap(), deckCounts = emptyMap(),
+            query = "bet", ownedOnly = false,
+        )
+        assertEquals("unowned rows stay visible when not owned-only", listOf(2), filtered.map { it.id })
+        val ownedOnly = DeckEditorPresenter.sectionRows(
+            DeckSection.SPELL, poolIds, typeById, names, owned = emptyMap(), deckCounts = emptyMap(),
+            ownedOnly = true,
+        )
+        assertTrue("owned-only hides the unowned spell", ownedOnly.isEmpty())
+    }
+
+    @Test
+    fun `sectioned deck rows group the deck by section in order`() {
+        // Deck insertion order is trap-first; sections still come out MONSTER/SPELL/TRAP.
+        val deckCounts = linkedMapOf(3 to 2, 2 to 1, 1 to 3)
+        val grouped = DeckEditorPresenter.sectionedDeckRows(names, deckCounts, typeById)
+        assertEquals(listOf(DeckSection.MONSTER, DeckSection.SPELL, DeckSection.TRAP), grouped.map { it.first })
+        assertEquals(listOf(DeckCountRow(1, "Alpha", 3)), grouped[0].second)
+        assertEquals(listOf(DeckCountRow(3, "Gamma", 2)), grouped[2].second)
+        // A deck missing a section simply omits it (no empty groups).
+        val noTraps = DeckEditorPresenter.sectionedDeckRows(names, linkedMapOf(1 to 1), typeById)
+        assertEquals(listOf(DeckSection.MONSTER), noTraps.map { it.first })
+    }
+
+    // ------------------------------------------------------- paging (S11.4)
+
+    @Test
+    fun `page count covers the last partial page and never drops below one`() {
+        assertEquals(1, DeckEditorPresenter.pageCount(0, 32))
+        assertEquals(1, DeckEditorPresenter.pageCount(32, 32))
+        assertEquals(2, DeckEditorPresenter.pageCount(33, 32))
+        assertEquals(4, DeckEditorPresenter.pageCount(104, 32))  // monsters of the yugi pool
+        assertEquals(1, DeckEditorPresenter.pageCount(5, 0))      // degenerate page size
+    }
+
+    @Test
+    fun `page slice returns the requested page in order and clamps out-of-range pages`() {
+        val items = (1..70).toList()
+        assertEquals((1..32).toList(), DeckEditorPresenter.pageSlice(items, 0, 32))
+        assertEquals((33..64).toList(), DeckEditorPresenter.pageSlice(items, 1, 32))
+        assertEquals((65..70).toList(), DeckEditorPresenter.pageSlice(items, 2, 32))  // partial last page
+        assertEquals((65..70).toList(), DeckEditorPresenter.pageSlice(items, 99, 32)) // clamp past the end
+        assertEquals((1..32).toList(), DeckEditorPresenter.pageSlice(items, -5, 32))  // clamp below zero
+        assertTrue(DeckEditorPresenter.pageSlice(items, 0, 32).none { it in 33..70 })
+        assertTrue(DeckEditorPresenter.pageSlice(emptyList<Int>(), 0, 32).isEmpty())
+    }
 }

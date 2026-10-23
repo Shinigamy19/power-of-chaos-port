@@ -2,33 +2,56 @@ package com.reaprojects.poc.ui
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
-import android.widget.Button
-import android.widget.CheckBox
+import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import com.reaprojects.poc.data.CollectionStore
 import com.reaprojects.poc.data.PackMissingException
 import com.reaprojects.poc.data.PackRepository
 import com.reaprojects.poc.engine.NativeEngine
 import java.io.File
+import java.util.concurrent.Executors
 
 /**
- * Collection screen (S6/S10): the current game's POOL with owned copy
- * counts and greyed-out locked cards (progression display), a
- * "Colección: NN/POOL" header, plus a toggleable section "Cartas de
- * otros juegos" showing owned cards whose mask LACKS this game's bit —
- * greyed with "No disponible en <juego>": the visible proof of
- * forward-only compatibility. Tapping a row shows name, copies and which
- * games the card IS usable in (derived from the mask bits).
+ * Card list screen (S11.5, T11d re-skin): composes in the virtual 800x600
+ * frame under the L38 full-bleed per-axis transform (same policy as the
+ * duel screen). The original `list/list_bg.bmp` IS the whole screen - its
+ * cells are PAINTED (9x5 grid measured at (230,108), 50x71 cells, 55x87
+ * pitch) - so tiles land on them like the duel field: owned cards show
+ * mini art, unowned pool cards show the procedural back (no original back
+ * bitmap exists, L32) dimmed. The header counter "NN / MMM" and
+ * "Página X / Y" digits render with the original strips (get_font /
+ * page_font, green-chroma keyed, sliced at width/10); the page-box slash
+ * is PAINTED in list_bg, while the counter's slash is matched text
+ * (documented: the get_symbol strip layout is not verified across games).
+ *
+ * Nav = the original back_on/off and pe_yaji art at their
+ * `list_scene.txt` coordinates (Spanish `_s` first) plus horizontal
+ * swipe; the S10 "other games" section stays reachable via a restyled
+ * toggle (concatenated pagination keeps the existing semantics: pool
+ * rows, then foreign rows when enabled).
  *
  * List building lives in [CollectionPresenter] (JVM-tested); this class
- * wires Views only.
+ * wires Views only. Tapping a card keeps the exact existing dialog.
  */
 class CollectionActivity : Activity() {
 
@@ -36,6 +59,9 @@ class CollectionActivity : Activity() {
     private lateinit var pack: PackRepository.Pack
     private lateinit var collection: CollectionStore
     private lateinit var cardArt: CardArt
+    private lateinit var chromeArt: ChromeArt
+    private val executor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private lateinit var game: String
     private var gameBit = 1
@@ -45,15 +71,45 @@ class CollectionActivity : Activity() {
     private var owned: Map<Int, Int> = emptyMap()
     private var foreignOn = false
 
-    private lateinit var header: TextView
-    private lateinit var list: LinearLayout
+    /** Page inside the concatenated pool(+foreign) list; selected card id. */
+    private var pageIndex = 0
+    private var selectedId: Int? = null
+
+    // ------------------------------------------------------------- frame views
+    private lateinit var frameContainer: FrameLayout
+    private lateinit var bg: ImageView
+    private lateinit var gridHost: SwipeHost
+    private lateinit var titleView: ImageView
+    private lateinit var backView: ImageView
+    private lateinit var detailArt: ImageView
+    private lateinit var detailText: TextView
+    private lateinit var counterRow: LinearLayout
+    private lateinit var counterFallback: TextView
+    private lateinit var pageCurRow: LinearLayout
+    private lateinit var pageCurFallback: TextView
+    private lateinit var pageTotalRow: LinearLayout
+    private lateinit var foreignToggle: TextView
+    private lateinit var prevButton: TextView
+    private lateinit var nextButton: TextView
+
+    /** Original digit strips (green-keyed), decoded off-thread. */
+    private var counterStrip: Bitmap? = null
+    private var pageStrip: Bitmap? = null
+
+    private var transformedForWidth = -1
+    private var transformedForHeight = -1
+    private val aspectLocked = mutableListOf<View>()
+    private var aspectCounter = 1f
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         game = intent.getStringExtra(EXTRA_GAME) ?: "yugi"
         gameBit = Games.bit(game)
-        NativeEngine.ensureLoaded()
 
+        // L35 rule: the window first - no I/O, no decode before this line.
+        buildUi()
+
+        NativeEngine.ensureLoaded()
         collection = CollectionStore(NativeEngine, File(filesDir, "collection.bin"))
             .also { it.load() }
         repo = PackRepository(listOfNotNull(getExternalFilesDir(null), filesDir), NativeEngine)
@@ -79,108 +135,579 @@ class CollectionActivity : Activity() {
         poolIds = PackRepository.poolsMasks(pack.poolsBin).keys.toList()
         owned = collection.copiesById()
         cardArt = CardArt(installed.map { repo.packDir(it.game) })
+        chromeArt = ChromeArt(listOf(repo.packDir(pack.game)), Games.chromeDir(pack.game))
 
-        buildUi()
         render()
+        executor.execute { loadChromeArt() }
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        executor.shutdownNow()
         if (::collection.isInitialized) collection.close()
     }
 
     // --------------------------------------------------------------- layout
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        frameContainer = FrameLayout(this)
+        root.addView(
+            frameContainer,
+            frameLayoutParams(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
+        )
 
-        header = TextView(this).apply {
-            textSize = 18f
-            gravity = Gravity.CENTER
-            setPadding(dp(6), dp(6), dp(6), dp(2))
+        // Full-bleed background (placeholder until loadChromeArt decodes it).
+        bg = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            setBackgroundColor(0xFFEFE0BC.toInt())
         }
-        root.addView(header)
+        frameContainer.addView(
+            bg,
+            frameLayoutParams(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
+        )
 
-        val controls = LinearLayout(this).apply {
+        // Grid host BELOW the chrome: cells take taps, chrome stays on top.
+        gridHost = SwipeHost(this) { delta -> changePage(delta) }
+        frameContainer.addView(
+            gridHost,
+            frameLayoutParams(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
+        )
+
+        val chrome = Games.listChrome(game)
+
+        // Title art (list_name / cardlistmoji) - painted bg shows until it loads.
+        titleView = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
+        frameContainer.addView(
+            titleView,
+            frameLayoutParams(chrome.titleX.toFloat(), chrome.titleY.toFloat(), 1f, 1f),
+        )
+        lockAspect(titleView)
+
+        // Back button: painted until the off/on art loads; click always live.
+        backView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            isClickable = true
+            setOnClickListener { finish() }
+        }
+        frameContainer.addView(backView, frameLayoutParams(CollectionFrame.backButton(game)))
+        lockAspect(backView)
+
+        // Detail panel: full-card art box + description/status text area.
+        detailArt = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            visibility = View.GONE
+        }
+        frameContainer.addView(detailArt, frameLayoutParams(CollectionFrame.detailArt))
+        lockAspect(detailArt)
+        detailText = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 9f)
+            setTextColor(0xFF5A2A0A.toInt())
+            setPadding(3, 3, 3, 3)
+        }
+        frameContainer.addView(detailText, frameLayoutParams(CollectionFrame.detailText))
+        lockAspect(detailText)
+
+        // Owned counter "NN / MMM": text fallback until the strip loads.
+        // END gravity right-aligns whatever mode renders inside the
+        // fixed-width row placed at counterRight - width.
+        counterRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(CheckBox(this@CollectionActivity).apply {
-                text = CollectionPresenter.FOREIGN_SECTION
-                setOnCheckedChangeListener { _, checked ->
-                    foreignOn = checked
-                    render()
-                }
-            })
-            addView(Button(this@CollectionActivity).apply {
-                text = "Volver"
-                setOnClickListener { finish() }
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            gravity = Gravity.END
         }
-        root.addView(controls)
+        counterFallback = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFFB03A10.toInt())
+            setShadowLayer(1f, 1f, 1f, 0xFFFFF0C8.toInt())
+        }
+        counterRow.addView(counterFallback)
+        frameContainer.addView(counterRow, frameLayoutParams(0f, 0f, 10f, 10f))
+        lockAspect(counterRow)
 
-        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(ScrollView(this).apply { addView(list) })
+        // "Other games" toggle (S10), restyled as a compact parchment chip.
+        foreignToggle = TextView(this).apply {
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFF4A120A.toInt())
+            background = chipDrawable()
+            setOnClickListener {
+                foreignOn = !foreignOn
+                pageIndex = 0
+                selectedId = null
+                render()
+            }
+        }
+        frameContainer.addView(foreignToggle, frameLayoutParams(CollectionFrame.foreignToggle))
+        lockAspect(foreignToggle)
+
+        // Page digits ("Página X / Y" as text until page_font loads; the
+        // "/" of the box is painted in list_bg, so digit mode draws none).
+        pageCurRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        pageCurFallback = pageFallback()
+        pageCurRow.addView(pageCurFallback)
+        frameContainer.addView(
+            pageCurRow,
+            frameLayoutParams(chrome.pageCurrentX.toFloat(), chrome.pageY.toFloat(), 40f, 20f),
+        )
+        lockAspect(pageCurRow)
+        pageTotalRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        frameContainer.addView(
+            pageTotalRow,
+            frameLayoutParams(chrome.pageTotalX.toFloat(), chrome.pageY.toFloat(), 20f, 20f),
+        )
+        lockAspect(pageTotalRow)
+
+        // Page arrows: styled fallback, original pe_yaji art when it loads.
+        prevButton = pagerButton("‹") { changePage(-1) }
+        frameContainer.addView(prevButton, frameLayoutParams(CollectionFrame.pagePrev))
+        lockAspect(prevButton)
+        nextButton = pagerButton("›") { changePage(1) }
+        frameContainer.addView(nextButton, frameLayoutParams(CollectionFrame.pageNext))
+        lockAspect(nextButton)
+
+        root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            if (v === root) applyFrameTransform(root)
+        }
         setContentView(root)
+    }
+
+    private fun pageFallback() = TextView(this).apply {
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, 14f)
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(0xFF6B3A12.toInt())
+        gravity = Gravity.CENTER_VERTICAL
+        setShadowLayer(1f, 1f, 1f, 0xFFFFF0C8.toInt())
+    }
+
+    private fun pagerButton(glyph: String, action: () -> Unit): TextView =
+        TextView(this).apply {
+            text = glyph
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 22f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFF7A1E0A.toInt())
+            setShadowLayer(1f, 1f, 1f, 0xFFFFF0C8.toInt())
+            setOnClickListener { action() }
+        }
+
+    private fun chipDrawable() = GradientDrawable().apply {
+        setColor(0xE8C89A5C.toInt())
+        setStroke(2, 0xFF6B3A12.toInt())
+        cornerRadius = 6f
+    }
+
+    // ------------------------------------------------------------- transform
+
+    /** One-shot full-bleed per-axis transform per view size (L38, L35-bounded). */
+    private fun applyFrameTransform(root: FrameLayout) {
+        val w = root.width
+        val h = root.height
+        if (w <= 0 || h <= 0) return
+        if (w == transformedForWidth && h == transformedForHeight) return
+        val t = FrameMapper.compute(w, h)
+        frameContainer.pivotX = 0f
+        frameContainer.pivotY = 0f
+        frameContainer.scaleX = t.sx
+        frameContainer.scaleY = t.sy
+        frameContainer.translationX = 0f
+        frameContainer.translationY = 0f
+        aspectCounter = t.aspectCounter
+        for (view in aspectLocked) {
+            if (view.isAttachedToWindow) {
+                view.scaleX = aspectCounter
+                view.scaleY = 1f
+            }
+        }
+        transformedForWidth = w
+        transformedForHeight = h
+    }
+
+    /** L38 aspect lock: net uniform scale at sy, pivot centered. */
+    private fun lockAspect(view: View, register: Boolean = true) {
+        if (register && view !in aspectLocked) aspectLocked += view
+        view.scaleX = aspectCounter
+        view.scaleY = 1f
+    }
+
+    /** Frame placement: position PLUS size in frame px (never right/bottom). */
+    private fun frameLayoutParams(left: Float, top: Float, width: Float, height: Float) =
+        FrameLayout.LayoutParams(width.toInt().coerceAtLeast(1), height.toInt().coerceAtLeast(1)).apply {
+            leftMargin = left.toInt()
+            topMargin = top.toInt()
+        }
+
+    private fun frameLayoutParams(rect: FrameRect) =
+        frameLayoutParams(rect.left, rect.top, rect.width, rect.height)
+
+    /** Drop lock registrations of cells a re-render already replaced. */
+    private fun pruneLocks(subtree: ViewGroup) {
+        aspectLocked.removeAll { subtree.indexOfChild(it) >= 0 }
     }
 
     // ------------------------------------------------------------- rendering
 
     private fun render() {
         val poolRows = CollectionPresenter.rows(poolIds, owned, maskById, gameBit, names)
-        header.text = CollectionPresenter.headerText(poolIds.size, poolRows.count { it.owned })
+        val foreignRows =
+            if (foreignOn) CollectionPresenter.foreignRows(owned, maskById, gameBit, names)
+            else emptyList()
+        val all = poolRows + foreignRows
+        val ownedInPool = poolRows.count { it.owned }
 
-        list.removeAllViews()
-        for (row in poolRows) list.addView(rowView(row, foreign = false))
+        // Header counter: owned / pool total (S11.5), independent of page.
+        renderCounter(CollectionPresenter.counterText(ownedInPool, poolIds.size))
 
-        if (foreignOn) {
-            val foreignRows = CollectionPresenter.foreignRows(owned, maskById, gameBit, names)
-            sectionTitle(
-                if (foreignRows.isEmpty()) {
-                    "${CollectionPresenter.FOREIGN_SECTION}: ninguna poseída"
-                } else {
-                    "${CollectionPresenter.FOREIGN_SECTION} (poseídas fuera de ${Games.label(game)})"
-                },
-            )
-            for (row in foreignRows) list.addView(rowView(row, foreign = true))
+        // Detail panel: selection, else header + section context.
+        renderDetail(poolRows, foreignRows, ownedInPool)
+
+        // Pagination math over the concatenated list (existing S10 semantics).
+        val pages = CollectionPresenter.pageCount(all.size, CollectionPresenter.PAGE_SIZE)
+        pageIndex = pageIndex.coerceIn(0, pages - 1)
+        val pageRows = CollectionPresenter.pageSlice(all, pageIndex, CollectionPresenter.PAGE_SIZE)
+        renderPageDigits(pageIndex + 1, pages)
+        foreignToggle.text = "Otros juegos: ${if (foreignOn) "sí" else "no"}"
+
+        // Grid cells on the painted list_bg slots.
+        pruneLocks(gridHost)
+        gridHost.removeAllViews()
+        for ((index, row) in pageRows.withIndex()) {
+            val col = index % CollectionFrame.GRID_COLS
+            val rowIdx = index / CollectionFrame.GRID_COLS
+            gridHost.addView(cellView(row, col, rowIdx))
+        }
+        // Selection frame over the selected cell when it is on this page.
+        val selected = selectedId
+        if (selected != null) {
+            val visibleIndex = pageRows.indexOfFirst { it.id == selected }
+            if (visibleIndex >= 0) {
+                val frame = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.FIT_XY
+                    isClickable = false
+                    setImageBitmap(chromeArt.loadColorKey("list/card_waku_s"))
+                }
+                gridHost.addView(frame, frameLayoutParams(CollectionFrame.selectionFrame(visibleIndex)))
+                lockAspect(frame)
+            }
         }
     }
 
-    private fun sectionTitle(text: String) {
-        list.addView(TextView(this).apply {
-            this.text = text
-            textSize = 15f
-            setTextColor(0xFF88CCFF.toInt())
-            setPadding(dp(6), dp(10), dp(6), dp(4))
-        })
-    }
-
-    private fun rowView(row: CollectionRow, foreign: Boolean): View {
-        val detail = when {
-            foreign -> "No disponible en ${Games.label(game)} · x${row.copies}"
-            row.owned -> "x${row.copies}"
-            else -> "Bloqueada · gana duelo para desbloquearla"
-        }
-        val cell = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(6), dp(3), dp(6), dp(3))
+    private fun cellView(row: CollectionRow, col: Int, rowIdx: Int): View {
+        val rect = CollectionFrame.cellRect(col, rowIdx)
+        val host = FrameLayout(this).apply {
+            layoutParams = frameLayoutParams(rect)
+            // Greyed-out locked cards stay visible: the S10 progression display.
             alpha = if (row.owned) 1f else 0.45f
             isClickable = true
-            setOnClickListener { showCardDialog(row, foreign) }
+            contentDescription = row.name
+            setOnClickListener {
+                selectedId = row.id
+                val foreign = !row.availableHere && row.owned
+                render()
+                showCardDialog(row, foreign)
+            }
         }
-        cell.addView(ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(52)).apply { rightMargin = dp(8) }
+        val image = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
-            setImageBitmap(cardArt.mini(row.id))
-        })
-        cell.addView(TextView(this).apply {
-            text = "${row.name}\n$detail"
-            textSize = 14f
-            gravity = Gravity.CENTER_VERTICAL
-        })
-        return cell
+            layoutParams = frameLayoutParams(0f, 0f, CollectionFrame.CELL_W, CollectionFrame.CELL_H)
+            setImageBitmap(if (row.owned) cardArt.mini(row.id) else cardBack())
+        }
+        host.addView(image)
+        return host
     }
 
+    private fun renderCounter(text: String) {
+        counterRow.removeAllViews()
+        val strip = counterStrip
+        val usable = strip != null && strip.width >= 10 && strip.width % 10 == 0
+        if (!usable) {
+            counterFallback.text = text
+            counterRow.addView(counterFallback)
+            placeCounter(text.length * 14)
+            return
+        }
+        val cellW = strip.width / 10
+        val cellH = strip.height
+        for (ch in text) {
+            val lp = LinearLayout.LayoutParams(cellW, cellH)
+            when {
+                ch.isDigit() -> counterRow.addView(digitView(strip, ch - '0', cellW, cellH), lp)
+                ch == ' ' -> counterRow.addView(View(this), lp)
+                else -> counterRow.addView(
+                    // Matched to get_font's orange digits (see class doc).
+                    TextView(this).apply {
+                        setText(ch.toString())
+                        gravity = Gravity.CENTER
+                        setTextSize(TypedValue.COMPLEX_UNIT_PX, cellH * 0.9f)
+                        setTextColor(0xFFC8481A.toInt())
+                    },
+                    lp,
+                )
+            }
+        }
+        placeCounter(text.length * cellW)
+    }
+
+    /**
+     * Right-align the counter to the per-game anchor: yugi's config
+     * (761,80) would overflow if treated as a left edge (the strip is
+     * 120px wide), so the anchor is treated as the counter's right region.
+     */
+    private fun placeCounter(width: Int) {
+        val chrome = Games.listChrome(game)
+        val lp = frameLayoutParams(
+            (chrome.counterRight - width).toFloat(), chrome.counterY.toFloat(),
+            width.toFloat(), 1f,
+        )
+        lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+        counterRow.layoutParams = lp
+    }
+
+    private fun renderPageDigits(current: Int, pages: Int) {
+        val chrome = Games.listChrome(game)
+        val strip = pageStrip
+        val usable = strip != null && strip.width >= 10 && strip.width % 10 == 0
+        if (!usable) {
+            // Text fallback carries the whole "Página X / Y" label.
+            pageTotalRow.visibility = View.GONE
+            pageCurRow.visibility = View.VISIBLE
+            pageCurFallback.text = "Página $current / $pages"
+            val lp = frameLayoutParams(
+                chrome.pageCurrentX.toFloat(), chrome.pageY.toFloat(),
+                40f, 20f,
+            )
+            lp.width = ViewGroup.LayoutParams.WRAP_CONTENT
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+            pageCurRow.layoutParams = lp
+            return
+        }
+        pageCurRow.visibility = View.VISIBLE
+        pageTotalRow.visibility = View.VISIBLE
+        fillPageSlot(pageCurRow, current.toString(), strip)
+        fillPageSlot(pageTotalRow, pages.toString(), strip)
+        anchorPageSlot(pageCurRow, chrome.pageCurrentX)
+        anchorPageSlot(pageTotalRow, chrome.pageTotalX)
+    }
+
+    private fun fillPageSlot(row: LinearLayout, text: String, strip: Bitmap) {
+        row.removeAllViews()
+        val cellW = strip.width / 10
+        val cellH = strip.height
+        for (ch in text) {
+            if (ch.isDigit()) {
+                row.addView(
+                    digitView(strip, ch - '0', cellW, cellH),
+                    LinearLayout.LayoutParams(cellW, cellH),
+                )
+            }
+        }
+    }
+
+    private fun anchorPageSlot(row: LinearLayout, anchorX: Int) {
+        val chrome = Games.listChrome(game)
+        val width = (row.childCount * (pageStrip?.width?.div(10) ?: 15)).toFloat()
+        val lp = frameLayoutParams(anchorX.toFloat(), chrome.pageY.toFloat(), width, 20f)
+        lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+        row.layoutParams = lp
+    }
+
+    private fun digitView(strip: Bitmap, digit: Int, cellW: Int, cellH: Int): ImageView =
+        ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            setImageBitmap(Bitmap.createBitmap(strip, digit * cellW, 0, cellW, cellH))
+        }
+
+    private fun renderDetail(
+        poolRows: List<CollectionRow>,
+        foreignRows: List<CollectionRow>,
+        ownedInPool: Int,
+    ) {
+        val selected = selectedId
+        val row = (poolRows + foreignRows).firstOrNull { it.id == selected }
+        if (row != null) {
+            detailArt.visibility = View.VISIBLE
+            detailArt.setImageBitmap(cardArt.full(row.id))
+            detailText.text = buildString {
+                append(row.name)
+                append('\n')
+                append(
+                    when {
+                        !row.availableHere && row.owned ->
+                            "No disponible en ${Games.label(game)} · x${row.copies}"
+                        row.owned -> "x${row.copies}"
+                        else -> "Bloqueada · gana duelo para desbloquearla"
+                    },
+                )
+                append('\n')
+                append("Disponible en: ")
+                append(
+                    if (row.usableGames.isEmpty()) "Ningún juego conocido"
+                    else row.usableGames.joinToString(", "),
+                )
+            }
+            return
+        }
+        // Nothing selected: header + the existing section context strings.
+        detailArt.visibility = View.GONE
+        detailText.text = buildString {
+            append(CollectionPresenter.headerText(poolIds.size, ownedInPool))
+            if (foreignOn) {
+                append('\n')
+                append(
+                    if (foreignRows.isEmpty()) {
+                        "${CollectionPresenter.FOREIGN_SECTION}: ninguna poseída"
+                    } else {
+                        "${CollectionPresenter.FOREIGN_SECTION} (poseídas fuera de ${Games.label(game)})"
+                    },
+                )
+            }
+        }
+    }
+
+    private fun changePage(delta: Int) {
+        val poolRows = CollectionPresenter.rows(poolIds, owned, maskById, gameBit, names)
+        val foreignRows =
+            if (foreignOn) CollectionPresenter.foreignRows(owned, maskById, gameBit, names)
+            else emptyList()
+        val pages = CollectionPresenter.pageCount(
+            poolRows.size + foreignRows.size, CollectionPresenter.PAGE_SIZE,
+        )
+        val next = (pageIndex + delta).coerceIn(0, pages - 1)
+        if (next != pageIndex) {
+            pageIndex = next
+            selectedId = null
+            render()
+        }
+    }
+
+    // ---------------------------------------------------------------- chrome
+
+    /**
+     * Procedural card back: no original back bitmap exists in the packs
+     * (L32 - `list/back_*` are navigation buttons), so this mirrors the
+     * duel screen's dark-red vortex style with the same palette.
+     */
+    private var cachedBack: Bitmap? = null
+
+    private fun cardBack(): Bitmap {
+        cachedBack?.let { return it }
+        val width = CollectionFrame.CELL_W.toInt()
+        val height = CollectionFrame.CELL_H.toInt()
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(Color.rgb(58, 12, 18))
+        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+            color = Color.rgb(196, 120, 40)
+        }
+        canvas.drawRect(3f, 3f, width - 3f, height - 4f, border)
+        val inner = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.5f
+            color = Color.rgb(140, 40, 30)
+        }
+        val cx = width / 2f
+        val cy = height / 2f
+        for (r in listOf(6f, 10f, 14f, 18f)) canvas.drawCircle(cx, cy, r, inner)
+        cachedBack = bitmap
+        return bitmap
+    }
+
+    /** Language-suffixed candidates: Spanish art first (port renders es).
+     *  `{l}` carries its own position: `back_on_{l}` -> `back_on_s`,
+     *  `{l}_back1` -> `s_back1` (joey names the language as a prefix). */
+    private fun localized(base: String): List<String> =
+        listOf(base.replace("{l}", "s"), base.replace("{l}", ""), base.replace("{l}", "e"))
+
+    private fun chromeAny(vararg paths: String): Bitmap? {
+        for (path in paths) for (candidate in localized(path)) {
+            chromeArt.load(candidate)?.let { return it }
+        }
+        return null
+    }
+
+    /** Decoded off the UI thread (L35), applied on the main thread. */
+    private fun loadChromeArt() {
+        val chrome = Games.listChrome(game)
+        val bgBm = chromeAny("list/list_bg", "list/list_bg#s0", "list/list_bg#e0")
+        val titleBm = chromeAny(chrome.titlePath)
+        val backOff = chromeAny(chrome.backOffPath)
+        val backOn = chromeAny(chrome.backOnPath)
+        val prevIdle = chromeAny("${chrome.prevPath}1", chrome.prevPath)
+        val prevPush = chromeAny("${chrome.prevPath}2")
+        val nextIdle = chromeAny("${chrome.nextPath}1", chrome.nextPath)
+        val nextPush = chromeAny("${chrome.nextPath}2")
+        val pageBm = chromeAny(chrome.pageFontPath)?.let { keyGreen(it) }
+        val counterBm = chromeAny(chrome.counterPath)?.let { keyGreen(it) }
+        mainHandler.post {
+            if (isFinishing || isDestroyed) return@post
+            bgBm?.let { bg.setImageBitmap(it) }
+            titleBm?.let {
+                titleView.setImageBitmap(it)
+                val lp = titleView.layoutParams as FrameLayout.LayoutParams
+                lp.width = it.width
+                lp.height = it.height
+                titleView.layoutParams = lp
+            }
+            pageStrip = pageBm
+            counterStrip = counterBm
+            backOff?.let { off ->
+                backView.setImageBitmap(off)
+                val lp = backView.layoutParams as FrameLayout.LayoutParams
+                lp.width = off.width
+                lp.height = off.height
+                backView.layoutParams = lp
+                val on = backOn
+                if (on != null) {
+                    backView.setOnTouchListener { _, event ->
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> backView.setImageBitmap(on)
+                            MotionEvent.ACTION_UP -> {
+                                backView.setImageBitmap(off)
+                                backView.performClick()
+                            }
+                            MotionEvent.ACTION_CANCEL -> backView.setImageBitmap(off)
+                        }
+                        true
+                    }
+                }
+            }
+            prevIdle?.let { applyArrowArt(prevButton, it, prevPush) }
+            nextIdle?.let { applyArrowArt(nextButton, it, nextPush) }
+            render()   // digits + selection frame pick up the loaded art
+        }
+    }
+
+    /** Green-chroma key for strips (the digit art ships on #00FF00). */
+    private fun keyGreen(source: Bitmap): Bitmap = ChromeArt.chromaGreen(source)
+
+    private fun applyArrowArt(view: TextView, idle: Bitmap, pressed: Bitmap?) {
+        val idleDrawable = BitmapDrawable(resources, idle)
+        val pressedDrawable = pressed?.let { BitmapDrawable(resources, it) }
+        view.text = ""
+        view.background = idleDrawable
+        val lp = view.layoutParams as FrameLayout.LayoutParams
+        lp.width = idle.width
+        lp.height = idle.height
+        view.layoutParams = lp
+        view.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> if (pressedDrawable != null) v.background = pressedDrawable
+                MotionEvent.ACTION_UP -> {
+                    v.background = idleDrawable
+                    v.performClick()
+                }
+                MotionEvent.ACTION_CANCEL -> v.background = idleDrawable
+            }
+            true
+        }
+    }
+
+    // ---------------------------------------------------------------- dialog
+
+    /** EXISTING detail dialog, unchanged (S10 semantics preserved). */
     private fun showCardDialog(row: CollectionRow, foreign: Boolean) {
         val usable = if (row.usableGames.isEmpty()) {
             "Ningún juego conocido"
@@ -202,7 +729,55 @@ class CollectionActivity : Activity() {
             .show()
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    /**
+     * Full-frame host that pages the grid on clear horizontal drags while
+     * taps keep reaching the cells (intercept only past touch slop with
+     * |dx|>|dy| - the child click is then cancelled, so swipes never
+     * select a card).
+     */
+    private class SwipeHost(context: Context, private val onSwipe: (Int) -> Unit) : FrameLayout(context) {
+
+        private val slop = ViewConfiguration.get(context).scaledTouchSlop
+        private var startX = 0f
+        private var startY = 0f
+        private var swiping = false
+
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = ev.x
+                    startY = ev.y
+                    swiping = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.x - startX
+                    val dy = ev.y - startY
+                    if (kotlin.math.abs(dx) > slop && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
+                        swiping = true
+                        return true
+                    }
+                }
+            }
+            return super.onInterceptTouchEvent(ev)
+        }
+
+        override fun onTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_UP -> {
+                    if (swiping) {
+                        onSwipe(if (ev.x - startX < 0f) 1 else -1)
+                        swiping = false
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    swiping = false
+                    return true
+                }
+            }
+            return true
+        }
+    }
 
     companion object {
         const val EXTRA_GAME = "game"
