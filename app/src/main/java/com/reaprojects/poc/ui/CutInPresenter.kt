@@ -1,0 +1,300 @@
+package com.reaprojects.poc.ui
+
+import com.reaprojects.poc.audio.PocEvent
+
+/**
+ * T11f/S11.3: summon/attack cut-in state machine for ONE overlay slot.
+ *
+ * Pure Kotlin (no Android types), JVM-tested ([CutInPresenterTest]). It
+ * consumes the EXISTING [PocEvent]s produced by the audio pipeline's
+ * StateDiffDetector (reused through its public API - no second detector)
+ * and emits at most one [CutInModel] per call for the view.
+ *
+ * ## Art mapping (per-game inventory evidence, `chrome/<c>/bust_up/`)
+ *
+ * See [CutInArt] for the full table and the source scene scripts
+ * (`summon.txt`, `reaction*.txt`, `win.txt`, `lose.txt` - Shift-JIS
+ * comments). Language suffix `s` = Spanish, the port's language (L27),
+ * the same rule `Games.listChrome` applies to its `{l}` paths.
+ *
+ * ## Rules (parent-decided design)
+ *
+ * 1. ONE cut-in at a time: a new event outside the rate window REPLACES
+ *    the current cut-in.
+ * 2. Priority summon > reaction > number-only:
+ *    - inside one batch a summon bust wins and the batch's latest damage
+ *      amount rides along as its number,
+ *    - while a summon bust is active a Damage shows ONLY the number and
+ *      keeps the summon bust (the reaction art is suppressed),
+ *    - a number-only model never displaces an existing bust.
+ * 3. Rate limit: at most one BUST per [MIN_BUST_INTERVAL_MS] (1.2 s).
+ *    Events arriving inside the window are dropped from the stream and
+ *    coalesced into `pending` (intermediates dropped, LATEST kept);
+ *    [tick] flushes the pending model once the window is free (the
+ *    Activity ticks when the current cut-in hides).
+ *    Models that change no art (kaiba's card-only summon) and the
+ *    number-attached to an active summon bust are exempt - neither
+ *    churns the art the window exists to protect.
+ * 4. Missing/unmapped art never crashes: the presenter emits path
+ *    STRINGS (or null) and the view decides what it can load.
+ */
+class CutInPresenter(
+    private val game: String,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val minBustIntervalMs: Long = MIN_BUST_INTERVAL_MS,
+) {
+
+    /**
+     * What the view shows for one cut-in: original bust art under
+     * `chrome/<c>/` ([artPath], null = no bust), the floating damage
+     * number ([text], null = none), how long to show it, and the card
+     * the detail panel should present while it shows ([detailCardId],
+     * null = leave the panel alone).
+     */
+    data class CutInModel(
+        val artPath: String?,
+        val text: String?,
+        val durationMs: Long,
+        val detailCardId: Int?,
+    )
+
+    /** Card the CURRENT cut-in presents in the detail panel (last emitted). */
+    var detailCardId: Int? = null
+        private set
+
+    /** When the last art-changing model was emitted (rate window anchor). */
+    private var lastBustAt: Long? = null
+
+    /** The active summon bust (art, card, absolute expiry) - drives rule 2. */
+    private var summonArtPath: String? = null
+    private var summonCardId: Int? = null
+    private var summonUntil: Long = 0L
+
+    /** Overflow slot: latest rate-limited candidate, flushed by [tick]. */
+    private var pending: Candidate? = null
+
+    // ------------------------------------------------------------- events
+
+    /** Handles one diff batch (the Activity's delivery shape). */
+    fun onEvents(events: List<PocEvent>): CutInModel? {
+        val candidate = select(events) ?: return null
+        return accept(candidate)
+    }
+
+    /** Single-event convenience (delegates to [onEvents]). */
+    fun onEvent(event: PocEvent): CutInModel? = onEvents(listOf(event))
+
+    /**
+     * Flushes the rate-limited LATEST candidate once the window is free.
+     * The Activity calls this when a cut-in hides (and re-arms through
+     * [pendingDueInMs] while something is still pending). Returns null
+     * when there is nothing to flush or the window is still closing.
+     */
+    fun tick(): CutInModel? {
+        val overflow = pending ?: return null
+        val last = lastBustAt ?: return null
+        val now = clock()
+        if (now - last < minBustIntervalMs) return null
+        pending = null
+        return emit(overflow, now)
+    }
+
+    /** Milliseconds until [tick] could flush, or null when nothing pending. */
+    fun pendingDueInMs(): Long? {
+        if (pending == null) return null
+        val last = lastBustAt ?: return 0L
+        return (last + minBustIntervalMs - clock()).coerceAtLeast(0L)
+    }
+
+    // ---------------------------------------------------------- selection
+
+    /**
+     * Batch -> ONE candidate (rule 2):
+     * - a summon wins and carries the batch's latest damage amount as
+     *   its number,
+     * - otherwise the LATEST qualifying event wins (the detector emits
+     *   `duel_won` last, so a win is never displaced by earlier damage).
+     */
+    private fun select(events: List<PocEvent>): Candidate? {
+        var summon: Candidate? = null
+        var latestDamage: PocEvent.Damage? = null
+        val others = mutableListOf<Candidate>()
+        for (event in events) {
+            when (event) {
+                is PocEvent.MonsterSummoned -> summon = summonCandidate(event)
+                is PocEvent.Damage -> {
+                    latestDamage = event
+                    others += reactionCandidate(event)
+                }
+                is PocEvent.DuelWon -> others += winCandidate(event)
+                else -> Unit
+            }
+        }
+        if (summon != null) {
+            return summon.withText(latestDamage?.let { "${it.amount}" })
+        }
+        return others.lastOrNull()
+    }
+
+    // ----------------------------------------------------------- accepting
+
+    private fun accept(candidate: Candidate): CutInModel? {
+        // Nothing presentable at all (e.g. an event whose art does not
+        // exist for an unknown pack) -> no action, never a crash.
+        if (candidate.artPath == null && candidate.text == null && candidate.detailCardId == null) return null
+        val now = clock()
+
+        // Rule 2: damage during an ACTIVE summon bust -> number attached
+        // to the SAME bust for its remaining time; no art change, so the
+        // rate window (art churn protection) does not apply.
+        if (!candidate.summon && candidate.text != null && summonArtPath != null && now < summonUntil) {
+            return emitModel(
+                CutInModel(
+                    artPath = summonArtPath,
+                    text = candidate.text,
+                    durationMs = summonUntil - now,
+                    detailCardId = summonCardId,
+                ),
+            )
+        }
+
+        val changesArt = candidate.artPath != null || candidate.text != null
+        if (changesArt) {
+            val last = lastBustAt
+            if (last != null && now - last < minBustIntervalMs) {
+                pending = candidate  // drop intermediate, keep LATEST
+                return null
+            }
+        }
+        return emit(candidate, now)
+    }
+
+    private fun emit(candidate: Candidate, now: Long): CutInModel {
+        val model = CutInModel(
+            artPath = candidate.artPath,
+            text = candidate.text,
+            durationMs = candidate.durationMs,
+            detailCardId = candidate.detailCardId,
+        )
+        if (candidate.artPath != null) {
+            // This emission changes the art: it supersedes any older
+            // pending event (the incoming event IS the latest now) and
+            // (re)anchors the rate window.
+            pending = null
+            lastBustAt = now
+            if (candidate.summon) {
+                summonArtPath = candidate.artPath
+                summonCardId = candidate.detailCardId
+                summonUntil = now + candidate.durationMs
+            } else {
+                summonArtPath = null
+                summonCardId = null
+                summonUntil = 0L
+            }
+        }
+        return emitModel(model)
+    }
+
+    private fun emitModel(model: CutInModel): CutInModel {
+        detailCardId = model.detailCardId
+        return model
+    }
+
+    // --------------------------------------------------------- candidates
+
+    private fun summonCandidate(event: PocEvent.MonsterSummoned) = Candidate(
+        artPath = CutInArt.summon(game),
+        text = null,
+        durationMs = SUMMON_MS,
+        detailCardId = event.cardId,
+        summon = true,
+    )
+
+    private fun reactionCandidate(event: PocEvent.Damage) = Candidate(
+        artPath = CutInArt.reaction(game, event.side),
+        text = "${event.amount}",
+        durationMs = REACTION_MS,
+        detailCardId = null,
+        summon = false,
+    )
+
+    private fun winCandidate(event: PocEvent.DuelWon) = Candidate(
+        artPath = CutInArt.win(game, event.winner),
+        text = null,
+        durationMs = WIN_MS,
+        detailCardId = null,
+        summon = false,
+    )
+
+    /** Internal model: a candidate with nothing presentable is no action. */
+    private data class Candidate(
+        val artPath: String?,
+        val text: String?,
+        val durationMs: Long,
+        val detailCardId: Int?,
+        val summon: Boolean,
+    ) {
+        fun withText(text: String?): Candidate = copy(text = text ?: this.text)
+    }
+
+    companion object {
+        /** Summon bust dwell (parent: ~1.4 s). */
+        const val SUMMON_MS = 1400L
+
+        /** Reaction bust + number dwell (parent: number ~0.9 s). */
+        const val REACTION_MS = 900L
+
+        /** Win/lose bust dwell (documented inference - no parent figure). */
+        const val WIN_MS = 1600L
+
+        /** Rate limit: max one art-changing cut-in per 1.2 s. */
+        const val MIN_BUST_INTERVAL_MS = 1200L
+    }
+}
+
+/**
+ * T11f: the ORIGINAL bust-up art per event and game, mapped from the
+ * bundled scene scripts under `chrome/<c>/bust_up/` (inventory evidence,
+ * paths verified inside `assets-built/<game>/chrome/<c>/bust_up/`):
+ *
+ * | game  | source script            | mapped art                            |
+ * |-------|--------------------------|---------------------------------------|
+ * | yugi  | `summon.txt`             | `shoukan/shoukan_1?.yga` (`?`=lang, 694x247 bust) -> `shoukan_1s` (Spanish) |
+ * | joey  | `summon.txt`/`summon2.txt` | `summon/reaction11.bmp` ("JOEY" layer shared by BOTH card scenes = generic) |
+ * | kaiba | `summon.txt`             | NONE - every layer maps to `null.bmp`; only per-card `blueeyes/` art exists -> skip cut-in (documented fallback) |
+ * | yugi  | `reaction_d1.txt`/`reaction_o1.txt` | `reaction/yugi_d1_1.bmp` (800x398) / `reaction/yugi_o1_1.bmp` (800x292) |
+ * | kaiba | `reaction01.txt`/`reaction02.txt`   | `reaction/reaction01_1.bmp` (703x330) / `reaction02_1.bmp` (276x583) |
+ * | joey  | `reaction01.txt`/`reaction02.txt`   | `reaction/reaction01.bmp` (504x240) / `reaction02.bmp` (336x547) |
+ * | yugi/kaiba | `win.txt`/`lose.txt`  | `win/win03?.yga` / `win/lose03?.yga` -> `...3s` (Spanish) |
+ * | joey  | `win.txt`/`lose.txt`     | `win/reaction09.bmp` (kachi=win) / `win/reaction14.bmp` (make=lose) |
+ *
+ * The per-SIDE split (first series = the player's damage reaction,
+ * second = the opponent's) is a DOCUMENTED INFERENCE: the scene scripts
+ * name variants (`d`/`o` in yugi, numbered 01/02 elsewhere) without
+ * side semantics; both seats show the same character bust, so the split
+ * only gives the two seats visual variety.
+ */
+object CutInArt {
+
+    /** Generic summon bust, or null when the game ships none (kaiba). */
+    fun summon(game: String): String? = when (game) {
+        "yugi" -> "bust_up/shoukan/shoukan_1s"
+        "joey" -> "bust_up/summon/reaction11"
+        else -> null  // kaiba: summon.txt maps every layer to null.bmp
+    }
+
+    /** Reaction bust for the seat that took the damage (0 = player). */
+    fun reaction(game: String, side: Int): String? = when (game) {
+        "yugi" -> if (side == 0) "bust_up/reaction/yugi_d1_1" else "bust_up/reaction/yugi_o1_1"
+        "kaiba" -> if (side == 0) "bust_up/reaction/reaction01_1" else "bust_up/reaction/reaction02_1"
+        "joey" -> if (side == 0) "bust_up/reaction/reaction01" else "bust_up/reaction/reaction02"
+        else -> null
+    }
+
+    /** Win/lose bust for [winner] (0 = player won, 1 = opponent won). */
+    fun win(game: String, winner: Int): String? = when (game) {
+        "yugi", "kaiba" -> if (winner == 0) "bust_up/win/win03s" else "bust_up/win/lose03s"
+        "joey" -> if (winner == 0) "bust_up/win/reaction09" else "bust_up/win/reaction14"
+        else -> null
+    }
+}

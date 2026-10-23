@@ -91,6 +91,21 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var audioEvents: DuelEventListener
     private var duelBegun = false
 
+    // Cut-ins (T11f/S11.3): same detector output as audio, second consumer.
+    private lateinit var cutIn: CutInPresenter
+    private lateinit var cutInOverlay: CutInOverlay
+
+    /**
+     * Card the detail panel presents while a summon cut-in shows
+     * (reference behavior: the panel shows the involved card). Released
+     * on hide - the panel then KEEPS that card until the next publish
+     * falls back to the selection path or the player taps something
+     * (documented choice: keep, no restore-to-previous snapshot).
+     */
+    private var cutInDetailHold: Int? = null
+    private val cutInHider = Runnable { onCutInHidden() }
+    private val cutInTick = Runnable { runCutInTick() }
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
     private var poolsHandle = 0L
@@ -204,6 +219,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         audioDirector.setMuted(getSharedPreferences(PREFS_AUDIO, MODE_PRIVATE).getBoolean(KEY_MUTED, false))
         audioEvents = DuelEventListener { events -> onDuelEvents(events) }
 
+        // Cut-in state machine (T11f): maps the SAME diff events onto the
+        // summon/attack overlay + floating damage number.
+        cutIn = CutInPresenter(pack.game)
+
         val random = Random()
         // Saved deck (S6/S10): validated against THIS game's pool; an
         // invalid/corrupt deck falls back to a random bundle deck with the
@@ -248,6 +267,8 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     override fun onDestroy() {
         super.onDestroy()
         mainHandler.removeCallbacks(bannerHider)
+        mainHandler.removeCallbacks(cutInHider)
+        mainHandler.removeCallbacks(cutInTick)
         if (::controller.isInitialized) controller.shutdown()
         if (::audioDirector.isInitialized) audioDirector.release()
         if (poolsHandle != 0L) NativeEngine.destroyPools(poolsHandle)
@@ -442,6 +463,20 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         }
         lockAspect(opponentOverlay)
         frameContainer.addView(opponentOverlay, frameLayout(160f, 270f, 480f, 60f))
+
+        // Cut-in overlay (T11f/S11.3): bust art + floating damage number.
+        // Added BELOW the popup host (z-order rule: the interactive popup
+        // host sits ABOVE the non-blocking cut-in) and it is never
+        // clickable/focusable, so taps always fall through (demo mode
+        // included - cut-ins may show but never block the loop).
+        cutInOverlay = CutInOverlay(this) { path ->
+            if (::chromeArt.isInitialized) chromeArt.load(path) else null
+        }
+        frameContainer.addView(
+            cutInOverlay,
+            frameLayout(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
+        )
+        for (view in cutInOverlay.aspectViews()) lockAspect(view)
 
         // Popup host: contextual menus live here, inside the transform.
         // Deliberately NOT clickable: empty areas must fall through to the
@@ -1049,6 +1084,13 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
     /** Keeps the panel synced with the selection across state publishes. */
     private fun renderDetailForSelection(state: DuelState) {
+        // T11f: while a summon cut-in shows, its card wins over the hand
+        // selection (reference: the panel shows the involved card).
+        val hold = cutInDetailHold
+        if (hold != null) {
+            catalogById[hold]?.let { updateDetail(it) }
+            return
+        }
         if (selectedHandIndex in state.hand[0].indices) {
             updateDetail(catalogById[state.hand[0][selectedHandIndex]])
         }
@@ -1105,11 +1147,53 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
     // ------------------------------------------------------------ audio
 
-    /** Diff-event sink (main thread): playback + trap-prompt popup. */
+    /** Diff-event sink (main thread): playback + cut-in + trap prompt. */
     private fun onDuelEvents(events: List<com.reaprojects.poc.audio.PocEvent>) {
         audioDirector.onEvents(events)
+        // T11f: second consumer of the SAME detector output - one
+        // cut-in model at a time, non-blocking (see CutInPresenter).
+        showCutIn(cutIn.onEvents(events))
         // WindowOpen: the popup appears with the next state publish; the
         // audio cue is the only immediate feedback (kept from T7).
+    }
+
+    // -------------------------------------------------------- cut-ins (T11f)
+
+    /**
+     * Shows one [CutInPresenter.CutInModel]: presents its card in the
+     * detail panel (hold), hands the model to the overlay and arms the
+     * hide timer (replacing any previous one - one cut-in at a time).
+     */
+    private fun showCutIn(model: CutInPresenter.CutInModel?) {
+        if (model == null) return
+        if (model.detailCardId != null) {
+            cutInDetailHold = model.detailCardId
+            catalogById[model.detailCardId]?.let { updateDetail(it) }
+        }
+        mainHandler.removeCallbacks(cutInHider)
+        mainHandler.removeCallbacks(cutInTick)
+        cutInOverlay.show(model)
+        mainHandler.postDelayed(cutInHider, model.durationMs)
+    }
+
+    /** Hide timer: fade out, release the detail hold, flush pending work. */
+    private fun onCutInHidden() {
+        cutInOverlay.hideAnimated()
+        cutInDetailHold = null  // KEEP the involved card (documented choice)
+        runCutInTick()
+    }
+
+    /**
+     * Rate-limit flush: shows the coalesced LATEST rate-limited event
+     * once the window is free; re-arms while something stays pending.
+     */
+    private fun runCutInTick() {
+        val next = cutIn.tick()
+        if (next != null) {
+            showCutIn(next)
+            return
+        }
+        cutIn.pendingDueInMs()?.let { delay -> mainHandler.postDelayed(cutInTick, delay) }
     }
 
     private fun toggleMute() {
