@@ -17,6 +17,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.Random
+import kotlin.math.roundToInt
 
 /**
  * Rock-paper-scissors first-player screen (S11.6/T11b), the original's
@@ -28,6 +29,11 @@ import java.util.Random
  * screen ("Empate - elige de nuevo"), exactly like the original loop.
  *
  * Chrome art used per game (all under chrome/<y|k|j>/janken/):
+ * - header (T12): "Selecciona tu mano" as LITERAL art - yugi/joey
+ *   `bg_mid_m2_s.bmp` (400x100 strip, text baked in), kaiba
+ *   `jya_select2s.png` (351x50, transparent; janken.txt "// SELECT
+ *   YOUR HAND") - see [Games.rpsHeader]; the text header is the
+ *   fallback when the art does not resolve.
  * - hands: `jya_gu_1.bmp` (piedra), `jya_pa_1.bmp` (papel),
  *   `jya_cyo_1.bmp` (tijera) - shipped by the 3 games (200x200/206x200
  *   24bpp); text buttons fall back if an art file is missing.
@@ -54,6 +60,7 @@ class RpsActivity : Activity() {
     private lateinit var chrome: ChromeArt
 
     private lateinit var pickBar: LinearLayout
+    private lateinit var header: View
     private lateinit var banner: TextView
     private lateinit var resultImage: ImageView
     private lateinit var continueButton: Button
@@ -98,12 +105,37 @@ class RpsActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
         }
-        column.addView(TextView(this).apply {
-            text = "Selecciona tu mano"
+
+        // T12: the original ships "Selecciona tu mano" as LITERAL art in
+        // every pack (yugi/joey bg_mid_m2_s strip, kaiba jya_select2s -
+        // see Games.rpsHeader); the text header stays as fallback when
+        // the art does not resolve. Aspect kept native (no container
+        // transform here, so sizing the view to the bitmap ratio IS the
+        // L38 aspect-lock), centered at the top of the column. Hidden
+        // once the result shows: the prompt no longer applies and the
+        // result art owns the column (keeps the stack inside 16:9).
+        header = chrome.load(Games.rpsHeader(game))?.let { art ->
+            val widthPx = resources.displayMetrics.widthPixels * art.width / 800f
+            val heightPx = widthPx * art.height / art.width
+            ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    widthPx.roundToInt(),
+                    heightPx.roundToInt(),
+                ).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    topMargin = dp(8)
+                }
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setImageBitmap(art)
+                contentDescription = HEADER_TEXT
+            }
+        } ?: TextView(this).apply {
+            text = HEADER_TEXT
             textSize = 28f
             setTextColor(0xFFFFFFFF.toInt())
             gravity = Gravity.CENTER
-        })
+        }
+        column.addView(header)
 
         pickBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (hand in RpsPresenter.Hand.values()) {
@@ -189,6 +221,9 @@ class RpsActivity : Activity() {
 
     private fun showResult(outcome: RpsPresenter.Outcome.Decided) {
         for (i in 0 until pickBar.childCount) pickBar.getChildAt(i).isEnabled = false
+        // The pick prompt no longer applies; the result art owns the
+        // column from here (keeps header+hands+result inside 16:9).
+        header.visibility = View.GONE
         val artPath = if (outcome.playerWon) RESULT_FIRST else RESULT_SECOND
         val art = chrome.load(artPath)
         if (art != null) {
@@ -225,6 +260,9 @@ class RpsActivity : Activity() {
         const val EXTRA_GAME = "game"
         const val EXTRA_AI_LEVEL = "ai_level"
         const val EXTRA_FULL_DECK = "full_deck"
+
+        /** Pick-prompt literal; also the header art's contentDescription. */
+        const val HEADER_TEXT = "Selecciona tu mano"
 
         /** Auto-advance delay after the result art appears (T11b design). */
         const val ADVANCE_DELAY_MS = 1500L

@@ -6,22 +6,23 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.view.Gravity
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.FrameLayout
-import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import kotlin.math.roundToInt
 
 /**
- * Per-game TITLE/MENU screen (S11.1/T11b): the original chrome art from
- * the content bundle (fullscreen landscape) with the five original menu
- * entries. Navigation mapping lives in [TitlePresenter] (JVM-tested);
- * this class renders and wires it.
+ * Per-game TITLE/MENU screen (S11.1/T11b, art fidelity T12): the
+ * original chrome art from the content bundle (fullscreen landscape)
+ * with the five original menu entries. Navigation mapping lives in
+ * [TitlePresenter] (JVM-tested); this class renders and wires it.
  *
  * Chrome art used per game (verified against the bundle title folders):
  * - background: yugi `title/title2e.bmp` (the full English title screen:
@@ -34,9 +35,24 @@ import android.widget.TextView
  *   (24bpp green-screen, `#00FF00` keyed out through
  *   [ChromeArt.loadColorKey]); yugi needs no overlay because its logo is
  *   already part of `title2e.bmp`.
- * - menu buttons: `title/menu_e_duel.bmp` for "Modo Duelo" in yugi and
- *   kaiba; every other entry (and all of joey's) falls back to a styled
- *   text button - see [TitlePresenter.menuArt].
+ * - menu (T12): ONE original block image `title/menu_s_ani0` with all
+ *   five Spanish labels baked in (yugi/kaiba 347x240, joey 400x250;
+ *   `menu_e_ani0` as pack fallback) rendered at NATIVE aspect - the
+ *   original ships no per-entry art, so each entry owns a transparent
+ *   hit row over the block sized by [TitlePresenter.rowFor] (measured
+ *   text bands), keeping `contentDescription = entry.label` for
+ *   accessibility/uiautomator. Press shows the `ani1` glow frame (the
+ *   `_d` family is the duel submenu, not a pressed state). When no
+ *   block resolves, the previous styled text-button column is kept as
+ *   fallback.
+ *
+ * Layout note (L38 aspect policy): the title screen has no per-axis
+ * container transform (only the background is FIT_XY), so aspect-lock
+ * = the block container is sized to the bitmap's native ratio and the
+ * row views are laid out inside it; no counter-scale is needed. The
+ * block keeps the ORIGINAL horizontal proportion of the 800x600 canvas
+ * (347/800, 400/800), capped to the height budget left under the logo
+ * so the centered column never clips on 16:9 screens.
  *
  * "Modo Duelo" goes through the RPS flow (S11.6) with the persisted
  * options (Opciones: AI difficulty 1..9, Joey-only Full Deck, master
@@ -48,6 +64,9 @@ class TitleActivity : Activity() {
     private lateinit var presenter: TitlePresenter
     private lateinit var options: GameOptions
     private lateinit var chrome: ChromeArt
+
+    /** dp height the logo overlay occupies in the column (0 when absent). */
+    private var logoSpacePx = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -82,10 +101,12 @@ class TitleActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
         }
 
-        // Logo overlay (top-center) where the background lacks it.
+        // Logo overlay (top-center) layered over the background where it
+        // is not already baked in (yugi has none).
         val logoPath = TITLE_LOGO[game]
         val logo = logoPath?.let { chrome.loadColorKey(it) }
         if (logo != null) {
+            logoSpacePx = dp(180) + dp(8)
             column.addView(ImageView(this@TitleActivity).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(320), dp(180)).apply {
                     gravity = Gravity.CENTER_HORIZONTAL
@@ -96,8 +117,15 @@ class TitleActivity : Activity() {
             })
         }
 
-        for (entry in presenter.entries) {
-            column.addView(menuView(entry))
+        // Original menu block + hit rows; styled text buttons when the
+        // pack ships no block art (see the class doc).
+        val block = presenter.menuBlock().firstNotNullOfOrNull { chrome.load(it) }
+        if (block != null) {
+            column.addView(blockView(block))
+        } else {
+            for (entry in presenter.entries) {
+                column.addView(menuView(entry))
+            }
         }
         root.addView(
             column,
@@ -110,31 +138,108 @@ class TitleActivity : Activity() {
         setContentView(root)
     }
 
-    private fun menuView(entry: TitleEntry): android.view.View {
-        val art = presenter.menuArt(entry)?.let { chrome.load(it) }
+    /**
+     * The original menu block: one bitmap-sized container at native
+     * aspect holding the art plus one transparent hit row per entry
+     * (fractions measured from the art's own text bands - see
+     * [TitlePresenter]). While a row is pressed the container swaps to
+     * the `ani1` glow frame of the same block; releasing restores the
+     * static frame and fires the row's click.
+     */
+    private fun blockView(art: Bitmap): android.view.View {
+        val glow = presenter.menuBlockPressed().firstNotNullOfOrNull { chrome.load(it) }
+
+        // Original horizontal proportion of the 800x600 canvas, native
+        // aspect kept, capped to the height budget left in the column.
+        val dm = resources.displayMetrics
+        var width = dm.widthPixels * art.width / 800f
+        var height = width * art.height / art.width
+        val budget = dm.heightPixels - logoSpacePx - dp(24)
+        if (budget > 0 && height > budget) {
+            height = budget.toFloat()
+            width = height * art.width / art.height
+        }
+
+        val image = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setImageBitmap(art)
+        }
+        val container = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(width.roundToInt(), height.roundToInt()).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                setMargins(0, dp(6), 0, dp(6))
+            }
+            addView(
+                image,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                ),
+            )
+        }
+
+        for (entry in presenter.entries) {
+            val row = presenter.rowFor(entry)
+            val topPx = (row.top * height).roundToInt()
+            val bottomPx = (row.bottom * height).roundToInt()
+            container.addView(
+                rowView(entry, image, art, glow),
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    bottomPx - topPx,
+                    Gravity.TOP,
+                ).apply { topMargin = topPx },
+            )
+        }
+        return container
+    }
+
+    /**
+     * Invisible hit target of one menu entry: the text label lives in
+     * the block art itself, so the label travels as `contentDescription`
+     * (accessibility + uiautomator taps by description, verified in T11b
+     * device runs).
+     */
+    @Suppress("ClickableViewAccessibility") // click goes through setOnClickListener
+    private fun rowView(
+        entry: TitleEntry,
+        image: ImageView,
+        art: Bitmap,
+        glow: Bitmap?,
+    ): android.view.View {
         val onClick = android.view.View.OnClickListener { onEntry(entry) }
-        return if (art != null) {
-            ImageButton(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(220), dp(110)).apply {
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    setMargins(0, dp(4), 0, dp(4))
+        return android.view.View(this).apply {
+            contentDescription = entry.label
+            isClickable = true
+            isFocusable = true
+            setOnClickListener(onClick)
+            if (glow != null) {
+                setOnTouchListener { _, event ->
+                    when (event.actionMasked) {
+                        android.view.MotionEvent.ACTION_DOWN -> image.setImageBitmap(glow)
+                        android.view.MotionEvent.ACTION_UP,
+                        android.view.MotionEvent.ACTION_CANCEL,
+                        -> image.setImageBitmap(art)
+                    }
+                    // false: the view itself keeps the gesture, so the
+                    // click listener still fires on ACTION_UP.
+                    false
                 }
-                scaleType = ImageView.ScaleType.FIT_CENTER
-                setImageBitmap(art)
-                contentDescription = entry.label
-                setOnClickListener(onClick)
             }
-        } else {
-            Button(this).apply {
-                text = entry.label
-                textSize = 18f
-                minHeight = dp(56)
-                layoutParams = LinearLayout.LayoutParams(dp(240), dp(60)).apply {
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    setMargins(dp(10), dp(4), dp(10), dp(4))
-                }
-                setOnClickListener(onClick)
+        }
+    }
+
+    /** Styled text-button column: fallback when no block art resolves. */
+    private fun menuView(entry: TitleEntry): android.view.View {
+        return Button(this).apply {
+            text = entry.label
+            textSize = 18f
+            minHeight = dp(56)
+            layoutParams = LinearLayout.LayoutParams(dp(240), dp(60)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                setMargins(dp(10), dp(4), dp(10), dp(4))
             }
+            setOnClickListener(android.view.View.OnClickListener { onEntry(entry) })
         }
     }
 

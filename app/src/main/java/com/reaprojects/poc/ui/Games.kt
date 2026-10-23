@@ -31,6 +31,22 @@ object Games {
         else -> "y"
     }
 
+    /**
+     * RPS "Selecciona tu mano" header art (S11.6/T12), relative to
+     * `chrome/<y|k|j>/`. Evidence (bundle `janken/` folders, decoded
+     * visually + CP932 `janken.txt`): yugi/joey bake the Spanish header
+     * into the 400x100 mid strip `bg_mid_m2_s` (its `_e` twin reads
+     * "select your hand"); kaiba ships only the English mid strip but
+     * its extension block adds `jya_select2{e,f,g,i,s}.png` with
+     * `janken.txt // SELECT YOUR HAND`, and the `_s` PNG (351x50,
+     * transparent) reads "Selecciona tu mano". Callers fall back to the
+     * literal text header when the art does not resolve.
+     */
+    fun rpsHeader(game: String): String = when (game) {
+        "kaiba" -> "janken/jya_select2s"
+        else -> "janken/bg_mid_m2_s"
+    }
+
     // ------------------------------------------- S11.4 deck screen (T11d)
 
     /**
