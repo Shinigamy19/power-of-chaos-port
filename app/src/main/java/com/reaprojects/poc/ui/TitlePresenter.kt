@@ -207,6 +207,15 @@ class TitlePresenter(private val game: String) {
     fun menuBlock(): List<String> = listOf("title/menu_s_ani0", "title/menu_e_ani0")
 
     /**
+     * Frame coords of the main block's top-left corner (T15), the
+     * packed CP932 `title.txt` anchor — see [Games.menuBlockOrigin]
+     * for the per-game evidence. [TitleActivity] anchors the block
+     * here on the fullscreen-stretched canvas instead of the T12
+     * centered column, which overlapped yugi's baked-in logo.
+     */
+    fun blockOrigin(): Games.BlockOrigin = Games.menuBlockOrigin(game)
+
+    /**
      * Glow frame shown while a row is pressed (down state) of the MAIN
      * block: `ani1` — the first glow frame of the SAME block, whose
      * five text bands align with `ani0`'s (verified per game).
@@ -238,6 +247,15 @@ class TitlePresenter(private val game: String) {
         "joey" -> listOf("title/menu_s_d_ani0", "title/menu_e_d_ani0")
         else -> listOf("title/menu_s_duel", "title/menu_e_duel")
     }
+
+    /**
+     * Frame coords of the duel-submenu block's top-left corner (T15),
+     * the packed CP932 `title.txt` anchor (line 19) — see
+     * [Games.duelBlockOrigin]. The submenu swaps to its OWN anchor
+     * (yugi 343 below the main block's 331; kaiba/joey coincide with
+     * the main block).
+     */
+    fun duelBlockOrigin(): Games.BlockOrigin = Games.duelBlockOrigin(game)
 
     /**
      * Press glow of the submenu: the `d_ani` family's first frame

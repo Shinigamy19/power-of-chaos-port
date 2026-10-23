@@ -133,6 +133,31 @@ class TitlePresenterTest {
         }
     }
 
+    // ------------------------------------------- T15 title.txt origins
+
+    @Test
+    fun `menu block origin matches the title txt anchor per game`() {
+        // CP932 `title.txt` line 11 (`menu_?_ani0.bmp` + 6-digit XXXYYY
+        // coord): yugi `227331`, kaiba `227330`, joey `200320`. These are
+        // the block's TRUE top-left in the original — lower half of the
+        // 800x600 canvas, below the logo (T15: the T12 centered column
+        // overlapped yugi's baked-in logo).
+        assertEquals(Games.BlockOrigin(227, 331), TitlePresenter("yugi").blockOrigin())
+        assertEquals(Games.BlockOrigin(227, 330), TitlePresenter("kaiba").blockOrigin())
+        assertEquals(Games.BlockOrigin(200, 320), TitlePresenter("joey").blockOrigin())
+    }
+
+    @Test
+    fun `duel submenu block origin matches the title txt anchor per game`() {
+        // CP932 `title.txt` line 19: yugi `menu_?_duel.bmp 227343`,
+        // kaiba `menu_?_duel.bmp 227330`, joey `menu_?_d_ani0.bmp
+        // 200320` (joey ships no `_duel` file — its `d_ani0` rest frame
+        // carries the same anchor as its main block).
+        assertEquals(Games.BlockOrigin(227, 343), TitlePresenter("yugi").duelBlockOrigin())
+        assertEquals(Games.BlockOrigin(227, 330), TitlePresenter("kaiba").duelBlockOrigin())
+        assertEquals(Games.BlockOrigin(200, 320), TitlePresenter("joey").duelBlockOrigin())
+    }
+
     // ------------------------------------------------------- T14 submenu
 
     @Test

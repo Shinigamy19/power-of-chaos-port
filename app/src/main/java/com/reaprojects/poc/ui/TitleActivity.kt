@@ -64,13 +64,26 @@ import kotlin.math.roundToInt
  *   Joey's baked copper "Rango del Duelista" plate is a rank display
  *   (not a row) and gets no hit slice.
  *
- * Layout note (L38 aspect policy): the title screen has no per-axis
- * container transform (only the background is FIT_XY), so aspect-lock
- * = the block container is sized to the bitmap's native ratio and the
- * row views are laid out inside it; no counter-scale is needed. The
- * block keeps the ORIGINAL horizontal proportion of the 800x600 canvas
- * (347/800, 400/800), capped to the height budget left under the logo
- * so the centered column never clips on 16:9 screens.
+ * Layout note (T15, L38 aspect policy): the block is ANCHORED at its
+ * original title.txt coords — [TitlePresenter.blockOrigin] /
+ * [TitlePresenter.duelBlockOrigin], the block's true top-left on the
+ * 800x600 canvas — scaled per-axis onto the fullscreen-stretched
+ * background (the same mapping its FIT_XY scaling applies). The T12
+ * centered column is gone: the original places the block in the LOWER
+ * half (y 320-343), below the logo ("título arriba y menú abajo", the
+ * user's report against the original screenshots), which the centered
+ * column overlapped for yugi (its logo is baked into the background
+ * with no overlay; kaiba/joey only looked right by coincidence). The
+ * block keeps its bitmap aspect at the native 800-canvas width
+ * proportion (347/800, 400/800), capped to the height budget left
+ * from the anchor to the screen bottom so it never clips on 16:9;
+ * when the cap shrinks it, the block keeps the anchor's original
+ * horizontal CENTERING (the title.txt x IS the centered position of
+ * the block). Row fractions, glow mechanics and contentDescription
+ * are unchanged. The styled text-button FALLBACK column is anchored
+ * at the same origin, so it also sits below the logo (clamped up only
+ * when the column would fall off the screen bottom; the fallback
+ * never triggers with the real bundles).
  *
  * "Duelo Individual" goes through the RPS flow (S11.6) with the
  * persisted options (Opciones: AI difficulty 1..9, Joey-only Full
@@ -83,9 +96,6 @@ class TitleActivity : Activity() {
     private lateinit var presenter: TitlePresenter
     private lateinit var options: GameOptions
     private lateinit var chrome: ChromeArt
-
-    /** dp height the logo overlay occupies in the column (0 when absent). */
-    private var logoSpacePx = 0
 
     /** Holds whichever block is visible (main menu or duel submenu). */
     private lateinit var stage: android.widget.FrameLayout
@@ -118,46 +128,36 @@ class TitleActivity : Activity() {
             }
         })
 
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-        }
-
         // Logo overlay (top-center) layered over the background where it
-        // is not already baked in (yugi has none).
+        // is not already baked in (yugi has none). It no longer pushes a
+        // centered column: the block anchors at its own title.txt origin
+        // below it (T15).
         val logoPath = TITLE_LOGO[game]
         val logo = logoPath?.let { chrome.loadColorKey(it) }
         if (logo != null) {
-            logoSpacePx = dp(180) + dp(8)
-            column.addView(ImageView(this@TitleActivity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(320), dp(180)).apply {
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    topMargin = dp(8)
-                }
+            root.addView(ImageView(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    dp(320),
+                    dp(180),
+                    Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+                ).apply { topMargin = dp(8) }
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 setImageBitmap(logo)
             })
         }
 
         // Block stage: main menu or duel submenu (T14), swapped in
-        // place with the same placement/aspect mechanics.
-        stage = android.widget.FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { gravity = Gravity.CENTER_HORIZONTAL }
-        }
-        column.addView(stage)
-        renderStage()
-
+        // place; ANCHORED at the block's title.txt origin (T15) instead
+        // of the T12 centered column — see [anchorStage].
+        stage = android.widget.FrameLayout(this)
         root.addView(
-            column,
+            stage,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER,
             ),
         )
+        renderStage()
         setContentView(root)
     }
 
@@ -171,21 +171,29 @@ class TitleActivity : Activity() {
         stage.removeAllViews()
         if (presenter.submenuOpen) {
             val block = presenter.duelBlock().firstNotNullOfOrNull { chrome.load(it) }
+            val origin = presenter.duelBlockOrigin()
             if (block != null) {
-                stage.addView(duelBlockView(block))
+                val placement = placeBlock(block, origin)
+                stage.addView(duelBlockView(block, placement))
+                anchorStage(placement)
             } else {
                 for (entry in presenter.duelEntries) {
                     stage.addView(duelMenuView(entry))
                 }
+                anchorStage(fallbackPlacement(origin))
             }
         } else {
             val block = presenter.menuBlock().firstNotNullOfOrNull { chrome.load(it) }
+            val origin = presenter.blockOrigin()
             if (block != null) {
-                stage.addView(blockView(block))
+                val placement = placeBlock(block, origin)
+                stage.addView(blockView(block, placement))
+                anchorStage(placement)
             } else {
                 for (entry in presenter.entries) {
                     stage.addView(menuView(entry))
                 }
+                anchorStage(fallbackPlacement(origin))
             }
         }
     }
@@ -198,19 +206,16 @@ class TitleActivity : Activity() {
      * the `ani1` glow frame of the same block; releasing restores the
      * static frame and fires the row's click.
      */
-    private fun blockView(art: Bitmap): android.view.View {
+    private fun blockView(art: Bitmap, placement: BlockPlacement): android.view.View {
         val glow = presenter.menuBlockPressed().firstNotNullOfOrNull { chrome.load(it) }
-        val (width, height) = blockSize(art)
+        val (width, height) = placement.width to placement.height
 
         val image = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             setImageBitmap(art)
         }
         val container = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(width, height).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                setMargins(0, dp(6), 0, dp(6))
-            }
+            layoutParams = FrameLayout.LayoutParams(width, height)
             addView(
                 image,
                 FrameLayout.LayoutParams(
@@ -245,19 +250,16 @@ class TitleActivity : Activity() {
      * full replacement). A press shows the overlay, release restores
      * and fires the row's click.
      */
-    private fun duelBlockView(art: Bitmap): android.view.View {
+    private fun duelBlockView(art: Bitmap, placement: BlockPlacement): android.view.View {
         val glow = presenter.duelBlockPressed().firstNotNullOfOrNull { chrome.load(it) }
-        val (width, height) = blockSize(art)
+        val (width, height) = placement.width to placement.height
 
         val image = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             setImageBitmap(art)
         }
         val container = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(width, height).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                setMargins(0, dp(6), 0, dp(6))
-            }
+            layoutParams = FrameLayout.LayoutParams(width, height)
             addView(
                 image,
                 FrameLayout.LayoutParams(
@@ -305,22 +307,68 @@ class TitleActivity : Activity() {
         return container
     }
 
+    /** Pixel rect of a block on the fullscreen-stretched title canvas. */
+    private data class BlockPlacement(val left: Int, val top: Int, val width: Int, val height: Int)
+
     /**
-     * Original horizontal proportion of the 800x600 canvas, native
-     * aspect kept, capped to the height budget left in the column.
-     * Shared by the main block and the duel submenu (T14 - same
-     * placement mechanics per title.txt anchors).
+     * T15 placement math, shared by the main block and the duel
+     * submenu: the block is anchored at its title.txt frame origin
+     * ([Games.menuBlockOrigin]/[Games.duelBlockOrigin]) scaled per-axis
+     * onto the fullscreen-stretched background (its FIT_XY mapping —
+     * the title screen has no per-axis container transform), so it
+     * sits exactly where the original painted it: lower half, below the
+     * logo. Size keeps the T12 rules — original 800-canvas width
+     * proportion (347/800, 400/800), native bitmap aspect — capped to
+     * the height budget left from the anchor to the screen bottom so
+     * the block never clips on 16:9 (the original 4:3 block is 40% of
+     * the canvas height; on tall screens the anchor + cap restore that
+     * vertical proportion instead of the oversized centered column).
+     * When the cap shrinks the block, it keeps the anchor's original
+     * horizontal CENTERING: the title.txt x IS the centered position
+     * ((800-347)/2 = 227, (800-400)/2 = 200).
      */
-    private fun blockSize(art: Bitmap): Pair<Int, Int> {
+    private fun placeBlock(art: Bitmap, origin: Games.BlockOrigin): BlockPlacement {
         val dm = resources.displayMetrics
-        var width = dm.widthPixels * art.width / 800f
+        val sx = dm.widthPixels / 800f
+        val sy = dm.heightPixels / 600f
+        var width = art.width * sx
         var height = width * art.height / art.width
-        val budget = dm.heightPixels - logoSpacePx - dp(24)
+        val top = (origin.y * sy).roundToInt()
+        val budget = dm.heightPixels - top - dp(24)
         if (budget > 0 && height > budget) {
             height = budget.toFloat()
             width = height * art.width / art.height
         }
-        return width.roundToInt() to height.roundToInt()
+        val left = ((origin.x + art.width / 2f) * sx).roundToInt() - (width / 2f).roundToInt()
+        return BlockPlacement(left.coerceAtLeast(0), top, width.roundToInt(), height.roundToInt())
+    }
+
+    /**
+     * T15 fallback placement (no block art resolves): the styled text
+     * column is anchored at the SAME title.txt origin, so it also sits
+     * below the logo; clamped up only when the column would fall off
+     * the screen bottom (never triggers with the real bundles, which
+     * always ship `menu_s_ani0`).
+     */
+    private fun fallbackPlacement(origin: Games.BlockOrigin): BlockPlacement {
+        val dm = resources.displayMetrics
+        // Styled buttons: dp(240) wide + dp(10) side margins, dp(60)
+        // tall + dp(4) top/bottom margins (see menuView/duelMenuView).
+        val rows = if (presenter.submenuOpen) presenter.duelEntries.size else presenter.entries.size
+        val columnH = rows * dp(68)
+        val top = (origin.y * dm.heightPixels / 600f).roundToInt()
+            .coerceAtMost(dm.heightPixels - columnH - dp(12))
+            .coerceAtLeast(0)
+        val left = (origin.x * dm.widthPixels / 800f).roundToInt()
+        return BlockPlacement(left, top, dp(260), columnH)
+    }
+
+    /** Moves [stage] to the block's title.txt anchor (T15). */
+    private fun anchorStage(placement: BlockPlacement) {
+        val lp = stage.layoutParams as FrameLayout.LayoutParams
+        lp.leftMargin = placement.left
+        lp.topMargin = placement.top
+        stage.layoutParams = lp
     }
 
     /**

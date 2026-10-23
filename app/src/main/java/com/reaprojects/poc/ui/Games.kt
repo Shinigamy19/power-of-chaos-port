@@ -47,6 +47,51 @@ object Games {
         else -> "janken/bg_mid_m2_s"
     }
 
+    // ------------------------------------------- S11.1 title block origins (T15)
+
+    /** Top-left corner of one title-screen block, in 800x600 canvas coords. */
+    data class BlockOrigin(val x: Int, val y: Int)
+
+    /**
+     * Original top-left coords of the MAIN menu block per game, read
+     * from each bundle's packed CP932 `chrome/<y|k|j>/title/title.txt`
+     * (line 11, `menu_?_ani0.bmp` + 6-digit XXXYYY coord):
+     * - yugi `menu_?_ani0.bmp 227331` -> (227, 331)
+     * - kaiba `menu_?_ani0.bmp 227330` -> (227, 330)
+     * - joey `menu_?_ani0.bmp 200320` -> (200, 320)
+     *
+     * These anchors are the layout truth of the original (T15): the x
+     * anchor IS the horizontally centered position of each block
+     * ((800-347)/2 = 227 for the 347px yugi/kaiba blocks,
+     * (800-400)/2 = 200 for joey's 400px block) and the y anchor
+     * (320-331) sits in the LOWER half of the canvas — below the title
+     * logo, "título arriba y menú abajo" (user, with the original
+     * screenshots). The T12 centered column matched this by coincidence
+     * for kaiba/joey but placed yugi's block ON TOP of its logo (yugi's
+     * logo is baked into the background art with no overlay), which is
+     * why the absolute coords pin it.
+     */
+    fun menuBlockOrigin(game: String): BlockOrigin = when (game) {
+        "kaiba" -> BlockOrigin(227, 330)
+        "joey" -> BlockOrigin(200, 320)
+        else -> BlockOrigin(227, 331)
+    }
+
+    /**
+     * Original top-left coords of the DUEL-MODE SUBMENU block per game,
+     * from the same packed CP932 `title.txt` (line 19):
+     * - yugi `menu_?_duel.bmp 227343` -> (227, 343)
+     * - kaiba `menu_?_duel.bmp 227330` -> (227, 330)
+     * - joey `menu_?_d_ani0.bmp 200320` -> (200, 320) — joey ships no
+     *   `_duel` file; its `d_ani0` rest frame carries the same anchor
+     *   as its main block.
+     */
+    fun duelBlockOrigin(game: String): BlockOrigin = when (game) {
+        "kaiba" -> BlockOrigin(227, 330)
+        "joey" -> BlockOrigin(200, 320)
+        else -> BlockOrigin(227, 343)
+    }
+
     // ------------------------------------------- S11.4 deck screen (T11d)
 
     /**
