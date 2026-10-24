@@ -524,7 +524,7 @@ class TitleActivity : Activity() {
                 renderStage()
             }
             is TitleTarget.StartRps ->
-                RpsActivity.start(this, target.game, launch.aiLevel, launch.fullDeck)
+                StartActivity.start(this, target.game, launch.aiLevel, launch.fullDeck)
             is TitleTarget.DeckEditor -> DeckEditorActivity.start(this, target.game)
             is TitleTarget.Collection -> CollectionActivity.start(this, target.game)
             is TitleTarget.Options -> showOptionsDialog()
@@ -535,15 +535,16 @@ class TitleActivity : Activity() {
     }
 
     /**
-     * Duel-submenu row click (T14): Duelo Individual fires the
-     * unchanged RPS intent; the unbuilt modes show the honest
-     * "Próximamente" dialog naming the missing feature.
+     * Duel-submenu row click (T14): Duelo Individual now opens the
+     * pre-duel speech (T25/S12.3 - the original's bust-up scene) which
+     * itself hands off to the unchanged RPS intent; the unbuilt modes
+     * show the honest "Próximamente" dialog naming the missing feature.
      */
     private fun onDuelEntry(entry: DuelEntry) {
         val launch = options.launchFor(game)
         when (val target = presenter.duelTargetFor(entry)) {
             is TitleTarget.StartRps ->
-                RpsActivity.start(this, target.game, launch.aiLevel, launch.fullDeck)
+                StartActivity.start(this, target.game, launch.aiLevel, launch.fullDeck)
             is TitleTarget.ComingSoon -> showComingSoonDialog(entry)
             else -> error("$target no sale del submenú de duelo")
         }

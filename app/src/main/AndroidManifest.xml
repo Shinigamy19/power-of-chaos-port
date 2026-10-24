@@ -50,6 +50,14 @@
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden" />
 
+        <!-- Pre-duel character speech (S12.3/T25): the original's
+             bust-up scene shown before the RPS screen. -->
+        <activity
+            android:name=".ui.StartActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
         <!-- Rock-paper-scissors first-player screen (S11.6/T11b). -->
         <activity
             android:name=".ui.RpsActivity"

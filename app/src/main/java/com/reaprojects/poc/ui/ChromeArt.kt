@@ -38,6 +38,16 @@ class ChromeArt(private val packDirs: List<File>, private val charDir: String) {
     fun loadColorKey(relative: String): Bitmap? = get(relative, GREEN_KEY)
 
     /**
+     * T25: explicit chroma key for art whose matte is NOT one of the two
+     * canonical keys - Joey's pre-duel bust `bust_up/start/reaction16`
+     * sits on a palette green `(0, 255, 6)` (54% of its pixels, measured)
+     * instead of exact `#00FF00`, so the corner-sampling auto key would
+     * (correctly) leave it plain and show the matte box. The caller
+     * passes the measured key; no global detection rule changes.
+     */
+    fun loadKeyed(relative: String, keyColor: Int): Bitmap? = get(relative, keyColor)
+
+    /**
      * T20: art shipped on a pure `#FF0000` matte - `duel/life/lp_123.bmp`,
      * the ten 22x30 life-point glyphs. The glyph pixels themselves are
      * white/cream with a dark brown shadow (no red anywhere), so an exact
