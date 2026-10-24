@@ -439,10 +439,12 @@ object DuelFrame {
     /**
      * Opponent hand (T20 re-measure, 3x crop of `s9/o_top.png`): five backs
      * spanning x 273..767, so width 93 and pitch 103. The original draws
-     * the back at NATIVE width and CLIPS the slot 72 px tall, so only the
-     * top half of the vortex is visible - the earlier 67x60 fit-center
-     * draw shrank the whole back into the slot and read as a different
-     * game. The top edge sits at y=1, one pixel under the screen edge.
+     * the back at NATIVE width and CLIPS the slot 72 px tall with the
+     * back's BOTTOM on the slot's bottom (T27): the visible band is the
+     * card's LOWER half - vortex hole at the strip's top, arcs below,
+     * KONAMI on the bottom rim (the earlier top-anchored reading showed
+     * the upper half and read as upside down). The top edge of the SLOT
+     * sits at y=1, one pixel under the screen edge.
      */
     const val OPP_HAND_X0 = 273f
     const val OPP_HAND_TOP = 1f

@@ -296,23 +296,31 @@ class DuelView(
     }
 
     /**
-     * T20 opponent hand: the original draws the back at the slot's NATIVE
-     * width and clips it 72 px tall, so the top of the vortex fills the
-     * band and the rest is cut. The old [drawBack] path fit the WHOLE back
-     * inside the slot, which shrank it to 50x72 and made the row read as a
-     * different game.
+     * T27 opponent hand: the original draws the back at the slot's NATIVE
+     * width (93) and clips the strip to 72 px, with the back's BOTTOM
+     * anchored to the slot's bottom - the visible band is the card's
+     * LOWER half (vortex hole at the strip's top, arcs below, KONAMI on
+     * the bottom rim). The earlier [drawBack] fit the whole back into
+     * 50x72; L53 then anchored the native-width back at the TOP, which
+     * showed the upper half and read as upside down (user report,
+     * side-by-side proof in `s10/backs_sbs.png`).
      */
     private fun drawOppHandBack(canvas: Canvas, rect: FrameRect) {
         val bitmap = backFor(rect)
-        // T23: no aspect counter - the back is laid out at the measured
-        // 93x72 frame rect and stretches with the field like the original.
         val cx = (rect.left + rect.right) / 2f
+        // T27 (user report: "Te quedaron dadas vueltas las cartas del
+        // rival"): the original anchors the back's BOTTOM to the slot
+        // bottom - its strip shows the card's LOWER half (vortex hole at
+        // the strip's top, swirl arcs below, KONAMI text on the bottom
+        // rim). Anchoring the TOP (L53's reading) showed the upper half
+        // instead: the hole sitting low, no text - it read as flipped.
+        // Side-by-side proof: s10/backs_sbs.png (pre-fix vs original).
         canvas.save()
-        canvas.translate(cx, rect.top)
-        canvas.clipRect(-rect.width / 2f, 0f, rect.width / 2f, rect.height)
+        canvas.translate(cx, rect.bottom)
+        canvas.clipRect(-rect.width / 2f, -rect.height, rect.width / 2f, 0f)
         val w = rect.width
         val h = w * bitmap.height / bitmap.width.toFloat()
-        canvas.drawBitmap(bitmap, null, RectF(-w / 2f, 0f, w / 2f, h), backPaint)
+        canvas.drawBitmap(bitmap, null, RectF(-w / 2f, -h, w / 2f, 0f), backPaint)
         canvas.restore()
     }
 
