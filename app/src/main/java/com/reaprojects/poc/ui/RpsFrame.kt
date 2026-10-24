@@ -63,16 +63,22 @@ object RpsFrame {
      * quien"). [AI_REVEAL] therefore hangs from the top edge and
      * [AI_REVEAL_ROTATION] turns it 180 degrees so the fingers point DOWN,
      * reading as a hand coming from the opponent; [PLAYER_REVEAL] rises
-     * from the bottom edge. Both share the stage centre (x=400), so the
-     * only thing between them is the result line.
+     * from the bottom edge.
+     *
+     * T22: each hand keeps a fixed HORIZONTAL POSITION, measured off the
+     * original's reveal screen (player's throw at 33% of the width, rival's
+     * at 69%). Stacking them at a shared centre threw that away, so the two
+     * axes now carry different information: X says WHO and the edge says
+     * the same thing vertically (bottom = you, top = opponent).
+     *
+     * The sides are the INVERSE of the original's: the player's hand is on
+     * the RIGHT (centre x=554) and the rival's on the LEFT (centre x=264).
      *
      * Slots are 200x230: the tallest cut-out is `jya_pa_5` (174x279) and
-     * FIT_CENTER inside 200x230 keeps its aspect at 143x230. The two hands
-     * used to be 260 tall side by side; stacking needs the extra 30 px for
-     * the banner + result line between them.
+     * FIT_CENTER inside 200x230 keeps its aspect at 143x230.
      */
-    val AI_REVEAL = FrameRect(300f, 0f, 500f, 230f)
-    val PLAYER_REVEAL = FrameRect(300f, 370f, 500f, 600f)
+    val AI_REVEAL = FrameRect(164f, 0f, 364f, 230f)
+    val PLAYER_REVEAL = FrameRect(454f, 370f, 654f, 600f)
 
     /** The opponent's throw is drawn upside down (owner = the top side). */
     const val AI_REVEAL_ROTATION = 180f

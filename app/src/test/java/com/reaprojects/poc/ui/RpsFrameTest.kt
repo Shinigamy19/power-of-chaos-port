@@ -147,24 +147,34 @@ class RpsFrameTest {
     fun `the throws are stacked - rival above, player below`() {
         // T21: two upright hands side by side did not say which was whose.
         // The rival hangs from the top edge, the player rises from the
-        // bottom, both on the stage centre so only the result line sits
-        // between them.
+        // bottom.
         val ai = RpsFrame.AI_REVEAL
         val player = RpsFrame.PLAYER_REVEAL
         assertEquals("rival flush with the top edge", 0f, ai.top, 0.001f)
         assertEquals("player flush with the bottom edge", 600f, player.bottom, 0.001f)
         assertTrue("the rival is strictly above the player", ai.bottom < player.top)
-        assertEquals(
-            "both slots share the stage centre",
-            (ai.left + ai.right) / 2f, (player.left + player.right) / 2f, 0.001f,
-        )
-        assertEquals(400f, (ai.left + ai.right) / 2f, 0.001f)
         assertEquals(ai.width, player.width, 0.001f)
         assertEquals(ai.height, player.height, 0.001f)
         for (rect in listOf(ai, player)) {
             assertTrue("reveal inside the frame", rect.left >= 0f && rect.right <= 800f)
             assertTrue("reveal inside the frame", rect.top >= 0f && rect.bottom <= 600f)
         }
+    }
+
+    @Test
+    fun `each throw keeps a fixed side - player right, rival left`() {
+        // T22: the hands keep the original's horizontal positions but with
+        // the sides INVERTED: the player's throw on the right (x=554), the
+        // rival's on the left (x=264). Stacking must not move them to a
+        // shared centre: X says WHO, the edge says the same vertically.
+        val playerCx = (RpsFrame.PLAYER_REVEAL.left + RpsFrame.PLAYER_REVEAL.right) / 2f
+        val aiCx = (RpsFrame.AI_REVEAL.left + RpsFrame.AI_REVEAL.right) / 2f
+        assertEquals(554f, playerCx, 0.5f)
+        assertEquals(264f, aiCx, 0.5f)
+        assertTrue("the player's hand sits on the right", playerCx > 400f)
+        assertTrue("the rival's hand sits on the left", aiCx < 400f)
+        // The two slots never overlap horizontally.
+        assertTrue(RpsFrame.AI_REVEAL.right < RpsFrame.PLAYER_REVEAL.left)
     }
 
     @Test
