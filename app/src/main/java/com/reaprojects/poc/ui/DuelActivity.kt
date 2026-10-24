@@ -140,6 +140,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var detailCard: ImageView
     private lateinit var detailName: TextView
     private lateinit var detailDesc: TextView
+    private lateinit var detailDivider: ImageView
     private lateinit var detailStats: TextView
     private lateinit var lpMe: LifeDigitsView
     private lateinit var lpOpp: LifeDigitsView
@@ -384,45 +385,69 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         lockAspect(banner)
         frameContainer.addView(banner, frameLayout(14f, 140f, 786f, 300f))
 
-        // Detail panel: clipped to the original 118 px so the card art is
-        // cut exactly like the reference (native 200x290 at (3,62)).
-        // L38 aspect-lock audit for the panel text: a locked child's net
-        // visual width is W*counter*sx = W*sy = W*1.8 on 2400x1080, which
-        // is EXACTLY what the uniform s=1.8 baseline rendered (name 112,
-        // desc 110, stats 112 already laid out across the 118 panel) -
-        // therefore NO laid width needed adjusting; only the horizontal
-        // position changes (center moves to its proportional screen x).
+        // Detail panel (T20): the interior is 200 px wide (x 5..205), so the
+        // panel is NOT clipped at 118 any more - that clip centred every
+        // child in the left third of the marble and cut the card art. The
+        // card itself is the native 200x290 at (5,66) and renders whole.
+        //
+        // NOTHING in the panel is aspect-locked: detail.bmp is stretched by
+        // the L38 full-bleed transform, so the panel's runtime art (card,
+        // name, description, divider, stats - same as the T20a life digits
+        // and liquid, and the T20b pills) stretches WITH it. A locked child
+        // rendered 120 of the 200 interior px wide, floating in the marble.
         val panel = FrameLayout(this).apply {
             clipChildren = true
             clipToPadding = true
         }
         frameContainer.addView(panel, frameLayout(0f, 0f, DuelFrame.DETAIL_PANEL_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()))
         detailCard = ImageView(this)
-        lockAspect(detailCard)
         panel.addView(detailCard, frameLayoutParams(DuelFrame.DETAIL_CARD))
         detailName = TextView(this).apply {
             setTextColor(Color.YELLOW)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
             setShadowLayer(2f, 1f, 1f, Color.BLACK)
-            maxLines = 1
+            setLineSpacing(0f, 1.4f)
+            maxLines = 2
         }
-        lockAspect(detailName)
-        panel.addView(detailName, frameLayout(4f, DuelFrame.DETAIL_NAME_TOP, 112f, 20f))
+        panel.addView(
+            detailName,
+            frameLayout(DuelFrame.DETAIL_TEXT_LEFT, DuelFrame.DETAIL_NAME_TOP, DuelFrame.DETAIL_TEXT_WIDTH, DuelFrame.DETAIL_NAME_HEIGHT),
+        )
         detailDesc = TextView(this).apply {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
             setShadowLayer(1.5f, 1f, 1f, Color.BLACK)
+            setLineSpacing(0f, 1.4f)
         }
-        lockAspect(detailDesc)
-        panel.addView(detailDesc, frameLayout(4f, DuelFrame.DETAIL_DESC_TOP, 110f, DuelFrame.DETAIL_DESC_BOTTOM - DuelFrame.DETAIL_DESC_TOP))
+        panel.addView(
+            detailDesc,
+            frameLayout(
+                DuelFrame.DETAIL_TEXT_LEFT, DuelFrame.DETAIL_DESC_TOP,
+                DuelFrame.DETAIL_TEXT_WIDTH, DuelFrame.DETAIL_DESC_BOTTOM - DuelFrame.DETAIL_DESC_TOP,
+            ),
+        )
+        // The game draws its own 177x1 pure-white `line.bmp` between the
+        // description and the stats (measured at y=512 on captures with a
+        // monster in the panel; spell cards get no divider and no line).
+        detailDivider = ImageView(this).apply { visibility = View.GONE }
+        panel.addView(detailDivider, frameLayoutParams(DuelFrame.DETAIL_STATS_DIVIDER))
         detailStats = TextView(this).apply {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
             setShadowLayer(1.5f, 1f, 1f, Color.BLACK)
+            // The original right-anchors the ink of this line at x=179
+            // (both measured samples end there), so the box runs to 179
+            // and the text is right-aligned inside it.
+            gravity = Gravity.END
             visibility = View.GONE
         }
-        lockAspect(detailStats)
-        panel.addView(detailStats, frameLayout(4f, DuelFrame.DETAIL_STATS_TOP, 112f, 18f))
+        panel.addView(
+            detailStats,
+            frameLayout(
+                DuelFrame.DETAIL_TEXT_LEFT, DuelFrame.DETAIL_STATS_TOP,
+                DuelFrame.DETAIL_STATS_RIGHT - DuelFrame.DETAIL_TEXT_LEFT, 12f,
+            ),
+        )
 
         // Own hand: full-width bottom row, horizontally scrollable.
         handStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -622,7 +647,8 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         val crystal = chromeArt.load("duel/life/lp_crystal")
         val digits = chromeArt.loadRedKeyed("duel/life/lp_123")
         val water = chromeArt.load("duel/life/lp_water")
-        mainHandler.post { applyChromeArt(detail, field, crystal, digits, water) }
+        val line = chromeArt.load("duel/detail/line")
+        mainHandler.post { applyChromeArt(detail, field, crystal, digits, water, line) }
     }
 
     private fun applyChromeArt(
@@ -631,6 +657,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         crystal: Bitmap?,
         digits: Bitmap?,
         water: Bitmap?,
+        line: Bitmap?,
     ) {
         detailBg.setImageBitmap(detail)
         if (detailBg.drawable == null) detailBg.setBackgroundColor(0xFF101018.toInt())
@@ -638,6 +665,13 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         if (fieldBg.drawable == null) fieldBg.setBackgroundColor(0xFF2A3A22.toInt())
         for (digitsView in arrayOf(lpOpp, lpMe)) digitsView.setStrip(digits)
         for (orbView in arrayOf(orbOpp, orbMe)) orbView.setArt(crystal, water)
+        // line.bmp is 177x1 pure white; FALLBACK to a drawn white line so the
+        // divider exists even when the pack art has not loaded yet.
+        if (line != null) {
+            detailDivider.setImageBitmap(line)
+        } else {
+            detailDivider.setBackgroundColor(Color.WHITE)
+        }
         muteButton.text = if (audioDirector.muted) "🔇" else "🔊"
     }
 
@@ -822,7 +856,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         if (!state.window.open && !state.over) {
             val card = selectedCard()
             val items = PopupPresenter.forHandCard(card, state.canAct)
-            if (items.isNotEmpty()) showPopup(DuelFrame.handCardRect(index), items)
+            if (items.isNotEmpty()) showPopup(DuelFrame.handCardRect(index, state.hand[0].size), items)
         }
     }
 
@@ -1050,15 +1084,22 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         // anywhere in the cell select the card. Hard-capped per the L35
         // no-uncapped-loop rule.
         val count = minOf(cards.size, DuelFrame.MAX_HAND_CARDS)
+        // T20: the row is centred per card count and the pitch compresses
+        // once it stops fitting, so no card is ever cut by the frame edge.
+        val pitch = DuelFrame.handPitch(count)
+        val leading = (DuelFrame.handRowLeft(count) - DuelFrame.HAND_VIEWPORT.left).toInt()
+        if (leading > 0) {
+            handStrip.addView(View(this), LinearLayout.LayoutParams(leading, 1))
+        }
         for (index in 0 until count) {
             val id = cards[index]
             val image = ImageView(this).apply {
                 layoutParams = LinearLayout.LayoutParams(
-                    DuelFrame.HAND_PITCH.toInt(),
+                    pitch.toInt().coerceAtLeast(1),
                     DuelFrame.HAND_HEIGHT.toInt(),
                 )
                 scaleType = ImageView.ScaleType.FIT_CENTER
-                setPadding(0, 0, (DuelFrame.HAND_PITCH - DuelFrame.HAND_WIDTH).toInt(), 0)
+                setPadding(0, 0, (pitch - DuelFrame.HAND_WIDTH).toInt().coerceAtLeast(0), 0)
                 if (index == selectedHandIndex) {
                     setBackgroundColor(0xFFE0B040.toInt())
                 }
@@ -1090,17 +1131,21 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             detailCard.setImageDrawable(null)
             detailName.text = ""
             detailDesc.text = ""
+            detailDivider.visibility = View.GONE
             detailStats.visibility = View.GONE
             return
         }
-        // Native 200x290 art; the 118-wide panel clips it like the original.
+        // Native 200x290 art filling the panel interior (5,66)-(205,356),
+        // stretched with the panel chrome like every T20 fixture element.
         detailCard.setImageBitmap(card?.let { fullArt(it.id) })
         detailName.text = content.name
         detailDesc.text = content.description
         if (content.statsLine != null) {
             detailStats.text = content.statsLine
+            detailDivider.visibility = View.VISIBLE
             detailStats.visibility = View.VISIBLE
         } else {
+            detailDivider.visibility = View.GONE
             detailStats.visibility = View.GONE
         }
     }

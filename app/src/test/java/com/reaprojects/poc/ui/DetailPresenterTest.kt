@@ -37,7 +37,7 @@ class DetailPresenterTest {
         assertTrue(content.show)
         assertEquals("Espadas de la luz reveladora", content.name)
         assertTrue(content.description.startsWith("Contando desde el turno"))
-        assertEquals("ATK/ 4000 DEF/ 1100", content.statsLine)
+        assertEquals("ATAQUE 4000 DEFENSA 1100", content.statsLine)
     }
 
     @Test

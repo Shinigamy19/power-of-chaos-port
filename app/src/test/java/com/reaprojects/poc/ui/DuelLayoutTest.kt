@@ -1,6 +1,7 @@
 package com.reaprojects.poc.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -54,11 +55,44 @@ class DuelLayoutTest {
     }
 
     @Test
-    fun `detail clip maps to the leftmost 118 frame px`() {
+    fun `detail clip maps to the whole 206 frame px panel`() {
         val r = DuelLayout.screenRects(2400, 1080)
-        // 118 * sx = 118 * 3.0 = 354 -> clip right edge at x=354
-        // (uniform letterbox had 480 + 118*1.8 = 692.4).
-        assertRect("detailClip", FrameRect(0f, 0f, 354f, 1080f), r.detailClip)
+        // T20: the panel interior is 200 px wide (x 5..205) plus its left
+        // frame, so the clip is 206 * sx = 206 * 3.0 = 618. The old 118
+        // clip centred every child in the left third of the marble.
+        assertRect("detailClip", FrameRect(0f, 0f, 618f, 1080f), r.detailClip)
+    }
+
+    @Test
+    fun `detail card is the native 200x290 and fits the panel uncut`() {
+        val card = DuelFrame.DETAIL_CARD
+        assertEquals(200f, card.width, eps)
+        assertEquals(290f, card.height, eps)
+        assertEquals(5f, card.left, eps)
+        assertEquals(66f, card.top, eps)
+        // The card never reaches the panel's clip edge.
+        assertTrue(card.right <= DuelFrame.DETAIL_PANEL_WIDTH.toFloat())
+        // 200/290 is the card's own aspect: the aspect lock inside the
+        // full-bleed transform adds no distortion of its own.
+        assertEquals(200f / 290f, card.width / card.height, 1e-4f)
+    }
+
+    @Test
+    fun `hand row is centred per count and never leaves the frame`() {
+        // Five cards reproduce the measured x=271 exactly.
+        assertEquals(271f, DuelFrame.handRowLeft(5), 0.5f)
+        // A shorter hand centres instead of hugging the left edge.
+        assertEquals(322.5f, DuelFrame.handRowLeft(4), 0.5f)
+        for (count in 1..DuelFrame.MAX_HAND_CARDS) {
+            val left = DuelFrame.handRowLeft(count)
+            val last = DuelFrame.handCardRect(count - 1, count)
+            assertTrue("count=$count left=$left", left >= DuelFrame.HAND_ROW_MIN_LEFT - 0.01f)
+            assertTrue("count=$count right=${last.right}", last.right <= DuelFrame.HAND_ROW_MAX_RIGHT + 0.01f)
+        }
+        // Six cards no longer fit at the natural pitch, so it compresses
+        // rather than pushing the last card off the screen.
+        assertTrue(DuelFrame.handPitch(6) < DuelFrame.HAND_PITCH)
+        assertTrue(DuelFrame.handPitch(5) == DuelFrame.HAND_PITCH)
     }
 
     @Test
@@ -74,8 +108,9 @@ class DuelLayoutTest {
     @Test
     fun `hand row viewport and first card stretch to proportional positions`() {
         val r = DuelLayout.screenRects(2400, 1080)
-        // Scroll viewport: frame (261,525)-(800,668) -> x*3.0, y*1.8.
-        assertRect("handRow", FrameRect(783f, 945f, 2400f, 1202.4f), r.handRow)
+        // Scroll viewport: frame (230,525)-(800,668) -> x*3.0, y*1.8
+        // (T20: it now starts on the field edge, not 10 px before x0).
+        assertRect("handRow", FrameRect(690f, 945f, 2400f, 1202.4f), r.handRow)
         // RAW layout rect of card 1 BEFORE the aspect lock: 93*3 = 279
         // wide stretched (the NET locked size 167.4x243 is pinned below).
         assertRect("handFirstCard", FrameRect(813f, 952.2f, 1092f, 1195.2f), r.handFirstCard)

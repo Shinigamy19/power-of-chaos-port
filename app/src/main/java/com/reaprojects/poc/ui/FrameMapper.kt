@@ -74,14 +74,25 @@ data class FrameRect(val left: Float, val top: Float, val right: Float, val bott
  * (`s9/orig_title.png`, L31). Sources per element:
  *
  * - Left assembly: `duel/detail/detail.bmp` is exactly 230x600 and paints
- *   the panel frame (0..118), the grey-marble right strip (118..230) and
- *   BOTH life widgets (winged orb holder + 5 canisters). The field art
+ *   the panel frame (interior 5..205), the gold right border (215..223)
+ *   and BOTH life widgets (winged orb holder + 5 canisters). The field art
  *   `duel/field/fie_normal.bmp` is exactly 570x600 -> drawn at (230,0)
  *   the two tile the whole 800-wide screen with zero remainder; this is
  *   also why the phase-pill column overlaps detail.bmp's right frame.
- * - Card art in the panel: full card art drawn at NATIVE 200x290 at
- *   (3,62) and CLIPPED by the 118-wide panel (the reference shows the
- *   card title cut mid-letter - evidence of native size + clip).
+ * - Card art in the panel: the FULL card at NATIVE 200x290 at (5,66),
+ *   uncut. Earlier revisions clipped it at 118 px wide on the belief that
+ *   the reference cut the title mid-letter; the clean duel capture
+ *   `s10/orig_c_frame.png` shows `Sword of Dark Destruction` whole, with
+ *   the card's left edge on x=5 and its green frame from x=12, so the
+ *   panel interior is 200 wide and nothing is cropped.
+ * - Panel runtime art STRETCHES with the chrome (T20a rule: detail.bmp
+ *   is stretched by the full-bleed transform, so the life digits, the
+ *   liquid, the pills, the card, the text and the stats divider all
+ *   stretch with it). Nothing inside the panel is aspect-locked: a locked
+ *   child rendered only 120 of the 200 interior px wide, floating in the
+ *   marble (verified on device, `s10/s7_frame.png`, card at x 45..165
+ *   vs the original's 5..205). Hand-field card sprites keep their
+ *   aspect lock; panel fixture content does not.
  * - Life digits: rendered as text over the canisters (measured "8000" at
  *   ~(88..160, 5..45)); `life/lp_123.bmp` (220x30 = 10 digits) exists but
  *   text rendering keeps LP exact for any value - documented deviation.
@@ -121,17 +132,38 @@ data class FrameRect(val left: Float, val top: Float, val right: Float, val bott
  */
 object DuelFrame {
 
-    const val DETAIL_PANEL_WIDTH = 118
+    const val DETAIL_PANEL_WIDTH = 206
     const val DETAIL_ART_WIDTH = 230
     const val FIELD_ART_X = 230
     const val FIELD_ART_WIDTH = 570
 
-    /** Card art slot in the panel; art drawn at native size, clipped. */
-    val DETAIL_CARD = FrameRect(3f, 62f, 118f, 352f)
-    const val DETAIL_NAME_TOP = 356f
-    const val DETAIL_DESC_TOP = 380f
-    const val DETAIL_DESC_BOTTOM = 542f
-    const val DETAIL_STATS_TOP = 496f
+    /**
+     * Card art slot in the panel: the native 200x290 card at (5,66),
+     * measured off the clean duel capture (`orig_c_frame.png`): the card's
+     * outer edge starts on x=5/y=66 and its bottom edge ends on y=356, with
+     * `detail.bmp`'s divider line on row 362 directly underneath.
+     */
+    val DETAIL_CARD = FrameRect(5f, 66f, 205f, 356f)
+
+    /** Text block: x 6, name from 368, description from 406, ~20 px pitch. */
+    const val DETAIL_TEXT_LEFT = 6f
+    const val DETAIL_TEXT_WIDTH = 176f
+    const val DETAIL_NAME_TOP = 368f
+    const val DETAIL_NAME_HEIGHT = 34f
+    const val DETAIL_DESC_TOP = 406f
+    const val DETAIL_DESC_BOTTOM = 492f
+
+    /**
+     * Stats block, measured on the captures with a MONSTER in the panel
+     * (`s9/o_now.png`, `s9/orig_b.png`): the game draws `line.bmp` (177x1
+     * pure white) at y=512 and the ATAQUE/DEFENSA line at y 515..523.
+     * Spell cards show neither (`s9/orig_c.png` has no divider at 512).
+     * The line is RIGHT-anchored: its ink ends at x=179 in both samples,
+     * so the text box runs to 179 and the view right-aligns inside it.
+     */
+    val DETAIL_STATS_DIVIDER = FrameRect(7f, 512f, 184f, 513f)
+    const val DETAIL_STATS_TOP = 514f
+    const val DETAIL_STATS_RIGHT = 179f
 
     /**
      * T20: life widgets. `detail.bmp` paints the winged orb + five
@@ -341,6 +373,39 @@ object DuelFrame {
     const val HAND_PITCH = 103f
 
     /**
+     * T20: the row is CENTRED on the field, not left-anchored. Five cards
+     * start on the measured x=271 and end on 776 (centre 523.5); a
+     * four-card hand starts on 322 and a six-card hand on 219.5, which is
+     * what the original does - the fixed 271 anchor pushed a short hand to
+     * the left and cut a long one against the right edge. When the natural
+     * span no longer fits the 570-wide field the pitch compresses instead
+     * of letting the row overflow.
+     */
+    const val HAND_ROW_CENTRE = 523.5f
+    const val HAND_ROW_MIN_LEFT = 230f
+    const val HAND_ROW_MAX_RIGHT = 794f
+    const val HAND_MIN_PITCH = 40f
+
+    /** Widest a hand row may get without touching either frame edge. */
+    const val HAND_ROW_BUDGET = HAND_ROW_MAX_RIGHT - HAND_ROW_MIN_LEFT
+
+    fun handPitch(count: Int): Float {
+        val n = count.coerceIn(1, MAX_HAND_CARDS)
+        if (n <= 1) return HAND_PITCH
+        val span = (n - 1) * HAND_PITCH + HAND_WIDTH
+        if (span <= HAND_ROW_BUDGET) return HAND_PITCH
+        return maxOf(HAND_MIN_PITCH, (HAND_ROW_BUDGET - HAND_WIDTH) / (n - 1))
+    }
+
+    /** Left edge of a hand of [count] cards, centred and kept on screen. */
+    fun handRowLeft(count: Int): Float {
+        val n = count.coerceIn(1, MAX_HAND_CARDS)
+        val span = (n - 1) * handPitch(n) + HAND_WIDTH
+        return (HAND_ROW_CENTRE - span / 2f)
+            .coerceIn(HAND_ROW_MIN_LEFT, maxOf(HAND_ROW_MIN_LEFT, HAND_ROW_MAX_RIGHT - span))
+    }
+
+    /**
      * Hard iteration cap (L35 ANR rule): no loop that generates hand
      * views may ever exceed this, whatever the state publishes.
      */
@@ -349,12 +414,16 @@ object DuelFrame {
 
     /** Scroll viewport for the own-hand strip (raw frame px). */
     val HAND_VIEWPORT = FrameRect(
-        HAND_X0 - 10f, HAND_TOP - 4f,
+        HAND_ROW_MIN_LEFT, HAND_TOP - 4f,
         FrameMapper.FRAME_WIDTH.toFloat(), HAND_TOP + HAND_HEIGHT + 4f,
     )
 
-    fun handCardRect(index: Int): FrameRect {
-        val left = HAND_X0 + HAND_PITCH * index
+    fun handCardRect(index: Int): FrameRect = handCardRect(index, 5)
+
+    /** Card [index] of a hand of [count] cards; defaults to the 5-card row. */
+    fun handCardRect(index: Int, count: Int = 5): FrameRect {
+        val pitch = handPitch(count)
+        val left = handRowLeft(count) + pitch * index
         return FrameRect(left, HAND_TOP, left + HAND_WIDTH, HAND_TOP + HAND_HEIGHT)
     }
 

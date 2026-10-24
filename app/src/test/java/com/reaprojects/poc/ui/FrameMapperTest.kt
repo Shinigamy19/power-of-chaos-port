@@ -40,6 +40,32 @@ class FrameMapperTest {
     }
 
     @Test
+    fun `stats divider is line bmp at 7_512 and stats start at 514`() {
+        // T20: measured on the captures with a monster in the panel
+        // (`s9/o_now.png`): a 177-wide pure-white row at y=512 (x 7..183,
+        // exactly line.bmp's 177 px) and the stats text at y 515..523.
+        // `s9/orig_c.png` (spell) has NEITHER - the divider is monsters
+        // only, and the divider sits ABOVE the stats line.
+        val d = DuelFrame.DETAIL_STATS_DIVIDER
+        assertEquals(177f, d.width, eps)
+        assertEquals(7f, d.left, eps)
+        assertEquals(512f, d.top, eps)
+        assertTrue(d.bottom <= 514f)
+        assertEquals(514f, DuelFrame.DETAIL_STATS_TOP, eps)
+        // The divider never overlaps the description block above it.
+        assertTrue(d.top >= DuelFrame.DETAIL_DESC_BOTTOM)
+    }
+
+    @Test
+    fun `stats line is right anchored like the original`() {
+        // Both original samples end their stats ink at x=179, so the box
+        // runs 6..179 and the view right-aligns the text inside it; the
+        // divider (7..184) wraps the line from the outside.
+        assertEquals(179f, DuelFrame.DETAIL_STATS_RIGHT, eps)
+        assertTrue(DuelFrame.DETAIL_STATS_RIGHT < DuelFrame.DETAIL_STATS_DIVIDER.right)
+    }
+
+    @Test
     fun `native 800x600 is identity`() {
         val t = FrameMapper.compute(800, 600)
         assertEquals(1f, t.sx, eps)
