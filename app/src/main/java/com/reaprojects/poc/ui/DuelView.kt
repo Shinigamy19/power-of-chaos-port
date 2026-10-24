@@ -157,7 +157,7 @@ class DuelView(
         // Opponent hand: face-down backs in the measured top row
         // (hard-capped per the L35 no-uncapped-loop rule).
         for (i in 0 until minOf(state.hand[1].size, DuelFrame.MAX_OPP_HAND_CARDS)) {
-            drawBack(canvas, DuelFrame.oppHandCardRect(i))
+            drawOppHandBack(canvas, DuelFrame.oppHandCardRect(i))
         }
         // Field piles + counters (deck drawn when cards remain). The
         // count labels sit under their piles at the measured offsets
@@ -286,6 +286,26 @@ class DuelView(
         realBackLoaded += mini
         realBacks[mini] = bitmap
         return bitmap
+    }
+
+    /**
+     * T20 opponent hand: the original draws the back at the slot's NATIVE
+     * width and clips it 72 px tall, so the top of the vortex fills the
+     * band and the rest is cut. The old [drawBack] path fit the WHOLE back
+     * inside the slot, which shrank it to 50x72 and made the row read as a
+     * different game.
+     */
+    private fun drawOppHandBack(canvas: Canvas, rect: FrameRect) {
+        val bitmap = backFor(rect)
+        val cx = (rect.left + rect.right) / 2f
+        withAspect(canvas, cx, rect.top) {
+            save()
+            clipRect(-rect.width / 2f, 0f, rect.width / 2f, rect.height)
+            val w = rect.width
+            val h = w * bitmap.height / bitmap.width.toFloat()
+            drawBitmap(bitmap, null, RectF(-w / 2f, 0f, w / 2f, h), backPaint)
+            restore()
+        }
     }
 
     private fun drawPile(canvas: Canvas, rect: FrameRect, show: Boolean) {

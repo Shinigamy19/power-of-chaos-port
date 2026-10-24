@@ -247,11 +247,19 @@ object DuelFrame {
         return FrameRect(left, HAND_TOP, left + HAND_WIDTH, HAND_TOP + HAND_HEIGHT)
     }
 
-    const val OPP_HAND_X0 = 247f
-    const val OPP_HAND_TOP = -8f
-    const val OPP_HAND_WIDTH = 67f
-    const val OPP_HAND_HEIGHT = 60f
-    const val OPP_HAND_PITCH = 75f
+    /**
+     * Opponent hand (T20 re-measure, 3x crop of `s9/o_top.png`): five backs
+     * spanning x 273..767, so width 93 and pitch 103. The original draws
+     * the back at NATIVE width and CLIPS the slot 72 px tall, so only the
+     * top half of the vortex is visible - the earlier 67x60 fit-center
+     * draw shrank the whole back into the slot and read as a different
+     * game. The top edge sits at y=1, one pixel under the screen edge.
+     */
+    const val OPP_HAND_X0 = 273f
+    const val OPP_HAND_TOP = 1f
+    const val OPP_HAND_WIDTH = 93f
+    const val OPP_HAND_HEIGHT = 72f
+    const val OPP_HAND_PITCH = 103f
 
     fun oppHandCardRect(index: Int): FrameRect {
         val left = OPP_HAND_X0 + OPP_HAND_PITCH * index

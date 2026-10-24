@@ -169,11 +169,16 @@ class FrameMapperTest {
 
     @Test
     fun `opponent hand backs sit in the measured top row`() {
+        // T20 re-measure from a 3x crop of the original capture: five backs
+        // span x 273..767, so 93 wide at pitch 103, clipped to 72 px tall.
         val back = DuelFrame.oppHandCardRect(0)
-        assertEquals(247f, back.left, eps)
-        assertEquals(-8f, back.top, eps)
-        assertEquals(314f, back.right, eps)
-        assertEquals(52f, back.bottom, eps)
-        assertEquals(322f, DuelFrame.oppHandCardRect(1).left, eps)
+        assertEquals(273f, back.left, eps)
+        assertEquals(1f, back.top, eps)
+        assertEquals(366f, back.right, eps)
+        assertEquals(73f, back.bottom, eps)
+        assertEquals(376f, DuelFrame.oppHandCardRect(1).left, eps)
+        // Five of them still fit inside the frame, the last one flush right.
+        assertEquals(778f, DuelFrame.oppHandCardRect(4).right, eps)
+        assertTrue(DuelFrame.oppHandCardRect(4).right <= 800f)
     }
 }
