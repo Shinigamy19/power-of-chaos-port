@@ -54,6 +54,20 @@ class ChromeArt(private val packDirs: List<File>, private val charDir: String) {
         return get(relative, key)
     }
 
+    /**
+     * T19: art shipped on a black matte (the RPS throw cut-outs). The
+     * border-connected dark region becomes transparent via [floodKey],
+     * so the hand survives with its own dark outline intact.
+     */
+    fun loadFloodKeyed(relative: String, threshold: Int = FLOOD_THRESHOLD): Bitmap? {
+        val cacheKey = "$relative|flood:$threshold"
+        if (cache.containsKey(cacheKey)) return cache[cacheKey]
+        val plain = load(relative)
+        val keyed = plain?.let { floodKey(it, threshold) }
+        cache[cacheKey] = keyed
+        return keyed
+    }
+
     @Synchronized
     private fun get(relative: String, keyColor: Int?): Bitmap? {
         val cacheKey = "$relative|$keyColor"
@@ -79,6 +93,13 @@ class ChromeArt(private val packDirs: List<File>, private val charDir: String) {
 
         /** Pure magenta, kaiba's per-game overlay transparency color. */
         const val MAGENTA_KEY = 0xFF00FF
+
+        /**
+         * T19: darkest channel ceiling for the black-matte flood key. Every
+         * RPS cut-out's background sits at or below 40 and the hand's
+         * outline is far brighter, so 40 separates them cleanly.
+         */
+        const val FLOOD_THRESHOLD = 40
 
         /**
          * Pure decision behind [loadAutoKeyed]: [corners] holds the sampled
@@ -132,6 +153,67 @@ class ChromeArt(private val packDirs: List<File>, private val charDir: String) {
 
         /** Returns [source] with every exact GREEN_KEY pixel turned transparent. */
         fun chromaGreen(source: Bitmap): Bitmap = chromaKey(source, GREEN_KEY)
+
+        /**
+         * T19: transparent-background key for art shipped on a BLACK
+         * matte instead of a chroma color - the RPS throw cut-outs
+         * (`jya_*_4`/`jya_*_5`) draw the hand over a near-black gradient
+         * whose exact value varies, so neither an exact match nor a
+         * corner average works. [floodMask] marks the dark region
+         * CONNECTED to the border; everything else (the hand) survives.
+         */
+        fun floodKey(source: Bitmap, threshold: Int): Bitmap {
+            val width = source.width
+            val height = source.height
+            val pixels = IntArray(width * height)
+            source.getPixels(pixels, 0, width, 0, 0, width, height)
+            val mask = floodMask(pixels, width, height, threshold)
+            val out = IntArray(pixels.size) { i -> if (mask[i]) 0 else pixels[i] }
+            val keyed = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            keyed.setPixels(out, 0, width, 0, 0, width, height)
+            return keyed
+        }
+
+        /**
+         * Pure mask behind [floodKey]: true for every pixel whose brightest
+         * channel is at most [threshold] AND that is 4-connected to the
+         * image border through such pixels. Interior dark pixels (the
+         * hand's outline, shadows inside the silhouette) stay opaque.
+         */
+        fun floodMask(pixels: IntArray, width: Int, height: Int, threshold: Int): BooleanArray {
+            val dark = BooleanArray(pixels.size) { i ->
+                val p = pixels[i]
+                val maxChannel = maxOf((p shr 16) and 0xFF, (p shr 8) and 0xFF, p and 0xFF)
+                maxChannel <= threshold
+            }
+            val mask = BooleanArray(pixels.size)
+            val stack = IntArray(pixels.size)
+            var top = 0
+            fun push(index: Int) {
+                if (dark[index] && !mask[index]) {
+                    mask[index] = true
+                    stack[top++] = index
+                }
+            }
+            for (x in 0 until width) {
+                push(x)
+                push((height - 1) * width + x)
+            }
+            for (y in 0 until height) {
+                push(y * width)
+                push(y * width + width - 1)
+            }
+            while (top > 0) {
+                val index = stack[--top]
+                val x = index % width
+                val y = index / width
+                if (x > 0) push(index - 1)
+                if (x < width - 1) push(index + 1)
+                if (y > 0) push(index - width)
+                if (y < height - 1) push(index + width)
+            }
+            return mask
+        }
 
         /**
          * Pure transform used by [chromaKey]: a COPY of [pixels] with every

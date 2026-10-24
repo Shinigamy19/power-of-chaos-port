@@ -123,4 +123,59 @@ class ChromeArtKeyDetectionTest {
         pixels[2 * width + 2] = 0x00FF00
         assertNull(ChromeArt.detectKeyColor(ChromeArt.cornerSamples(pixels, width, height)))
     }
+
+    // -------------------------------------------------- black-matte flood key
+
+    @Test
+    fun `flood key clears only the dark region connected to the border`() {
+        // 5x5: dark frame (value 10) around a bright hand in the middle,
+        // plus one dark pixel ENCLOSED by the hand's outline. The enclosed
+        // pixel is not reachable from the border, so it must stay opaque -
+        // that is what keeps the hand's own dark outline in the art.
+        val width = 5
+        val height = 5
+        val pixels = IntArray(width * height) { 10 }           // dark matte
+        val hand = listOf(1 * width + 1, 1 * width + 2, 1 * width + 3,
+                          2 * width + 1, 2 * width + 3,
+                          3 * width + 1, 3 * width + 2, 3 * width + 3)
+        for (i in hand) pixels[i] = 0xC8B48C                   // bright skin
+        pixels[2 * width + 2] = 10                             // enclosed dark hole
+        val mask = ChromeArt.floodMask(pixels, width, height, ChromeArt.FLOOD_THRESHOLD)
+        // Every border pixel is matte.
+        for (x in 0 until width) {
+            assertEquals("top $x", true, mask[x])
+            assertEquals("bottom $x", true, mask[(height - 1) * width + x])
+        }
+        for (y in 0 until height) {
+            assertEquals("left $y", true, mask[y * width])
+            assertEquals("right $y", true, mask[y * width + width - 1])
+        }
+        // The hand stays opaque, including its enclosed dark pixel.
+        for (i in hand) assertEquals("hand pixel $i", false, mask[i])
+        assertEquals("enclosed dark pixel", false, mask[2 * width + 2])
+    }
+
+    @Test
+    fun `flood key ignores bright pixels even at the border`() {
+        // A hand touching the frame edge must not be erased: the border
+        // scan only seeds pixels that are already dark.
+        val width = 3
+        val height = 3
+        val pixels = IntArray(width * height) { 10 }
+        pixels[0] = 0xFFEEDD
+        val mask = ChromeArt.floodMask(pixels, width, height, ChromeArt.FLOOD_THRESHOLD)
+        assertEquals("bright border pixel survives", false, mask[0])
+        assertEquals("its dark neighbour is still keyed", true, mask[1])
+    }
+
+    @Test
+    fun `flood mask treats near-black exactly at the threshold as matte`() {
+        val width = 2
+        val height = 1
+        val atThreshold = ChromeArt.FLOOD_THRESHOLD
+        val pixels = intArrayOf(0xFF000000.toInt() or (atThreshold shl 16), 0xFF000000.toInt() or ((atThreshold + 1) shl 16))
+        val mask = ChromeArt.floodMask(pixels, width, height, atThreshold)
+        assertEquals(true, mask[0])
+        assertEquals(false, mask[1])
+    }
 }
