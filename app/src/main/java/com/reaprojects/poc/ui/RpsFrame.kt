@@ -55,15 +55,30 @@ object RpsFrame {
         FrameRect(500f, 384f, 700f, 584f),
     )
 
-    /** Bottom edge of the reveal art (`jya_*_4` / `jya_*_5`). */
-    const val REVEAL_BOTTOM = 584f
+    /**
+     * Reveal slots (T21): the throws are STACKED, not side by side. The
+     * rival owns the TOP of this frame exactly like it owns the top of the
+     * duel screen, and two upright hands next to each other never said
+     * which one was whose ("como para que se entienda que mano pertenece a
+     * quien"). [AI_REVEAL] therefore hangs from the top edge and
+     * [AI_REVEAL_ROTATION] turns it 180 degrees so the fingers point DOWN,
+     * reading as a hand coming from the opponent; [PLAYER_REVEAL] rises
+     * from the bottom edge. Both share the stage centre (x=400), so the
+     * only thing between them is the result line.
+     *
+     * Slots are 200x230: the tallest cut-out is `jya_pa_5` (174x279) and
+     * FIT_CENTER inside 200x230 keeps its aspect at 143x230. The two hands
+     * used to be 260 tall side by side; stacking needs the extra 30 px for
+     * the banner + result line between them.
+     */
+    val AI_REVEAL = FrameRect(300f, 0f, 500f, 230f)
+    val PLAYER_REVEAL = FrameRect(300f, 370f, 500f, 600f)
 
-    /** Reveal slot size: the tallest `_4`/`_5` cut-out plus breathing room. */
-    const val REVEAL_W = 200f
-    const val REVEAL_H = 260f
+    /** The opponent's throw is drawn upside down (owner = the top side). */
+    const val AI_REVEAL_ROTATION = 180f
 
-    /** `jya_win_?` 235x85 banner, on the prompt band it replaces. */
-    val winBanner = FrameRect(282f, 222f, 517f, 307f)
+    /** `jya_win_?` 235x85 banner, centred in the gap between the throws. */
+    val winBanner = FrameRect(282.5f, 232f, 517.5f, 317f)
 
     /**
      * Winner's turn-order panels, 400x200 each, side by side. They tile
@@ -74,8 +89,8 @@ object RpsFrame {
     val firstChoice = FrameRect(0f, 384f, 400f, 584f)
     val secondChoice = FrameRect(400f, 384f, 800f, 584f)
 
-    /** Status line ("¡Empate! Elige de nuevo") between prompt and hands. */
-    val statusText = FrameRect(200f, 306f, 600f, 344f)
+    /** Status line ("¡Empate! Elige de nuevo") between banner and your throw. */
+    val statusText = FrameRect(200f, 320f, 600f, 358f)
 
     /** Centred `jya_select2?` label size in the kaiba bundle (351x50 PNG). */
     const val KAIBA_LABEL_W = 351f
@@ -114,14 +129,6 @@ object RpsFrame {
      */
     fun revealArt(handTile: String, frame: Int): String =
         handTile.removeSuffix("_1") + "_$frame"
-
-    /** Reveal slot for a thrown hand, bottom-aligned on [REVEAL_BOTTOM]. */
-    fun revealRect(centerX: Float): FrameRect = FrameRect(
-        centerX - REVEAL_W / 2f,
-        REVEAL_BOTTOM - REVEAL_H,
-        centerX + REVEAL_W / 2f,
-        REVEAL_BOTTOM,
-    )
 
     /** Background tiles in draw order (walls first, stage last). */
     fun backgroundTiles(game: String): List<RpsTile> =

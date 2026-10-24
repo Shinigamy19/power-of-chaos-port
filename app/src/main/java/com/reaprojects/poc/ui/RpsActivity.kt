@@ -36,7 +36,10 @@ import java.util.Random
  *   [RpsPresenter.Hand]);
  * - opponent eye: `jya_eye_1..3` blink loop in the top frame;
  * - reveal: `jya_*_4` (player throw) and `jya_*_5` (opponent throw),
- *   the transparent cut-outs the original shows after both hands drop;
+ *   the transparent cut-outs the original shows after both hands drop.
+ *   T21 stacks them: the opponent's hangs from the TOP edge rotated 180
+ *   degrees, the player's rises from the BOTTOM edge, so the owner of each
+ *   hand is unmistakable;
  * - win: `jya_win_s` ("GANAS", Spanish per L27; `_e` fallback);
  * - turn order: the winner PLACES the duel start with the `start_first_*`
  *   and `start_second_*` 400x200 panels (`1` idle, `2` highlighted) -
@@ -157,13 +160,16 @@ class RpsActivity : Activity() {
             view
         }
 
-        playerReveal = aspectImage(RpsFrame.revealRect(PLAYER_REVEAL_X)).apply {
+        playerReveal = aspectImage(RpsFrame.PLAYER_REVEAL).apply {
             visibility = android.view.View.INVISIBLE
             contentDescription = "Tu mano"
         }
-        aiReveal = aspectImage(RpsFrame.revealRect(AI_REVEAL_X)).apply {
+        aiReveal = aspectImage(RpsFrame.AI_REVEAL).apply {
             visibility = android.view.View.INVISIBLE
             contentDescription = "Mano del rival"
+            // T21: the rival's throw hangs from the top edge, upside down,
+            // so the owner is unmistakable.
+            rotation = RpsFrame.AI_REVEAL_ROTATION
         }
 
         winView = ImageView(this).apply {
@@ -374,10 +380,6 @@ class RpsActivity : Activity() {
         /** Eye blink order over `jya_eye_1..3` (open, half, closed, half). */
         private val EYE_LOOP = intArrayOf(1, 1, 2, 3, 2)
         private const val EYE_PERIOD_MS = 280L
-
-        /** Reveal centers: the two thrown hands flank the stage centre. */
-        private const val PLAYER_REVEAL_X = 250f
-        private const val AI_REVEAL_X = 550f
 
         /** Time on the reveal before the turn-order screen. */
         private const val CHOICE_DELAY_MS = 2200L

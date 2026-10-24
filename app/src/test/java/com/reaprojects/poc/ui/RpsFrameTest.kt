@@ -144,23 +144,56 @@ class RpsFrameTest {
     // ---------------------------------------------------------------- reveal
 
     @Test
-    fun `reveal art is bottom-aligned on the reveal line`() {
-        // The `_4`/`_5` cut-outs are transparent and vary in size, so the
-        // bottom edge is the anchor - never the top, which would make a
-        // taller throw float above the others.
-        val rect = RpsFrame.revealRect(centerX = 250f)
-        assertEquals(RpsFrame.REVEAL_BOTTOM, rect.bottom, 0.001f)
-        assertEquals(RpsFrame.REVEAL_BOTTOM - RpsFrame.REVEAL_H, rect.top, 0.001f)
-        assertEquals(250f - RpsFrame.REVEAL_W / 2f, rect.left, 0.001f)
-        assertEquals(250f + RpsFrame.REVEAL_W / 2f, rect.right, 0.001f)
+    fun `the throws are stacked - rival above, player below`() {
+        // T21: two upright hands side by side did not say which was whose.
+        // The rival hangs from the top edge, the player rises from the
+        // bottom, both on the stage centre so only the result line sits
+        // between them.
+        val ai = RpsFrame.AI_REVEAL
+        val player = RpsFrame.PLAYER_REVEAL
+        assertEquals("rival flush with the top edge", 0f, ai.top, 0.001f)
+        assertEquals("player flush with the bottom edge", 600f, player.bottom, 0.001f)
+        assertTrue("the rival is strictly above the player", ai.bottom < player.top)
+        assertEquals(
+            "both slots share the stage centre",
+            (ai.left + ai.right) / 2f, (player.left + player.right) / 2f, 0.001f,
+        )
+        assertEquals(400f, (ai.left + ai.right) / 2f, 0.001f)
+        assertEquals(ai.width, player.width, 0.001f)
+        assertEquals(ai.height, player.height, 0.001f)
+        for (rect in listOf(ai, player)) {
+            assertTrue("reveal inside the frame", rect.left >= 0f && rect.right <= 800f)
+            assertTrue("reveal inside the frame", rect.top >= 0f && rect.bottom <= 600f)
+        }
     }
 
     @Test
-    fun `the two reveals flank the centre without overlapping`() {
-        val player = RpsFrame.revealRect(centerX = 250f)
-        val ai = RpsFrame.revealRect(centerX = 550f)
-        assertTrue("reveals must not overlap", player.right <= ai.left)
-        assertTrue("reveals stay inside the frame", player.left >= 0f && ai.right <= 800f)
+    fun `the rival throw is drawn upside down`() {
+        assertEquals(180f, RpsFrame.AI_REVEAL_ROTATION, 0.001f)
+    }
+
+    @Test
+    fun `banner and result line fit in the gap between the throws`() {
+        // The three middle bands must not collide: banner 232..317, result
+        // line 320..358, then the player's throw starts at 370.
+        assertTrue(
+            "banner below the rival's slot",
+            RpsFrame.winBanner.top >= RpsFrame.AI_REVEAL.bottom,
+        )
+        assertTrue(
+            "result line below the banner",
+            RpsFrame.statusText.top >= RpsFrame.winBanner.bottom,
+        )
+        assertTrue(
+            "player's throw below the result line",
+            RpsFrame.PLAYER_REVEAL.top >= RpsFrame.statusText.bottom,
+        )
+        assertEquals(
+            "the banner stays centred on the stage",
+            400f, (RpsFrame.winBanner.left + RpsFrame.winBanner.right) / 2f, 0.001f,
+        )
+        assertEquals(85f, RpsFrame.winBanner.height, 0.001f)
+        assertEquals(235f, RpsFrame.winBanner.width, 0.001f)
     }
 
     @Test
@@ -181,7 +214,7 @@ class RpsFrameTest {
 
     @Test
     fun `win banner and choice panels own the lower band`() {
-        assertEquals(FrameRect(282f, 222f, 517f, 307f), RpsFrame.winBanner)
+        assertEquals(FrameRect(282.5f, 232f, 517.5f, 317f), RpsFrame.winBanner)
         assertEquals(FrameRect(0f, 384f, 400f, 584f), RpsFrame.firstChoice)
         assertEquals(FrameRect(400f, 384f, 800f, 584f), RpsFrame.secondChoice)
         // They are the 400x200 `start_first_*` / `start_second_*` panels
