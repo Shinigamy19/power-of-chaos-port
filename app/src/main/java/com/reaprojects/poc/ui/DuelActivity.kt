@@ -1106,11 +1106,12 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 setImageBitmap(fullArt(id))
                 setOnClickListener { selectHand(index) }
             }
-            // L38: net size stays 93x135 * sy (~167x243 on 2400x1080) at
-            // the card's proportional screen x; the strip's pitch itself
-            // stretches with the container (proportional spacing). Dynamic
-            // view: counter taken at creation, re-locked on every render.
-            lockAspect(image, register = false)
+            // T23 (S12.1): NO aspect lock. The lock counter-scaled the
+            // card to sy, leaving it at 55.8 of the measured 93 frame px
+            // (9.8% of the field width vs the original's 16.3%): the hand
+            // read as thin, cut cards. Frame geometry + full-bleed
+            // matches the original's composition exactly (same box,
+            // pitch, top and visible fraction as orig_c_frame.png).
             handStrip.addView(image)
         }
     }

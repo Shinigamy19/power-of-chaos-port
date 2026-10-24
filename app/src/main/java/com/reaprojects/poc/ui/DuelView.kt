@@ -222,44 +222,51 @@ class DuelView(
         val bitmap = if (down) backFor(rect) else art(id) ?: backFor(rect)
         val cx = (rect.left + rect.right) / 2f
         val cy = (rect.top + rect.bottom) / 2f
-        // L38: drawn through withAspect centered on the slot, so the net
-        // screen aspect stays uniform (width * counter * sx = width * sy).
-        withAspect(canvas, cx, cy) {
-            if (rotate) {
-                // Defense position: 90° rotated, centered on the slot.
-                rotationMatrix.reset()
-                rotationMatrix.postRotate(90f, bitmap.width / 2f, bitmap.height / 2f)
-                val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, rotationMatrix, true)
-                val h = rect.width * (rotated.height / rotated.width.toFloat())
-                drawBitmap(
-                    rotated, null,
-                    RectF(-rect.height / 2f, -h / 2f, rect.height / 2f, h / 2f),
-                    cardPaint,
-                )
-            } else {
-                // Fit-center, aspect preserved (mini art is 50x72).
-                val scale = minOf(rect.width / bitmap.width, rect.height / bitmap.height)
-                val w = bitmap.width * scale
-                val h = bitmap.height * scale
-                drawBitmap(bitmap, null, RectF(-w / 2, -h / 2, w / 2, h / 2), cardPaint)
-            }
+        // T23 (S12.1): NO aspect compensation for card sprites. The
+        // counter-scale left every card sprite at 0.6 of the field's
+        // horizontal scale (a 50x72 pile drew 30 frame-px wide vs the
+        // original's measured 50): cards now draw at frame geometry and
+        // stretch with the field, exactly like the original's framebuffer
+        // under full-bleed. Fit-center stays INSIDE the slot (aspect of
+        // the art itself is chosen per-slot); only the outer counter is
+        // gone. TEXT (counters, labels) keeps withAspect.
+        canvas.save()
+        canvas.translate(cx, cy)
+        if (rotate) {
+            // Defense position: 90° rotated, centered on the slot.
+            rotationMatrix.reset()
+            rotationMatrix.postRotate(90f, bitmap.width / 2f, bitmap.height / 2f)
+            val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, rotationMatrix, true)
+            val h = rect.width * (rotated.height / rotated.width.toFloat())
+            canvas.drawBitmap(
+                rotated, null,
+                RectF(-rect.height / 2f, -h / 2f, rect.height / 2f, h / 2f),
+                cardPaint,
+            )
+        } else {
+            // Fit-center inside the slot (mini art is 50x72).
+            val scale = minOf(rect.width / bitmap.width, rect.height / bitmap.height)
+            val w = bitmap.width * scale
+            val h = bitmap.height * scale
+            canvas.drawBitmap(bitmap, null, RectF(-w / 2, -h / 2, w / 2, h / 2), cardPaint)
         }
+        canvas.restore()
     }
 
     private fun drawBack(canvas: Canvas, rect: FrameRect) {
         val bitmap = backFor(rect)
-        // L38 sprite compensation + T11e aspect-fit: the REAL back is drawn
-        // centered in the slot preserving aspect (same fit-center path as
-        // drawCard), so piles (50x72 slots) and the opponent hand (67x60)
-        // both show undistorted art; width scaled by aspectCounter.
+        // T23: no aspect compensation either - the real back fills the
+        // 50x72 pile slot at frame geometry and stretches with the field
+        // (fit-center of the 50x72 mini into a 50x72 slot = scale 1).
         val cx = (rect.left + rect.right) / 2f
         val cy = (rect.top + rect.bottom) / 2f
-        withAspect(canvas, cx, cy) {
-            val scale = minOf(rect.width / bitmap.width, rect.height / bitmap.height)
-            val w = bitmap.width * scale
-            val h = bitmap.height * scale
-            drawBitmap(bitmap, null, RectF(-w / 2, -h / 2, w / 2, h / 2), backPaint)
-        }
+        canvas.save()
+        canvas.translate(cx, cy)
+        val scale = minOf(rect.width / bitmap.width, rect.height / bitmap.height)
+        val w = bitmap.width * scale
+        val h = bitmap.height * scale
+        canvas.drawBitmap(bitmap, null, RectF(-w / 2, -h / 2, w / 2, h / 2), backPaint)
+        canvas.restore()
     }
 
     /**
@@ -297,15 +304,16 @@ class DuelView(
      */
     private fun drawOppHandBack(canvas: Canvas, rect: FrameRect) {
         val bitmap = backFor(rect)
+        // T23: no aspect counter - the back is laid out at the measured
+        // 93x72 frame rect and stretches with the field like the original.
         val cx = (rect.left + rect.right) / 2f
-        withAspect(canvas, cx, rect.top) {
-            save()
-            clipRect(-rect.width / 2f, 0f, rect.width / 2f, rect.height)
-            val w = rect.width
-            val h = w * bitmap.height / bitmap.width.toFloat()
-            drawBitmap(bitmap, null, RectF(-w / 2f, 0f, w / 2f, h), backPaint)
-            restore()
-        }
+        canvas.save()
+        canvas.translate(cx, rect.top)
+        canvas.clipRect(-rect.width / 2f, 0f, rect.width / 2f, rect.height)
+        val w = rect.width
+        val h = w * bitmap.height / bitmap.width.toFloat()
+        canvas.drawBitmap(bitmap, null, RectF(-w / 2f, 0f, w / 2f, h), backPaint)
+        canvas.restore()
     }
 
     private fun drawPile(canvas: Canvas, rect: FrameRect, show: Boolean) {

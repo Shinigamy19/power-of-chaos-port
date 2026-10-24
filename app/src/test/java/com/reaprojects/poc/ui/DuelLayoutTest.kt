@@ -111,8 +111,9 @@ class DuelLayoutTest {
         // Scroll viewport: frame (230,525)-(800,668) -> x*3.0, y*1.8
         // (T20: it now starts on the field edge, not 10 px before x0).
         assertRect("handRow", FrameRect(690f, 945f, 2400f, 1202.4f), r.handRow)
-        // RAW layout rect of card 1 BEFORE the aspect lock: 93*3 = 279
-        // wide stretched (the NET locked size 167.4x243 is pinned below).
+        // RAW layout rect of card 1: 93*3 = 279 wide stretched with the
+        // field - T23 removed the aspect counter, so raw IS the final
+        // on-screen rect (pinned as 279x243 in the frame-geometry test).
         assertRect("handFirstCard", FrameRect(813f, 952.2f, 1092f, 1195.2f), r.handFirstCard)
         assertEquals("handFirstCard.width", 279f, r.handFirstCard.width, eps)
         // Pitch 103 -> second card starts 103*3 = 309 px further right.
@@ -120,28 +121,34 @@ class DuelLayoutTest {
     }
 
     @Test
-    fun `aspect-locked hand card renders 167x243 at proportional x`() {
-        // L38: child scaleX = aspectCounter (= sy/sx) about its center ->
-        // NET uniform size at scale sy (93*1.8 = 167.4 wide, 135*1.8 = 243
-        // tall) with the CENTER at the proportional screen x
-        // (317.5 * 3.0 = 952.5). This is the geometry lockAspect() and
-        // DuelView's sprite compensation produce.
-        val r = DuelLayout.aspectLockedRect(2400, 1080, DuelFrame.handCardRect(0))
-        assertRect("lockedHandFirstCard", FrameRect(868.8f, 952.2f, 1036.2f, 1195.2f), r)
-        assertEquals("locked.width", 167.4f, r.width, eps)
-        assertEquals("locked.height", 243f, r.height, eps)
-        assertEquals("locked.centerX", 952.5f, (r.left + r.right) / 2f, eps)
+    fun `hand card renders at frame geometry - 93 of 570 field px like the original`() {
+        // T23/S12.1: the aspect counter is GONE for card sprites. The card
+        // now occupies exactly the original's 93 frame px of the 570-wide
+        // field (16.3%, measured from orig_c_frame.png where the hand row
+        // is contiguous at pitch 103) and stretches per-axis with the
+        // field like everything else. The old counter-scale rendered only
+        // 93 * 0.6 = 55.8 frame-px (9.8% of the field): thin, cut cards
+        // - the defect the user reported ("Las cartas estan cortadas aun").
+        val card = DuelFrame.handCardRect(0)
+        assertEquals(93f, card.width, eps)
+        assertEquals(93f / 570f, card.width / DuelFrame.FIELD_ART_WIDTH, 1e-4f)
+        // Net screen box: 93*3 = 279 wide, 135*1.8 = 243 tall (raw map).
+        val raw = DuelLayout.screenRects(2400, 1080).handFirstCard
+        assertEquals(279f, raw.width, eps)
+        assertEquals(243f, raw.height, eps)
     }
 
     @Test
-    fun `aspect-locked canvas pile renders 90 wide at proportional center`() {
-        // DuelView compensates sprite draws with the SAME math (width *
-        // counter centered on the slot): the 50x72 opp deck back renders
-        // 90x129.6 centered at (282*3, 132*1.8) = (846, 237.6), while the
-        // zone grid it sits in stretches uncompensated with the field art.
-        val r = DuelLayout.aspectLockedRect(2400, 1080, DuelFrame.OPP_DECK)
-        assertRect("lockedOppDeck", FrameRect(801f, 172.8f, 891f, 302.4f), r)
-        assertEquals("lockedOppDeck.width", 90f, r.width, eps)
+    fun `canvas pile renders at frame geometry - 50 wide like the original`() {
+        // T23: no aspect counter for card sprites on the field either.
+        // The 50x72 opp-deck slot maps raw (257..307, 96..168 -> 771..921,
+        // 172.8..302.4): the pile occupies the original's measured 50
+        // frame px (L34) instead of the counter-scaled 90 screen px it
+        // rendered before (50 * 0.6 = 30 frame-px).
+        val r = DuelLayout.screenRects(2400, 1080)
+        assertRect("oppDeck", FrameRect(771f, 172.8f, 921f, 302.4f), r.oppDeck)
+        assertEquals(150f, r.oppDeck.width, eps)
+        assertEquals(50f, DuelFrame.OPP_DECK.width, eps)
     }
 
     @Test
