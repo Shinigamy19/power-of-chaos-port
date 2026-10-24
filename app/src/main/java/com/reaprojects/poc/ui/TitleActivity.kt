@@ -237,16 +237,20 @@ class TitleActivity : Activity() {
             )
         }
 
-        val glowView = glow?.let { glowBitmap ->
-            addGlowOverlay(container, glowBitmap, presenter.menuGlowRect(), width, height)
-        }
-
         for (entry in presenter.entries) {
             val row = presenter.rowFor(entry)
             val topPx = (row.top * height).roundToInt()
             val bottomPx = (row.bottom * height).roundToInt()
+            // T18: only THIS row's band of the glow frame, so pressing one
+            // entry no longer lights all five (the reported bug).
+            val rowGlow = glow?.let { glowBitmap ->
+                addRowGlow(
+                    container, glowBitmap, presenter.menuGlowSlice(entry),
+                    presenter.menuGlowRect(), width, height,
+                )
+            }
             container.addView(
-                rowView(entry, glowView),
+                rowView(entry, rowGlow),
                 FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     bottomPx - topPx,
@@ -288,17 +292,18 @@ class TitleActivity : Activity() {
             )
         }
 
-        // Glow overlay at the title.txt-measured rect (INVISIBLE until press).
-        val glowView = glow?.let { glowBitmap ->
-            addGlowOverlay(container, glowBitmap, presenter.duelGlowRect(), width, height)
-        }
-
         for (entry in presenter.duelEntries) {
             val row = presenter.duelRowFor(entry)
             val topPx = (row.top * height).roundToInt()
             val bottomPx = (row.bottom * height).roundToInt()
+            val rowGlow = glow?.let { glowBitmap ->
+                addRowGlow(
+                    container, glowBitmap, presenter.duelGlowSlice(entry),
+                    presenter.duelGlowRect(), width, height,
+                )
+            }
             container.addView(
-                duelRowView(entry, glowView),
+                duelRowView(entry, rowGlow),
                 FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     bottomPx - topPx,
@@ -313,26 +318,33 @@ class TitleActivity : Activity() {
     private data class BlockPlacement(val left: Int, val top: Int, val width: Int, val height: Int)
 
     /**
-     * Invisible press-glow overlay shared by the main block (T16) and
-     * the duel submenu (T14): the [rect] fractions of the rest block
-     * map [glowBitmap] onto the container (a negative left margin is
-     * how kaiba's 3px overhang renders outside the block, like the
-     * original).
+     * T18: invisible press-glow overlay for ONE menu row — the [slice] of
+     * [glowBitmap] that belongs to that row, cropped out of the frame and
+     * placed at its [rect] slot (a negative left margin is how kaiba's
+     * 3px overhang renders outside the block, like the original). The
+     * crop is what keeps a press from lighting every row: the packed
+     * `ani1` frames paint all five bands at once.
      */
-    private fun addGlowOverlay(
+    private fun addRowGlow(
         container: FrameLayout,
         glowBitmap: Bitmap,
+        slice: TitlePresenter.GlowSlice,
         rect: DuelGlowRect,
         width: Int,
         height: Int,
-    ): android.view.View {
+    ): android.view.View? {
+        val srcH = glowBitmap.height
+        val sy0 = (slice.source.top * srcH).toInt().coerceIn(0, srcH - 1)
+        val sy1 = (slice.source.bottom * srcH).roundToInt().coerceIn(sy0 + 1, srcH)
+        val glowH = ((slice.destination.bottom - slice.destination.top) * height).roundToInt()
+        if (glowH <= 0) return null
+        val crop = Bitmap.createBitmap(glowBitmap, 0, sy0, glowBitmap.width, sy1 - sy0)
         val left = (rect.left * width).roundToInt()
-        val top = (rect.top * height).roundToInt()
         val glowW = ((rect.right - rect.left) * width).roundToInt()
-        val glowH = ((rect.bottom - rect.top) * height).roundToInt()
+        val top = (slice.destination.top * height).roundToInt()
         return ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_XY
-            setImageBitmap(glowBitmap)
+            setImageBitmap(crop)
             visibility = android.view.View.INVISIBLE
         }.also {
             container.addView(

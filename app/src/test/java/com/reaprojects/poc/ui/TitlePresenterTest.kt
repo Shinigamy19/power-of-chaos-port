@@ -327,6 +327,69 @@ class TitlePresenterTest {
     }
 
     @Test
+    fun `pressing one row lights only that row's band, never the whole glow frame`() {
+        // T18 regression: the packed `ani1` frames are fully opaque and their
+        // bright bands light ALL FIVE rows at once, so showing the frame whole
+        // lit every button on device. Each row now shows only its own cropped
+        // band, and the bands must not overlap.
+        for ((game, _) in Games.ALL) {
+            val presenter = TitlePresenter(game)
+            val rect = presenter.menuGlowRect()
+            var previousBottom = rect.top
+            for (entry in presenter.entries) {
+                val slice = presenter.menuGlowSlice(entry)
+                assertEquals("$game/$entry starts where the previous ended", previousBottom, slice.destination.top, 0.001f)
+                assertTrue("$game/$entry inside the overlay", slice.destination.top >= rect.top - 0.001f)
+                assertTrue("$game/$entry inside the overlay", slice.destination.bottom <= rect.bottom + 0.001f)
+                assertTrue("$game/$entry has a band", slice.destination.bottom > slice.destination.top)
+                assertTrue("$game/$entry source inside the bitmap", slice.source.top >= -0.001f)
+                assertTrue("$game/$entry source inside the bitmap", slice.source.bottom <= 1.001f)
+                // The bug was a full-frame overlay: one row must never be half
+                // the bitmap in each of the five-row blocks.
+                assertTrue(
+                    "$game/$entry is a row band, not the whole frame",
+                    slice.source.bottom - slice.source.top < 0.45f,
+                )
+                previousBottom = slice.destination.bottom
+            }
+        }
+    }
+
+    @Test
+    fun `yugi's first main-block glow slice crops the top of the ani1 frame`() {
+        // yugi ani1 is a 338x185 overlay at (5, +27) of the 347x240 block
+        // (rect 0.1125..0.8833): row 0 (0..0.2802) lands at block 0.1125..0.2802,
+        // i.e. bitmap rows 0..0.2176 -> 0..40 of 185.
+        val slice = TitlePresenter("yugi").menuGlowSlice(TitleEntry.DUEL)
+        assertEquals(0.1125f, slice.destination.top, 0.001f)
+        assertEquals(0f, slice.source.top, 0.001f)
+        assertEquals(0.2802f, slice.destination.bottom, 0.001f)
+        assertEquals(0.2176f, slice.source.bottom, 0.001f)
+    }
+
+    @Test
+    fun `duel submenu glow slices cover its rows and skip joey's rank plate`() {
+        for ((game, _) in Games.ALL) {
+            val presenter = TitlePresenter(game)
+            val rect = presenter.duelGlowRect()
+            for (entry in presenter.duelEntries) {
+                val slice = presenter.duelGlowSlice(entry)
+                assertTrue("$game/$entry inside the overlay", slice.destination.top >= rect.top - 0.001f)
+                assertTrue("$game/$entry inside the overlay", slice.destination.bottom <= rect.bottom + 0.001f)
+                assertTrue("$game/$entry has a band", slice.destination.bottom > slice.destination.top)
+                assertTrue(
+                    "$game/$entry is a row band, not the whole frame",
+                    slice.source.bottom - slice.source.top < 0.55f,
+                )
+            }
+        }
+        // joey's baked "Rango del Duelista" plate (0.40..0.578) belongs to no
+        // row: REPLAY starts below it.
+        val replay = TitlePresenter("joey").duelGlowSlice(DuelEntry.REPLAY)
+        assertEquals(0.578f, replay.destination.top, 0.001f)
+    }
+
+    @Test
     fun `duel submenu entry destinations - only Duelo Individual is built`() {
         for ((game, _) in Games.ALL) {
             val presenter = TitlePresenter(game)

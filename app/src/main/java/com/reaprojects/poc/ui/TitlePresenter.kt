@@ -249,6 +249,36 @@ class TitlePresenter(private val game: String) {
         else -> DuelGlowRect(0.0144f, 0.1125f, 0.9885f, 0.8833f)
     }
 
+    /**
+     * T18: the part of a press-glow overlay that belongs to ONE menu row.
+     *
+     * The packed `ani1` frames are fully opaque and their bright bands
+     * light ALL FIVE rows at the same time (measured: every frame shows
+     * bands at the same rows `ani0` has text). Showing the frame whole is
+     * therefore what lit every button on device - the reported bug. The
+     * original feedback is per row, so the overlay is sliced: [source] is
+     * the vertical band of the GLOW bitmap to crop, [destination] is where
+     * that band lands in BLOCK fractions. Both come from the row's own
+     * slice ([rowFor]) clipped to the overlay rect, so the crop always
+     * matches the pixel that would have been drawn over that row.
+     */
+    data class GlowSlice(val source: MenuRow, val destination: MenuRow)
+
+    /** Glow slice for [entry] of the main block (T18). */
+    fun menuGlowSlice(entry: TitleEntry): GlowSlice = glowSlice(rowFor(entry), menuGlowRect())
+
+    /** Glow slice for [entry] of the duel submenu (T18). */
+    fun duelGlowSlice(entry: DuelEntry): GlowSlice = glowSlice(duelRowFor(entry), duelGlowRect())
+
+    private fun glowSlice(row: MenuRow, rect: DuelGlowRect): GlowSlice {
+        val top = maxOf(row.top, rect.top)
+        val bottom = minOf(row.bottom, rect.bottom)
+        val span = (rect.bottom - rect.top).coerceAtLeast(1e-6f)
+        val s0 = ((top - rect.top) / span).coerceIn(0f, 1f)
+        val s1 = ((bottom - rect.top) / span).coerceIn(0f, 1f).coerceAtLeast(s0)
+        return GlowSlice(MenuRow(s0, s1), MenuRow(top, bottom.coerceAtLeast(top)))
+    }
+
     /** Row slice owned by [entry]; defined for every entry of every game. */
     fun rowFor(entry: TitleEntry): MenuRow {
         val bounds = when (game) {
