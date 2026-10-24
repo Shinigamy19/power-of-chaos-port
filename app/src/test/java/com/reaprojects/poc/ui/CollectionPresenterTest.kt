@@ -86,13 +86,13 @@ class CollectionPresenterTest {
     // ------------------------------------------------- paging + counter (S11.5)
 
     @Test
-    fun `page count fits the painted 9x5 grid and never drops below one`() {
-        // 45 cells per page is the measured list_bg grid -> yugi's 155 cards = 4 pages
-        // ("pág 1/4" in the reference screenshot).
-        assertEquals(45, CollectionPresenter.PAGE_SIZE)
+    fun `page count fits the painted 10x5 grid and never drops below one`() {
+        // 50 cells per page is the measured list_bg grid -> yugi's 155 cards
+        // = 4 pages, exactly the original screen's "1 / 4" (s9/kb_try.png).
+        assertEquals(50, CollectionPresenter.PAGE_SIZE)
         assertEquals(4, CollectionPresenter.pageCount(155, CollectionPresenter.PAGE_SIZE))
-        assertEquals(1, CollectionPresenter.pageCount(45, CollectionPresenter.PAGE_SIZE))
-        assertEquals(2, CollectionPresenter.pageCount(46, CollectionPresenter.PAGE_SIZE))
+        assertEquals(1, CollectionPresenter.pageCount(50, CollectionPresenter.PAGE_SIZE))
+        assertEquals(2, CollectionPresenter.pageCount(51, CollectionPresenter.PAGE_SIZE))
         assertEquals(1, CollectionPresenter.pageCount(0, CollectionPresenter.PAGE_SIZE))
     }
 
@@ -114,13 +114,11 @@ class CollectionPresenterTest {
     }
 
     @Test
-    fun `kaiba page count is eleven for its 466 card pool at 45 per page`() {
-        // T16b device verification: the kaiba bottom bar reads "1 / 11"
-        // (cross-correlation of the rendered glyphs proved they are the
-        // strip's "1" at the model positions). The parent's crop report
-        // expected "1 / 16", but 466/45 = 10.36 -> 11 pages — the page
-        // math was never broken; pin it so the count stays known-good.
-        assertEquals(11, CollectionPresenter.pageCount(466, CollectionPresenter.PAGE_SIZE))
+    fun `kaiba page count is ten for its 466 card pool at 50 per page`() {
+        // 466/50 = 9.32 -> 10 pages. The earlier "1 / 11" on device came
+        // from the 45-cell 9x5 grid; with the measured ten-column grid it
+        // matches the original's page math.
+        assertEquals(10, CollectionPresenter.pageCount(466, CollectionPresenter.PAGE_SIZE))
     }
 
     // ------------------------------------------------- digit strips (T16)

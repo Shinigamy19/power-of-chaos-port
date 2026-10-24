@@ -21,11 +21,16 @@ package com.reaprojects.poc.ui
  *
  * The 800x600 `list_bg.bmp` paints the whole screen INCLUDING the card
  * grid; a pixel scan of its dark cell borders measured: first cell
- * (230,108), cell 50x71, pitch 55x87, 9 columns (last border x=720),
- * 5 rows (last border y=527) -> 45 cells per page, which is why the
- * original's 155-card pool pages as 1/4 exactly like the reference
- * screenshot. `list_scene.txt`'s `card_waku_s.bmp 230108` (the 58x80
- * green-chroma selection frame) independently confirms the origin.
+ * (230,108), cell 50x71, pitch 55x87, TEN columns (borders at
+ * 230/285/340/395/450/505/560/615/670/725, right edge 774), 5 rows
+ * (last border y=527) -> 50 cells per page. Confirmed against the
+ * original's own screen (`s9/kb_try.png`): ten card columns with faces
+ * at x 233/287/343/398/453/508/563/618/672/727 and a "1 / 4" page
+ * counter for the 155-card pool (155/50 = 3.1 -> 4 pages).
+ * `list_scene.txt`'s `card_waku_s.bmp 230108` (the 58x80 green-chroma
+ * selection frame) independently confirms the origin. T17: the pre-fix
+ * 9 columns left the tenth painted column empty - the "columna de más"
+ * the user reported.
  */
 object CollectionFrame {
 
@@ -38,10 +43,10 @@ object CollectionFrame {
     const val CELL_H = 71f
     const val PITCH_X = 55f
     const val PITCH_Y = 87f
-    const val GRID_COLS = 9
+    const val GRID_COLS = 10
     const val GRID_ROWS = 5
 
-    /** 9x5 painted cells = 45 cards per page (measured, see class doc). */
+    /** 10x5 painted cells = 50 cards per page (measured, see class doc). */
     const val PAGE_SIZE = GRID_COLS * GRID_ROWS
 
     fun cellRect(col: Int, row: Int): FrameRect {

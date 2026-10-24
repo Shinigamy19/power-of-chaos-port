@@ -23,13 +23,14 @@ class S11FrameTest {
         // pitch 55x87; card_waku_s in list_scene.txt confirms origin 230108.
         assertEquals(FrameRect(230f, 108f, 280f, 179f), CollectionFrame.cellRect(0, 0))
         assertEquals(FrameRect(285f, 108f, 335f, 179f), CollectionFrame.cellRect(1, 0))
-        assertEquals(FrameRect(670f, 108f, 720f, 179f), CollectionFrame.cellRect(8, 0))   // col 9, last border x=720
+        assertEquals(FrameRect(725f, 108f, 775f, 179f), CollectionFrame.cellRect(9, 0))   // col 10, last border x=725
         assertEquals(FrameRect(230f, 456f, 280f, 527f), CollectionFrame.cellRect(0, 4))   // row 5, last border y=527
     }
 
     @Test
-    fun `page size is the full painted 9x5 grid`() {
-        assertEquals(45, CollectionFrame.PAGE_SIZE)
+    fun `page size is the full painted 10x5 grid`() {
+        // Original screen `s9/kb_try.png`: ten card columns, "1 / 4" for 155 cards.
+        assertEquals(50, CollectionFrame.PAGE_SIZE)
         assertEquals(CollectionFrame.PAGE_SIZE, CollectionFrame.GRID_COLS * CollectionFrame.GRID_ROWS)
     }
 
@@ -37,7 +38,8 @@ class S11FrameTest {
     fun `hit testing maps points into cells and rejects the gaps`() {
         assertEquals(0, CollectionFrame.cellIndex(231f, 109f))
         assertEquals(4, CollectionFrame.cellIndex(450f, 140f))    // first cell of a row-1 column
-        assertEquals(44, CollectionFrame.cellIndex(719f, 526f))   // bottom-right cell
+        assertEquals(48, CollectionFrame.cellIndex(719f, 526f))   // bottom-right of the 10-wide grid
+        assertEquals(49, CollectionFrame.cellIndex(730f, 526f))   // its tenth column
         // Gaps between cells (measured pitch - cell size) are un-hittable.
         assertNull(CollectionFrame.cellIndex(282f, 140f))          // 2px gutter after col 0
         assertNull(CollectionFrame.cellIndex(240f, 187f))          // 16px gutter after row 0
@@ -54,8 +56,8 @@ class S11FrameTest {
         val cell = CollectionFrame.cellRect(0, 0)
         assertEquals((cell.left + cell.right) / 2f, (frame.left + frame.right) / 2f, 0.01f)
         assertEquals((cell.top + cell.bottom) / 2f, (frame.top + frame.bottom) / 2f, 0.01f)
-        // Index 21 = row 2, column 3 of the 9-wide grid.
-        val cell21 = CollectionFrame.cellRect(3, 2)
+        // Index 21 = row 2, column 1 of the 10-wide grid.
+        val cell21 = CollectionFrame.cellRect(1, 2)
         val frame21 = CollectionFrame.selectionFrame(21)
         assertEquals((cell21.left + cell21.right) / 2f, (frame21.left + frame21.right) / 2f, 0.01f)
         assertEquals((cell21.top + cell21.bottom) / 2f, (frame21.top + frame21.bottom) / 2f, 0.01f)
