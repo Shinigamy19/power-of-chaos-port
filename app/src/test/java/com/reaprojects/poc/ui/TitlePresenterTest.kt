@@ -304,6 +304,29 @@ class TitlePresenterTest {
     }
 
     @Test
+    fun `menu press glow overlay rect matches the title txt anchors per game`() {
+        // T16: the MAIN block's `ani1` press frame is an OVERLAY, not a
+        // full replacement — CP932 title.txt line 11/13: yugi
+        // `menu_?_ani1 232358` (338x185) over `ani0 227331` (347x240)
+        // -> overlay at (5, +27); kaiba `224350` (353x198) over `227330`
+        // (347x240) -> (-3, +20) with the 6px overhang (the documented
+        // kaiba +2% residual); joey `200320` same size and anchor ->
+        // full-block replacement (rect = whole block). Swapping the
+        // whole image to the smaller overlay (pre-T16) replaced the
+        // block with a letterboxed glow strip — the user's click
+        // artifact in all three games.
+        assertEquals(
+            DuelGlowRect(0.0144f, 0.1125f, 0.9885f, 0.8833f),
+            TitlePresenter("yugi").menuGlowRect(),
+        )
+        assertEquals(
+            DuelGlowRect(-0.0086f, 0.0833f, 1.0086f, 0.9083f),
+            TitlePresenter("kaiba").menuGlowRect(),
+        )
+        assertEquals(DuelGlowRect(0f, 0f, 1f, 1f), TitlePresenter("joey").menuGlowRect())
+    }
+
+    @Test
     fun `duel submenu entry destinations - only Duelo Individual is built`() {
         for ((game, _) in Games.ALL) {
             val presenter = TitlePresenter(game)

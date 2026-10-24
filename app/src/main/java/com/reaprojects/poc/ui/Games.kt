@@ -133,6 +133,26 @@ object Games {
      * Spanish so callers resolve it to "s" first, then plain, then "e".
      * Kaiba's counter strip is `perce_font` (its `list_scene.txt` name),
      * yugi/joey use `get_font`.
+     *
+     * T16 counter-anchor correction: the "収集率フォント, 表示右上位置"
+     * (collection-rate font, display top-right) entries are
+     * get_font 761080 (yugi) / perce_font 790050 (kaiba) /
+     * get_font 697030 (joey), and the anchor is the counter's
+     * TOP-RIGHT corner: right-align the row to x, top edge at y.
+     * Kaiba pins the top-edge model — its back art ends at y=48 and
+     * the counter starts at y=50 (centering the strip on the anchor
+     * would overlap the art). The pre-T16 right edges (786/786/684)
+     * were invented and pushed the counter off its anchor; the yugi
+     * strip at the true edge 761 spans x677..761 under its back art.
+     *
+     * `counterSlashColor` matches each game's strip ink (T16 strip
+     * probes: yugi get_font digits are tan/orange, kaiba perce_font
+     * and joey get_font digits are white) so the matched-text "/" of
+     * "N / M" does not clash on the blue/brick chrome. The original's
+     * `get_symbol` "/.%" strip is NOT the counter's slash source — its
+     * list_scene anchors (yugi 110520, kaiba 060612, joey 130916) point
+     * at the detail area / off-canvas slots, so the slash stays a
+     * matched text glyph (documented deviation).
      */
     data class ListChrome(
         val titleX: Int, val titleY: Int,
@@ -150,6 +170,7 @@ object Games {
         val counterRight: Int,
         val counterY: Int,
         val counterPath: String,
+        val counterSlashColor: Int,
         val pageFontPath: String,
     )
 
@@ -161,8 +182,9 @@ object Games {
             prevX = 483, prevY = 549, nextX = 649, nextY = 549,
             prevPath = "list/pe_yaji_l", nextPath = "list/pe_yaji_r",
             pageCurrentX = 577, pageTotalX = 613, pageY = 559,
-            counterRight = 786, counterY = 50,
-            counterPath = "list/perce_font", pageFontPath = "list/page_font",
+            counterRight = 790, counterY = 50,
+            counterPath = "list/perce_font", counterSlashColor = 0xFFFFFF,
+            pageFontPath = "list/page_font",
         )
         "joey" -> ListChrome(
             titleX = 205, titleY = 0, titlePath = "list/{l}_cardlistmoji2",
@@ -171,8 +193,9 @@ object Games {
             prevX = 408, prevY = 565, nextX = 549, nextY = 565,
             prevPath = "list/pe_yaji_l", nextPath = "list/pe_yaji_r",
             pageCurrentX = 476, pageTotalX = 530, pageY = 576,
-            counterRight = 684, counterY = 30,
-            counterPath = "list/get_font", pageFontPath = "list/page_font",
+            counterRight = 697, counterY = 30,
+            counterPath = "list/get_font", counterSlashColor = 0xFFFFFF,
+            pageFontPath = "list/page_font",
         )
         else -> ListChrome(
             titleX = 6, titleY = 7, titlePath = "list/list_name_{l}",
@@ -181,8 +204,9 @@ object Games {
             prevX = 368, prevY = 537, nextX = 553, nextY = 537,
             prevPath = "list/pe_yaji_l", nextPath = "list/pe_yaji_r",
             pageCurrentX = 480, pageTotalX = 527, pageY = 561,
-            counterRight = 786, counterY = 80,
-            counterPath = "list/get_font", pageFontPath = "list/page_font",
+            counterRight = 761, counterY = 80,
+            counterPath = "list/get_font", counterSlashColor = 0xC8481A,
+            pageFontPath = "list/page_font",
         )
     }
 

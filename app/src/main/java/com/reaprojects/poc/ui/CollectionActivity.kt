@@ -33,20 +33,40 @@ import java.io.File
 import java.util.concurrent.Executors
 
 /**
- * Card list screen (S11.5, T11d re-skin): composes in the virtual 800x600
- * frame under the L38 full-bleed per-axis transform (same policy as the
- * duel screen). The original `list/list_bg.bmp` IS the whole screen - its
- * cells are PAINTED (9x5 grid measured at (230,108), 50x71 cells, 55x87
- * pitch) - so tiles land on them like the duel field: owned cards show
- * mini art, unowned pool cards show the pack's REAL mini card back
- * (T11e — `cards/back_mini.bmp`, the official card_ura.bmp; the older
- * "no original back bitmap exists" note was wrong) dimmed as the S10
- * lock affordance. The procedural spiral remains only as fallback for
- * pre-T11e bundles. The header counter "NN / MMM" and
- * "Página X / Y" digits render with the original strips (get_font /
- * page_font, green-chroma keyed, sliced at width/10); the page-box slash
- * is PAINTED in list_bg, while the counter's slash is matched text
- * (documented: the get_symbol strip layout is not verified across games).
+ * Card list screen (S11.5, T11d re-skin, T16 fixes): composes in the
+ * virtual 800x600 frame under the L38 full-bleed per-axis transform
+ * (same policy as the duel screen). The original `list/list_bg.bmp`
+ * IS the whole screen - its cells are PAINTED (9x5 grid measured at
+ * (230,108), 50x71 cells, 55x87 pitch) - so tiles land on them like
+ * the duel field: owned cards show mini art, unowned pool cards show
+ * the pack's REAL mini card back (T11e - `cards/back_mini.bmp`, the
+ * official card_ura.bmp; the older "no original back bitmap exists"
+ * note was wrong) dimmed as the S10 lock affordance. The procedural
+ * spiral remains only as fallback for pre-T11e bundles. The header
+ * counter "NN / MMM" and "Página X / Y" digits render with the
+ * original strips (get_font / page_font, chroma keyed per strip by
+ * corner majority - T16: green/red/light-blue backgrounds differ per
+ * game, a hardcoded green key left kaiba/joey strips on solid
+ * plates); slices are uniform width/10 cells, which the T16 PIL probe
+ * verified against every strip's glyph ink runs (span tables pinned
+ * in CollectionPresenterTest). Page digits CENTER on their
+ * `list_scene.txt` anchor y ([CollectionPresenter.digitTop]) so they
+ * land inside the painted page boxes; the page-box slash is PAINTED
+ * in list_bg, while the counter's slash is matched text (documented:
+ * the get_symbol strip anchors point at the detail area, not the
+ * counter, so it is not the slash source).
+ *
+ * T16 title/back layering: `list_bg` BAKES an English "CARD LIST"
+ * title and "Back" button into yugi's background, and the Spanish
+ * `list_name_s` / `back_on_s` plates cover them ONLY when both layers
+ * share the same per-axis full-bleed transform - the aspect-locked
+ * (uniform-scale) plates rendered ~1.67x narrower at 2400x1080 and
+ * let the painted English art peek out beside them (the reported
+ * duplicate title). Title and back therefore take the background's
+ * FIT_XY mapping (native-size rect at the scene anchor, no aspect
+ * lock), exactly like the original 800x600 composition under one
+ * transform; kaiba/joey have no baked title under their plates but
+ * follow the same rule so their chrome stays seam-free.
  *
  * Nav = the original back_on/off and pe_yaji art at their
  * `list_scene.txt` coordinates (Spanish `_s` first) plus horizontal
@@ -180,22 +200,26 @@ class CollectionActivity : Activity() {
 
         val chrome = Games.listChrome(game)
 
-        // Title art (list_name / cardlistmoji) - painted bg shows until it loads.
+        // Title art (list_name / cardlistmoji) - painted bg shows until
+        // it loads. T16: shares the background's per-axis FIT_XY mapping
+        // (no aspect lock) so it COVERS the English "CARD LIST" that
+        // yugi's list_bg bakes in - both layers then transform
+        // identically, like the original 800x600 composition.
         titleView = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
         frameContainer.addView(
             titleView,
             frameLayoutParams(chrome.titleX.toFloat(), chrome.titleY.toFloat(), 1f, 1f),
         )
-        lockAspect(titleView)
 
-        // Back button: painted until the off/on art loads; click always live.
+        // Back button: painted until the off/on art loads; click always
+        // live. Same per-axis mapping as the title (T16): it covers the
+        // English "Back" painted into yugi's list_bg.
         backView = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
+            scaleType = ImageView.ScaleType.FIT_XY
             isClickable = true
             setOnClickListener { finish() }
         }
         frameContainer.addView(backView, frameLayoutParams(CollectionFrame.backButton(game)))
-        lockAspect(backView)
 
         // Detail panel: full-card art box + description/status text area.
         detailArt = ImageView(this).apply {
@@ -431,20 +455,23 @@ class CollectionActivity : Activity() {
             placeCounter(text.length * 14)
             return
         }
-        val cellW = strip.width / 10
+        val cellW = CollectionPresenter.digitCellWidth(strip.width)
         val cellH = strip.height
+        val slashColor = Games.listChrome(game).counterSlashColor
         for (ch in text) {
             val lp = LinearLayout.LayoutParams(cellW, cellH)
             when {
                 ch.isDigit() -> counterRow.addView(digitView(strip, ch - '0', cellW, cellH), lp)
                 ch == ' ' -> counterRow.addView(View(this), lp)
                 else -> counterRow.addView(
-                    // Matched to get_font's orange digits (see class doc).
+                    // Matched to the strip's ink color (see ListChrome):
+                    // the get_symbol strip is not the counter's slash
+                    // source (its anchors point at the detail area).
                     TextView(this).apply {
                         setText(ch.toString())
                         gravity = Gravity.CENTER
                         setTextSize(TypedValue.COMPLEX_UNIT_PX, cellH * 0.9f)
-                        setTextColor(0xFFC8481A.toInt())
+                        setTextColor(slashColor)
                     },
                     lp,
                 )
@@ -454,9 +481,16 @@ class CollectionActivity : Activity() {
     }
 
     /**
-     * Right-align the counter to the per-game anchor: yugi's config
-     * (761,80) would overflow if treated as a left edge (the strip is
-     * 120px wide), so the anchor is treated as the counter's right region.
+     * Right-align the counter to the per-game anchor: the list_scene
+     * "収集率フォント, 表示右上位置" coord is the counter's TOP-RIGHT
+     * corner (T16 - yugi `get_font 761080`, kaiba `perce_font 790050`,
+     * joey `get_font 697030`), so the row is placed with its right edge
+     * at [Games.ListChrome.counterRight] and its top at counterY (the
+     * top-edge model: kaiba's back art ends at y=48, its counter starts
+     * at y=50 - centering would overlap the art). The yugi strip at the
+     * true edge 761 spans x677..761, under the Atrás art, exactly where
+     * the original draws it; the pre-T16 invented edge 786 pushed the
+     * counter 25px off-anchor toward the screen corner.
      */
     private fun placeCounter(width: Int) {
         val chrome = Games.listChrome(game)
@@ -496,7 +530,7 @@ class CollectionActivity : Activity() {
 
     private fun fillPageSlot(row: LinearLayout, text: String, strip: Bitmap) {
         row.removeAllViews()
-        val cellW = strip.width / 10
+        val cellW = CollectionPresenter.digitCellWidth(strip.width)
         val cellH = strip.height
         for (ch in text) {
             if (ch.isDigit()) {
@@ -510,8 +544,13 @@ class CollectionActivity : Activity() {
 
     private fun anchorPageSlot(row: LinearLayout, anchorX: Int) {
         val chrome = Games.listChrome(game)
-        val width = (row.childCount * (pageStrip?.width?.div(10) ?: 15)).toFloat()
-        val lp = frameLayoutParams(anchorX.toFloat(), chrome.pageY.toFloat(), width, 20f)
+        val strip = pageStrip
+        // T16: anchor y is the strip's vertical CENTER (painted page
+        // boxes fit only under this model - see digitTop); width follows
+        // the uniform width/10 cells.
+        val top = CollectionPresenter.digitTop(chrome.pageY, strip?.height ?: 0)
+        val width = (row.childCount * (strip?.let { CollectionPresenter.digitCellWidth(it.width) } ?: 15)).toFloat()
+        val lp = frameLayoutParams(anchorX.toFloat(), top.toFloat(), width, 20f)
         lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
         row.layoutParams = lp
     }
@@ -653,8 +692,8 @@ class CollectionActivity : Activity() {
         val prevPush = chromeAny("${chrome.prevPath}2", keyed = true)
         val nextIdle = chromeAny("${chrome.nextPath}1", chrome.nextPath, keyed = true)
         val nextPush = chromeAny("${chrome.nextPath}2", keyed = true)
-        val pageBm = chromeAny(chrome.pageFontPath)?.let { keyGreen(it) }
-        val counterBm = chromeAny(chrome.counterPath)?.let { keyGreen(it) }
+        val pageBm = chromeAny(chrome.pageFontPath)?.let { keyStrip(it) }
+        val counterBm = chromeAny(chrome.counterPath)?.let { keyStrip(it) }
         mainHandler.post {
             if (isFinishing || isDestroyed) return@post
             bgBm?.let { bg.setImageBitmap(it) }
@@ -694,8 +733,23 @@ class CollectionActivity : Activity() {
         }
     }
 
-    /** Green-chroma key for strips (the digit art ships on #00FF00). */
-    private fun keyGreen(source: Bitmap): Bitmap = ChromeArt.chromaGreen(source)
+    /**
+     * T16: keys each digit strip's FLAT chroma background by corner
+     * majority ([CollectionPresenter.stripKey] over
+     * [ChromeArt.cornerSamples]) instead of a hardcoded green key -
+     * the six strips ship on green (#00FF00), red (#FF0000 / #E40000)
+     * and light-blue (#8DD4FF) backgrounds per game, and only the
+     * keyed copies sit cleanly over the painted chrome. No majority ->
+     * the strip stays plain (documented fallback).
+     */
+    private fun keyStrip(source: Bitmap): Bitmap {
+        val pixels = IntArray(source.width * source.height)
+        source.getPixels(pixels, 0, source.width, 0, 0, source.width, source.height)
+        val key = CollectionPresenter.stripKey(
+            ChromeArt.cornerSamples(pixels, source.width, source.height),
+        ) ?: return source
+        return ChromeArt.chromaKey(source, key)
+    }
 
     private fun applyArrowArt(view: TextView, idle: Bitmap, pressed: Bitmap?) {
         val idleDrawable = BitmapDrawable(resources, idle)

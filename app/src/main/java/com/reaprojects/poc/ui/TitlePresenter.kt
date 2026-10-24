@@ -59,13 +59,14 @@ sealed class TitleTarget {
 data class MenuRow(val top: Float, val bottom: Float)
 
 /**
- * Where the submenu's `d_ani` glow frame is placed OVER the rest art,
- * as fractions of the rest block (left, top, right, bottom). Measured
- * from the `title.txt` anchors: the glow frames of yugi/kaiba are
- * SMALLER than the rest block and sit at a different origin, so they
- * are overlays, not full replacements; joey's glow frames are
- * same-size/same-anchor (full replacement — the rect covers the whole
- * block).
+ * Where a press-glow frame is placed OVER the rest art, as fractions
+ * of the rest block (left, top, right, bottom). Measured from the
+ * `title.txt` anchors: the glow frames of yugi/kaiba are SMALLER than
+ * the rest block and sit at a different origin, so they are overlays,
+ * not full replacements; joey's glow frames are same-size/same-anchor
+ * (full replacement - the rect covers the whole block). Used by both
+ * blocks: [TitlePresenter.duelGlowRect] (submenu) and
+ * [TitlePresenter.menuGlowRect] (main block, T16).
  */
 data class DuelGlowRect(val left: Float, val top: Float, val right: Float, val bottom: Float)
 
@@ -218,9 +219,35 @@ class TitlePresenter(private val game: String) {
     /**
      * Glow frame shown while a row is pressed (down state) of the MAIN
      * block: `ani1` — the first glow frame of the SAME block, whose
-     * five text bands align with `ani0`'s (verified per game).
+     * five text bands align with `ani0`'s (verified per game). T16: it
+     * is shown as an OVERLAY at [menuGlowRect], never as a full-image
+     * replacement — yugi's and kaiba's `ani1` frames are SMALLER than
+     * the rest block and sit at their own title.txt anchors (swapping
+     * the whole image replaced the block with a letterboxed glow strip,
+     * the click artifact reported in all three games).
      */
     fun menuBlockPressed(): List<String> = listOf("title/menu_s_ani1", "title/menu_e_ani1")
+
+    /**
+     * Placement of the main block's `ani1` press glow OVER the rest
+     * art, as fractions of the rest block (T16, same mechanism as
+     * [duelGlowRect]), from the CP932 `title.txt` anchors (line 11/13):
+     * - yugi `menu_?_ani1 232358` (338x185) over `ani0 227331`
+     *   (347x240) -> overlay at (+5, +27):
+     *   5/347, 27/240, 343/347, 212/240.
+     * - kaiba `224350` (353x198) over `227330` (347x240) -> (-3, +20)
+     *   with the 6px horizontal overhang (the documented kaiba +2%
+     *   residual; it bleeds onto the title bg exactly like the
+     *   original, so the block container must not clip it).
+     * - joey `200320` (400x250) same size and anchor as its `ani0`
+     *   -> full-block replacement (rect = whole block), which is what
+     *   the pre-T16 image swap already rendered for joey.
+     */
+    fun menuGlowRect(): DuelGlowRect = when (game) {
+        "kaiba" -> DuelGlowRect(-0.0086f, 0.0833f, 1.0086f, 0.9083f)
+        "joey" -> DuelGlowRect(0f, 0f, 1f, 1f)
+        else -> DuelGlowRect(0.0144f, 0.1125f, 0.9885f, 0.8833f)
+    }
 
     /** Row slice owned by [entry]; defined for every entry of every game. */
     fun rowFor(entry: TitleEntry): MenuRow {

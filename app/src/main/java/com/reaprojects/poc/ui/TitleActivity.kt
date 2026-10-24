@@ -42,7 +42,11 @@ import kotlin.math.roundToInt
  *   original ships no per-entry art, so each entry owns a transparent
  *   hit row over the block sized by [TitlePresenter.rowFor] (measured
  *   text bands), keeping `contentDescription = entry.label` for
- *   accessibility/uiautomator. Press shows the `ani1` glow frame. When
+ *   accessibility/uiautomator. Press shows the `ani1` glow frame as an
+ *   OVERLAY at [TitlePresenter.menuGlowRect] (T16: yugi's/kaiba's
+ *   `ani1` frames are smaller than the block and anchored by title.txt
+ *   — swapping the whole image letterboxed them over the block, the
+ *   click artifact the user reported; joey's frame is full-size). When
  *   no block resolves, the previous styled text-button column is kept
  *   as fallback.
  * - duel submenu (T14): clicking MODO DUELO does NOT jump to the RPS —
@@ -202,9 +206,14 @@ class TitleActivity : Activity() {
      * The original menu block: one bitmap-sized container at native
      * aspect holding the art plus one transparent hit row per entry
      * (fractions measured from the art's own text bands - see
-     * [TitlePresenter]). While a row is pressed the container swaps to
-     * the `ani1` glow frame of the same block; releasing restores the
-     * static frame and fires the row's click.
+     * [TitlePresenter]). While a row is pressed the `ani1` glow frame
+     * shows as an OVERLAY at [TitlePresenter.menuGlowRect] (T16 - the
+     * same mechanism as the duel submenu: yugi's/kaiba's glow frames
+     * are smaller overlays anchored by title.txt, joey's is a
+     * full-frame replacement); releasing hides it and fires the row's
+     * click. The pre-T16 full-image swap replaced the whole block with
+     * the smaller glow frame (letterboxed and re-centered) - the click
+     * artifact the user reported in all three games.
      */
     private fun blockView(art: Bitmap, placement: BlockPlacement): android.view.View {
         val glow = presenter.menuBlockPressed().firstNotNullOfOrNull { chrome.load(it) }
@@ -215,6 +224,9 @@ class TitleActivity : Activity() {
             setImageBitmap(art)
         }
         val container = FrameLayout(this).apply {
+            // Kaiba's glow frame bleeds 3 frame px past the block edges
+            // (title.txt 224350 vs 227330 - same in the original).
+            clipChildren = false
             layoutParams = FrameLayout.LayoutParams(width, height)
             addView(
                 image,
@@ -225,12 +237,16 @@ class TitleActivity : Activity() {
             )
         }
 
+        val glowView = glow?.let { glowBitmap ->
+            addGlowOverlay(container, glowBitmap, presenter.menuGlowRect(), width, height)
+        }
+
         for (entry in presenter.entries) {
             val row = presenter.rowFor(entry)
             val topPx = (row.top * height).roundToInt()
             val bottomPx = (row.bottom * height).roundToInt()
             container.addView(
-                rowView(entry, image, art, glow),
+                rowView(entry, glowView),
                 FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     bottomPx - topPx,
@@ -259,6 +275,9 @@ class TitleActivity : Activity() {
             setImageBitmap(art)
         }
         val container = FrameLayout(this).apply {
+            // Kaiba's glow frame bleeds 3 frame px past the block edges
+            // (title.txt 224350 vs 227330 - same in the original).
+            clipChildren = false
             layoutParams = FrameLayout.LayoutParams(width, height)
             addView(
                 image,
@@ -271,24 +290,7 @@ class TitleActivity : Activity() {
 
         // Glow overlay at the title.txt-measured rect (INVISIBLE until press).
         val glowView = glow?.let { glowBitmap ->
-            val rect = presenter.duelGlowRect()
-            val left = (rect.left * width).roundToInt()
-            val top = (rect.top * height).roundToInt()
-            val glowW = ((rect.right - rect.left) * width).roundToInt()
-            val glowH = ((rect.bottom - rect.top) * height).roundToInt()
-            ImageView(this).apply {
-                scaleType = ImageView.ScaleType.FIT_XY
-                setImageBitmap(glowBitmap)
-                visibility = android.view.View.INVISIBLE
-            }.also {
-                container.addView(
-                    it,
-                    FrameLayout.LayoutParams(glowW, glowH, Gravity.TOP or Gravity.START).apply {
-                        leftMargin = left
-                        topMargin = top
-                    },
-                )
-            }
+            addGlowOverlay(container, glowBitmap, presenter.duelGlowRect(), width, height)
         }
 
         for (entry in presenter.duelEntries) {
@@ -309,6 +311,39 @@ class TitleActivity : Activity() {
 
     /** Pixel rect of a block on the fullscreen-stretched title canvas. */
     private data class BlockPlacement(val left: Int, val top: Int, val width: Int, val height: Int)
+
+    /**
+     * Invisible press-glow overlay shared by the main block (T16) and
+     * the duel submenu (T14): the [rect] fractions of the rest block
+     * map [glowBitmap] onto the container (a negative left margin is
+     * how kaiba's 3px overhang renders outside the block, like the
+     * original).
+     */
+    private fun addGlowOverlay(
+        container: FrameLayout,
+        glowBitmap: Bitmap,
+        rect: DuelGlowRect,
+        width: Int,
+        height: Int,
+    ): android.view.View {
+        val left = (rect.left * width).roundToInt()
+        val top = (rect.top * height).roundToInt()
+        val glowW = ((rect.right - rect.left) * width).roundToInt()
+        val glowH = ((rect.bottom - rect.top) * height).roundToInt()
+        return ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            setImageBitmap(glowBitmap)
+            visibility = android.view.View.INVISIBLE
+        }.also {
+            container.addView(
+                it,
+                FrameLayout.LayoutParams(glowW, glowH, Gravity.TOP or Gravity.START).apply {
+                    leftMargin = left
+                    topMargin = top
+                },
+            )
+        }
+    }
 
     /**
      * T15 placement math, shared by the main block and the duel
@@ -375,14 +410,13 @@ class TitleActivity : Activity() {
      * Invisible hit target of one menu entry: the text label lives in
      * the block art itself, so the label travels as `contentDescription`
      * (accessibility + uiautomator taps by description, verified in T11b
-     * device runs).
+     * device runs). Press toggles the `ani1` glow overlay (T16, same
+     * mechanism as [duelRowView]); release hides it and fires the click.
      */
     @Suppress("ClickableViewAccessibility") // click goes through setOnClickListener
     private fun rowView(
         entry: TitleEntry,
-        image: ImageView,
-        art: Bitmap,
-        glow: Bitmap?,
+        glowView: android.view.View?,
     ): android.view.View {
         val onClick = android.view.View.OnClickListener { onEntry(entry) }
         return android.view.View(this).apply {
@@ -390,13 +424,14 @@ class TitleActivity : Activity() {
             isClickable = true
             isFocusable = true
             setOnClickListener(onClick)
-            if (glow != null) {
+            if (glowView != null) {
                 setOnTouchListener { _, event ->
                     when (event.actionMasked) {
-                        android.view.MotionEvent.ACTION_DOWN -> image.setImageBitmap(glow)
+                        android.view.MotionEvent.ACTION_DOWN ->
+                            glowView.visibility = android.view.View.VISIBLE
                         android.view.MotionEvent.ACTION_UP,
                         android.view.MotionEvent.ACTION_CANCEL,
-                        -> image.setImageBitmap(art)
+                        -> glowView.visibility = android.view.View.INVISIBLE
                     }
                     // false: the view itself keeps the gesture, so the
                     // click listener still fires on ACTION_UP.

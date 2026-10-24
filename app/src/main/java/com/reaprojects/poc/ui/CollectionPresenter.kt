@@ -89,6 +89,73 @@ object CollectionPresenter {
     /** "NN / MMM" owned-over-pool counter rendered with the original digit strips. */
     fun counterText(ownedInPool: Int, poolTotal: Int): String = "$ownedInPool / $poolTotal"
 
+    // ------------------------------------------------------ digit strips (T16)
+
+    /**
+     * Width of ONE digit cell of a 10-glyph digit strip. Every strip in
+     * the three packs divides evenly (`page_font` 150/180/120,
+     * `get_font` 120/140, `perce_font` 80), and the T16 PIL column
+     * probe verified that every glyph's ink stays inside its uniform
+     * `width/10` cell — including kaiba's "irregular" `page_font`
+     * (ink runs 1-17/22-31/.../163-179 of 180 are irregular INK inside
+     * regular 18px cells). The per-game span tables pinned in
+     * CollectionPresenterTest are exactly what this slicing reproduces.
+     */
+    fun digitCellWidth(stripWidth: Int): Int = stripWidth / 10
+
+    /**
+     * Top edge of a digit strip whose anchor y is its vertical CENTER
+     * (`page_font` anchors). The painted page boxes only fit the strips
+     * under this model: yugi's box interior is y553-571 (a 19px strip
+     * top-anchored at 561 hung 9px below the box) and joey's hazard
+     * plate interior is y560-588 (21px at top-576 spilled below);
+     * kaiba ships no box and cannot contradict. The counter anchors use
+     * the TOP-edge model instead (see [Games.ListChrome]) — kaiba's
+     * back art ends at y=48 and its counter starts at y=50.
+     */
+    fun digitTop(anchorY: Int, stripHeight: Int): Int = anchorY - stripHeight / 2
+
+    /**
+     * Chroma key of a digit/symbol strip, decided by MAJORITY of its
+     * corner samples (T16): the strips ship on flat chroma backgrounds
+     * that differ per game — yugi page/get and kaiba perce on `#00FF00`
+     * green, kaiba page_font on `#FF0000` red (the "9" glyph ink
+     * touches one corner, 3-of-4 agreement must still key), joey
+     * page_font on `#E40000`, joey get_font on `#8DD4FF` light blue.
+     * Pre-T16 everything went through a hardcoded green key, so the
+     * red/blue strips rendered as solid plates over the painted chrome.
+     * Returns null when no chroma sample is present (a strip with real
+     * baked corners) or when two chroma colors split evenly -> the
+     * caller keeps the strip plain. Input is
+     * [ChromeArt.cornerSamples] output (ARGB; only the low 24 RGB bits
+     * compare).
+     */
+    fun stripKey(corners: IntArray): Int? {
+        if (corners.isEmpty()) return null
+        val counts = HashMap<Int, Int>()
+        var chromaSamples = 0
+        for (sample in corners) {
+            val rgb = sample and 0x00FFFFFF
+            if (rgb !in STRIP_CHROMA) continue
+            counts[rgb] = (counts[rgb] ?: 0) + 1
+            chromaSamples++
+        }
+        if (chromaSamples == 0) return null
+        val best = counts.entries.maxByOrNull { it.value } ?: return null
+        return if (best.value * 2 > chromaSamples) best.key else null
+    }
+
+    /**
+     * The chroma palette measured on the six digit strips (T16 corner
+     * probe): `#00FF00` green (yugi page/get, kaiba perce), `#FF0000`
+     * red (kaiba page), `#E40000` red (joey page) and `#8DD4FF` light
+     * blue (joey get). T16b: only these colors compete for the key, so
+     * glyph ink touching the corner blocks cannot outvote the plate -
+     * kaiba's `perce_font` yields 8 green + 8 white-ink samples and
+     * must still key green.
+     */
+    private val STRIP_CHROMA = setOf(0x00FF00, 0xFF00FF, 0xFF0000, 0xE40000, 0x8DD4FF)
+
     /** Full game names for the mask's set bits, in game order. */
     fun gameNames(mask: Int): List<String> =
         Games.ALL.filterIndexed { index, _ -> (mask and (1 shl index)) != 0 }.map { it.second }
