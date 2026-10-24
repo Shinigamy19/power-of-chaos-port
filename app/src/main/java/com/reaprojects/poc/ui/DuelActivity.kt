@@ -137,13 +137,14 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var popupHost: FrameLayout
     private lateinit var detailBg: ImageView
     private lateinit var fieldBg: ImageView
-    private val crystalViews = mutableListOf<ImageView>()
     private lateinit var detailCard: ImageView
     private lateinit var detailName: TextView
     private lateinit var detailDesc: TextView
     private lateinit var detailStats: TextView
-    private lateinit var lpMe: TextView
-    private lateinit var lpOpp: TextView
+    private lateinit var lpMe: LifeDigitsView
+    private lateinit var lpOpp: LifeDigitsView
+    private lateinit var orbMe: LifeOrbView
+    private lateinit var orbOpp: LifeOrbView
     private lateinit var phasePills: List<ImageView>
     private lateinit var phasePillLabels: List<TextView>
     private lateinit var banner: ImageView
@@ -157,6 +158,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
     private var currentPopup: FrameLayout? = null
     private var prevPhase: String? = null
+    private val pillCells = HashMap<String, Bitmap?>()
     private val bannerHider = Runnable { banner.visibility = View.GONE }
 
     /** Size guard for the one-shot frame transform (L35 ANR rule). */
@@ -325,22 +327,31 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             frameLayout(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
         )
 
-        // Life-point widgets: crystal art over detail.bmp's orb holder +
-        // LP text over the canisters (digits rendered as text so any value
-        // stays exact - documented deviation from lp_123.bmp digit art).
-        // Crystals are NOT aspect-locked: they must track the STRETCHED
-        // orb holder painted in detail.bmp (L38), the digits keep their
-        // proportions (locked).
-        lpOpp = lpText()
-        lockAspect(lpOpp)
-        frameContainer.addView(lpOpp, frameLayoutParams(DuelFrame.LP_TEXT_OPP))
-        lpMe = lpText()
-        lockAspect(lpMe)
-        frameContainer.addView(lpMe, frameLayoutParams(DuelFrame.LP_TEXT_ME))
-        crystal(DuelFrame.LP_CRYSTAL_OPP)
-        crystal(DuelFrame.LP_CRYSTAL_ME)
+        // Life-point widgets (T20): the digits come from the original's
+        // lp_123.bmp glyph strip (one glyph per canister, right-aligned on
+        // X=222 per the game's own lifepoint.txt) and the orb's liquid from
+        // lp_water.bmp. NOTHING here is aspect-locked: the canisters and the
+        // orb ring are painted INTO detail.bmp, which the L38 full-bleed
+        // transform STRETCHES, so the runtime art must stretch with them.
+        lpOpp = LifeDigitsView(this)
+        frameContainer.addView(
+            lpOpp,
+            frameLayoutParams(DuelFrame.LifeFrame.digitsRect(DuelFrame.LifeFrame.DIGITS_TOP_OPP)),
+        )
+        lpMe = LifeDigitsView(this)
+        frameContainer.addView(
+            lpMe,
+            frameLayoutParams(DuelFrame.LifeFrame.digitsRect(DuelFrame.LifeFrame.DIGITS_TOP_ME)),
+        )
+        orbOpp = LifeOrbView(this)
+        frameContainer.addView(orbOpp, frameLayoutParams(DuelFrame.LifeFrame.CRYSTAL_OPP))
+        orbMe = LifeOrbView(this)
+        frameContainer.addView(orbMe, frameLayoutParams(DuelFrame.LifeFrame.CRYSTAL_ME))
 
-        // Phase pill column (original pha_* sheets, green-keyed frames).
+        // Phase pill column: the game's static pha_s_* sprites at the
+        // coordinates its own phase.txt declares (x=207, 82 px per step).
+        // NOT aspect-locked: the pill column is part of detail.bmp's
+        // stretched panel composition.
         val pillViews = mutableListOf<ImageView>()
         val pillLabels = mutableListOf<TextView>()
         for ((i, phase) in DuelFrame.PHASE_ORDER.withIndex()) {
@@ -357,9 +368,11 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             lockAspect(label)
             frameContainer.addView(label, frameLayout(cx - 14f, cy - 22f, 28f, 44f))
             pillLabels += label
-            val image = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-            lockAspect(image)
-            frameContainer.addView(image, frameLayout(cx - 15f, cy - 30f, 30f, 60f))
+            val image = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
+            frameContainer.addView(
+                image,
+                frameLayout(rect.left, rect.top, rect.width, rect.height),
+            )
             pillViews += image
         }
         phasePills = pillViews
@@ -598,22 +611,6 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private fun frameLayoutParams(rect: FrameRect) =
         frameLayout(rect.left, rect.top, rect.width, rect.height)
 
-    private fun lpText() = TextView(this).apply {
-        setTextColor(Color.WHITE)
-        setTextSize(TypedValue.COMPLEX_UNIT_PX, 26f)
-        gravity = Gravity.CENTER
-        setShadowLayer(2f, 1f, 1f, Color.BLACK)
-    }
-
-    /** Crystal holder over detail.bmp's orb holder; art arrives in [applyChromeArt]. */
-    private fun crystal(rect: FrameRect) {
-        val crystal = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
-        }
-        crystalViews += crystal
-        frameContainer.addView(crystal, frameLayoutParams(rect))
-    }
-
     /**
      * Chrome bitmaps decoded on the executor (L35 ANR rule: no bulk
      * bitmap decode on the UI thread before/while the first frame
@@ -623,18 +620,24 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         val detail = chromeArt.load("duel/detail/detail")
         val field = chromeArt.load("duel/field/fie_normal")
         val crystal = chromeArt.load("duel/life/lp_crystal")
-        mainHandler.post { applyChromeArt(detail, field, crystal) }
+        val digits = chromeArt.loadRedKeyed("duel/life/lp_123")
+        val water = chromeArt.load("duel/life/lp_water")
+        mainHandler.post { applyChromeArt(detail, field, crystal, digits, water) }
     }
 
-    private fun applyChromeArt(detail: Bitmap?, field: Bitmap?, crystal: Bitmap?) {
+    private fun applyChromeArt(
+        detail: Bitmap?,
+        field: Bitmap?,
+        crystal: Bitmap?,
+        digits: Bitmap?,
+        water: Bitmap?,
+    ) {
         detailBg.setImageBitmap(detail)
         if (detailBg.drawable == null) detailBg.setBackgroundColor(0xFF101018.toInt())
         fieldBg.setImageBitmap(field)
         if (fieldBg.drawable == null) fieldBg.setBackgroundColor(0xFF2A3A22.toInt())
-        crystalViews.forEach { view ->
-            view.setImageBitmap(crystal)
-            if (view.drawable == null) view.visibility = View.GONE
-        }
+        for (digitsView in arrayOf(lpOpp, lpMe)) digitsView.setStrip(digits)
+        for (orbView in arrayOf(orbOpp, orbMe)) orbView.setArt(crystal, water)
         muteButton.text = if (audioDirector.muted) "🔇" else "🔊"
     }
 
@@ -931,8 +934,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         }
         audioEvents.onState(state)
         if (state.over) audioDirector.onDuelEnd()
-        lpMe.text = "${state.lp[0]}"
-        lpOpp.text = "${state.lp[1]}"
+        lpMe.lp = state.lp[0]
+        lpOpp.lp = state.lp[1]
+        orbMe.lp = state.lp[0]
+        orbOpp.lp = state.lp[1]
         opponentOverlay.visibility = if (state.current == 1 && !state.over) View.VISIBLE else View.GONE
         renderPhasePills(state)
         renderBanner(state)
@@ -970,17 +975,22 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         }
     }
 
-    /** Phase pills: frame 0 idle / frame 1 lit, `b` own turn / `r` enemy. */
+    /**
+     * Phase pills from the STATIC `duel/phase/pha_s_<code>.bmp` sprites:
+     * 80x180 = four 40x90 cells, two owners (blue-gem row at y=0, red-gem
+     * row at y=90) by two states (tan body at x=0, whitened "current"
+     * body at x=40). The art is cached per cell instead of being re-cropped
+     * on every state publish.
+     */
     private fun renderPhasePills(state: DuelState) {
-        val variant = if (state.current == 0) "b" else "r"
+        val ownerRow = if (state.current == 0) 0 else 90
         for ((i, phase) in DuelFrame.PHASE_ORDER.withIndex()) {
             val code = DuelFrame.PHASE_CODES.getValue(phase)
             val lit = state.phase == phase
-            val sheet = chromeArt.load("duel/phase/pha_${variant}_${code}")
+            val cell = pillCell(code, ownerRow, lit)
             val image = phasePills[i]
-            if (sheet != null && sheet.width >= 90) {
-                val frame = Bitmap.createBitmap(sheet, if (lit) 45 else 0, 0, 45, minOf(90, sheet.height))
-                image.setImageBitmap(ChromeArt.chromaGreen(frame))
+            if (cell != null) {
+                image.setImageBitmap(cell)
                 image.visibility = View.VISIBLE
                 phasePillLabels[i].visibility = View.GONE
             } else {
@@ -991,6 +1001,19 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 }
             }
         }
+    }
+
+    /** One 40x90 cell of `pha_s_<code>`, green-keyed, cached. */
+    private fun pillCell(code: String, ownerRow: Int, lit: Boolean): Bitmap? {
+        val key = "$code|$ownerRow|$lit"
+        pillCells[key]?.let { return it }
+        val sheet = chromeArt.load("duel/phase/pha_s_$code") ?: return null
+        if (sheet.width < 80 || sheet.height < 180) return null
+        val x = if (lit) 40 else 0
+        val cell = Bitmap.createBitmap(sheet, x, ownerRow, 40, 90)
+        val keyed = ChromeArt.chromaGreen(cell)
+        pillCells[key] = keyed
+        return keyed
     }
 
     /** Phase banner art on CHANGE only, auto-hidden after 1.5 s. */

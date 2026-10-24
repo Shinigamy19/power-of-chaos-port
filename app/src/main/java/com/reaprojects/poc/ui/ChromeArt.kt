@@ -38,6 +38,14 @@ class ChromeArt(private val packDirs: List<File>, private val charDir: String) {
     fun loadColorKey(relative: String): Bitmap? = get(relative, GREEN_KEY)
 
     /**
+     * T20: art shipped on a pure `#FF0000` matte - `duel/life/lp_123.bmp`,
+     * the ten 22x30 life-point glyphs. The glyph pixels themselves are
+     * white/cream with a dark brown shadow (no red anywhere), so an exact
+     * match keys the matte cleanly.
+     */
+    fun loadRedKeyed(relative: String): Bitmap? = get(relative, RED_KEY)
+
+    /**
      * Auto-keyed art load (T13): decode as [load], sample the four corners
      * (2x2 each) via [cornerSamples], and decide with [detectKeyColor].
      * When a key color is detected the keyed copy comes from the regular
@@ -93,6 +101,9 @@ class ChromeArt(private val packDirs: List<File>, private val charDir: String) {
 
         /** Pure magenta, kaiba's per-game overlay transparency color. */
         const val MAGENTA_KEY = 0xFF00FF
+
+        /** Pure red, the matte behind `duel/life/lp_123.bmp`'s glyphs. */
+        const val RED_KEY = 0xFF0000
 
         /**
          * T19: darkest channel ceiling for the black-matte flood key. Every

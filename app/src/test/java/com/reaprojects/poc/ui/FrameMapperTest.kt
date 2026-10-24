@@ -142,11 +142,15 @@ class FrameMapperTest {
 
     @Test
     fun `phase pill hit testing matches the measured column`() {
-        // DP pill body center (125, 111); EP pill center (125, 448).
-        assertEquals(0, DuelFrame.hitPhasePill(125f, 111f))
-        assertEquals(5, DuelFrame.hitPhasePill(125f, 448f))
-        assertNull(DuelFrame.hitPhasePill(60f, 111f))
-        assertNull(DuelFrame.hitPhasePill(125f, 140f)) // gap between pills
+        // T20: phase.txt puts the static pills at x=207, 82 px apart, each
+        // 40x90 -> DP body center (227, 94), EP body center (227, 504).
+        assertEquals(0, DuelFrame.hitPhasePill(227f, 94f))
+        assertEquals(5, DuelFrame.hitPhasePill(227f, 504f))
+        assertNull(DuelFrame.hitPhasePill(160f, 94f))
+        assertNull(DuelFrame.hitPhasePill(227f, 20f)) // above the first pill
+        // The declared steps, straight from phase.txt.
+        assertEquals(49f, DuelFrame.pillTop(0), eps)
+        assertEquals(459f, DuelFrame.pillTop(5), eps)
     }
 
     @Test

@@ -133,29 +133,140 @@ object DuelFrame {
     const val DETAIL_DESC_BOTTOM = 542f
     const val DETAIL_STATS_TOP = 496f
 
-    /** Winged-orb holder in detail.bmp; the crystal art (48x43) sits on top. */
-    val LP_CRYSTAL_OPP = FrameRect(14f, 4f, 62f, 47f)
-    val LP_CRYSTAL_ME = FrameRect(14f, 549f, 62f, 592f)
-    val LP_TEXT_OPP = FrameRect(84f, 4f, 176f, 46f)
-    val LP_TEXT_ME = FrameRect(84f, 549f, 176f, 591f)
+    /**
+     * T20: life widgets. `detail.bmp` paints the winged orb + five
+     * canisters EMPTY; the digits and the liquid are runtime art, and the
+     * game's own `duel/life/lifepoint.txt` gives their placement:
+     *
+     *     LP_123.bmp    220 26 563    (X, Y2P, Y1P)
+     *     LP_CRYSTAL.yga 28 13 549    (X, Y2P, Y1P)
+     *
+     * - `lp_123.bmp` is 220x30 = TEN 22x30 glyphs (0..9) on a pure
+     *   #FF0000 matte, RIGHT-aligned on X=222: the five canisters sit at
+     *   x = 112 + 22*i, so a 4-digit total leaves the first one empty and
+     *   fills the other four, exactly as the original capture shows.
+     *   Both values were confirmed by an exhaustive alignment search
+     *   against the live 800x600 capture: 100% of the glyph interiors land
+     *   on the capture's dark pixels at X=222 / Y2P=26 / Y1P=563.
+     * - `lp_crystal.png` is 48x43 and is NOT a solid sprite: alpha 255 on
+     *   the eagle's gold ring, and the sphere interior is a hole
+     *   (alpha < 200 over rows 2..37). The glass therefore draws OVER the
+     *   liquid, and the liquid is clipped to that interior. Position from
+     *   the same file, re-confirmed at (28,13) by placement search.
+     * - The liquid RISES FROM THE BOTTOM: the capture shows a nearly full
+     *   blue sphere at LP=7100 and an almost black one with a thin bottom
+     *   sliver at LP=1200. Level = lp/8000 of the interior height.
+     */
+    object LifeFrame {
 
+        /** Base life points; the gauge is full at this value. */
+        const val MAX_LP = 8000
+
+        const val DIGIT_WIDTH = 22f
+        const val DIGIT_HEIGHT = 30f
+
+        /** Right edge of the digit cluster (lifepoint.txt X). */
+        const val DIGITS_RIGHT = 222f
+
+        /** Digit rows (lifepoint.txt Y2P / Y1P). */
+        const val DIGITS_TOP_OPP = 26f
+        const val DIGITS_TOP_ME = 563f
+
+        /** Crystal art slots (lifepoint.txt X / Y2P / Y1P, 48x43). */
+        val CRYSTAL_OPP = FrameRect(28f, 13f, 76f, 56f)
+        val CRYSTAL_ME = FrameRect(28f, 549f, 76f, 592f)
+
+        /**
+         * Liquid opacity over the black orb. Measured from the capture: the
+         * sphere interior averages (15.1, 40.6, 69.3) at LP=7100 while
+         * `lp_water.bmp`'s own body averages (21.9, 61.8, 108.2), a ratio of
+         * 0.64 - so the water is blended at ~0.65 over the black hole.
+         */
+        const val LIQUID_ALPHA = 0.6f
+
+        /** The five canisters start here: DIGITS_RIGHT - 5 * DIGIT_WIDTH. */
+        const val DIGITS_LEFT = DIGITS_RIGHT - 5 * DIGIT_WIDTH
+
+        /** One digit of a life total: which glyph, and the canister it fills. */
+        data class Digit(val value: Int, val index: Int, val rect: FrameRect)
+
+        /**
+         * Digits of [lp] placed RIGHT-ALIGNED across the five canisters:
+         * LP 7100 -> canister 0 empty, then 7, 1, 0, 0. Values outside
+         * 0..99999 are clamped, and 0 still occupies the last canister.
+         */
+        fun digits(lp: Int, top: Float): List<Digit> {
+            val clamped = lp.coerceIn(0, 99999)
+            val text = clamped.toString()
+            val first = 5 - text.length
+            return text.mapIndexed { k, ch ->
+                val slot = first + k
+                Digit(
+                    value = ch - '0',
+                    index = slot,
+                    rect = canisterRect(slot, top),
+                )
+            }
+        }
+
+        /** The whole five-canister digit strip for one side. */
+        fun digitsRect(top: Float): FrameRect =
+            FrameRect(DIGITS_LEFT, top, DIGITS_RIGHT, top + DIGIT_HEIGHT)
+
+        /** Rect of canister [index]'s digit slot (0 = leftmost). */
+        fun canisterRect(index: Int, top: Float): FrameRect {
+            val left = DIGITS_LEFT + DIGIT_WIDTH * index
+            return FrameRect(left, top, left + DIGIT_WIDTH, top + DIGIT_HEIGHT)
+        }
+
+        /** Liquid level 0..1 for [lp]; negative life reads as an empty gauge. */
+        fun liquidFraction(lp: Int): Float =
+            (lp.toFloat() / MAX_LP).coerceIn(0f, 1f)
+    }
+
+    /**
+     * T20: the phase pills are the game's own `duel/phase/pha_s_*.bmp`
+     * static sprites and `phase.txt` is their placement data - the same
+     * `X(3) Y(3)` format as `lifepoint.txt`:
+     *
+     *     pha_s_dr.bmp 207049   -> x=207 y=49   (Draw Phase)
+     *     pha_s_st.bmp 207131   -> x=207 y=131  (Standby)
+     *     pha_s_m1.bmp 207213   -> x=207 y=213  (Main 1)
+     *     pha_s_ba.bmp 207295   -> x=207 y=295  (Battle)
+     *     pha_s_m2.bmp 207377   -> x=207 y=377  (Main 2)
+     *     pha_s_en.bmp 207459   -> x=207 y=459  (End)
+     *
+     * Each sheet is 80x180 = four 40x90 cells: two owners (the blue-gem row
+     * 0, the red-gem row 90) by two states (tan body at x=0, the whitened
+     * "current phase" body at x=40). The old port drew a 45x90 frame of the
+     * `pha_b_*`/`pha_r_*` FLIP-ANIMATION sheets at (111,..)-(139,..), which
+     * landed mid-animation and in the middle of the panel instead of at the
+     * measured column.
+     */
     val PHASE_ORDER = listOf("draw", "standby", "main1", "battle", "main2", "end")
     val PHASE_CODES = mapOf(
         "draw" to "dr", "standby" to "st", "main1" to "m1",
         "battle" to "ba", "main2" to "m2", "end" to "en",
     )
-    val PHASE_PILL_CENTERS_Y = floatArrayOf(111f, 175f, 244f, 310f, 380f, 448f)
-    const val PILL_LEFT = 111f
-    const val PILL_RIGHT = 139f
-    const val PILL_HALF_HEIGHT = 22f
+    const val PILL_LEFT = 207f
+    const val PILL_RIGHT = 247f
+    const val PILL_TOP = 49f
+    const val PILL_STEP = 82f
+    const val PILL_HALF_HEIGHT = 45f
+
+    /** Cell size inside the `pha_s_*` sheets. */
+    const val PILL_CELL_WIDTH = 40f
+    const val PILL_CELL_HEIGHT = 90f
+
+    fun pillTop(index: Int): Float = PILL_TOP + PILL_STEP * index
 
     fun phasePillRect(index: Int): FrameRect {
-        val cy = PHASE_PILL_CENTERS_Y[index]
-        return FrameRect(PILL_LEFT, cy - PILL_HALF_HEIGHT, PILL_RIGHT, cy + PILL_HALF_HEIGHT)
+        val top = pillTop(index)
+        return FrameRect(PILL_LEFT, top, PILL_RIGHT, top + PILL_CELL_HEIGHT)
     }
 
     fun hitPhasePill(x: Float, y: Float): Int? {
-        for (i in PHASE_PILL_CENTERS_Y.indices) {
+        for (i in PHASE_ORDER.indices) {
             if (phasePillRect(i).contains(x, y)) return i
         }
         return null
