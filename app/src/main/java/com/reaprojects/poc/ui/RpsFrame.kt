@@ -1,0 +1,165 @@
+package com.reaprojects.poc.ui
+
+/**
+ * T19 rock-paper-scissors screen geometry, composed in the virtual
+ * 800x600 frame under the same L38 full-bleed per-axis transform as the
+ * rest of the port.
+ *
+ * The original's `janken.txt` lists the pieces but ships NO coordinates,
+ * so the composition is reconstructed from the art itself (sizes read
+ * from the BMP headers) and the arithmetic closes EXACTLY on 800x600:
+ * - side walls (yugi/kaiba): one 200x50 cap + one 200x100 body + one
+ *   200x50 base = a 200 px band, repeated THREE times = 600 = canvas
+ *   height, 200 px wide each;
+ * - centre stage: `bg_top_m` 400x200 + the "Selecciona tu mano" strip
+ *   400x100 + `bg_mid_m1` 400x100 + `bg_bot_m` 400x200 = 600 tall;
+ * - 200 + 400 + 200 = 800 wide.
+ * Joey ships no `bg_*_l/r` wall family: `bg_l1` (107x600) and `bg_r1`
+ * (90x600) are already full-height columns and its `bg_kabe_l/r` walls
+ * (209x200) fill the band between them.
+ *
+ * Sized from the art:
+ * - the three `jya_gu/pa/cyo_1` hand tiles are OPAQUE 200x200 images
+ *   (their four corners are four different scene colors, NOT one chroma
+ *   key), so they form one continuous 600-wide strip of table across
+ *   the bottom band - three of them cannot fit inside the 400-wide
+ *   stage without shrinking, and the original does not shrink chrome;
+ * - `jya_eye_1..3` (200x200) are the opponent's eyes in the top frame;
+ * - `jya_gu/pa/cyo_4` (the player's throw) and `_5` (the opponent's) ARE
+ *   chroma cut-outs - black corners, transparent - so they float over
+ *   the bottom band once the hands are hidden;
+ * - `jya_win_?` (235x85) is the win banner;
+ * - `start_first_*` / `start_second_*` are 400x200 panels: side by side
+ *   they own the whole bottom band as the winner's turn-order choice.
+ */
+data class RpsTile(val path: String, val rect: FrameRect)
+
+object RpsFrame {
+
+    /** Opponent eye frames (`jya_eye_1..3`, 200x200) inside the top frame. */
+    val eye = FrameRect(300f, 10f, 500f, 210f)
+
+    /** "Selecciona tu mano" strip slot (400x100), centred on the stage. */
+    val label = FrameRect(200f, 200f, 600f, 300f)
+
+    /**
+     * Three 200x200 opaque hand tiles in one row. They need 600 px, which
+     * is wider than the 400 px stage, so the row is centred on the frame
+     * (100..700) and overlaps the decorative side walls - the alternative
+     * would be scaling the original chrome down, which this port does not
+     * do (L49).
+     */
+    val hands: List<FrameRect> = listOf(
+        FrameRect(100f, 384f, 300f, 584f),
+        FrameRect(300f, 384f, 500f, 584f),
+        FrameRect(500f, 384f, 700f, 584f),
+    )
+
+    /** Bottom edge of the reveal art (`jya_*_4` / `jya_*_5`). */
+    const val REVEAL_BOTTOM = 584f
+
+    /** Reveal slot size: the tallest `_4`/`_5` cut-out plus breathing room. */
+    const val REVEAL_W = 200f
+    const val REVEAL_H = 260f
+
+    /** `jya_win_?` 235x85 banner, on the prompt band it replaces. */
+    val winBanner = FrameRect(282f, 222f, 517f, 307f)
+
+    /**
+     * Winner's turn-order panels, 400x200 each, side by side. They tile
+     * the bottom band and stretch with the background (like the menu
+     * plates), instead of being aspect-locked free-standing sprites -
+     * that is what keeps them filling the width with no seam.
+     */
+    val firstChoice = FrameRect(0f, 384f, 400f, 584f)
+    val secondChoice = FrameRect(400f, 384f, 800f, 584f)
+
+    /** Status line ("¡Empate! Elige de nuevo") between prompt and hands. */
+    val statusText = FrameRect(200f, 306f, 600f, 344f)
+
+    /** Centred `jya_select2?` label size in the kaiba bundle (351x50 PNG). */
+    const val KAIBA_LABEL_W = 351f
+    const val KAIBA_LABEL_H = 50f
+
+    /** Label slot; joey's kabe walls push the strip down 50px. */
+    fun labelRect(game: String): FrameRect = when (game) {
+        "joey" -> FrameRect(200f, 250f, 600f, 350f)
+        else -> label
+    }
+
+    /**
+     * The label art: yugi/joey bake "Selecciona tu mano" into the 400x100
+     * `bg_mid_m2_s` strip, kaiba ships only the English strip plus the
+     * transparent Spanish `jya_select2s` (351x50), centred on the slot.
+     */
+    fun labelTile(game: String): RpsTile? {
+        val slot = labelRect(game)
+        if (game != "kaiba") return RpsTile("janken/bg_mid_m2_s", slot)
+        val cx = (slot.left + slot.right) / 2f
+        val cy = (slot.top + slot.bottom) / 2f
+        return RpsTile(
+            "janken/jya_select2s",
+            FrameRect(
+                cx - KAIBA_LABEL_W / 2f, cy - KAIBA_LABEL_H / 2f,
+                cx + KAIBA_LABEL_W / 2f, cy + KAIBA_LABEL_H / 2f,
+            ),
+        )
+    }
+
+    /**
+     * `jya_gu_4` / `jya_gu_5`: the player's throw is frame 4, the AI's 5.
+     * Returns a PACK-RELATIVE path (the `janken/` prefix is already inside
+     * the hand tile path); prefixing it again is what kept the reveal art
+     * from ever loading.
+     */
+    fun revealArt(handTile: String, frame: Int): String =
+        handTile.removeSuffix("_1") + "_$frame"
+
+    /** Reveal slot for a thrown hand, bottom-aligned on [REVEAL_BOTTOM]. */
+    fun revealRect(centerX: Float): FrameRect = FrameRect(
+        centerX - REVEAL_W / 2f,
+        REVEAL_BOTTOM - REVEAL_H,
+        centerX + REVEAL_W / 2f,
+        REVEAL_BOTTOM,
+    )
+
+    /** Background tiles in draw order (walls first, stage last). */
+    fun backgroundTiles(game: String): List<RpsTile> =
+        if (game == "joey") joeyTiles() else wallTiles()
+
+    private fun wallTiles(): List<RpsTile> {
+        val out = mutableListOf<RpsTile>()
+        for (i in 0..2) {
+            val y = i * 200f
+            out += RpsTile("janken/bg_top_l", FrameRect(0f, y, 200f, y + 50f))
+            out += RpsTile("janken/bg_mid_l", FrameRect(0f, y + 50f, 200f, y + 150f))
+            out += RpsTile("janken/bg_bot_l", FrameRect(0f, y + 150f, 200f, y + 200f))
+            out += RpsTile("janken/bg_top_r", FrameRect(600f, y, 800f, y + 50f))
+            out += RpsTile("janken/bg_mid_r", FrameRect(600f, y + 50f, 800f, y + 150f))
+            out += RpsTile("janken/bg_bot_r", FrameRect(600f, y + 150f, 800f, y + 200f))
+        }
+        out += RpsTile("janken/bg_top_m", FrameRect(200f, 0f, 600f, 200f))
+        out += RpsTile("janken/bg_mid_m1", FrameRect(200f, 200f, 600f, 300f))
+        out += RpsTile("janken/bg_mid_m1", FrameRect(200f, 300f, 600f, 400f))
+        out += RpsTile("janken/bg_bot_m", FrameRect(200f, 400f, 600f, 600f))
+        return out
+    }
+
+    /**
+     * Joey's set has no `bg_*_l/r` wall family: two full-height columns
+     * (`bg_l1` 107x600, `bg_r1` 90x600) close the sides and the 107..710
+     * gap is filled with its own horizontal strips. `bg_kabe_l/r` (209x200
+     * each) meet in the middle of the upper band, so every pixel of the
+     * frame is covered with no hole.
+     */
+    private fun joeyTiles(): List<RpsTile> = listOf(
+        RpsTile("janken/bg_l1", FrameRect(0f, 0f, 107f, 600f)),
+        RpsTile("janken/bg_r1", FrameRect(710f, 0f, 800f, 600f)),
+        RpsTile("janken/bg_top", FrameRect(107f, 0f, 710f, 50f)),
+        RpsTile("janken/bg_kabe_l", FrameRect(107f, 50f, 408f, 250f)),
+        RpsTile("janken/bg_kabe_r", FrameRect(409f, 50f, 710f, 250f)),
+        RpsTile("janken/bg_mid_m1", FrameRect(107f, 250f, 710f, 350f)),
+        RpsTile("janken/bg_mid_m1", FrameRect(107f, 350f, 710f, 450f)),
+        RpsTile("janken/bg_bot", FrameRect(107f, 450f, 710f, 600f)),
+    )
+}
