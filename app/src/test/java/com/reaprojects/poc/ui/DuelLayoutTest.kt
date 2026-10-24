@@ -78,21 +78,32 @@ class DuelLayoutTest {
     }
 
     @Test
-    fun `hand row is centred per count and never leaves the frame`() {
-        // Five cards reproduce the measured x=271 exactly.
+    fun `hand row follows the original box - span 505, pitch capped at 111`() {
+        // T26 pins against THREE live original captures (plate-band
+        // boundary measurement): 4-card row x0=311 pitch ~111,
+        // 5-card x0=271 pitch 103, 6-card x0=272 pitch 82.4 with the
+        // last card at full width to 778.
         assertEquals(271f, DuelFrame.handRowLeft(5), 0.5f)
-        // A shorter hand centres instead of hugging the left edge.
-        assertEquals(322.5f, DuelFrame.handRowLeft(4), 0.5f)
+        assertEquals(103f, DuelFrame.handPitch(5), 0.01f)
+        assertEquals(310.5f, DuelFrame.handRowLeft(4), 0.5f)
+        assertEquals(111f, DuelFrame.handPitch(4), 0.01f)
+        assertEquals(271f, DuelFrame.handRowLeft(6), 0.5f)
+        assertEquals(82.4f, DuelFrame.handPitch(6), 0.01f)
+        // The row span never exceeds the original's fixed 271..776 box.
         for (count in 1..DuelFrame.MAX_HAND_CARDS) {
             val left = DuelFrame.handRowLeft(count)
             val last = DuelFrame.handCardRect(count - 1, count)
             assertTrue("count=$count left=$left", left >= DuelFrame.HAND_ROW_MIN_LEFT - 0.01f)
             assertTrue("count=$count right=${last.right}", last.right <= DuelFrame.HAND_ROW_MAX_RIGHT + 0.01f)
+            if (count >= 2) {
+                val span = (count - 1) * DuelFrame.handPitch(count) + DuelFrame.HAND_WIDTH
+                assertTrue("count=$count span=$span", span <= DuelFrame.HAND_ROW_SPAN + 0.01f)
+            }
         }
-        // Six cards no longer fit at the natural pitch, so it compresses
-        // rather than pushing the last card off the screen.
-        assertTrue(DuelFrame.handPitch(6) < DuelFrame.HAND_PITCH)
-        assertTrue(DuelFrame.handPitch(5) == DuelFrame.HAND_PITCH)
+        // The 12-card guard keeps the formula's exact span: 412/11 =
+        // 37.45 pitch (the OLD 40-px floor would have pushed the span
+        // to 533 > 505).
+        assertEquals(412f / 11f, DuelFrame.handPitch(12), 0.01f)
     }
 
     @Test

@@ -373,28 +373,37 @@ object DuelFrame {
     const val HAND_PITCH = 103f
 
     /**
-     * T20: the row is CENTRED on the field, not left-anchored. Five cards
-     * start on the measured x=271 and end on 776 (centre 523.5); a
-     * four-card hand starts on 322 and a six-card hand on 219.5, which is
-     * what the original does - the fixed 271 anchor pushed a short hand to
-     * the left and cut a long one against the right edge. When the natural
-     * span no longer fits the 570-wide field the pitch compresses instead
-     * of letting the row overflow.
+     * T26 (S12.4): the row is CENTRED at 523.5 and the span follows the
+     * original's measured box: `span = min((N-1) * 111 + 93, 505)`.
+     * Three live original captures with the plate-band method (dark
+     * boundary columns through the name-plate rows):
+     *
+     * - 4 cards (`s10/orig_c_frame.png`): boundaries 311,406,422,516,
+     *   533,627,644,738 -> cards ~94 wide, pitch ~110.7, x0=311
+     *   (centre 524) - pitch capped at ~111, span 426 < 505.
+     * - 5 cards (L34): x0=271, pitch 103, span 505 (271..776).
+     * - 6 cards (`s10/orig_state.png`): boundaries 272,354,436,519,601,
+     *   684,778 -> pitch 82.4, last card at FULL 93 width to 778,
+     *   x0=272: cards touch (pitch < 93) once the span is capped.
+     *
+     * The old model used a 564-wide budget (230..794): a 6-card hand
+     * rendered pitch 94.2 from x0=243 instead of the original's 82.4
+     * from 271. Clamps below stay as pure safety - the span formula
+     * keeps every hand inside 271..776.
      */
     const val HAND_ROW_CENTRE = 523.5f
     const val HAND_ROW_MIN_LEFT = 230f
     const val HAND_ROW_MAX_RIGHT = 794f
-    const val HAND_MIN_PITCH = 40f
 
-    /** Widest a hand row may get without touching either frame edge. */
-    const val HAND_ROW_BUDGET = HAND_ROW_MAX_RIGHT - HAND_ROW_MIN_LEFT
+    /** T26: the original row's fixed span (271..776) and pitch cap (4-card row). */
+    const val HAND_ROW_SPAN = 505f
+    const val HAND_MAX_PITCH = 111f
 
     fun handPitch(count: Int): Float {
         val n = count.coerceIn(1, MAX_HAND_CARDS)
         if (n <= 1) return HAND_PITCH
-        val span = (n - 1) * HAND_PITCH + HAND_WIDTH
-        if (span <= HAND_ROW_BUDGET) return HAND_PITCH
-        return maxOf(HAND_MIN_PITCH, (HAND_ROW_BUDGET - HAND_WIDTH) / (n - 1))
+        val span = minOf((n - 1) * HAND_MAX_PITCH + HAND_WIDTH, HAND_ROW_SPAN)
+        return (span - HAND_WIDTH) / (n - 1)
     }
 
     /** Left edge of a hand of [count] cards, centred and kept on screen. */
