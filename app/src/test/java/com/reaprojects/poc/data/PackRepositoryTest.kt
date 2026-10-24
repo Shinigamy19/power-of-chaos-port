@@ -310,6 +310,73 @@ class PackRepositoryTest {
     }
 
     @Test
+    fun `player ydc ships as the pack starter when it is a legal 40-card deck`() {
+        // T24: a full 40-card deck of pooled ids - with 10 copies each,
+        // which is legal on purpose: the original lets you own more than
+        // 3 copies, so the saved-deck 3-cap must NOT apply to the game's
+        // own starter.
+        val dir = writeBundle()
+        val base = intArrayOf(7, 9, 11, 13)
+        val starter = ydc(IntArray(40) { base[it % 4] })
+        File(dir, "player.ydc").writeBytes(starter)
+        val pack = PackRepository(tmp.root, engine).load("yugi")
+        assertArrayEquals(starter, pack.playerDeck)
+    }
+
+    @Test
+    fun `player ydc shorter than a full deck is rejected`() {
+        val dir = writeBundle()
+        File(dir, "player.ydc").writeBytes(ydc(intArrayOf(7, 9, 11, 13, 7, 9)))
+        val pack = PackRepository(tmp.root, engine).load("yugi")
+        assertNull(pack.playerDeck)
+    }
+
+    @Test
+    fun `player ydc with ids outside the pool is rejected`() {
+        // The KT installer's real Deck.ydc is exactly this case: 27 of its
+        // 42 ids are absent from kaiba's pool (it ships JT's deck), so an
+        // unvalidated starter could never duel.
+        val dir = writeBundle()
+        val base = intArrayOf(7, 9, 11, 13)
+        File(dir, "player.ydc").writeBytes(ydc(IntArray(40) { if (it == 39) 999 else base[it % 4] }))
+        val pack = PackRepository(tmp.root, engine).load("yugi")
+        assertNull(pack.playerDeck)
+    }
+
+    @Test
+    fun `player ydc whose ids belong to another game is rejected`() {
+        // Present in pools.bin but WITHOUT yugi's bit (mask 0b010):
+        // forward-only membership decides, not mere presence.
+        val dir = writeBundle()
+        val ids = intArrayOf(7, 9, 11, 13)
+        val out = ByteArray(2 + 3 * ids.size)
+        out[0] = (ids.size and 0xFF).toByte()
+        ids.forEachIndexed { i, id ->
+            out[2 + 3 * i] = (id and 0xFF).toByte()
+            out[4 + 3 * i] = 0b010.toByte()
+        }
+        File(dir, "pools.bin").writeBytes(out)
+        File(dir, "player.ydc").writeBytes(ydc(IntArray(40) { ids[it % 4] }))
+        val pack = PackRepository(tmp.root, engine).load("yugi")
+        assertNull(pack.playerDeck)
+    }
+
+    @Test
+    fun `garbage player ydc is rejected`() {
+        val dir = writeBundle()
+        File(dir, "player.ydc").writeBytes(byteArrayOf(9, 9, 9, 9))
+        val pack = PackRepository(tmp.root, engine).load("yugi")
+        assertNull(pack.playerDeck)
+    }
+
+    @Test
+    fun `pack without a player ydc keeps the starter null`() {
+        writeBundle()
+        val pack = PackRepository(tmp.root, engine).load("yugi")
+        assertNull(pack.playerDeck)
+    }
+
+    @Test
     fun `poolsMasks decodes id and games-mask pairs`() {
         val masks = PackRepository.poolsMasks(poolsBin())
         assertEquals(mapOf(7 to 0b111, 9 to 0b111, 11 to 0b111, 13 to 0b111), masks)

@@ -239,7 +239,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         deckPlan.notice?.let {
             Toast.makeText(this, it, Toast.LENGTH_LONG).show()
         }
-        val playerDeck = repo.opponentDeck(pack, random)  // random fallback
+        // T24 (S12.2): the game's own starter deck ships as the pack's
+        // player.ydc (validated for this pool at load time); only packs
+        // without one fall back to a random bundle deck as before.
+        val playerDeck = pack.playerDeck ?: repo.opponentDeck(pack, random)
         val aiDeck = repo.opponentDeck(pack, random)
 
         // Chrome bitmaps decoded off the UI thread, posted back (L35).

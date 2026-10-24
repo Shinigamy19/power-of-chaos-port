@@ -119,7 +119,7 @@ class DeckValidatorTest {
     @Test
     fun `status without a saved deck offers the random fallback`() {
         val text = DeckValidator.deckStatusText(LoadResult.Missing, "yugi", masks, yugiBit)
-        assertEquals("Sin mazo (se usará uno aleatorio)", text)
+        assertEquals("Sin mazo (se usará el predeterminado del juego)", text)
     }
 
     @Test

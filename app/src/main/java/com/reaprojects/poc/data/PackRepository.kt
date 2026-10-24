@@ -2,6 +2,7 @@ package com.reaprojects.poc.data
 
 import com.reaprojects.poc.engine.EngineBridge
 import com.reaprojects.poc.engine.MiniJson
+import com.reaprojects.poc.ui.Games
 import java.io.File
 import java.util.Random
 
@@ -38,7 +39,9 @@ class PackMissingException(message: String) : Exception(message)
  * Bundle layout (packbuild.py): manifest.json, pools.bin (u16 count + per
  * record u16 id + u8 games mask), catalog.json (flat array of decoded card
  * records), cards/<id>[_mini].bmp|png plus cards/back[_mini].bmp (T11e:
- * the official card back), decks/**/*.ydc.
+ * the official card back), decks/**/*.ydc - plus the T24 starter
+ * `player.ydc` at the pack root (placed from the game's own Deck.ydc;
+ * see [Pack.playerDeck]).
  */
 class PackRepository(private val roots: List<File>, private val engine: EngineBridge) {
 
@@ -50,6 +53,14 @@ class PackRepository(private val roots: List<File>, private val engine: EngineBr
         val poolsBin: ByteArray,
         /** decks/**/*.ydc that the engine's .ydc parser accepts. */
         val deckFiles: List<File>,
+        /**
+         * T24 (S12.2): the game's own starter deck - `<pack>/player.ydc`,
+         * present only when it PARSES as a real 40-60 card deck and every
+         * main id is in this game's forward-only pool (the pack's own
+         * pools.bin + [Games.bit]). Null = no usable starter shipped, so
+         * the caller falls back to a random bundle deck as before.
+         */
+        val playerDeck: ByteArray? = null,
     )
 
     fun packDir(game: String): File {
@@ -97,7 +108,44 @@ class PackRepository(private val roots: List<File>, private val engine: EngineBr
         } else {
             emptyList()
         }
-        return Pack(game, catalog, poolsBin, deckFiles)
+        // T24 (S12.2): the pack's starter deck (the game's own Deck.ydc
+        // placed at the pack root). Only shipped when legal for THIS
+        // game - the KT installer proves why: its Deck.ydc is byte-
+        // identical to JT's and 27 of its 42 cards sit outside kaiba's
+        // pool, so an unvalidated "starter" could never duel.
+        val playerFile = File(dir, "player.ydc")
+        val playerDeck = if (playerFile.isFile) {
+            val raw = playerFile.readBytes()
+            if (isLegalStarter(game, raw, poolsBin)) raw else null
+        } else {
+            null
+        }
+        return Pack(game, catalog, poolsBin, deckFiles, playerDeck)
+    }
+
+    /**
+     * T24: a usable starter = parses, has a full 40-60 card main deck,
+     * and every main id is present in [poolsBin] with [Games.bit] set
+     * (the same forward-only membership the saved-deck validator uses;
+     * the original lets you own more than 3 copies, so the saved-deck
+     * 3-copy cap deliberately does NOT apply to the game's own deck).
+     */
+    private fun isLegalStarter(game: String, raw: ByteArray, poolsBin: ByteArray): Boolean {
+        val packed = runCatching { engine.parseYdc(raw) }.getOrElse { return false }
+        if (packed.size < 4) return false
+        val mainCount = (packed[0].toInt() and 0xFF) or ((packed[1].toInt() and 0xFF) shl 8)
+        if (mainCount < 40 || mainCount > 60) return false
+        val masks = poolsMasks(poolsBin)
+        if (masks.isEmpty()) return false
+        val bit = Games.bit(game)
+        repeat(mainCount) { i ->
+            val at = 2 + 2 * i
+            if (at + 1 >= packed.size) return false
+            val id = (packed[at].toInt() and 0xFF) or ((packed[at + 1].toInt() and 0xFF) shl 8)
+            val mask = masks[id] ?: return false
+            if (mask and bit == 0) return false
+        }
+        return true
     }
 
     private fun isParseableDeck(raw: ByteArray): Boolean {

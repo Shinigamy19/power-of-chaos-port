@@ -97,7 +97,7 @@ object DeckValidator {
         poolMaskById: Map<Int, Int>,
         gameBit: Int,
     ): String = when (result) {
-        is LoadResult.Missing -> "Sin mazo (se usará uno aleatorio)"
+        is LoadResult.Missing -> "Sin mazo (se usará el predeterminado del juego)"
         is LoadResult.Corrupt -> "Mazo inválido: archivo dañado o formato desconocido"
         is LoadResult.Loaded -> {
             val validation = validate(result.deck.cards, poolMaskById, gameBit)
@@ -112,8 +112,11 @@ object DeckValidator {
 
     /**
      * Decides how a duel starts: the saved ids when the deck validates for
-     * the loading game, otherwise the random fallback with a non-null
+     * the loading game, otherwise the fallback path with a non-null
      * [PlayerDeckPlan.notice] so the rejection is shown (never silent).
+     * The fallback's actual deck is resolved by the activity: the pack's
+     * starter `player.ydc` when it ships one, else a random bundle deck
+     * (T24).
      */
     fun plan(
         result: LoadResult,
