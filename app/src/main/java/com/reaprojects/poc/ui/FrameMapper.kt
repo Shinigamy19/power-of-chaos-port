@@ -166,6 +166,24 @@ object DuelFrame {
     const val DETAIL_STATS_RIGHT = 179f
 
     /**
+     * T29: the detail panel's own scrollbar TRACK. `duel/detail/scroll_bar.bmp`
+     * is 48x162: columns x0..15 are a full-height stone track (zero pure-black
+     * pixels, so a black chroma key is safe) and columns x16..47 carry the
+     * up/down arrows on a pure-black matte. Both original demo captures
+     * (`s10/orig_c_frame.png`, `s10/orig_state.png`) show the same IDENTICAL
+     * stone band in the panel at the measured slot below - byte-equal from
+     * y=362 down, i.e. static, and with NO orange arrow pixels anywhere in
+     * x184..212, y340..560. So the panel blits only the track column (the
+     * arrows belong to the card-list dialogs, `duel/list/list_scroll.txt`).
+     * The band is stretched to this measured slot: its internal dark seams
+     * land at x188/x204 and its cap frames at y~364/380/508-510 in the
+     * capture; the exact source-to-slot scale is not recoverable (no
+     * scroll/overflow sample exists), so the 16x162 track column is simply
+     * drawn fill into 21x166.
+     */
+    val DETAIL_SCROLL_TRACK = FrameRect(186f, 357f, 207f, 523f)
+
+    /**
      * T20: life widgets. `detail.bmp` paints the winged orb + five
      * canisters EMPTY; the digits and the liquid are runtime art, and the
      * game's own `duel/life/lifepoint.txt` gives their placement:
@@ -349,11 +367,68 @@ object DuelFrame {
     }
 
     /**
-     * T28: baseline of the ATK/DEF digits - glyph bottoms 2 px above the
-     * slot bottom ("baseline 401" with the MY_MON slot ending at 403) and
-     * the whole line centred on the slot's X centre.
+     * T30: the ATK/DEF digits are GLYPHS from the shipped bitmap-font
+     * sheets (`duel/font/duel_fontm_b/r/k.bmp`), not text. Each sheet is
+     * 10 digits x 7px wide x 10 rows (`fontm_k` = 11 glyphs: digits + '/')
+     * on the game's standard green matte (141,179,40); the glyph itself
+     * carries the outline baked in. Measured on `s10/orig_c_frame.png`
+     * ("2000 / 800" under MY_MON zone 1): the demo draws the 10-row sheet
+     * STRETCHED to 12 rows (ink at y 393..402, sheet ink rows 1..8 -> the
+     * glyph box is 7x12 anchored at top y = 392 = slot.bottom - 11 with
+     * MY_MON slot-1 bottom at 403) and NOT at native height.
+     *
+     * Line layout measured in the same capture (slot centre 368.7):
+     * ATK cluster ends at x362, the "/" dark core sits at 367..371, DEF
+     * starts at 373; the whole line is 7*4 + 15 + 7*4 = 71 px wide and
+     * centred on the slot's X centre. The slash zone is 15 px (4 px pad
+     * + one 7 px glyph + 4 px pad).
      */
-    const val ZONE_STATS_BASELINE_GAP = 2f
+    const val STATS_GLYPH_W = 7
+    const val STATS_GLYPH_SHEET_H = 10
+    const val STATS_GLYPH_DRAW_H = 12
+    const val STATS_TOP_GAP = 11f
+
+    /**
+     * T30 cluster offsets from the slot's X centre - MEASURED, not
+     * inferred from box math: with slot centre 368.7 the demo ink is
+     * ATK 335..362, slash core 367..371, DEF 373..398, i.e. the ATK
+     * box starts at centre - 35, the slash glyph at centre - 3 and the
+     * DEF cluster at centre + 3 (each cluster advancing at pitch
+     * STATS_GLYPH_W; slash zone ends under the DEF row's outline
+     * column - the original's spacing is not centered padding).
+     */
+    val STATS_ATK_OFFSET = -35f
+    val STATS_SLASH_OFFSET = -3f
+    val STATS_DEF_OFFSET = +3f
+
+    /**
+     * T31: the composed pile chassis. The piles are NOT a bare card back:
+     * `duel/card/deck.bmp` / `grave.bmp` (120x82) are a pages/shelf
+     * chassis around a 50x72 opening and `duel/card/deck_shadow.bmp`
+     * (60x82) is the cast shadow sheet (white matte). The original duel
+     * composition ("my deck" side, `s10/orig_c_frame.png`) is a 60x82
+     * image built as: shadow sheet first, the pages strip (source
+     * columns 0..9) at the left, the 50x10 shelf strip (source
+     * x10..59, y72..81) under the back (50x72 from cards/back_mini),
+     * drawn at (slot.left - 10, slot.top). That puts the pages on the
+     * LEFT of MY piles (screen right edge) and - mirrored - on the
+     * RIGHT of the OPP piles (screen left edge), both measured in the
+     * capture (my deck pages at x736..743 minus shadow; opp deck pages
+     * ending x313). The count label is centred on that 60-wide
+     * composition (measured: "30" run centre ~760-763 for MY_DECK; opp
+     * "31" centre 288 vs computed 287) with its duel_fonts glyph tops
+     * at slot.bottom + 7 (measured white core y495..503 under MY_DECK
+     * slots at 488, opp "31" ink 176..184 at 168); the digits are
+     * `duel/font/duel_fonts.bmp` slices, one glyph 6x8 per counter
+     * digit, white core with the black outline baked in.
+     */
+    const val PILE_CHASSIS_W = 60
+    const val PILE_CHASSIS_H = 82
+    const val PILE_PAGES_W = 10
+    const val PILE_SHELF_H = 10
+    const val PILE_COUNT_TOP_GAP = 7f
+    const val COUNT_GLYPH_W = 6
+    const val COUNT_GLYPH_H = 8
 
     data class ZoneRef(val player: Int, val zone: Int, val monsterRow: Boolean)
 
@@ -388,20 +463,11 @@ object DuelFrame {
     val MY_GY = FrameRect(265f, 424f, 315f, 496f)
 
     /**
-     * Count-label anchors (T11c-cal2): the original renders the deck
-     * count centered-right below its pile and a faint graveyard count
-     * near the GY pile's lower-left; these per-pile (dx, dy) offsets
-     * from the pile rect reproduce the measured positions.
+     * T31: the old per-pile text anchors are GONE - the count labels now
+     * come from the composed pile chassis rule: centred on the 60-wide
+     * composition with top at slot.bottom + 7 (duel_fonts glyphs), so the
+     * label follows the samemirroring as the art.
      */
-    const val OPP_DECK_COUNT_DX = 27f
-    const val OPP_DECK_COUNT_DY = 14f
-    const val OPP_GY_COUNT_DX = 4f
-    const val OPP_GY_COUNT_DY = 8f
-    const val MY_DECK_COUNT_DX = 7f
-    const val MY_DECK_COUNT_DY = 15f
-    const val MY_GY_COUNT_DX = 8f
-    const val MY_GY_COUNT_DY = 8f
-
     const val HAND_X0 = 271f
     const val HAND_TOP = 529f
     const val HAND_WIDTH = 93f

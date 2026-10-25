@@ -171,8 +171,51 @@ class FrameMapperTest {
         assertEquals(72f, defCard.width, eps)
         assertEquals(50f, defCard.height, eps)
         assertEquals(496f, defCard.bottom, eps)
-        // ATK/DEF digits: glyph bottoms 2 px above the slot bottom.
-        assertEquals(401f, mon.bottom - DuelFrame.ZONE_STATS_BASELINE_GAP, eps)
+        // T30: ATK/DEF glyph line - 7x12 glyph boxes anchored at
+        // top = slot.bottom - 11 (measured ink 393..402, slot bottom
+        // 403) and the MEASURED cluster offsets from the slot X centre
+        // (ATK box at -35, slash glyph at -3, DEF at +3; ink 335..362 /
+        // 367..371 / 373..398 for centre 368.7).
+        assertEquals(392f, mon.bottom - DuelFrame.STATS_TOP_GAP, eps)
+        assertEquals(12, DuelFrame.STATS_GLYPH_DRAW_H)
+        assertEquals(-35f, DuelFrame.STATS_ATK_OFFSET, eps)
+        assertEquals(-3f, DuelFrame.STATS_SLASH_OFFSET, eps)
+        assertEquals(3f, DuelFrame.STATS_DEF_OFFSET, eps)
+        assertEquals(7, DuelFrame.STATS_GLYPH_W)
+    }
+
+    @Test
+    fun `T29 panel scroll track sits at the measured stone-band slot`() {
+        // s10/orig_c_frame.png + s10/orig_state.png: identical stone band
+        // x186..207, y357..523 (byte-equal from y=362 down; no arrow
+        // pixels - the panel blits the track column only).
+        val track = DuelFrame.DETAIL_SCROLL_TRACK
+        assertEquals(186f, track.left, eps)
+        assertEquals(357f, track.top, eps)
+        assertEquals(207f, track.right, eps)
+        assertEquals(523f, track.bottom, eps)
+    }
+
+    @Test
+    fun `T31 pile chassis composition and count anchors`() {
+        // Composed pile chassis: 60x82 with a 10px pages strip + 50x72
+        // back + 10px shelf; the count runs centred on the chassis with
+        // duelling glyph tops at slot.bottom + 7.
+        assertEquals(60, DuelFrame.PILE_CHASSIS_W)
+        assertEquals(82, DuelFrame.PILE_CHASSIS_H)
+        assertEquals(10, DuelFrame.PILE_PAGES_W)
+        assertEquals(10, DuelFrame.PILE_SHELF_H)
+        assertEquals(7f, DuelFrame.PILE_COUNT_TOP_GAP, eps)
+        assertEquals(6, DuelFrame.COUNT_GLYPH_W)
+        assertEquals(8, DuelFrame.COUNT_GLYPH_H)
+        // MY_DECK: chassis left = slot.left - 10 -> 733, count run centre
+        // = chassis centre 763 (measured white core ~760-766).
+        assertEquals(733f, DuelFrame.MY_DECK.left - DuelFrame.PILE_PAGES_W, eps)
+        assertEquals(763f, DuelFrame.MY_DECK.left - DuelFrame.PILE_PAGES_W + DuelFrame.PILE_CHASSIS_W / 2f, eps)        // OPP_DECK mirrored: pages right, chassis 257..317 (centre 287,
+        // measured "31" run centre 288).
+        assertEquals(317f, DuelFrame.OPP_DECK.left + DuelFrame.PILE_CHASSIS_W, eps)
+        assertEquals(287f, DuelFrame.OPP_DECK.left + DuelFrame.PILE_CHASSIS_W / 2f, eps)
+        assertEquals(495f, DuelFrame.MY_DECK.bottom + DuelFrame.PILE_COUNT_TOP_GAP, eps)
     }
 
     @Test

@@ -138,6 +138,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var detailBg: ImageView
     private lateinit var fieldBg: ImageView
     private lateinit var detailCard: ImageView
+    private lateinit var detailScrollTrack: ImageView
     private lateinit var detailName: TextView
     private lateinit var detailDesc: TextView
     private lateinit var detailDivider: ImageView
@@ -405,6 +406,12 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         frameContainer.addView(panel, frameLayout(0f, 0f, DuelFrame.DETAIL_PANEL_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()))
         detailCard = ImageView(this)
         panel.addView(detailCard, frameLayoutParams(DuelFrame.DETAIL_CARD))
+        // T29: the panel's own stone scrollbar track (the game blits the
+        // 16px track column of duel/detail/scroll_bar.bmp here; the arrows
+        // in that sheet belong to the card-list dialogs and never appear
+        // in the panel captures).
+        detailScrollTrack = ImageView(this)
+        panel.addView(detailScrollTrack, frameLayoutParams(DuelFrame.DETAIL_SCROLL_TRACK))
         detailName = TextView(this).apply {
             setTextColor(Color.YELLOW)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
@@ -651,7 +658,31 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         val digits = chromeArt.loadRedKeyed("duel/life/lp_123")
         val water = chromeArt.load("duel/life/lp_water")
         val line = chromeArt.load("duel/detail/line")
-        mainHandler.post { applyChromeArt(detail, field, crystal, digits, water, line) }
+        // T29: only the left 16px track column of scroll_bar.bmp is valid
+        // panel content; its right side is the dialog arrows on a black
+        // matte. Black key first (the track itself has zero pure-black
+        // pixels), then crop.
+        val scrollTrack = chromeArt
+            .loadKeyed("duel/detail/scroll_bar", Color.BLACK)
+            ?.let { if (it.width > 16) Bitmap.createBitmap(it, 0, 0, 16, it.height) else it }
+        // T31: pile chassis art (green matte), the cast-shadow sheet
+        // (white matte), and the T30 bitmap-font sheets (all shipped on
+        // the game's standard green-gray matte (141,179,40), measured
+        // byte-identical across the three games).
+        val FONT_MATTE = 0xFF8DB328.toInt()
+        val sheetArt = DuelView.SheetArt(
+            deck = chromeArt.loadColorKey("duel/card/deck"),
+            grave = chromeArt.loadColorKey("duel/card/grave"),
+            shadow = chromeArt.loadKeyed("duel/card/deck_shadow", Color.WHITE),
+            statsAtk = chromeArt.loadKeyed("duel/font/duel_fontm_b", FONT_MATTE),
+            statsDef = chromeArt.loadKeyed("duel/font/duel_fontm_r", FONT_MATTE),
+            statsSlash = chromeArt.loadKeyed("duel/font/duel_fontm_k", FONT_MATTE),
+            counts = chromeArt.loadKeyed("duel/font/duel_fonts", FONT_MATTE),
+        )
+        mainHandler.post {
+            duelView.setSheetArt(sheetArt)
+            applyChromeArt(detail, field, crystal, digits, water, line, scrollTrack)
+        }
     }
 
     private fun applyChromeArt(
@@ -661,7 +692,9 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         digits: Bitmap?,
         water: Bitmap?,
         line: Bitmap?,
+        scrollTrack: Bitmap? = null,
     ) {
+        detailScrollTrack.setImageBitmap(scrollTrack)
         detailBg.setImageBitmap(detail)
         if (detailBg.drawable == null) detailBg.setBackgroundColor(0xFF101018.toInt())
         fieldBg.setImageBitmap(field)

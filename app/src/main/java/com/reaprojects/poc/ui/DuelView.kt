@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.View
@@ -72,15 +73,83 @@ class DuelView(
 
     private val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val backPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glyphPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 3f
         color = Color.rgb(255, 224, 80)
     }
-    private val countPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = 12f
-        setShadowLayer(2f, 1f, 1f, Color.BLACK)
+
+    /**
+     * T31: composed pile art + T30 glyph sheets, all loaded by the
+     * activity's chrome loader (same pack resolution as every other
+     * chrome bitmap) and handed over through [setSheetArt]. Null = the
+     * pack does not ship the sheet -> the view falls back to the
+     * pre-T30/T31 procedural drawing.
+     */
+    data class SheetArt(
+        val deck: Bitmap?,
+        val grave: Bitmap?,
+        val shadow: Bitmap?,
+        val statsAtk: Bitmap?,
+        val statsDef: Bitmap?,
+        val statsSlash: Bitmap?,
+        val counts: Bitmap?,
+    )
+
+    @Volatile
+    private var sheetArt: SheetArt? = null
+
+    fun setSheetArt(art: SheetArt?) {
+        sheetArt = art
+        composedPiles.clear()
+        invalidate()
+    }
+
+    /**
+     * T31 composed pile bitmaps: 60x82 chassis per (kind, mirrored),
+     * built on first use per pack set. kind "deck" uses deck.bmp, kind
+     * "grave" grave.bmp; the mirrored variant (for the opponent's
+     * piles) is a horizontal flip of the plain one - the original
+     * mirrors the whole composition for the far pile (pages on the
+     * right, measured, s10/orig_c_frame.png).
+     */
+    private val composedPiles = HashMap<Pair<String, Boolean>, Bitmap?>()
+
+    private fun composedPile(kind: String, mirrored: Boolean): Bitmap? {
+        val key = kind to mirrored
+        composedPiles[key]?.let { return it }
+        val art = sheetArt
+        val source = when (kind) {
+            "deck" -> art?.deck
+            "grave" -> art?.grave
+            else -> null
+        } ?: return null.also { composedPiles[key] = null }
+        val w = DuelFrame.PILE_CHASSIS_W
+        val h = DuelFrame.PILE_CHASSIS_H
+        val comp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(comp)
+        // Cast shadow sheet underneath (white matte, locked to the chassis).
+        art?.shadow?.let { canvas.drawBitmap(it, 0f, 0f, Paint()) }
+        val page = Rect(0, 0, DuelFrame.PILE_PAGES_W, h)
+        val shelf = Rect(DuelFrame.PILE_PAGES_W, h - DuelFrame.PILE_SHELF_H, DuelFrame.PILE_CHASSIS_W, h)
+        canvas.drawBitmap(source, page, Rect(0, 0, DuelFrame.PILE_PAGES_W, h), backPaint)
+        canvas.drawBitmap(source, shelf, Rect(DuelFrame.PILE_PAGES_W, h - DuelFrame.PILE_SHELF_H, DuelFrame.PILE_CHASSIS_W, h), backPaint)
+        // The back fills the 50x72 opening left of the shelf.
+        val back = backFor(FrameRect(0f, 0f, DuelFrame.ZONE_CARD_WIDTH, DuelFrame.ZONE_CARD_HEIGHT))
+        canvas.drawBitmap(
+            back, null,
+            RectF(DuelFrame.PILE_PAGES_W.toFloat(), 0f, DuelFrame.PILE_CHASSIS_W.toFloat(), DuelFrame.ZONE_CARD_HEIGHT),
+            backPaint,
+        )
+        val composed = if (mirrored) {
+            val flip = Matrix().apply { postScale(-1f, 1f) }
+            Bitmap.createBitmap(comp, 0, 0, w, h, flip, true)
+        } else {
+            comp
+        }
+        composedPiles[key] = composed
+        return composed
     }
 
     /**
@@ -154,43 +223,34 @@ class DuelView(
         for (i in 0 until minOf(state.hand[1].size, DuelFrame.MAX_OPP_HAND_CARDS)) {
             drawOppHandBack(canvas, DuelFrame.oppHandCardRect(i))
         }
-        // Field piles + counters (deck drawn when cards remain). The
-        // count labels sit under their piles at the measured offsets
-        // (T11c-cal2: deck counts centered-right below the deck stack,
-        // graveyard counts near the GY back's lower-left); each label is
-        // aspect-compensated around its anchor so the digits keep their
-        // uniform net size while the anchor stretches proportionally (L38).
-        drawPile(canvas, DuelFrame.OPP_DECK, state.deck[1] > 0)
-        drawPile(canvas, DuelFrame.OPP_GY, state.gy[1].isNotEmpty())
-        drawPile(canvas, DuelFrame.MY_DECK, state.deck[0] > 0)
-        drawPile(canvas, DuelFrame.MY_GY, state.gy[0].isNotEmpty())
-        withAspect(canvas, DuelFrame.OPP_DECK.left + DuelFrame.OPP_DECK_COUNT_DX, DuelFrame.OPP_DECK.bottom + DuelFrame.OPP_DECK_COUNT_DY) {
-            drawText("${state.deck[1]}", 0f, 0f, countPaint)
-        }
-        withAspect(canvas, DuelFrame.OPP_GY.left + DuelFrame.OPP_GY_COUNT_DX, DuelFrame.OPP_GY.bottom + DuelFrame.OPP_GY_COUNT_DY) {
-            drawText("${state.gy[1].size}", 0f, 0f, countPaint)
-        }
-        withAspect(canvas, DuelFrame.MY_DECK.left + DuelFrame.MY_DECK_COUNT_DX, DuelFrame.MY_DECK.bottom + DuelFrame.MY_DECK_COUNT_DY) {
-            drawText("${state.deck[0]}", 0f, 0f, countPaint)
-        }
-        withAspect(canvas, DuelFrame.MY_GY.left + DuelFrame.MY_GY_COUNT_DX, DuelFrame.MY_GY.bottom + DuelFrame.MY_GY_COUNT_DY) {
-            drawText("${state.gy[0].size}", 0f, 0f, countPaint)
-        }
+        // Field piles + counters (T31): each pile is the COMPOSED
+        // chassis (pages strip + shelf + shadow + back) drawn so the
+        // back lands on the pile slot; the pages face screen-centre
+        // per mirrored side. The count label is drawn from the
+        // duel_fonts glyph sheet, centred on the composition with its
+        // glyph tops at slot.bottom + 7 - per-pile dx/dy anchors are
+        // GONE with the old text drawing. Fallback: bare back + no
+        // count when the pack does not ship the chassis art.
+        drawPile(canvas, DuelFrame.OPP_DECK, "deck", mirrored = true, state.deck[1])
+        drawPile(canvas, DuelFrame.OPP_GY, "grave", mirrored = true, state.gy[1].size)
+        drawPile(canvas, DuelFrame.MY_DECK, "deck", mirrored = false, state.deck[0])
+        drawPile(canvas, DuelFrame.MY_GY, "grave", mirrored = false, state.gy[0].size)
         // Zone cards, opponent rows first. T28: the sprite is the
         // measured native 50x72 placement (zoneCardRect), not a fit of
-        // the whole slot; ATK/DEF digits keep the aspect lock (text.
+        // the whole slot. T30: the ATK/DEF digits keep the aspect lock,
+        // now for ANY face-up monster (the user's original screenshot
+        // shows the opponent's face-up card carrying its own
+        // "1400 / 1200" line); face-down monsters keep no stats.
         for (player in intArrayOf(1, 0)) {
             for (zone in 0..4) {
                 state.mon[player].getOrNull(zone)?.let { mon ->
                     val slot = DuelFrame.zoneRect(player, zone, monsterRow = true)
                     val def = !mon.down && mon.pos == "def"
-                    val withStats = player == 0 && !mon.down
+                    val withStats = !mon.down
                     val target = if (def) DuelFrame.zoneCardRotatedRect(slot, withStats)
                     else DuelFrame.zoneCardRect(slot, withStats)
                     drawCard(canvas, target, mon.id, mon.down, rotate = def)
                     if (withStats) {
-                        // Original shows ATK/DEF under own face-up monsters
-                        // ("2000 / 600", T28 measured placement).
                         val (atk, defv) = statsOf(mon.id) ?: (null to null)
                         if (atk != null) {
                             drawStatsText(canvas, slot, atk, defv)
@@ -253,29 +313,69 @@ class DuelView(
     }
 
     /**
-     * T28: ATK/DEF digits under own face-up monsters, measured on
-     * `s10/orig_c_frame.png` ("2000 / 600" under the MY_MON zone-1
-     * monster at y 387..401): cyan-light ATK core with a deep-blue
-     * shadow (glyph samples (108..132, 217..255, 255) over (3,60,128)),
-     * a dark "/" separator, and a maroon DEF core with a maroon shadow
-     * ((160,113..138, 121..160) over (72,0,18)). The line is centred on
-     * the slot's X centre with the glyph bottoms 2 px above the slot
-     * bottom (measured baseline 401 for a slot ending at 403). Text
-     * keeps the aspect lock around the line centre (L60 rule).
+     * T28→T30: ATK/DEF digits under face-up monsters. T30: the real
+     * glyphs come from the shipped bitmap-font sheets, keyed to their
+     * shared green matte (141,179,40) at load: `duel_fontm_b` carries
+     * the cyan ATK digits, `duel_fontm_r` the maroon DEF digits and
+     * `duel_fontm_k` the dark slash / digits - outlines baked into the
+     * glyphs, so the drawn composition needs no paint colors at all.
+     * Each 7x10 glyph line is drawn STRETCHED to 7x12 (measured: ink
+     * rows 393..402 for a slot bottom 403), glyph top = slot.bottom -
+     * 11, whole line = atkLen*7 + 15 slash zone + defLen*7 centred on
+     * the slot's X centre. Text keeps the aspect lock around the line
+     * centre (L60 rule). When the sheets are missing (pack without
+     * `duel/font`), the pre-T30 measured text render is the fallback.
      */
     private fun drawStatsText(canvas: Canvas, slot: FrameRect, atk: Int, def: Int?) {
-        val atkPaint = Paint(countPaint).apply {
+        val art = sheetArt
+        val atkSheet = art?.statsAtk
+        val defSheet = art?.statsDef
+        val slashSheet = art?.statsSlash
+        if (atkSheet == null || defSheet == null || slashSheet == null) {
+            drawStatsFallbackText(canvas, slot, atk, def)
+            return
+        }
+        val atkStr = atk.toString()
+        val defStr = (def ?: 0).toString()
+        val gw = DuelFrame.STATS_GLYPH_W
+        val drawH = DuelFrame.STATS_GLYPH_DRAW_H
+        val centre = (slot.left + slot.right) / 2f
+        val top = slot.bottom - DuelFrame.STATS_TOP_GAP
+        withAspect(canvas, centre, top + drawH / 2f) {
+            // Sheet digits draw at start x per MEASURED cluster offset
+            // from the slot centre (FrameMapper.T30 note), pitch 7.
+            fun drawRow(sheet: Bitmap, str: String, startX: Float) {
+                for (i in str.indices) {
+                    val d = str[i] - '0'
+                    if (d < 0 || d > 9) continue
+                    val slice = Rect(d * gw, 0, d * gw + gw, DuelFrame.STATS_GLYPH_SHEET_H)
+                    val x = startX + i * gw
+                    drawBitmap(sheet, slice, RectF(x, -drawH / 2f, x + gw, drawH / 2f), glyphPaint)
+                }
+            }
+            drawRow(atkSheet, atkStr, DuelFrame.STATS_ATK_OFFSET)
+            drawBitmap(
+                slashSheet, Rect(10 * gw, 0, 10 * gw + gw, DuelFrame.STATS_GLYPH_SHEET_H),
+                RectF(DuelFrame.STATS_SLASH_OFFSET, -drawH / 2f, DuelFrame.STATS_SLASH_OFFSET + gw, drawH / 2f),
+                glyphPaint,
+            )
+            drawRow(defSheet, defStr, DuelFrame.STATS_DEF_OFFSET)
+        }
+    }
+
+    /**
+     * T28 fallback (only when the font sheets fail to load): the
+     * measured text render - cyan ATK, maroon DEF, centred line,
+     * baseline = slot.bottom - 2 (T28 measured).
+     */
+    private fun drawStatsFallbackText(canvas: Canvas, slot: FrameRect, atk: Int, def: Int?) {
+        val atkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = 15f
             color = Color.rgb(120, 240, 255)
             setShadowLayer(1.5f, 1.5f, 1.5f, Color.rgb(3, 60, 128))
         }
-        val slashPaint = Paint(countPaint).apply {
-            textSize = 15f
-            color = Color.rgb(70, 70, 70)
-            setShadowLayer(1.5f, 1.5f, 1.5f, Color.BLACK)
-        }
-        val defPaint = Paint(countPaint).apply {
-            textSize = 15f
+        val slashPaint = Paint(atkPaint).apply { color = Color.rgb(70, 70, 70) }
+        val defPaint = Paint(atkPaint).apply {
             color = Color.rgb(200, 120, 155)
             setShadowLayer(1.5f, 1.5f, 1.5f, Color.rgb(72, 0, 18))
         }
@@ -284,7 +384,7 @@ class DuelView(
         val defStr = "${def ?: 0}"
         val total = atkPaint.measureText(atkStr) + slashPaint.measureText(midStr) + defPaint.measureText(defStr)
         val centre = (slot.left + slot.right) / 2f
-        val baseline = slot.bottom - DuelFrame.ZONE_STATS_BASELINE_GAP
+        val baseline = slot.bottom - 2f
         withAspect(canvas, centre, baseline) {
             var x = -total / 2f
             drawText(atkStr, x, 0f, atkPaint)
@@ -366,8 +466,60 @@ class DuelView(
         canvas.restore()
     }
 
-    private fun drawPile(canvas: Canvas, rect: FrameRect, show: Boolean) {
-        if (show) drawBack(canvas, rect)
+    /**
+     * T31: the pile is the composed 60x82 chassis (pages strip toward
+     * the field's centre per side, shelf + cast shadow under the back)
+     * with the back landing on the pile slot, plus the count label in
+     * duel_fonts glyphs centred on the chassis. The count is drawn
+     * whenever the label rendering is available (including a 0-count
+     * pile, matching the always-visible label behavior) - the BACK only
+     * when cards remain (T11c rule). Fallback (no chassis art in the
+     * pack): bare back for the slot, no count.
+     */
+    private fun drawPile(canvas: Canvas, rect: FrameRect, kind: String, mirrored: Boolean, count: Int) {
+        val comp = composedPile(kind, mirrored)
+        if (comp == null) {
+            if (count > 0) drawBack(canvas, rect)
+            return
+        }
+        // Chassis placement: the back opening must land on the slot.
+        // Player piles: pages extend left of the back (comp left =
+        // slot.left - 10); mirrored (opponent side flipped): pages right
+        // (comp left = slot.left).
+        val left = if (mirrored) rect.left else rect.left - DuelFrame.PILE_PAGES_W
+        if (count > 0) {
+            canvas.drawBitmap(
+                comp, null,
+                RectF(left, rect.top, left + DuelFrame.PILE_CHASSIS_W, rect.top + DuelFrame.PILE_CHASSIS_H),
+                backPaint,
+            )
+        }
+        drawCountLabel(canvas, count, mirrored, rect)
+    }
+
+    /**
+     * T31: count label from the duel_fonts glyph sheet (6x8 per digit,
+     * white core + baked outline). The run is centred on the 60-wide
+     * composition (rect centre - 5 for the plain side, + 5 mirrored)
+     * and the glyph tops sit at slot.bottom + 7; the run keeps the
+     * text aspect lock around its centre (L60).     */
+    private fun drawCountLabel(canvas: Canvas, count: Int, mirrored: Boolean, rect: FrameRect) {
+        val sheet = sheetArt?.counts ?: return
+        val str = count.toString()
+        val gw = DuelFrame.COUNT_GLYPH_W
+        val gh = DuelFrame.COUNT_GLYPH_H
+        val centre = if (mirrored) rect.left + DuelFrame.PILE_CHASSIS_W / 2f
+        else rect.left - DuelFrame.PILE_PAGES_W + DuelFrame.PILE_CHASSIS_W / 2f
+        val top = rect.bottom + DuelFrame.PILE_COUNT_TOP_GAP
+        withAspect(canvas, centre, top + gh / 2f) {
+            var x = -str.length * gw / 2f
+            for (i in str.indices) {
+                val d = str[i] - '0'
+                val slice = Rect(d * gw, 0, d * gw + gw, gh)
+                drawBitmap(sheet, slice, RectF(x, -gh / 2f, x + gw, gh / 2f), glyphPaint)
+                x += gw
+            }
+        }
     }
 
     /** Procedural back styled after the original's dark-red vortex (no asset exists). */
