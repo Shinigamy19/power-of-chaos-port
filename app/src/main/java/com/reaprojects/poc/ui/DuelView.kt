@@ -77,11 +77,6 @@ class DuelView(
         strokeWidth = 3f
         color = Color.rgb(255, 224, 80)
     }
-    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = 11f
-        setShadowLayer(2f, 1f, 1f, Color.BLACK)
-    }
     private val countPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textSize = 12f
@@ -181,28 +176,31 @@ class DuelView(
         withAspect(canvas, DuelFrame.MY_GY.left + DuelFrame.MY_GY_COUNT_DX, DuelFrame.MY_GY.bottom + DuelFrame.MY_GY_COUNT_DY) {
             drawText("${state.gy[0].size}", 0f, 0f, countPaint)
         }
-        // Zone cards, opponent rows first.
+        // Zone cards, opponent rows first. T28: the sprite is the
+        // measured native 50x72 placement (zoneCardRect), not a fit of
+        // the whole slot; ATK/DEF digits keep the aspect lock (text.
         for (player in intArrayOf(1, 0)) {
             for (zone in 0..4) {
                 state.mon[player].getOrNull(zone)?.let { mon ->
-                    drawCard(
-                        canvas, DuelFrame.zoneRect(player, zone, monsterRow = true),
-                        mon.id, mon.down, rotate = !mon.down && mon.pos == "def",
-                    )
-                    if (player == 0 && !mon.down) {
-                        // Original shows ATK/DEF under own face-up monsters ("1600/ 0").
-                        val (atk, def) = statsOf(mon.id) ?: (null to null)
+                    val slot = DuelFrame.zoneRect(player, zone, monsterRow = true)
+                    val def = !mon.down && mon.pos == "def"
+                    val withStats = player == 0 && !mon.down
+                    val target = if (def) DuelFrame.zoneCardRotatedRect(slot, withStats)
+                    else DuelFrame.zoneCardRect(slot, withStats)
+                    drawCard(canvas, target, mon.id, mon.down, rotate = def)
+                    if (withStats) {
+                        // Original shows ATK/DEF under own face-up monsters
+                        // ("2000 / 600", T28 measured placement).
+                        val (atk, defv) = statsOf(mon.id) ?: (null to null)
                         if (atk != null) {
-                            val rect = DuelFrame.zoneRect(player, zone, monsterRow = true)
-                            withAspect(canvas, rect.left + 4f, rect.bottom + 12f) {
-                                drawText("$atk / ${def ?: 0}", 0f, 0f, labelPaint)
-                            }
+                            drawStatsText(canvas, slot, atk, defv)
                         }
                     }
                 }
                 state.st[player].getOrNull(zone)?.let { set ->
+                    val slot = DuelFrame.zoneRect(player, zone, monsterRow = false)
                     drawCard(
-                        canvas, DuelFrame.zoneRect(player, zone, monsterRow = false),
+                        canvas, DuelFrame.zoneCardRect(slot, withStats = false),
                         set.id, set.down, rotate = false,
                     )
                 }
@@ -218,39 +216,83 @@ class DuelView(
         }
     }
 
+    /**
+     * T23 (S12.1): NO aspect compensation for card sprites - cards draw
+     * at frame geometry and stretch with the field, exactly like the
+     * original's framebuffer under full-bleed; TEXT keeps withAspect.
+     *
+     * T28: [rect] is already the measured placement - the native 50x72
+     * sprite box inside the zone slot ([DuelFrame.zoneCardRect], or the
+     * 72x50 rotated box for defense), so fit-center keeps art/backs of
+     * any source size inside it without inventing slot-relative sizing.
+     */
     private fun drawCard(canvas: Canvas, rect: FrameRect, id: Int, down: Boolean, rotate: Boolean) {
         val bitmap = if (down) backFor(rect) else art(id) ?: backFor(rect)
         val cx = (rect.left + rect.right) / 2f
         val cy = (rect.top + rect.bottom) / 2f
-        // T23 (S12.1): NO aspect compensation for card sprites. The
-        // counter-scale left every card sprite at 0.6 of the field's
-        // horizontal scale (a 50x72 pile drew 30 frame-px wide vs the
-        // original's measured 50): cards now draw at frame geometry and
-        // stretch with the field, exactly like the original's framebuffer
-        // under full-bleed. Fit-center stays INSIDE the slot (aspect of
-        // the art itself is chosen per-slot); only the outer counter is
-        // gone. TEXT (counters, labels) keeps withAspect.
         canvas.save()
         canvas.translate(cx, cy)
         if (rotate) {
-            // Defense position: 90° rotated, centered on the slot.
+            // Defense position: 90° rotated, drawn into the 72x50 box.
             rotationMatrix.reset()
             rotationMatrix.postRotate(90f, bitmap.width / 2f, bitmap.height / 2f)
             val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, rotationMatrix, true)
-            val h = rect.width * (rotated.height / rotated.width.toFloat())
             canvas.drawBitmap(
                 rotated, null,
-                RectF(-rect.height / 2f, -h / 2f, rect.height / 2f, h / 2f),
+                RectF(-rect.width / 2f, -rect.height / 2f, rect.width / 2f, rect.height / 2f),
                 cardPaint,
             )
         } else {
-            // Fit-center inside the slot (mini art is 50x72).
+            // Fit-center inside the measured 50x72 sprite box.
             val scale = minOf(rect.width / bitmap.width, rect.height / bitmap.height)
             val w = bitmap.width * scale
             val h = bitmap.height * scale
             canvas.drawBitmap(bitmap, null, RectF(-w / 2, -h / 2, w / 2, h / 2), cardPaint)
         }
         canvas.restore()
+    }
+
+    /**
+     * T28: ATK/DEF digits under own face-up monsters, measured on
+     * `s10/orig_c_frame.png` ("2000 / 600" under the MY_MON zone-1
+     * monster at y 387..401): cyan-light ATK core with a deep-blue
+     * shadow (glyph samples (108..132, 217..255, 255) over (3,60,128)),
+     * a dark "/" separator, and a maroon DEF core with a maroon shadow
+     * ((160,113..138, 121..160) over (72,0,18)). The line is centred on
+     * the slot's X centre with the glyph bottoms 2 px above the slot
+     * bottom (measured baseline 401 for a slot ending at 403). Text
+     * keeps the aspect lock around the line centre (L60 rule).
+     */
+    private fun drawStatsText(canvas: Canvas, slot: FrameRect, atk: Int, def: Int?) {
+        val atkPaint = Paint(countPaint).apply {
+            textSize = 15f
+            color = Color.rgb(120, 240, 255)
+            setShadowLayer(1.5f, 1.5f, 1.5f, Color.rgb(3, 60, 128))
+        }
+        val slashPaint = Paint(countPaint).apply {
+            textSize = 15f
+            color = Color.rgb(70, 70, 70)
+            setShadowLayer(1.5f, 1.5f, 1.5f, Color.BLACK)
+        }
+        val defPaint = Paint(countPaint).apply {
+            textSize = 15f
+            color = Color.rgb(200, 120, 155)
+            setShadowLayer(1.5f, 1.5f, 1.5f, Color.rgb(72, 0, 18))
+        }
+        val atkStr = "$atk"
+        val midStr = " / "
+        val defStr = "${def ?: 0}"
+        val total = atkPaint.measureText(atkStr) + slashPaint.measureText(midStr) + defPaint.measureText(defStr)
+        val centre = (slot.left + slot.right) / 2f
+        val baseline = slot.bottom - DuelFrame.ZONE_STATS_BASELINE_GAP
+        withAspect(canvas, centre, baseline) {
+            var x = -total / 2f
+            drawText(atkStr, x, 0f, atkPaint)
+            x += atkPaint.measureText(atkStr)
+            drawText(midStr, x, 0f, slashPaint)
+            x += slashPaint.measureText(midStr)
+            drawText(defStr, x, 0f, defPaint)
+        }
     }
 
     private fun drawBack(canvas: Canvas, rect: FrameRect) {

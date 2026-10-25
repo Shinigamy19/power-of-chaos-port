@@ -315,9 +315,45 @@ object DuelFrame {
     const val MY_MON_TOP = 307f
     const val MY_ST_TOP = 406f
 
-    /** Card art drawn on a field slot (mini art is 50x72 -> 64x76 keeps aspect). */
-    const val FIELD_CARD_WIDTH = 64f
-    const val FIELD_CARD_HEIGHT = 76f
+    /**
+     * T28 (S11.2 zone cards): cards drawn INSIDE the grid zones are the
+     * 50x72 mini sprite at NATIVE size, not a fit-center of the whole
+     * slot. Measured on `s10/orig_c_frame.png` (original demo with cards
+     * in zone): the face-up monster in MY_MON zone 1 renders at
+     * (343..394, 315..387) and the face-up spell in MY_ST zone 1 at
+     * (344..394, 424..496) - both 50 wide, both centred on the slot's X
+     * centre (368.7), with the sprite bottom 16 frame-px above the slot
+     * bottom in the monster row (a 15 px lane holds the ATK/DEF digits,
+     * glyph area measured at y 387..401) and 6 frame-px in the S/T row.
+     * Both placements fall out of this one rule: bottom = slot.bottom -
+     * (stats lane ? 16 : 6), top = bottom - 72. Without the measurement
+     * the port fit the art into the full 77.4x96 slot (66.7x96 drawn) -
+     * visibly oversized.
+     */
+    const val ZONE_CARD_WIDTH = 50f
+    const val ZONE_CARD_HEIGHT = 72f
+    const val ZONE_CARD_STATS_GAP = 16f
+    const val ZONE_CARD_GAP = 6f
+
+    fun zoneCardRect(slot: FrameRect, withStats: Boolean): FrameRect {
+        val bottom = if (withStats) slot.bottom - ZONE_CARD_STATS_GAP else slot.bottom - ZONE_CARD_GAP
+        val left = (slot.left + slot.right) / 2f - ZONE_CARD_WIDTH / 2f
+        return FrameRect(left, bottom - ZONE_CARD_HEIGHT, left + ZONE_CARD_WIDTH, bottom)
+    }
+
+    /** Defense position rotates the same native sprite into a 72x50 box. */
+    fun zoneCardRotatedRect(slot: FrameRect, withStats: Boolean): FrameRect {
+        val bottom = if (withStats) slot.bottom - ZONE_CARD_STATS_GAP else slot.bottom - ZONE_CARD_GAP
+        val left = (slot.left + slot.right) / 2f - ZONE_CARD_HEIGHT / 2f
+        return FrameRect(left, bottom - ZONE_CARD_WIDTH, left + ZONE_CARD_HEIGHT, bottom)
+    }
+
+    /**
+     * T28: baseline of the ATK/DEF digits - glyph bottoms 2 px above the
+     * slot bottom ("baseline 401" with the MY_MON slot ending at 403) and
+     * the whole line centred on the slot's X centre.
+     */
+    const val ZONE_STATS_BASELINE_GAP = 2f
 
     data class ZoneRef(val player: Int, val zone: Int, val monsterRow: Boolean)
 

@@ -146,6 +146,36 @@ class FrameMapperTest {
     }
 
     @Test
+    fun `zone card sprites draw at the measured native 50x72 placement`() {
+        // T28, measured on s10/orig_c_frame.png (original demo with cards
+        // in zone): face-up monster in MY_MON zone 1 at (343..394,
+        // 315..387) - 50x72 native, centred on the slot X centre, bottom
+        // 16 px above the slot (the ATK/DEF lane measured at 387..401);
+        // face-up spell in MY_ST zone 1 at (344..394, 424..496) - bottom
+        // 6 px above the slot.
+        val mon = DuelFrame.zoneRect(0, 0, monsterRow = true)
+        val monCard = DuelFrame.zoneCardRect(mon, withStats = true)
+        assertEquals(343.7f, monCard.left, 0.01f)
+        assertEquals(315f, monCard.top, eps)
+        assertEquals(393.7f, monCard.right, 0.01f)
+        assertEquals(387f, monCard.bottom, eps)
+        assertEquals(50f, monCard.width, eps)
+        assertEquals(72f, monCard.height, eps)
+        val st = DuelFrame.zoneRect(0, 0, monsterRow = false)
+        val stCard = DuelFrame.zoneCardRect(st, withStats = false)
+        assertEquals(424f, stCard.top, eps)
+        assertEquals(496f, stCard.bottom, eps)
+        assertEquals(50f, stCard.width, eps)
+        // Defense rotates the same native sprite into a 72x50 box.
+        val defCard = DuelFrame.zoneCardRotatedRect(st, withStats = false)
+        assertEquals(72f, defCard.width, eps)
+        assertEquals(50f, defCard.height, eps)
+        assertEquals(496f, defCard.bottom, eps)
+        // ATK/DEF digits: glyph bottoms 2 px above the slot bottom.
+        assertEquals(401f, mon.bottom - DuelFrame.ZONE_STATS_BASELINE_GAP, eps)
+    }
+
+    @Test
     fun `hit testing resolves zones and rejects outside points`() {
         assertEquals(DuelFrame.ZoneRef(0, 0, true), DuelFrame.hitZone(380f, 340f))
         assertEquals(DuelFrame.ZoneRef(1, 4, false), DuelFrame.hitZone(700f, 120f))
