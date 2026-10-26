@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.os.Bundle
 import android.os.Handler
@@ -94,6 +95,11 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var battleFx: BattleFxPresenter
     private val battleFxTick = Runnable { runBattleFxTick() }
 
+    /** T34 (S13.3): turn-change banner color cycle + blue flash. */
+    private lateinit var turnBanner: TurnBannerPresenter
+    private val turnBannerTick = Runnable { runTurnBannerTick() }
+    private var prevTurnSide: Int? = null
+
     /** Armed human attack awaiting engine resolution (-1 = none). */
     private var fxAttackFrom = -1
     private var duelBegun = false
@@ -174,6 +180,8 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var phasePills: List<ImageView>
     private lateinit var phasePillLabels: List<TextView>
     private lateinit var banner: ImageView
+    private lateinit var turnWordmark: TextView
+    private lateinit var turnFlash: View
     private lateinit var handScroll: HorizontalScrollView
     private lateinit var handStrip: LinearLayout
     private lateinit var hintBar: TextView
@@ -251,6 +259,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         // summon/attack overlay + floating damage number.
         cutIn = CutInPresenter(pack.game)
         battleFx = BattleFxPresenter()
+        turnBanner = TurnBannerPresenter()
 
         val random = Random()
         // Saved deck (S6/S10): validated against THIS game's pool; an
@@ -302,6 +311,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(cutInHider)
         mainHandler.removeCallbacks(cutInTick)
         mainHandler.removeCallbacks(battleFxTick)
+        mainHandler.removeCallbacks(turnBannerTick)
         if (::controller.isInitialized) controller.shutdown()
         if (::audioDirector.isInitialized) audioDirector.release()
         if (poolsHandle != 0L) NativeEngine.destroyPools(poolsHandle)
@@ -414,6 +424,30 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         banner = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
         lockAspect(banner)
         frameContainer.addView(banner, frameLayout(14f, 140f, 786f, 300f))
+
+        // T34 (S13.3): turn-change wordmark + blue transition flash. The
+        // wordmark is a drawn bitmap wordmark tinted per-cycle (no shipped
+        // asset - the original renders it from a runtime glyph run); the
+        // flash is a drawn band. Both sit above the phase banner.
+        turnWordmark = TextView(this).apply {
+            text = TURN_WORDMARK
+            setTextColor(TurnBannerPresenter.PALETTE[0])
+            textSize = TURN_WORDMARK_SIZE_PX
+            typeface = Typeface.DEFAULT_BOLD
+            // Black outline + drop shadow = the original's glyph look.
+            setShadowLayer(3f, 0f, 0f, Color.BLACK)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            visibility = View.GONE
+        }
+        lockAspect(turnWordmark)
+        frameContainer.addView(turnWordmark, frameLayout(150f, 336f, 650f, 60f))
+
+        turnFlash = View(this).apply {
+            setBackgroundColor(TurnBannerPresenter.FLASH_BLUE)
+            visibility = View.GONE
+        }
+        frameContainer.addView(turnFlash, frameLayout(150f, 180f, 650f, 240f))
 
         // Detail panel (T20): the interior is 200 px wide (x 5..205), so the
         // panel is NOT clipped at 118 any more - that clip centred every
@@ -1111,6 +1145,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         opponentOverlay.visibility = if (state.current == 1 && !state.over) View.VISIBLE else View.GONE
         renderPhasePills(state)
         renderBanner(state)
+        renderTurnChange(state)
         renderHandStrip(state)
         updateEndControls(state)
         renderDetailForSelection(state)
@@ -1215,6 +1250,54 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         banner.setImageBitmap(art)
         banner.visibility = View.VISIBLE
         mainHandler.postDelayed(bannerHider, 1500)
+    }
+
+    /**
+     * T34 (S13.3): on a turn-side change, flash the blue transition band
+     * then drop the "TURNO DEL SIGUIENTE JUGADOR" wordmark whose glyph
+     * body cycles cyan -> red -> yellow (measured from the original
+     * capture series k093..k101, L71/L73). The wordmark is drawn (no
+     * shipped asset) and auto-hides after its dwell.
+     */
+    private fun renderTurnChange(state: DuelState) {
+        val side = state.current
+        val prev = prevTurnSide
+        prevTurnSide = side
+        // First publish seeds the side; a real change fires the sequence.
+        if (prev == null || prev == side || state.over) return
+        turnBanner.cancel()
+        turnBanner.flash()
+        turnBanner.onTurnChanged()
+        mainHandler.removeCallbacks(turnBannerTick)
+        mainHandler.post(turnBannerTick)
+    }
+
+    /** Drives the flash sweep + wordmark color cycle; hides when idle. */
+    private fun runTurnBannerTick() {
+        var more = false
+        turnBanner.flashTick()?.let { flash ->
+            more = true
+            turnFlash.visibility = View.VISIBLE
+            turnFlash.alpha = if (flash.progress < 0.5f) {
+                (flash.progress * 2f).coerceIn(0f, 1f)
+            } else {
+                ((1f - flash.progress) * 2f).coerceIn(0f, 1f)
+            }
+        } ?: run { turnFlash.visibility = View.GONE; turnFlash.alpha = 0f }
+        turnBanner.bannerTick()?.let { bannerFrame ->
+            more = true
+            turnWordmark.setTextColor(bannerFrame.color)
+            turnWordmark.visibility = View.VISIBLE
+            // Fade the last ~20% of the dwell.
+            turnWordmark.alpha = if (bannerFrame.progress > 0.8f) {
+                ((1f - bannerFrame.progress) / 0.2f).coerceIn(0f, 1f)
+            } else {
+                1f
+            }
+        } ?: run { turnWordmark.visibility = View.GONE }
+        if (more) {
+            turnBanner.dueInMs()?.let { mainHandler.postDelayed(turnBannerTick, it) }
+        }
     }
 
     private fun renderHandStrip(state: DuelState) {
@@ -1342,6 +1425,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             fxAttackFrom = -1
             battleFx.cancel()
             mainHandler.removeCallbacks(battleFxTick)
+        mainHandler.removeCallbacks(turnBannerTick)
             duelView.setFx(null)
         }
         Toast.makeText(this, "Acción no válida: $kind (${ActionErrors.name(error)})", Toast.LENGTH_SHORT).show()
@@ -1396,6 +1480,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(cutInHider)
         mainHandler.removeCallbacks(cutInTick)
         mainHandler.removeCallbacks(battleFxTick)
+        mainHandler.removeCallbacks(turnBannerTick)
         cutInOverlay.show(model)
         mainHandler.postDelayed(cutInHider, model.durationMs)
     }
@@ -1428,6 +1513,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         fxAttackFrom = fromZone
         battleFx.onAttack(0, fromZone, toZone, id)
         mainHandler.removeCallbacks(battleFxTick)
+        mainHandler.removeCallbacks(turnBannerTick)
         mainHandler.post(battleFxTick)
     }
 
@@ -1463,6 +1549,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             fxAttackFrom = -1
             battleFx.resolve(victimDamage?.amount ?: 0, victimGone, alive)
             mainHandler.removeCallbacks(battleFxTick)
+        mainHandler.removeCallbacks(turnBannerTick)
             mainHandler.post(battleFxTick)
             return
         }
@@ -1473,6 +1560,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             val amount = damage.firstOrNull { it.side == ev.side }?.amount ?: 0
             battleFx.onImpactOnly(1 - ev.side, zone, amount, victimDestroyed = true)
             mainHandler.removeCallbacks(battleFxTick)
+        mainHandler.removeCallbacks(turnBannerTick)
             mainHandler.post(battleFxTick)
             break // one motion at a time
         }
@@ -1580,6 +1668,15 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
     companion object {
         const val EXTRA_GAME = "game"
+
+        /**
+         * T34 (S13.3): turn-change wordmark. The original ships no asset
+         * for it (verified across every duel/ and shared chrome dir) - it
+         * renders a runtime glyph run tinted per-cycle. The port draws it
+         * with the measured string and per-cycle palette.
+         */
+        const val TURN_WORDMARK = "TURNO DEL SIGUIENTE JUGADOR"
+        const val TURN_WORDMARK_SIZE_PX = 34f
         const val EXTRA_AI_LEVEL = "ai_level"
         const val EXTRA_FULL_DECK = "full_deck"
 
