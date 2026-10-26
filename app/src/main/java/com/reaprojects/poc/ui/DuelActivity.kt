@@ -124,6 +124,20 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     // into attack mode when the refreshed battle-phase state arrives.
     private var pendingAttackAfterBattle = false
     private var attackFromZone = -1
+
+    /**
+     * L67b (user report "el sistema de combate esta completamente roto"):
+     * the zone whose own-monster popup launched Atacar. The engine attack
+     * resolves correctly (device evidence: AI direct attack 8000->6700,
+     * my attack destroying a 1200 ATK monster for -100 -> 6600) but the
+     * flow lost the tapped attacker: after Atacar, attackFromZone stayed
+     * -1 and tapping the enemy monster hit the no-attacker fall-through
+     * (silent clearSelection), so the whole flow felt broken. Armed
+     * from this zone in both onAttackClicked branches and when the
+     * battle-phase state lands; reset with the other tap modes.
+     */
+    private var popupMonsterZone = -1
+    private var pendingAttackZone = -1
     private var changeMode = false
     private var dialogShown = false
     private var pendingReward: IntArray? = null
@@ -811,17 +825,33 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
     private fun onAttackClicked() {
         val current = state ?: return
+        // L67b: the tapped monster IS the attacker - arm its zone instead
+        // of asking the user to tap it again (invalidated only if the
+        // monster is no longer there, e.g. a trap removed it).
+        attackFromZone =
+            if (popupMonsterZone >= 0 && current.mon[0].getOrNull(popupMonsterZone) != null) {
+                popupMonsterZone
+            } else {
+                -1
+            }
         if (current.phase == "main1" && current.canAct.enterBattle) {
             // Enter the Battle phase first; attack mode arms on the next
-            // battle-phase publish (see onState).
+            // battle-phase publish (see onState) for the SAME monster.
             pendingAttackAfterBattle = true
+            pendingAttackZone = attackFromZone
             controller.enterBattle()
         } else {
             attackMode = true
             changeMode = false
-            attackFromZone = -1
             refreshHint()
             refreshField()
+            if (attackFromZone >= 0 && current.mon[1].all { it == null }) {
+                // Original-style: offer Directo right on the attacker.
+                showPopup(
+                    DuelFrame.zoneRect(0, attackFromZone, monsterRow = true),
+                    listOf(PopupItem("direct", "Directo", true)),
+                )
+            }
         }
     }
 
@@ -872,6 +902,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 if (!state.window.open) {
                     val items = PopupPresenter.forOwnMonster(state.canAct)
                     if (items.isNotEmpty()) {
+                        popupMonsterZone = zone
                         showPopup(DuelFrame.zoneRect(0, zone, monsterRow = true), items)
                     }
                 }
@@ -913,6 +944,8 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         attackMode = false
         pendingAttackAfterBattle = false
         attackFromZone = -1
+        popupMonsterZone = -1
+        pendingAttackZone = -1
         changeMode = false
         refreshHint()
     }
@@ -1025,7 +1058,15 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             if (state.phase == "battle") {
                 pendingAttackAfterBattle = false
                 attackMode = true
-                attackFromZone = -1
+                // L67b: the attacker is the monster the popup launched
+                // from, not -1 (which forced a second monster tap and
+                // made an enemy tap silently cancel the mode).
+                attackFromZone =
+                    if (pendingAttackZone >= 0 && state.mon[0].getOrNull(pendingAttackZone) != null) {
+                        pendingAttackZone
+                    } else {
+                        -1
+                    }
                 refreshHint()
             } else if (state.phase != "main1") {
                 pendingAttackAfterBattle = false

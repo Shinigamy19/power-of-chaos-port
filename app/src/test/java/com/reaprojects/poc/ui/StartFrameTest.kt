@@ -30,16 +30,21 @@ class StartFrameTest {
         assertRect("bust", 209f, 40f, 800f, 600f, bust.rect)
         assertEquals("exact green matte", 0x00FF00, StartFrame.bustKey("yugi"))
 
-        // The open-eye frame sits 16 px higher and 12 px taller - the
-        // script gives EACH frame its own coords (277254 / 277238).
+        // L67: eye/mouth script coords are offsets from the BUST origin
+        // (measured in art space; absolute placement floats them onto the
+        // bubble). yugi bust origin (209,40): open-eye strip covers art
+        // local (277..421, 254..302) = the closed-eye lash zone, mouth at
+        // local (325..365, 302..342) = the face mouth line.
         val eyes = StartFrame.eyes("yugi")
         assertEquals(2, eyes.size)
-        assertRect("eyes1", 277f, 254f, 413f, 286f, eyes[0].rect)
-        assertRect("eyes2", 277f, 238f, 421f, 286f, eyes[1].rect)
+        assertRect("eyes1", 486f, 294f, 622f, 326f, eyes[0].rect)
+        assertRect("eyes2", 486f, 278f, 630f, 326f, eyes[1].rect)
         val mouth = StartFrame.mouth("yugi")
         assertEquals(2, mouth.size)
-        assertEquals(325f, mouth[0].rect.left, eps)
-        assertEquals(302f, mouth[0].rect.top, eps)
+        assertEquals(534f, mouth[0].rect.left, eps)
+        assertEquals(342f, mouth[0].rect.top, eps)
+        assertEquals(574f, mouth[1].rect.right, eps)
+        assertEquals(382f, mouth[1].rect.bottom, eps)
 
         // Serifu rows carry NO coords: the 521x264 canvas is the
         // position (0,0); paths use the file's lowercase a + `#s`
@@ -63,12 +68,15 @@ class StartFrameTest {
         assertEquals(0x00FF00, StartFrame.bustKey("kaiba"))
 
         // Both eye frames share (455,170) - only the bitmap changes.
+        // L67: bust-relative: kaiba bust origin (61,41) lands the 114x32
+        // strip at art local (455..569, 170..202), exactly on the blue
+        // eyes measured in `start_2#.bmp` (450..565, 178..195).
         val eyes = StartFrame.eyes("kaiba")
         assertEquals(2, eyes.size)
         assertEquals(eyes[0].rect, eyes[1].rect)
-        assertRect("eyes", 455f, 170f, 569f, 202f, eyes[0].rect)
+        assertRect("eyes", 516f, 211f, 630f, 243f, eyes[0].rect)
         val mouth = StartFrame.mouth("kaiba")
-        assertRect("mouth", 492f, 222f, 534f, 249f, mouth[0].rect)
+        assertRect("mouth", 553f, 263f, 595f, 290f, mouth[0].rect)
 
         assertEquals("bust_up/kaiba_bu/start_3a#s", StartFrame.bubble("kaiba", 0).path)
         assertEquals("bust_up/kaiba_bu/start_3c#s", StartFrame.bubble("kaiba", 2).path)
