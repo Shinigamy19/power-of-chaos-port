@@ -760,6 +760,13 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 clearSelection()
             }
             PopupPresenter.ACTION_RESOLVE_WINDOW -> controller.resolveWindow()
+            "direct" -> {
+                // L67c: this item had NO dispatch - tapping Directo did
+                // nothing at all (the pre-existing "combat is broken"
+                // report). targetZone -1 is the documented direct attack.
+                if (attackFromZone >= 0) controller.attack(attackFromZone, -1)
+                exitModes()
+            }
             else -> if (item.id.startsWith("${PopupPresenter.ACTION_ACTIVATE_TRAP}:")) {
                 controller.activateTrap(item.id.substringAfterLast(':').toInt())
             }
@@ -841,17 +848,30 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             pendingAttackZone = attackFromZone
             controller.enterBattle()
         } else {
-            attackMode = true
-            changeMode = false
-            refreshHint()
-            refreshField()
-            if (attackFromZone >= 0 && current.mon[1].all { it == null }) {
-                // Original-style: offer Directo right on the attacker.
-                showPopup(
-                    DuelFrame.zoneRect(0, attackFromZone, monsterRow = true),
-                    listOf(PopupItem("direct", "Directo", true)),
-                )
-            }
+            armAttackMode(attackFromZone)
+        }
+    }
+
+    /**
+     * L67c (Directo parity): every arming path shares one rule - the
+     * attacker is armed, and when the opponent field is EMPTY the
+     * Directo popup shows right on that attacker. Before this helper
+     * only the own-monster re-tap path offered it; the Atacar-armed
+     * paths (battle-phase popup and the battle-entry re-arm in onState)
+     * left the user staring at a target hint with no target.
+     */
+    private fun armAttackMode(zone: Int) {
+        val current = state ?: return
+        attackMode = true
+        changeMode = false
+        attackFromZone = zone
+        refreshHint()
+        refreshField()
+        if (zone >= 0 && current.mon[1].all { it == null }) {
+            showPopup(
+                DuelFrame.zoneRect(0, zone, monsterRow = true),
+                listOf(PopupItem("direct", "Directo", true)),
+            )
         }
     }
 
@@ -875,16 +895,8 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 }
             }
             attackMode && player == 0 && monsterRow -> {
-                attackFromZone = zone
-                refreshHint()
-                refreshField()
-                if (state.mon[1].all { it == null }) {
-                    // Original-style: offer Directo right on the attacker.
-                    showPopup(
-                        DuelFrame.zoneRect(0, zone, monsterRow = true),
-                        listOf(PopupItem("direct", "Directo", true)),
-                    )
-                }
+                // L67c: shared arming rule (attacker + Directo on empty).
+                armAttackMode(zone)
             }
             attackMode && player == 1 && monsterRow && attackFromZone >= 0 -> {
                 controller.attack(attackFromZone, zone)
@@ -1057,17 +1069,17 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         if (pendingAttackAfterBattle && state.current == 0) {
             if (state.phase == "battle") {
                 pendingAttackAfterBattle = false
-                attackMode = true
                 // L67b: the attacker is the monster the popup launched
                 // from, not -1 (which forced a second monster tap and
-                // made an enemy tap silently cancel the mode).
-                attackFromZone =
+                // made an enemy tap silently cancel the mode). L67c: the
+                // shared arm also offers Directo on an empty rival field.
+                armAttackMode(
                     if (pendingAttackZone >= 0 && state.mon[0].getOrNull(pendingAttackZone) != null) {
                         pendingAttackZone
                     } else {
                         -1
-                    }
-                refreshHint()
+                    },
+                )
             } else if (state.phase != "main1") {
                 pendingAttackAfterBattle = false
             }

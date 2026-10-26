@@ -177,6 +177,39 @@ TEST(duel_defense_position_destroys_without_player_damage) {
     CHECK_EQ(duel.player(1).life_points, 8000);  // no battle damage
 }
 
+// L68b device repro (user report "el sistema de combate esta completamente
+// roto"): zone0 attacker (1700) beat the opponent's zone0 (1400) while MY
+// zone1 held a second monster (1700/1200). On device the WINNING attacker
+// vanished from the field after the battle while the second monster
+// survived and the opponent took the correct 300. The existing battle
+// tests never assert that a winning attacker SURVIVES, so this pins it.
+TEST(repro_winning_attacker_survives_with_second_monster_present) {
+    Duel duel = make_duel(deck_with(uniform_deck(1, 37, 1000, 1000),
+                                    {vanilla(9060, 1700, 1000),
+                                     vanilla(9061, 1700, 1200)}),
+                          deck_with(uniform_deck(2, 37, 1400, 1200),
+                                    {vanilla(9070, 1400, 1200)}));
+    // My turn 1: Neo -> zone 0.
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9060), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    // Opponent turn: Winged Dragon -> zone 0.
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9070), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    // My turn 2: Ansatsu -> zone 1, then battle: Neo attacks.
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9061), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK(!duel.monster_slot(1, 0).has_value());       // defender destroyed
+    CHECK_EQ(duel.player(1).life_points, 8000 - 300);  // 1700 - 1400
+    CHECK(duel.monster_slot(0, 0).has_value());        // WINNING attacker survives
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1700);
+    CHECK(duel.monster_slot(0, 1).has_value());        // second monster untouched
+    CHECK_EQ(duel.monster_slot(0, 1)->props.atk(), 1700);
+}
+
 TEST(duel_weaker_attacker_is_destroyed_and_owner_takes_damage) {
     Duel duel = make_duel(deck_with(uniform_deck(1, 37, 1000, 1000),
                                     {vanilla(9040, 1000, 1000)}),
