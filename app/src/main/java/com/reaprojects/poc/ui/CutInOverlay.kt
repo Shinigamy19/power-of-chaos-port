@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
@@ -12,24 +14,26 @@ import android.widget.ImageView
 import android.widget.TextView
 
 /**
- * T11f/S11.3: full-bleed cut-in overlay INSIDE the 800x600 frame.
+ * T11f/S11.3 + T33 (S13.2): full-bleed cut-in overlay INSIDE the
+ * 800x600 frame.
  *
  * The container spans the whole frame (0,0,800,600) and is NOT aspect
- * locked (it stretches per-axis like the backgrounds, L38); its two
+ * locked (it stretches per-axis like the backgrounds, L38); its
  * children are aspect-locked by the Activity through [aspectViews] so
  * art and text keep their original proportions under the sx/sy scale.
  *
- * ## Anchor (documented inference, tuned to the user's reference)
+ * ## Two presentation modes
  *
- * The bust is aspect-fit, CENTER-HORIZONTALLY and BOTTOM-anchored inside
- * the region x 300..800 / y 60..525 (frame px): center-right of the
- * field area, resting just above the hand row (HAND_TOP = 529). The
- * reference shows a large character bust entering from the right side
- * over the field, so each new bust slides IN from beyond the right edge
- * (translationX animation, [SLIDE_OFFSET]) - the original's scene
- * scripts place the same art at full-frame coordinates (e.g. yugi's
- * `reaction_d1.txt` puts `yugi_d1_1.bmp` at x=0,y=100); the right-side
- * anchor is the port's documented approximation of that look.
+ * 1. **Layered scene** (T33, [CutInScene]): the original's composition
+ *    stack - each layer drawn at its measured native (x,y) frame
+ *    anchor, transparency per [CutInLayer.Key], full-width layers
+ *    (eyes bands, the summon band) fading in while narrower layers
+ *    slide in from the right edge (documented entrance inference; the
+ *    captures show faces entering mid-slide), and mouth/eye/sparkle
+ *    pairs blinking by swapping frames every [BLINK_MS].
+ * 2. **Single bust** (legacy T11f path, scene == null): the bust
+ *    aspect-fit into the right region, sliding in from the right -
+ *    kaiba/joey reactions and every win/lose cut-in until U6.
  *
  * The damage number is a red TextView with a white shadow layer
  * (outline look), centered over the field, scaling up slightly while
@@ -42,8 +46,10 @@ import android.widget.TextView
  */
 class CutInOverlay(
     context: Context,
-    private val artOf: (String) -> Bitmap?,
+    private val artOf: (String, CutInLayer.Key) -> Bitmap?,
 ) : FrameLayout(context) {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val bust = ImageView(context).apply {
         scaleType = ImageView.ScaleType.FIT_CENTER
@@ -51,6 +57,28 @@ class CutInOverlay(
         isClickable = false
         isFocusable = false
     }
+
+    /**
+     * T33: pre-created, aspect-registered layer slots for the layered
+     * scene mode (registered once at build time through
+     * [aspectViews]; unused slots stay GONE).
+     */
+    private val layerViews = List(MAX_LAYERS) {
+        ImageView(context).apply {
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+        }
+    }
+
+    /** Scene currently rendered (null = legacy bust mode). */
+    private var scene: CutInScene? = null
+
+    /** Loaded primary/alt bitmap pairs per visible layer slot. */
+    private val layerFrames = ArrayList<Pair<Bitmap, Bitmap?>>()
+
+    private var blinkOn = false
+    private val blinkRunnable = Runnable { toggleBlink() }
 
     /** Locked wrapper (aspect) holding the animatable number (unlocked child). */
     private val numberWrap = FrameLayout(context).apply {
@@ -70,7 +98,7 @@ class CutInOverlay(
         isFocusable = false
     }
 
-    /** Last art path handed to [show] (null = nothing on screen). */
+    /** Last art path handed to [show] in legacy mode (null = none). */
     private var shownArtPath: String? = null
 
     init {
@@ -83,6 +111,9 @@ class CutInOverlay(
                 topMargin = REGION_Y
             },
         )
+        for (view in layerViews) {
+            addView(view, LayoutParams(1, 1))  // re-sized per layer in show()
+        }
         numberWrap.addView(number, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(
             numberWrap,
@@ -93,15 +124,24 @@ class CutInOverlay(
         )
     }
 
-    /** Views the Activity must [DuelActivity.lockAspect]-register. */
+    /**
+     * Views the Activity must [DuelActivity.lockAspect]-register: the
+     * legacy bust and the number only. T33 scene layers are NOT
+     * registered - the original composes them INTO the 800x600
+     * framebuffer and the display stretches that buffer per-axis, so
+     * the layers draw at native frame geometry and stretch with the
+     * field exactly like the original's composition (T23 rule).
+     */
     fun aspectViews(): List<View> = listOf(bust, numberWrap)
 
     /**
      * Applies one [CutInPresenter.CutInModel]:
-     * - [CutInPresenter.CutInModel.artPath] != null: load (absence =
-     *   keep the overlay empty, NO crash) and slide the bust in when it
-     *   changes; the SAME path (number attached to an active summon
-     *   bust) leaves the bust untouched - only the number updates.
+     * - [CutInPresenter.CutInModel.scene] != null: the layered scene
+     *   composition (T33); absent art layers are skipped, NO crash.
+     * - otherwise the legacy single-bust path: [CutInModel.artPath] !=
+     *   null loads and slides the bust in when it changes; the SAME
+     *   path (number attached to an active summon bust) leaves the
+     *   bust untouched - only the number updates.
      * - text null: the number of the previous cut-in is cleared (one
      *   cut-in at a time).
      */
@@ -112,25 +152,36 @@ class CutInOverlay(
         // cut-in showing the same path must restore it fully.
         if (bust.visibility == View.VISIBLE) bust.alpha = 1f
 
-        val artPath = model.artPath
-        if (artPath != null && artPath != shownArtPath) {
-            shownArtPath = artPath
-            val bitmap = artOf(artPath)
-            if (bitmap != null) {
-                layoutBust(bitmap)
-                bust.setImageBitmap(bitmap)
-                bust.alpha = 1f
-                bust.visibility = View.VISIBLE
-                bust.translationX = SLIDE_OFFSET
-                bust.animate()
-                    .translationX(0f)
-                    .setDuration(SLIDE_MS)
-                    .setInterpolator(INTERPOLATOR)
-                    .start()
-            } else {
-                // Documented fallback: art absent from the bundle -> no
-                // bust, the number/detail can still show.
-                bust.visibility = View.GONE
+        val sceneModel = model.scene
+        if (sceneModel != null && sceneModel.key != scene?.key) {
+            shownArtPath = null
+            renderScene(sceneModel)
+        } else if (sceneModel == null) {
+            clearScene()
+            val artPath = model.artPath
+            if (artPath != null && artPath != shownArtPath) {
+                shownArtPath = artPath
+                // Legacy busts (kaiba/joey reactions, win/lose) ship on
+                // black mattes (corners sampled (0,0,0)) or as alpha
+                // PNGs; the flood key removes the matte and leaves real
+                // alpha untouched.
+                val bitmap = artOf(artPath, CutInLayer.Key.FLOOD)
+                if (bitmap != null) {
+                    layoutBust(bitmap)
+                    bust.setImageBitmap(bitmap)
+                    bust.alpha = 1f
+                    bust.visibility = View.VISIBLE
+                    bust.translationX = SLIDE_OFFSET
+                    bust.animate()
+                        .translationX(0f)
+                        .setDuration(SLIDE_MS)
+                        .setInterpolator(INTERPOLATOR)
+                        .start()
+                } else {
+                    // Documented fallback: art absent from the bundle -> no
+                    // bust, the number/detail can still show.
+                    bust.visibility = View.GONE
+                }
             }
         }
 
@@ -152,6 +203,73 @@ class CutInOverlay(
         }
     }
 
+    /**
+     * T33: renders the layered composition - one pre-created slot per
+     * layer at its measured native anchor. Full-width layers fade in;
+     * narrower layers slide in from the right edge. A missing bitmap
+     * skips only that layer (era art can be language-suffixed).
+     */
+    private fun renderScene(sceneModel: CutInScene) {
+        clearScene()
+        scene = sceneModel
+        layerFrames.clear()
+        blinkOn = false
+        var slot = 0
+        for (layer in sceneModel.layers) {
+            if (slot >= MAX_LAYERS) break
+            val primary = artOf(layer.artPath, layer.keyed) ?: continue
+            val alt = layer.altPath?.let { artOf(it, layer.keyed) }
+            val view = layerViews[slot]
+            view.setImageBitmap(primary)
+            view.alpha = 0f
+            view.visibility = View.VISIBLE
+            view.layoutParams = LayoutParams(primary.width, primary.height).apply {
+                leftMargin = layer.x
+                topMargin = layer.y
+            }
+            val fullWidth = layer.x == 0 && primary.width >= FRAME_W - 1
+            if (fullWidth) {
+                view.animate().alpha(1f).setDuration(FADE_MS).setInterpolator(INTERPOLATOR).start()
+            } else {
+                view.translationX = (FRAME_W - layer.x).toFloat()
+                view.animate()
+                    .translationX(0f)
+                    .alpha(1f)
+                    .setDuration(SLIDE_MS)
+                    .setInterpolator(INTERPOLATOR)
+                    .start()
+            }
+            layerFrames += primary to alt
+            slot++
+        }
+        if (layerFrames.any { it.second != null }) {
+            mainHandler.postDelayed(blinkRunnable, BLINK_MS)
+        }
+    }
+
+    /** Mouth/eyes/sparkle frame swap (the original's 2-frame blink). */
+    private fun toggleBlink() {
+        blinkOn = !blinkOn
+        for ((i, pair) in layerFrames.withIndex()) {
+            val swap = if (blinkOn) pair.second else null
+            if (swap != null) layerViews[i].setImageBitmap(swap)
+            else layerViews[i].setImageBitmap(pair.first)
+        }
+        mainHandler.postDelayed(blinkRunnable, BLIDE_MS_TOTAL)
+    }
+
+    private fun clearScene() {
+        mainHandler.removeCallbacks(blinkRunnable)
+        scene = null
+        layerFrames.clear()
+        for (view in layerViews) {
+            view.animate().cancel()
+            view.visibility = View.GONE
+            view.alpha = 1f
+            view.translationX = 0f
+        }
+    }
+
     /** Fades the cut-in out (called by the Activity's hide timer). */
     fun hideAnimated() {
         bust.animate().cancel()
@@ -167,6 +285,22 @@ class CutInOverlay(
             }.start()
         } else {
             shownArtPath = null
+        }
+        val sceneActive = layerFrames.isNotEmpty()
+        if (sceneActive) {
+            mainHandler.removeCallbacks(blinkRunnable)
+            for ((i, view) in layerViews.withIndex()) {
+                if (view.visibility != View.VISIBLE) continue
+                view.animate().alpha(0f).setDuration(FADE_MS).withEndAction {
+                    view.visibility = View.GONE
+                    view.alpha = 1f
+                    view.translationX = 0f
+                    if (i == 0) {
+                        scene = null
+                        layerFrames.clear()
+                    }
+                }.start()
+            }
         }
         if (numberActive) {
             number.animate().alpha(0f).setDuration(FADE_MS).withEndAction {
@@ -195,6 +329,18 @@ class CutInOverlay(
     }
 
     companion object {
+        /** Frame native width/height (the measured scene anchors use it). */
+        private const val FRAME_W = 800
+
+        /** T33: enough slots for the largest shipped scene (summon = 6). */
+        private const val MAX_LAYERS = 8
+
+        /** T33: mouth/eye/sparkle frame swap period. */
+        private const val BLINK_MS = 170L
+
+        /** One blink half-period (kept for readability of the re-post). */
+        private const val BLIDE_MS_TOTAL = BLINK_MS
+
         // Bust anchor region (frame px): center-right of the field,
         // bottom resting above the hand row (HAND_TOP = 529).
         private const val REGION_X = 300

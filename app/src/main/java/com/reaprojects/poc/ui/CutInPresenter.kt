@@ -46,13 +46,15 @@ class CutInPresenter(
 
     /**
      * What the view shows for one cut-in: original bust art under
-     * `chrome/<c>/` ([artPath], null = no bust), the floating damage
-     * number ([text], null = none), how long to show it, and the card
-     * the detail panel should present while it shows ([detailCardId],
-     * null = leave the panel alone).
+     * `chrome/<c>/` ([artPath], null = no bust), the layered scene
+     * composition when the game ships one (T33 [scene], null = single
+     * bust), the floating damage number ([text], null = none), how long
+     * to show it, and the card the detail panel should present while it
+     * shows ([detailCardId], null = leave the panel alone).
      */
     data class CutInModel(
         val artPath: String?,
+        val scene: CutInScene? = null,
         val text: String?,
         val durationMs: Long,
         val detailCardId: Int?,
@@ -67,8 +69,12 @@ class CutInPresenter(
 
     /** The active summon bust (art, card, absolute expiry) - drives rule 2. */
     private var summonArtPath: String? = null
+    private var summonScene: CutInScene? = null
     private var summonCardId: Int? = null
     private var summonUntil: Long = 0L
+
+    /** T33: deterministic reaction-pool cycling per side. */
+    private var reactionIndex = intArrayOf(0, 0)
 
     /** Overflow slot: latest rate-limited candidate, flushed by [tick]. */
     private var pending: Candidate? = null
@@ -151,6 +157,7 @@ class CutInPresenter(
             return emitModel(
                 CutInModel(
                     artPath = summonArtPath,
+                    scene = summonScene,
                     text = candidate.text,
                     durationMs = summonUntil - now,
                     detailCardId = summonCardId,
@@ -158,7 +165,7 @@ class CutInPresenter(
             )
         }
 
-        val changesArt = candidate.artPath != null || candidate.text != null
+        val changesArt = candidate.artPath != null || candidate.scene != null || candidate.text != null
         if (changesArt) {
             val last = lastBustAt
             if (last != null && now - last < minBustIntervalMs) {
@@ -172,11 +179,12 @@ class CutInPresenter(
     private fun emit(candidate: Candidate, now: Long): CutInModel {
         val model = CutInModel(
             artPath = candidate.artPath,
+            scene = candidate.scene,
             text = candidate.text,
             durationMs = candidate.durationMs,
             detailCardId = candidate.detailCardId,
         )
-        if (candidate.artPath != null) {
+        if (candidate.artPath != null || candidate.scene != null) {
             // This emission changes the art: it supersedes any older
             // pending event (the incoming event IS the latest now) and
             // (re)anchors the rate window.
@@ -184,10 +192,12 @@ class CutInPresenter(
             lastBustAt = now
             if (candidate.summon) {
                 summonArtPath = candidate.artPath
+                summonScene = candidate.scene
                 summonCardId = candidate.detailCardId
                 summonUntil = now + candidate.durationMs
             } else {
                 summonArtPath = null
+                summonScene = null
                 summonCardId = null
                 summonUntil = 0L
             }
@@ -202,24 +212,35 @@ class CutInPresenter(
 
     // --------------------------------------------------------- candidates
 
-    private fun summonCandidate(event: PocEvent.MonsterSummoned) = Candidate(
-        artPath = CutInArt.summon(game),
-        text = null,
-        durationMs = SUMMON_MS,
-        detailCardId = event.cardId,
-        summon = true,
-    )
+    private fun summonCandidate(event: PocEvent.MonsterSummoned): Candidate {
+        val scene = CutInScenes.summon(game)
+        return Candidate(
+            artPath = scene?.primaryPath ?: CutInArt.summon(game),
+            scene = scene,
+            text = null,
+            durationMs = SUMMON_MS,
+            detailCardId = event.cardId,
+            summon = true,
+        )
+    }
 
-    private fun reactionCandidate(event: PocEvent.Damage) = Candidate(
-        artPath = CutInArt.reaction(game, event.side),
-        text = "${event.amount}",
-        durationMs = REACTION_MS,
-        detailCardId = null,
-        summon = false,
-    )
+    private fun reactionCandidate(event: PocEvent.Damage): Candidate {
+        // T33: yugi composes the reaction scene from the side's pool
+        // (deterministic cycle); other games keep the single bust.
+        val scene = CutInScenes.reaction(game, event.side, reactionIndex[event.side]++)
+        return Candidate(
+            artPath = scene?.primaryPath ?: CutInArt.reaction(game, event.side),
+            scene = scene,
+            text = "${event.amount}",
+            durationMs = REACTION_MS,
+            detailCardId = null,
+            summon = false,
+        )
+    }
 
     private fun winCandidate(event: PocEvent.DuelWon) = Candidate(
         artPath = CutInArt.win(game, event.winner),
+        scene = null,  // U6 owns the victory lettering/wipe composition
         text = null,
         durationMs = WIN_MS,
         detailCardId = null,
@@ -229,6 +250,7 @@ class CutInPresenter(
     /** Internal model: a candidate with nothing presentable is no action. */
     private data class Candidate(
         val artPath: String?,
+        val scene: CutInScene?,
         val text: String?,
         val durationMs: Long,
         val detailCardId: Int?,

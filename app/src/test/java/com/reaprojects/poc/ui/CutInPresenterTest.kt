@@ -32,34 +32,61 @@ class CutInPresenterTest {
     // ------------------------------------------------------ summon mapping
 
     @Test
-    fun `player summon maps to the yugi shoukan bust and the detail slot`() {
+    fun `player summon maps to the yugi shoukan scene at the summon txt coords`() {
+        // T33 (S13.2): summon.txt composition evidence - shoukan_0# band
+        // @(0,206), shoukan_o1# body @(56,42), shoukan_1s "¡¡Convocar!!"
+        // text @(53,246), o2/o3 eyes @(120,198), o4/o5 mouth @(160,248),
+        // 6a1/6a2 sparkle @(354,30). shoukan_1s is the TEXT layer, not a
+        // bust (the pre-T33 port slid it in as one - parity bug fixed).
         val p = presenter("yugi")
         val model = p.onEvent(PocEvent.MonsterSummoned(0, 42))
         assertNotNull(model)
-        assertEquals("bust_up/shoukan/shoukan_1s", model!!.artPath)
+        assertEquals("bust_up/shoukan/shoukan_o1#", model!!.artPath)
         assertNull(model.text)
         assertEquals(1400L, model.durationMs)
         assertEquals(42, model.detailCardId)
         assertEquals(42, p.detailCardId)
+
+        val scene = model.scene
+        assertNotNull("yugi summon ships a layered scene", scene)
+        assertEquals(6, scene!!.layers.size)
+        val byPath = scene.layers.associateBy { it.artPath }
+        val band = byPath.getValue("bust_up/shoukan/shoukan_0#")
+        assertEquals(0, band.x); assertEquals(206, band.y)
+        assertEquals(CutInLayer.Key.PLAIN, band.keyed)
+        val body = byPath.getValue("bust_up/shoukan/shoukan_o1#")
+        assertEquals(56, body.x); assertEquals(42, body.y)
+        assertEquals(CutInLayer.Key.GREEN, body.keyed)
+        val text = byPath.getValue("bust_up/shoukan/shoukan_1s")
+        assertEquals(53, text.x); assertEquals(246, text.y)
+        val eyes = byPath.getValue("bust_up/shoukan/shoukan_o2")
+        assertEquals(120, eyes.x); assertEquals(198, eyes.y)
+        assertEquals("bust_up/shoukan/shoukan_o3", eyes.altPath)
+        val mouth = byPath.getValue("bust_up/shoukan/shoukan_o4")
+        assertEquals(160, mouth.x); assertEquals(248, mouth.y)
+        val sparkle = byPath.getValue("bust_up/shoukan/shoukan_6a1#s")
+        assertEquals(354, sparkle.x); assertEquals(30, sparkle.y)
+        assertEquals("bust_up/shoukan/shoukan_6a2#s", sparkle.altPath)
     }
 
     @Test
-    fun `opponent summon uses the same generic bust - no per-side shoukan art exists`() {
-        // Inventory evidence: yugi's shoukan/ ships ONE bust per language
-        // (shoukan_1e/f/g/i/s.png, 694x247); there is no _1/_2 side split,
-        // so both seats show the generic bust (documented inference).
+    fun `opponent summon uses the same scene - one summon txt per game`() {
         val model = presenter("yugi").onEvent(PocEvent.MonsterSummoned(1, 7))
-        assertEquals("bust_up/shoukan/shoukan_1s", model!!.artPath)
+        assertEquals("bust_up/shoukan/shoukan_o1#", model!!.artPath)
+        assertNotNull(model.scene)
         assertEquals(7, model.detailCardId)
     }
 
     @Test
-    fun `joey summon maps to the shared JOEY bust layer`() {
+    fun `joey summon maps to the shared JOEY bust layer - no scene`() {
         // summon.txt AND summon2.txt both reference summon/reaction11.bmp
         // ("JOEY") as the character layer of every special-summon scene -
         // the only generic (non card-specific) summon bust joey ships.
+        // T33: joey's scene needs kurohyo/redeyes per-card art; until a
+        // per-card scene exists the port keeps the legacy single bust.
         val model = presenter("joey").onEvent(PocEvent.MonsterSummoned(0, 9))
         assertEquals("bust_up/summon/reaction11", model!!.artPath)
+        assertNull(model.scene)
         assertEquals(9, model.detailCardId)
     }
 
@@ -72,6 +99,7 @@ class CutInPresenterTest {
         val model = p.onEvent(PocEvent.MonsterSummoned(1, 74677446))
         assertNotNull(model)
         assertNull(model!!.artPath)
+        assertNull(model.scene)
         assertNull(model.text)
         assertEquals(74677446, model.detailCardId)
         assertEquals(74677446, p.detailCardId)
@@ -117,6 +145,111 @@ class CutInPresenterTest {
             "bust_up/reaction/reaction02",
             presenter("joey").onEvent(PocEvent.Damage(1, 500, direct = false))!!.artPath,
         )
+    }
+
+    // ------------------------------------------- T33 reaction scene pools
+
+    @Test
+    fun `yugi player damage cycles the d-series reaction scenes`() {
+        // reaction_*.txt coordinate evidence: d1 band @(0,100) with the
+        // l/r sparkle pairs, d2 face @(250,0) + mouth/eye overlays, d3
+        // sliver @(600,0) + mouth. Deterministic cycle (the original
+        // picks among its pool; the exact rule is unobservable).
+        val p = presenter("yugi")
+        val s1 = p.onEvent(PocEvent.Damage(0, 1450, direct = false))!!.scene!!
+        assertEquals("bust_up/reaction/yugi_d1_1", s1.primaryPath)
+        val d1 = s1.layers.associateBy { it.artPath }
+        val band = d1.getValue("bust_up/reaction/yugi_d1_1")
+        assertEquals(0, band.x); assertEquals(100, band.y)
+        assertEquals(CutInLayer.Key.FLOOD, band.keyed)
+        assertEquals("bust_up/reaction/yugi_d1_l2", d1.getValue("bust_up/reaction/yugi_d1_l2").artPath)
+        assertEquals(372, d1.getValue("bust_up/reaction/yugi_d1_l2").x)
+        assertEquals(534, d1.getValue("bust_up/reaction/yugi_d1_r2").x)
+
+        now = 5000L
+        val s2 = p.onEvent(PocEvent.Damage(0, 300, direct = false))!!.scene!!
+        assertEquals("bust_up/reaction/yugi_d2_1", s2.primaryPath)
+        val d2 = s2.layers.associateBy { it.artPath }
+        assertEquals(250, d2.getValue("bust_up/reaction/yugi_d2_1").x)
+        assertEquals(0, d2.getValue("bust_up/reaction/yugi_d2_1").y)
+        assertEquals(174, d2.getValue("bust_up/reaction/yugi_d2_m2").x)
+        assertEquals(211, d2.getValue("bust_up/reaction/yugi_d2_m2").y)
+        assertEquals("bust_up/reaction/yugi_d2_m3", d2.getValue("bust_up/reaction/yugi_d2_m2").altPath)
+
+        now = 10_000L
+        val s3 = p.onEvent(PocEvent.Damage(0, 300, direct = false))!!.scene!!
+        assertEquals("bust_up/reaction/yugi_d3_1", s3.primaryPath)
+        assertEquals(600, s3.layers[0].x)
+
+        now = 15_000L
+        val s4 = p.onEvent(PocEvent.Damage(0, 300, direct = false))!!.scene!!
+        assertEquals("bust_up/reaction/yugi_d1_1", s4.primaryPath)  // wraps
+    }
+
+    @Test
+    fun `yugi opponent damage cycles the o-series including the center burst`() {
+        // o1 eyes band @(0,100), o2 face @(400,0), o3 face @(230,0),
+        // o4 the giant center portrait with the radial burst @(0,16)
+        // (capture k141).
+        val p = presenter("yugi")
+        val seen = mutableListOf<String>()
+        for (i in 0..3) {
+            now = i * 5000L
+            seen += p.onEvent(PocEvent.Damage(1, 500, direct = false))!!.scene!!.primaryPath
+        }
+        assertEquals(
+            listOf(
+                "bust_up/reaction/yugi_o1_1",
+                "bust_up/reaction/yugi_o2_1",
+                "bust_up/reaction/yugi_o3_1",
+                "bust_up/reaction/yugi_o4_1",
+            ),
+            seen,
+        )
+        now = 25_000L
+        val wrapped = p.onEvent(PocEvent.Damage(1, 200, direct = true))!!.scene!!
+        assertEquals("bust_up/reaction/yugi_o1_1", wrapped.primaryPath)  // wraps
+        // The o4 center-burst scene: the giant portrait at (0,16)
+        // flood-keyed, plus its mouth/eye overlay frames.
+        val burst = presenter("yugi")
+        repeat(3) {
+            now = it * 5000L
+            burst.onEvent(PocEvent.Damage(1, 500, direct = false))
+        }
+        now = 15_000L
+        val s4 = burst.onEvent(PocEvent.Damage(1, 999, direct = false))!!.scene!!
+        val layer = s4.layers.first()
+        assertEquals(0, layer.x); assertEquals(16, layer.y)
+        assertEquals(CutInLayer.Key.FLOOD, layer.keyed)
+    }
+
+    @Test
+    fun `kaiba and joey reactions keep the legacy bust - their pools need card-specific art`() {
+        // kaiba ships 11 reaction scenes and joey 10, but their overlays
+        // (kuchi/eyes/ase frames) are card-specific crops; until those
+        // scenes are fully composed the port keeps the T11f single bust.
+        val k = presenter("kaiba").onEvent(PocEvent.Damage(0, 500, direct = false))!!
+        assertNull(k.scene)
+        assertEquals("bust_up/reaction/reaction01_1", k.artPath)
+        val j = presenter("joey").onEvent(PocEvent.Damage(1, 500, direct = false))!!
+        assertNull(j.scene)
+        assertEquals("bust_up/reaction/reaction02", j.artPath)
+    }
+
+    @Test
+    fun `reaction scene carries the amount and stays rate-limited`() {
+        val p = presenter("yugi")
+        now = 0L
+        val m1 = p.onEvent(PocEvent.Damage(0, 700, direct = false))!!
+        assertEquals("700", m1.text)
+        assertNotNull(m1.scene)
+        now = 300L
+        val m2 = p.onEvent(PocEvent.Damage(0, 250, direct = false))
+        assertNull("rate window still guards scene churn", m2)
+        now = 1300L
+        val flushed = p.tick()!!
+        assertEquals("250", flushed.text)
+        assertNotNull(flushed.scene)
     }
 
     // ---------------------------------------------------------- win mapping
@@ -200,7 +333,7 @@ class CutInPresenterTest {
         assertNull(p.onEvent(PocEvent.MonsterSummoned(0, 42)))  // too soon
         now = 1200L
         val flushed = p.tick()
-        assertEquals("bust_up/shoukan/shoukan_1s", flushed!!.artPath)
+        assertEquals("bust_up/shoukan/shoukan_o1#", flushed!!.artPath)
         assertEquals(42, flushed.detailCardId)
     }
 
@@ -212,7 +345,7 @@ class CutInPresenterTest {
         now = 1300L
         val summon = p.onEvent(PocEvent.MonsterSummoned(0, 42))
         assertNotNull(summon)
-        assertEquals("bust_up/shoukan/shoukan_1s", summon!!.artPath)
+        assertEquals("bust_up/shoukan/shoukan_o1#", summon!!.artPath)
     }
 
     // -------------------------------------------- priority: summon > reaction
@@ -229,6 +362,7 @@ class CutInPresenterTest {
         // summoned card still presented - and NOT rate-limited (the bust
         // does not change, so the 1.2 s art-churn window does not apply).
         assertEquals(summon.artPath, damage!!.artPath)
+        assertEquals(summon.scene, damage.scene)
         assertEquals("800", damage.text)
         assertEquals(1000L, damage.durationMs)
         assertEquals(42, damage.detailCardId)
@@ -255,9 +389,10 @@ class CutInPresenterTest {
                 PocEvent.Damage(1, 700, direct = true),
             ),
         )
-        assertEquals("bust_up/shoukan/shoukan_1s", model!!.artPath)
+        assertEquals("bust_up/shoukan/shoukan_o1#", model!!.artPath)
         assertEquals("700", model.text)
         assertEquals(42, model.detailCardId)
+        assertNotNull(model.scene)
     }
 
     // -------------------------------------------------- unmapped / no crash

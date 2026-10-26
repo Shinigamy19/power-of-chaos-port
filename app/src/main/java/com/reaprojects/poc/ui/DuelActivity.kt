@@ -543,8 +543,13 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         // host sits ABOVE the non-blocking cut-in) and it is never
         // clickable/focusable, so taps always fall through (demo mode
         // included - cut-ins may show but never block the loop).
-        cutInOverlay = CutInOverlay(this) { path ->
-            if (::chromeArt.isInitialized) chromeArt.load(path) else null
+        cutInOverlay = CutInOverlay(this) { path, key ->
+            if (!::chromeArt.isInitialized) return@CutInOverlay null
+            when (key) {
+                CutInLayer.Key.GREEN -> chromeArt.loadColorKey(path)
+                CutInLayer.Key.FLOOD -> chromeArt.loadFloodKeyed(path)
+                CutInLayer.Key.PLAIN -> chromeArt.load(path)
+            }
         }
         frameContainer.addView(
             cutInOverlay,
