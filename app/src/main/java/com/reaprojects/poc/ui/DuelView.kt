@@ -71,6 +71,15 @@ class DuelView(
     @Volatile
     private var highlights: Set<Int> = emptySet()
 
+    /** T32 (S13.1): live battle motion frame (null = idle). */
+    @Volatile
+    private var fx: BattleFxPresenter.Fx? = null
+
+    fun setFx(frame: BattleFxPresenter.Fx?) {
+        fx = frame
+        invalidate()
+    }
+
     private val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val backPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glyphPaint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -95,6 +104,12 @@ class DuelView(
         val statsDef: Bitmap?,
         val statsSlash: Bitmap?,
         val counts: Bitmap?,
+        /** T32: red damage digits (`font/damage00`, green matte). */
+        val damageDigits: Bitmap? = null,
+        /** T32: impact sprite (`effect/atk_eff`, 80x80 with alpha). */
+        val atkEff: Bitmap? = null,
+        /** T32: the shipped 7-frame explosion (`effect/expl1..7`). */
+        val expl: List<Bitmap>? = null,
     )
 
     @Volatile
@@ -243,17 +258,21 @@ class DuelView(
         // "1400 / 1200" line); face-down monsters keep no stats.
         for (player in intArrayOf(1, 0)) {
             for (zone in 0..4) {
-                state.mon[player].getOrNull(zone)?.let { mon ->
-                    val slot = DuelFrame.zoneRect(player, zone, monsterRow = true)
-                    val def = !mon.down && mon.pos == "def"
-                    val withStats = !mon.down
-                    val target = if (def) DuelFrame.zoneCardRotatedRect(slot, withStats)
-                    else DuelFrame.zoneCardRect(slot, withStats)
-                    drawCard(canvas, target, mon.id, mon.down, rotate = def)
-                    if (withStats) {
-                        val (atk, defv) = statsOf(mon.id) ?: (null to null)
-                        if (atk != null) {
-                            drawStatsText(canvas, slot, atk, defv)
+                val f = fx
+                val flying = f != null && f.slide && player == f.attackerPlayer && zone == f.fromZone
+                if (!flying) {
+                    state.mon[player].getOrNull(zone)?.let { mon ->
+                        val slot = DuelFrame.zoneRect(player, zone, monsterRow = true)
+                        val def = !mon.down && mon.pos == "def"
+                        val withStats = !mon.down
+                        val target = if (def) DuelFrame.zoneCardRotatedRect(slot, withStats)
+                        else DuelFrame.zoneCardRect(slot, withStats)
+                        drawCard(canvas, target, mon.id, mon.down, rotate = def)
+                        if (withStats) {
+                            val (atk, defv) = statsOf(mon.id) ?: (null to null)
+                            if (atk != null) {
+                                drawStatsText(canvas, slot, atk, defv)
+                            }
                         }
                     }
                 }
@@ -266,6 +285,9 @@ class DuelView(
                 }
             }
         }
+        // T32: battle motion on top of the settled field (displaced
+        // attacker, impact sprite, red damage digits, explosion frames).
+        drawBattleFx(canvas, state)
         // Highlight marks (tributes / attack source). L38: drawn from the
         // zone rects WITHOUT aspect compensation - the grid frames stretch
         // with the painted field art, and the marks must sit on those
@@ -274,6 +296,93 @@ class DuelView(
             val rect = DuelFrame.zoneRect(0, zone, monsterRow = true)
             canvas.drawRect(rect.left + 2f, rect.top + 2f, rect.right - 2f, rect.bottom - 2f, borderPaint)
         }
+    }
+
+    /**
+     * T32 (S13.1): battle motion layers over the settled field - the
+     * displaced attacker sliding toward its target (original capture
+     * `k118`), the impact sprite (`effect/atk_eff`), the red damage
+     * digits over the victim (`font/damage00`, glyph order `0..9,+,-`)
+     * and the 7-frame explosion (`effect/expl1..7`). The flying card
+     * keeps plain frame geometry (T23); bitmap layers keep the aspect
+     * lock.
+     */
+    private fun drawBattleFx(canvas: Canvas, state: DuelState?) {
+        val f = fx ?: return
+        val victimSlot = if (f.toZone >= 0) {
+            DuelFrame.zoneRect(f.victimPlayer, f.toZone, monsterRow = true)
+        } else {
+            // Direct attack: strike the enemy row in the attacker's column.
+            DuelFrame.zoneRect(f.victimPlayer, f.fromZone, monsterRow = true)
+        }
+        if (f.slide) {
+            val from = DuelFrame.zoneRect(f.attackerPlayer, f.fromZone, monsterRow = true)
+            val fromCx = (from.left + from.right) / 2f
+            val fromCy = (from.top + from.bottom) / 2f
+            val toCx = (victimSlot.left + victimSlot.right) / 2f
+            val toCy = (victimSlot.top + victimSlot.bottom) / 2f
+            val cx = fromCx + (toCx - fromCx) * f.offset
+            val cy = fromCy + (toCy - fromCy) * f.offset
+            val sprite = DuelFrame.zoneCardRect(from, withStats = true)
+            val displaced = FrameRect(
+                cx - sprite.width / 2f,
+                cy - sprite.height / 2f,
+                cx + sprite.width / 2f,
+                cy + sprite.height / 2f,
+            )
+            val id = state?.mon?.get(f.attackerPlayer)?.getOrNull(f.fromZone)?.id ?: f.attackerId
+            if (id != 0) drawCard(canvas, displaced, id, down = false, rotate = false)
+        }
+        val vcx = (victimSlot.left + victimSlot.right) / 2f
+        val vcy = (victimSlot.top + victimSlot.bottom) / 2f
+        val art = sheetArt
+        if (f.impact) {
+            art?.atkEff?.let { bmp -> drawCentre(canvas, bmp, vcx, vcy) }
+        }
+        if (f.explFrame >= 0) {
+            art?.expl?.getOrNull(f.explFrame)?.let { bmp -> drawCentre(canvas, bmp, vcx, vcy) }
+        }
+        f.number?.let { text -> drawDamageNumber(canvas, vcx, vcy, text) }
+    }
+
+    private fun drawCentre(canvas: Canvas, bmp: Bitmap, cx: Float, cy: Float) {
+        withAspect(canvas, cx, cy) {
+            drawBitmap(
+                bmp, null,
+                RectF(-bmp.width / 2f, -bmp.height / 2f, bmp.width / 2f, bmp.height / 2f),
+                glyphPaint,
+            )
+        }
+    }
+
+    /** T32: red damage digits sliced from `font/damage00` (12 glyphs x 16px). */
+    private fun drawDamageNumber(canvas: Canvas, cx: Float, cy: Float, text: String) {
+        val sheet = sheetArt?.damageDigits ?: return
+        val gw = DAMAGE_GLYPH_W
+        val gh = sheet.height
+        withAspect(canvas, cx, cy) {
+            var x = -(text.length * gw) / 2f
+            for (ch in text) {
+                val idx = when (ch) {
+                    in '0'..'9' -> ch - '0'
+                    '+' -> 10
+                    '-' -> 11
+                    else -> -1
+                }
+                if (idx >= 0) {
+                    drawBitmap(
+                        sheet, Rect(idx * gw, 0, idx * gw + gw, gh),
+                        RectF(x, -gh / 2f, x + gw, gh / 2f), glyphPaint,
+                    )
+                }
+                x += gw
+            }
+        }
+    }
+
+    companion object {
+        /** T32: `font/damage00.bmp` is 192x40 = 12 glyphs of 16x40. */
+        private const val DAMAGE_GLYPH_W = 16
     }
 
     /**

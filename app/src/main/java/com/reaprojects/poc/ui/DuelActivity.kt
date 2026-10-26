@@ -89,6 +89,13 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     // Audio (S7/T7): event-derived playback, never engine-driven.
     private lateinit var audioDirector: AudioDirector
     private lateinit var audioEvents: DuelEventListener
+
+    /** T32 (S13.1): battle motion timeline + ticker (cut-in pattern). */
+    private lateinit var battleFx: BattleFxPresenter
+    private val battleFxTick = Runnable { runBattleFxTick() }
+
+    /** Armed human attack awaiting engine resolution (-1 = none). */
+    private var fxAttackFrom = -1
     private var duelBegun = false
 
     // Cut-ins (T11f/S11.3): same detector output as audio, second consumer.
@@ -114,6 +121,9 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private val fullCache = HashMap<Int, Bitmap?>()
 
     private var state: DuelState? = null
+
+    /** T32: previous publish, to diff destroyed zones for AI battles. */
+    private var prevState: DuelState? = null
     private var selectedHandIndex = -1
     private val tributeMarks = LinkedHashSet<Int>()
     private var tributeNeeded = -1       // >= 0 while choosing tributes
@@ -240,6 +250,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         // Cut-in state machine (T11f): maps the SAME diff events onto the
         // summon/attack overlay + floating damage number.
         cutIn = CutInPresenter(pack.game)
+        battleFx = BattleFxPresenter()
 
         val random = Random()
         // Saved deck (S6/S10): validated against THIS game's pool; an
@@ -290,6 +301,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(bannerHider)
         mainHandler.removeCallbacks(cutInHider)
         mainHandler.removeCallbacks(cutInTick)
+        mainHandler.removeCallbacks(battleFxTick)
         if (::controller.isInitialized) controller.shutdown()
         if (::audioDirector.isInitialized) audioDirector.release()
         if (poolsHandle != 0L) NativeEngine.destroyPools(poolsHandle)
@@ -692,6 +704,15 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             statsDef = chromeArt.loadKeyed("duel/font/duel_fontm_r", FONT_MATTE),
             statsSlash = chromeArt.loadKeyed("duel/font/duel_fontm_k", FONT_MATTE),
             counts = chromeArt.loadKeyed("duel/font/duel_fonts", FONT_MATTE),
+            // T32 (S13.1): battle motion art - red damage digits (green
+            // matte), the impact sprite and the shipped 7-frame
+            // explosion (alpha PNGs). The explosion ships complete or
+            // not at all (missing frames would stutter mid-blend).
+            damageDigits = chromeArt.loadColorKey("duel/font/damage00"),
+            atkEff = chromeArt.load("duel/effect/atk_eff"),
+            expl = (1..7).map { chromeArt.load("duel/effect/expl$it") }
+                .filterNotNull()
+                .takeIf { frames -> frames.size == 7 },
         )
         mainHandler.post {
             duelView.setSheetArt(sheetArt)
@@ -764,7 +785,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 // L67c: this item had NO dispatch - tapping Directo did
                 // nothing at all (the pre-existing "combat is broken"
                 // report). targetZone -1 is the documented direct attack.
-                if (attackFromZone >= 0) controller.attack(attackFromZone, -1)
+                if (attackFromZone >= 0) {
+                    armBattleFx(attackFromZone, -1)
+                    controller.attack(attackFromZone, -1)
+                }
                 exitModes()
             }
             else -> if (item.id.startsWith("${PopupPresenter.ACTION_ACTIVATE_TRAP}:")) {
@@ -899,8 +923,26 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 armAttackMode(zone)
             }
             attackMode && player == 1 && monsterRow && attackFromZone >= 0 -> {
-                controller.attack(attackFromZone, zone)
-                exitModes()
+                val victim = state.mon[1].getOrNull(zone)
+                if (victim == null) {
+                    // F2 (T32): never submit an attack at an empty zone -
+                    // the engine answers InvalidTarget and the old flow
+                    // fell into a dead-end. Empty FIELD -> (re)offer Directo;
+                    // wrong empty zone -> stay armed silently.
+                    if (state.mon[1].all { it == null }) {
+                        showPopup(
+                            DuelFrame.zoneRect(0, attackFromZone, monsterRow = true),
+                            listOf(PopupItem("direct", "Directo", true)),
+                        )
+                    } else {
+                        refreshHint()
+                        refreshField()
+                    }
+                } else {
+                    armBattleFx(attackFromZone, zone)
+                    controller.attack(attackFromZone, zone)
+                    exitModes()
+                }
             }
             changeMode && player == 0 && monsterRow -> {
                 controller.changePos(zone)
@@ -919,7 +961,9 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                     }
                 }
             }
-            else -> clearSelection()
+            else -> {
+                clearSelection()
+            }
         }
         // Keep overlay tap state in sync even when the tap changed nothing.
         if (state.over) refreshField()
@@ -964,6 +1008,11 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
     private fun exitModes() {
         clearModes()
+        // F1 (T32): clearModes does not dismiss - a mode popup (Directo)
+        // would otherwise LINGER after exitModes and its tap would hit a
+        // cleared attackFromZone as a silent no-op (the "Directo does
+        // nothing" class bug resurrected through state desync).
+        dismissPopup()
         refreshField()
     }
 
@@ -1041,6 +1090,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     // ------------------------------------------------------- rendering
 
     override fun onState(state: DuelState) {
+        prevState = this.state
         this.state = state
         if (!duelBegun) {
             // The first published state means the duel exists: start the music.
@@ -1282,6 +1332,13 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     }
 
     override fun onIllegal(kind: String, error: Int) {
+        if (fxAttackFrom >= 0) {
+            // T32: a rejected action must not leave the attacker parked mid-field.
+            fxAttackFrom = -1
+            battleFx.cancel()
+            mainHandler.removeCallbacks(battleFxTick)
+            duelView.setFx(null)
+        }
         Toast.makeText(this, "Acción no válida: $kind (${ActionErrors.name(error)})", Toast.LENGTH_SHORT).show()
     }
 
@@ -1305,12 +1362,15 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
     // ------------------------------------------------------------ audio
 
-    /** Diff-event sink (main thread): playback + cut-in + trap prompt. */
+    /** Diff-event sink (main thread): playback + cut-in + battle motion. */
     private fun onDuelEvents(events: List<com.reaprojects.poc.audio.PocEvent>) {
         audioDirector.onEvents(events)
         // T11f: second consumer of the SAME detector output - one
         // cut-in model at a time, non-blocking (see CutInPresenter).
         showCutIn(cutIn.onEvents(events))
+        // T32: third consumer - resolve the armed attack / derive the
+        // AI battle from the same diff batch.
+        resolveBattleFx(events)
         // WindowOpen: the popup appears with the next state publish; the
         // audio cue is the only immediate feedback (kept from T7).
     }
@@ -1330,6 +1390,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         }
         mainHandler.removeCallbacks(cutInHider)
         mainHandler.removeCallbacks(cutInTick)
+        mainHandler.removeCallbacks(battleFxTick)
         cutInOverlay.show(model)
         mainHandler.postDelayed(cutInHider, model.durationMs)
     }
@@ -1352,6 +1413,73 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             return
         }
         cutIn.pendingDueInMs()?.let { delay -> mainHandler.postDelayed(cutInTick, delay) }
+    }
+
+    // -------------------------------------------------- battle motion (T32)
+
+    /** Arms the human attack's motion and starts its ticker. */
+    private fun armBattleFx(fromZone: Int, toZone: Int) {
+        val id = state?.mon?.get(0)?.getOrNull(fromZone)?.id ?: return
+        fxAttackFrom = fromZone
+        battleFx.onAttack(0, fromZone, toZone, id)
+        mainHandler.removeCallbacks(battleFxTick)
+        mainHandler.post(battleFxTick)
+    }
+
+    private fun runBattleFxTick() {
+        duelView.setFx(battleFx.tick())
+        battleFx.dueInMs()?.let { delay -> mainHandler.postDelayed(battleFxTick, delay) }
+    }
+
+    /**
+     * T32: turns one diff batch into battle motion.
+     *
+     * - Human attack armed in [armBattleFx]: the Damage/MonsterDestroyed
+     *   events for side 1 are its outcome (window-delayed attacks resolve
+     *   in a later batch); the attacker survives iff its zone still holds
+     *   a monster in the just-published state.
+     * - Otherwise a battle-derived batch: an AI attack leaves a destroyed
+     *   monster AND battle damage for the same side - the victim zone
+     *   comes from the prevState/state delta (tribute sacrifices carry no
+     *   damage, so they never spawn motion). MVP note: an AI battle that
+     *   destroys nothing (won vs defense) has no observable zone delta
+     *   and is skipped.
+     */
+    private fun resolveBattleFx(events: List<com.reaprojects.poc.audio.PocEvent>) {
+        val damage = events.filterIsInstance<com.reaprojects.poc.audio.PocEvent.Damage>()
+        val destroyed = events.filterIsInstance<com.reaprojects.poc.audio.PocEvent.MonsterDestroyed>()
+        if (damage.isEmpty() && destroyed.isEmpty()) return
+
+        if (fxAttackFrom >= 0) {
+            val victimDamage = damage.firstOrNull { it.side == 1 }
+            val victimGone = destroyed.any { it.side == 1 }
+            if (victimDamage == null && !victimGone) return
+            val alive = state?.mon?.get(0)?.getOrNull(fxAttackFrom) != null
+            fxAttackFrom = -1
+            battleFx.resolve(victimDamage?.amount ?: 0, victimGone, alive)
+            mainHandler.removeCallbacks(battleFxTick)
+            mainHandler.post(battleFxTick)
+            return
+        }
+
+        for (ev in destroyed) {
+            if (damage.none { it.side == ev.side }) continue
+            val zone = destroyedZone(prevState, state, ev.side) ?: continue
+            val amount = damage.firstOrNull { it.side == ev.side }?.amount ?: 0
+            battleFx.onImpactOnly(1 - ev.side, zone, amount, victimDestroyed = true)
+            mainHandler.removeCallbacks(battleFxTick)
+            mainHandler.post(battleFxTick)
+            break // one motion at a time
+        }
+    }
+
+    /** First zone of [side] that held a monster before the publish and does not anymore. */
+    private fun destroyedZone(before: DuelState?, after: DuelState?, side: Int): Int? {
+        if (before == null || after == null) return null
+        for (z in 0..4) {
+            if (before.mon[side].getOrNull(z) != null && after.mon[side].getOrNull(z) == null) return z
+        }
+        return null
     }
 
     private fun toggleMute() {
