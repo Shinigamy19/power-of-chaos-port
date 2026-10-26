@@ -190,7 +190,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var opponentOverlay: TextView
     private lateinit var muteButton: TextView
 
-    private var currentPopup: FrameLayout? = null
+    private var currentPopup: View? = null
     private var prevPhase: String? = null
     private val pillCells = HashMap<String, Bitmap?>()
     private val bannerHider = Runnable { banner.visibility = View.GONE }
@@ -934,6 +934,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             showPopup(
                 DuelFrame.zoneRect(0, zone, monsterRow = true),
                 listOf(PopupItem("direct", "Directo", true)),
+                bubbleStyle = true,
             )
         }
     }
@@ -972,6 +973,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                         showPopup(
                             DuelFrame.zoneRect(0, attackFromZone, monsterRow = true),
                             listOf(PopupItem("direct", "Directo", true)),
+                            bubbleStyle = true,
                         )
                     } else {
                         refreshHint()
@@ -996,7 +998,11 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                     val items = PopupPresenter.forOwnMonster(state.canAct)
                     if (items.isNotEmpty()) {
                         popupMonsterZone = zone
-                        showPopup(DuelFrame.zoneRect(0, zone, monsterRow = true), items)
+                        showPopup(
+                            DuelFrame.zoneRect(0, zone, monsterRow = true),
+                            items,
+                            bubbleStyle = true,
+                        )
                     }
                 }
             }
@@ -1018,7 +1024,13 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         if (!state.window.open && !state.over) {
             val card = selectedCard()
             val items = PopupPresenter.forHandCard(card, state.canAct)
-            if (items.isNotEmpty()) showPopup(DuelFrame.handCardRect(index, state.hand[0].size), items)
+            if (items.isNotEmpty()) {
+                showPopup(
+                    DuelFrame.handCardRect(index, state.hand[0].size),
+                    items,
+                    bubbleStyle = true,
+                )
+            }
         }
     }
 
@@ -1074,8 +1086,33 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
      * one row per item; disabled rows stay visible but dimmed. Anchored
      * near the tapped element, clamped inside the 800x600 frame.
      */
-    private fun showPopup(anchor: FrameRect, items: List<PopupItem>) {
+    private fun showPopup(anchor: FrameRect, items: List<PopupItem>, bubbleStyle: Boolean = false) {
         dismissPopup()
+        if (bubbleStyle) {
+            // T35 (S13.4): original-style action bubbles over the card
+            // (capture m4/hv201, L75) - drawn at frame coordinates and
+            // stretched with the field like the original's framebuffer.
+            // The width follows the REAL text metrics (the port's font
+            // is wider than the original's condensed run - measured
+            // 5.4 px/glyph stays the JVM-testable default).
+            val measure = android.graphics.Paint().apply {
+                textSize = BubblePopupView.TEXT_PX
+                isFakeBoldText = true
+            }
+            val bubbles = PopupBubblePresenter.layout(items, anchor, measure::measureText)
+            val view = BubblePopupView(this, items, bubbles) { onPopupAction(it) }
+            view.isClickable = false
+            view.isFocusable = false
+            popupHost.addView(
+                view,
+                FrameLayout.LayoutParams(
+                    FrameMapper.FRAME_WIDTH,
+                    FrameMapper.FRAME_HEIGHT,
+                ),
+            )
+            currentPopup = view
+            return
+        }
         val density = resources.displayMetrics.density
         val pad = (6 * density).toInt()
         val panel = LinearLayout(this).apply {
