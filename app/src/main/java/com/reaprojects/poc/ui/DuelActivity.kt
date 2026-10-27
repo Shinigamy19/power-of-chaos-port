@@ -101,6 +101,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var summonFx: SummonFxPresenter
     private val summonFxTick = Runnable { runSummonFxTick() }
 
+    /** T53 (S16): card flip timeline + ticker. */
+    private lateinit var cardFlips: CardFlipPresenter
+    private val cardFlipTick = Runnable { runCardFlipTick() }
+
     /** T34 (S13.3): turn-change banner color cycle + blue flash. */
     private lateinit var turnBanner: TurnBannerPresenter
     private val turnBannerTick = Runnable { runTurnBannerTick() }
@@ -287,6 +291,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         cutIn.suppressHumanInitiated = !demoMode
         battleFx = BattleFxPresenter()
         summonFx = SummonFxPresenter()
+        cardFlips = CardFlipPresenter()
         turnBanner = TurnBannerPresenter()
         flip = FlipPresenter()
         victoryFx = VictoryFxPresenter()
@@ -341,6 +346,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(cutInHider)
         mainHandler.removeCallbacks(cutInTick)
         mainHandler.removeCallbacks(battleFxTick)
+        mainHandler.removeCallbacks(cardFlipTick)
         mainHandler.removeCallbacks(turnBannerTick)
         mainHandler.removeCallbacks(flipTick)
         mainHandler.removeCallbacks(victoryTick)
@@ -1336,6 +1342,9 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         renderTurnChange(state)
         renderHandStrip(state)
         renderDetailForSelection(state)
+        // T53: arm the flip before the field is drawn, so its first frame is
+        // the squashed one and not the settled card.
+        resolveCardFlips(prevState, state)
         refreshField()
         if (!demoMode && state.window.open && state.window.owner == 0 && state.window.zones.isNotEmpty()) {
             showWindowPopup(state)
@@ -1794,6 +1803,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             summonFx.cancel()
             mainHandler.removeCallbacks(summonFxTick)
             duelView.setSummonFx(null)
+            // T53: and for any card caught mid-flip.
+            cardFlips.cancel()
+            mainHandler.removeCallbacks(cardFlipTick)
+            duelView.setCardFlips(emptyList())
         }
         Toast.makeText(this, "Acción no válida: $kind (${ActionErrors.name(error)})", Toast.LENGTH_SHORT).show()
     }
@@ -1913,6 +1926,37 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private fun runSummonFxTick() {
         duelView.setSummonFx(summonFx.tick())
         summonFx.dueInMs()?.let { delay -> mainHandler.postDelayed(summonFxTick, delay) }
+    }
+
+    /**
+     * T53 (S16): starts a flip for every monster whose face-down state changed
+     * between the previous publish and this one. The original reveals a
+     * face-down monster by collapsing it to its bottom edge and unfolding again
+     * (measured: 8 frames, see [CardFlipPresenter]); the port did this
+     * instantly, so a set monster appeared face-up with no transition at all.
+     */
+    private fun resolveCardFlips(before: DuelState?, after: DuelState?) {
+        if (before == null || after == null) return
+        var armed = false
+        for (player in 0..1) {
+            for (zone in 0..4) {
+                val was = before.mon[player].getOrNull(zone) ?: continue
+                val now = after.mon[player].getOrNull(zone) ?: continue
+                // A different card in the slot is a replacement, not a flip.
+                if (was.id != now.id || was.down == now.down) continue
+                cardFlips.onFlip(player, zone, toFaceUp = !now.down)
+                armed = true
+            }
+        }
+        if (!armed) return
+        mainHandler.removeCallbacks(cardFlipTick)
+        duelView.setCardFlips(cardFlips.tick())
+        mainHandler.post(cardFlipTick)
+    }
+
+    private fun runCardFlipTick() {
+        duelView.setCardFlips(cardFlips.tick())
+        cardFlips.dueInMs()?.let { delay -> mainHandler.postDelayed(cardFlipTick, delay) }
     }
 
     /** First zone of [side] that was empty before the publish and holds a monster now. */

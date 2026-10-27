@@ -76,6 +76,12 @@ class DuelView(
     private var fx: BattleFxPresenter.Fx? = null
     private var summonFx: SummonFxPresenter.Fx? = null
 
+    /** T53 (S16): zones mid-flip, keyed by player and zone. */
+    private var cardFlips: List<CardFlipPresenter.Flip> = emptyList()
+
+    private fun flipOf(player: Int, zone: Int): CardFlipPresenter.Flip? =
+        cardFlips.firstOrNull { it.player == player && it.zone == zone }
+
     fun setFx(frame: BattleFxPresenter.Fx?) {
         fx = frame
         invalidate()
@@ -84,6 +90,12 @@ class DuelView(
     /** T45 (S15.1): the rival's summon shine, null when not drawing. */
     fun setSummonFx(frame: SummonFxPresenter.Fx?) {
         summonFx = frame
+        invalidate()
+    }
+
+    /** T53 (S16): cards currently flipping, empty when the board is at rest. */
+    fun setCardFlips(flips: List<CardFlipPresenter.Flip>) {
+        cardFlips = flips
         invalidate()
     }
 
@@ -280,7 +292,15 @@ class DuelView(
                         val withStats = !mon.down
                         val target = if (def) DuelFrame.zoneCardRotatedRect(slot, withStats)
                         else DuelFrame.zoneCardRect(slot, withStats)
-                        drawCard(canvas, target, mon.id, mon.down, rotate = def)
+                        // T53: a flipping card shows the face the animation is
+                        // currently on, squashed towards its bottom edge.
+                        val flip = flipOf(player, zone)
+                        drawCard(
+                            canvas, target, mon.id,
+                            down = if (flip != null) !flip.front else mon.down,
+                            rotate = def,
+                            squash = flip?.height ?: 1f,
+                        )
                         if (withStats) {
                             val (atk, defv) = statsOf(mon.id) ?: (null to null)
                             if (atk != null) {
@@ -437,7 +457,14 @@ class DuelView(
      * 72x50 rotated box for defense), so fit-center keeps art/backs of
      * any source size inside it without inventing slot-relative sizing.
      */
-    private fun drawCard(canvas: Canvas, rect: FrameRect, id: Int, down: Boolean, rotate: Boolean) {
+    private fun drawCard(
+        canvas: Canvas,
+        rect: FrameRect,
+        id: Int,
+        down: Boolean,
+        rotate: Boolean,
+        squash: Float = 1f,
+    ) {
         val bitmap = if (down) backFor(rect) else art(id) ?: backFor(rect)
         val cx = (rect.left + rect.right) / 2f
         val cy = (rect.top + rect.bottom) / 2f
@@ -454,11 +481,22 @@ class DuelView(
                 cardPaint,
             )
         } else {
-            // Fit-center inside the measured 50x72 sprite box.
+            // Fit-center inside the measured 50x72 sprite box. T53: during a
+            // flip the width stays full and the height collapses towards the
+            // card's BOTTOM edge (measured geometry, see [CardFlipPresenter]).
             val scale = minOf(rect.width / bitmap.width, rect.height / bitmap.height)
             val w = bitmap.width * scale
             val h = bitmap.height * scale
-            canvas.drawBitmap(bitmap, null, RectF(-w / 2, -h / 2, w / 2, h / 2), cardPaint)
+            if (squash >= 1f) {
+                canvas.drawBitmap(bitmap, null, RectF(-w / 2, -h / 2, w / 2, h / 2), cardPaint)
+            } else {
+                val bottom = h / 2f
+                canvas.drawBitmap(
+                    bitmap, null,
+                    RectF(-w / 2f, bottom - h * squash, w / 2f, bottom),
+                    cardPaint,
+                )
+            }
         }
         canvas.restore()
     }
