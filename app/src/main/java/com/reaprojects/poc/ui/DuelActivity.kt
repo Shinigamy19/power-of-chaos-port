@@ -102,6 +102,17 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private val turnBannerTick = Runnable { runTurnBannerTick() }
     private var prevTurnSide: Int? = null
 
+    /** T37 (S13.6): duel-end sequence (lettering -> slat wipe -> wall). */
+    private lateinit var victoryLettering: ImageView
+    private lateinit var victoryWipe: VictoryWipeView
+    private lateinit var victoryBg: ImageView
+    private lateinit var victoryDim: View
+    private lateinit var victoryFx: VictoryFxPresenter
+    private val victoryTick = Runnable { runVictoryTick() }
+    private var victoryWinner = -1
+    private var victoryAwaitingDialog = false
+    private var letteringReady = false
+
     /** Armed human attack awaiting engine resolution (-1 = none). */
     private var fxAttackFrom = -1
     private var duelBegun = false
@@ -273,6 +284,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         battleFx = BattleFxPresenter()
         turnBanner = TurnBannerPresenter()
         flip = FlipPresenter()
+        victoryFx = VictoryFxPresenter()
 
         val random = Random()
         // Saved deck (S6/S10): validated against THIS game's pool; an
@@ -326,6 +338,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(battleFxTick)
         mainHandler.removeCallbacks(turnBannerTick)
         mainHandler.removeCallbacks(flipTick)
+        mainHandler.removeCallbacks(victoryTick)
         if (::controller.isInitialized) controller.shutdown()
         if (::audioDirector.isInitialized) audioDirector.release()
         if (poolsHandle != 0L) NativeEngine.destroyPools(poolsHandle)
@@ -662,6 +675,70 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         }
         lockAspect(muteButton)
         frameContainer.addView(muteButton, frameLayout(764f, 2f, 34f, 34f))
+
+        // T37 (S13.6): duel-end sequence views (measured k315..k322):
+        // the title wall first (revealed under everything), then the
+        // slat wipe, then the lettering in its measured frame rect
+        // (ink frame (169,259)-(627,334), centre x407 - the phase
+        // banner's centre). Added last so the sequence covers the duel
+        // screen; the system dialogs still render above it.
+        victoryBg = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+        }
+        frameContainer.addView(
+            victoryBg,
+            frameLayout(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
+        )
+        victoryWipe = VictoryWipeView(this).apply {
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+        }
+        frameContainer.addView(
+            victoryWipe,
+            frameLayout(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
+        )
+        // k315/k316: the field dims ~35% while the lettering shows -
+        // added BEFORE the lettering so the dim darkens the field, not
+        // the glyphs (the original's lettering stays at full brightness).
+        victoryDim = View(this).apply {
+            setBackgroundColor(0x59000000)
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+        }
+        frameContainer.addView(
+            victoryDim,
+            frameLayout(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
+        )
+        victoryLettering = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+        }
+        // NOT aspect-locked: the original's lettering is framebuffer
+        // content - it must stretch with the frame like every other
+        // composed layer (T23). Rect = the asset's own 467x108 at frame
+        // scale, centred on x407 (407-233.5=173); ink then measures
+        // ~458 frame px like k315 (a 500-wide rect overshot to 492).
+        frameContainer.addView(victoryLettering, frameLayout(173f, 233f, 467f, 108f))
+        // The wipe sits ABOVE dim+lettering (the slats close over them)...
+        frameContainer.removeView(victoryWipe)
+        frameContainer.addView(
+            victoryWipe,
+            frameLayout(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
+        )
+        // ...and the wall sits above the wipe so its fade-in shows over
+        // the black (k319..k321 happen AFTER k318's full black).
+        frameContainer.removeView(victoryBg)
+        frameContainer.addView(
+            victoryBg,
+            frameLayout(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
+        )
 
         setContentView(root)
         // Full-bleed per-axis scale (L38), applied ONCE per laid-out size
@@ -1274,7 +1351,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 pendingAttackAfterBattle = false
             }
         }
-        if (state.over && !dialogShown) {
+        if (state.over && !dialogShown && demoMode) {
             dialogShown = true
             if (state.winner == 0) {
                 // The controller delivers onReward right after this state.
@@ -1285,7 +1362,103 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                     if (state.winner == 1) "El oponente ganó el duelo." else "Sin mazo: perdiste por robo.",
                 )
             }
+        } else if (state.over && !dialogShown) {
+            // T37 (S13.6): the human duel plays the measured end
+            // sequence first (lettering -> slat wipe -> hieroglyph
+            // wall, k315..k322) and the same dialogs fire at its end
+            // (the win cut-in bust plays during the start delay:
+            // WIN_MS 1600 + its fade). pendingReward is captured the
+            // moment the state lands, so deferring is safe.
+            dialogShown = true
+            victoryWinner = state.winner
+            victoryAwaitingDialog = true
+            mainHandler.postDelayed(
+                { startVictorySequence() },
+                VICTORY_START_DELAY_MS,
+            )
         }
+    }
+
+    /**
+     * T37 (S13.6): fires the duel-end dialogs (win reward / defeat) - the
+     * T7/T12 branches, shared by the demo path (inline, unchanged above)
+     * and the end of the victory sequence.
+     */
+    private fun showEndDialogs(winner: Int) {
+        if (winner == 0) {
+            // The controller delivers onReward right after this state.
+            mainHandler.post { showRewardDialog() }
+        } else {
+            showEndDialog(
+                "Derrota",
+                if (winner == 1) "El oponente ganó el duelo." else "Sin dazo: perdiste por robo.",
+            )
+        }
+    }
+
+    /**
+     * T37 (S13.6): starts the measured end sequence - the lettering art in
+     * its measured frame rect, then the slat wipe, then the title wall
+     * reveal ([victoryBg] stays under the dialogs; the original returns to
+     * the same wall before its title screen - k319..k322).
+     */
+    private fun startVictorySequence() {
+        val art = chromeArt.load(
+            when (victoryWinner) {
+                0 -> "duel/effect/duel_win_s"
+                1 -> "duel/effect/duel_lose_s"
+                else -> "duel/effect/duel_draw_s"
+            },
+        )
+        letteringReady = art != null
+        if (art != null) victoryLettering.setImageBitmap(art)
+        victoryBg.setImageBitmap(chromeArt.load(TitleActivity.TITLE_BACKGROUND[pack.game] ?: ""))
+        victoryFx.start()
+        mainHandler.removeCallbacks(victoryTick)
+        mainHandler.post(victoryTick)
+    }
+
+    /** Drives lettering -> slat wipe -> wall reveal, then the dialogs. */
+    private fun runVictoryTick() {
+        val frame = victoryFx.tick()
+        if (frame == null) {
+            if (victoryAwaitingDialog) {
+                victoryAwaitingDialog = false
+                showEndDialogs(victoryWinner)
+            }
+            return
+        }
+        when (frame.phase) {
+            VictoryFxPresenter.Phase.LETTERING -> {
+                victoryLettering.visibility = if (letteringReady) View.VISIBLE else View.GONE
+                victoryDim.visibility = View.VISIBLE
+                victoryWipe.visibility = View.GONE
+                victoryBg.visibility = View.GONE
+            }
+            VictoryFxPresenter.Phase.WIPE -> {
+                victoryLettering.visibility = View.GONE
+                victoryDim.visibility = View.GONE
+                victoryWipe.visibility = View.VISIBLE
+                victoryWipe.wipeProgress = frame.progress
+                victoryWipe.invalidate()
+                victoryBg.visibility = View.GONE
+            }
+            VictoryFxPresenter.Phase.REVEAL -> {
+                victoryLettering.visibility = View.GONE
+                victoryDim.visibility = View.GONE
+                // k318 stays fully black; the wall (z-ordered ABOVE the
+                // wipe) fades in over it (k319..k321).
+                victoryWipe.visibility = View.VISIBLE
+                victoryWipe.wipeProgress = 1f
+                victoryWipe.invalidate()
+                victoryBg.visibility = View.VISIBLE
+                victoryBg.alpha = frame.progress
+            }
+        }
+        // Per-frame cadence: dueInMs() only lands on phase boundaries,
+        // which would set each phase's view ONCE (the slat sweep and the
+        // wall fade need intermediate values, k317/k319..k321).
+        mainHandler.postDelayed(victoryTick, 16L)
     }
 
     /**
@@ -1858,6 +2031,9 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         private val STAPLE_COLOR = 0xFF5CDCE8.toInt()
         private const val STAPLE_BAR_H = 3f
         private const val STAPLE_RAIL_W = 3f
+
+        /** T37: delay before the end sequence (WIN_MS 1600 + cut-in fade). */
+        private const val VICTORY_START_DELAY_MS = 1800L
         const val EXTRA_AI_LEVEL = "ai_level"
         const val EXTRA_FULL_DECK = "full_deck"
 

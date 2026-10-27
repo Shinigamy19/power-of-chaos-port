@@ -648,7 +648,8 @@ class TitleActivity : Activity() {
         }
 
         /** Fullscreen title backgrounds, relative to chrome/<y|k|j>/ (see the class doc). */
-        private val TITLE_BACKGROUND = mapOf(
+        // T37 (S13.6): DuelActivity reuses the same wall for the duel-end reveal.
+        val TITLE_BACKGROUND = mapOf(
             "yugi" to "title/title2e",
             "kaiba" to "title/title_e",
             "joey" to "title/title_1_e",
