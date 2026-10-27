@@ -182,11 +182,15 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var banner: ImageView
     private lateinit var turnWordmark: TextView
     private lateinit var turnFlash: View
+    /** T36 (S13.5): pill-column flip on turn-owner change. */
+    private lateinit var flip: FlipPresenter
+    private val flipTick = Runnable { runFlipTick() }
+    /** Frame coords of the latest container tap (the pill column hit-test). */
+    private var frameTapX = -1f
+    private var frameTapY = -1f
     private lateinit var handScroll: HorizontalScrollView
     private lateinit var handStrip: LinearLayout
     private lateinit var hintBar: TextView
-    private lateinit var endMain2: TextView
-    private lateinit var endTurn: TextView
     private lateinit var opponentOverlay: TextView
     private lateinit var muteButton: TextView
 
@@ -260,6 +264,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         cutIn = CutInPresenter(pack.game)
         battleFx = BattleFxPresenter()
         turnBanner = TurnBannerPresenter()
+        flip = FlipPresenter()
 
         val random = Random()
         // Saved deck (S6/S10): validated against THIS game's pool; an
@@ -312,6 +317,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(cutInTick)
         mainHandler.removeCallbacks(battleFxTick)
         mainHandler.removeCallbacks(turnBannerTick)
+        mainHandler.removeCallbacks(flipTick)
         if (::controller.isInitialized) controller.shutdown()
         if (::audioDirector.isInitialized) audioDirector.release()
         if (poolsHandle != 0L) NativeEngine.destroyPools(poolsHandle)
@@ -409,7 +415,12 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             lockAspect(label)
             frameContainer.addView(label, frameLayout(cx - 14f, cy - 22f, 28f, 44f))
             pillLabels += label
-            val image = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
+            val image = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_XY
+                // T36: label the canister for accessibility + UI probing
+                // (the cell art carries no text once the sprite loads).
+                contentDescription = PILL_LABELS[phase]
+            }
             frameContainer.addView(
                 image,
                 frameLayout(rect.left, rect.top, rect.width, rect.height),
@@ -545,21 +556,11 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         lockAspect(hintBar)
         frameContainer.addView(hintBar, frameLayout(140f, 436f, 656f, 38f))
 
-        // Bottom-right Principal 2 / Fin de turno pair (documented
-        // inference: the original's real control could not be identified
-        // from assets; this corner is empty in the reference).
-        endMain2 = styledControl("Principal 2") { onFieldAction(PopupPresenter.ACTION_MAIN2) }
-        endTurn = styledControl("Fin de turno") { onFieldAction(PopupPresenter.ACTION_END_TURN) }
-        val endRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(endMain2, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(2, 0, 2, 0) })
-            addView(endTurn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(2, 0, 2, 0) })
-        }
-        // Lock the ROW, not each button: one counter-scale keeps the pair
-        // contiguous and uniformly sized (locking the buttons separately
-        // would leave a stretched gap between them).
-        lockAspect(endRow)
-        frameContainer.addView(endRow, frameLayoutParams(DuelFrame.END_CONTROLS))
+        // T36: the canister column DP/SP/M1/BP/M2/EP IS the original's
+        // phase control (S13.5) - the old Principal 2 / Fin de turno
+        // pair was a port invention (this corner is empty in the
+        // original reference) and is removed; taps route through
+        // frameContainer -> onEmptyTap -> onPillTap.
 
         opponentOverlay = TextView(this).apply {
             setTextColor(Color.WHITE)
@@ -597,6 +598,15 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         // non-clickable empty ViewGroup returns false).
         popupHost = FrameLayout(this)
         frameContainer.addView(popupHost, frameLayout(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()))
+        // T36: record frame coords of every container gesture so
+        // onEmptyTap can hit-test the canister column (the pill sits in
+        // empty-frame space; a non-consuming listener keeps the child
+        // dispatch pipeline - zones, popups - untouched).
+        frameContainer.setOnTouchListener { _, e ->
+            frameTapX = e.x
+            frameTapY = e.y
+            false
+        }
         frameContainer.setOnClickListener { onEmptyTap() }
 
         // Demo end overlay (T9a/S9).
@@ -621,11 +631,6 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         }
         lockAspect(muteButton)
         frameContainer.addView(muteButton, frameLayout(764f, 2f, 34f, 34f))
-
-        if (demoMode) {
-            endMain2.visibility = View.GONE
-            endTurn.visibility = View.GONE
-        }
 
         setContentView(root)
         // Full-bleed per-axis scale (L38), applied ONCE per laid-out size
@@ -785,15 +790,6 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         muteButton.text = if (audioDirector.muted) "🔇" else "🔊"
     }
 
-    private fun styledControl(label: String, onClick: () -> Unit) = TextView(this).apply {
-        text = label
-        setTextColor(Color.WHITE)
-        setBackgroundColor(0xCC202838.toInt())
-        gravity = Gravity.CENTER
-        setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
-        setOnClickListener { onClick() }
-    }
-
     // ------------------------------------------------------ interaction
 
     /** Popup item dispatch - every id maps to an UNCHANGED controller call. */
@@ -847,6 +843,13 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         val state = state ?: return
         if (demoMode || state.over) return
         dismissPopup()
+        // T36 (S13.5): the canister column is the original's phase
+        // control - a tap on any pill advances through it first.
+        val pillIndex = DuelFrame.hitPhasePill(frameTapX, frameTapY)
+        if (pillIndex != null) {
+            onPillTap(pillIndex)
+            return
+        }
         if (tributeNeeded >= 0 || attackMode || changeMode) {
             clearSelection()
             return
@@ -857,6 +860,33 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         }
         val items = PopupPresenter.forFieldTap(state)
         if (items.any { it.enabled }) showPopup(FrameRect(640f, 460f, 796f, 542f), items)
+    }
+
+    /**
+     * T36 (S13.5): the canister column advances the phase - the
+     * original's real control (the Principal 2 / Fin de turno pair was
+     * a port invention, removed). DP/SP/M1 run automatically and ignore
+     * the tap; M1->BP gates on [com.reaprojects.poc.engine.CanAct.enterBattle],
+     * BP->M2 on the battle phase, EP on [com.reaprojects.poc.engine.CanAct.endTurn]
+     * - the engine allows end_turn from M1/BP/M2, the EP-from-M1
+     * behavior observed interactively in the original (L76). Own turn
+     * only: the column never drives the opponent's phase.
+     */
+    private fun onPillTap(index: Int) {
+        val state = state ?: return
+        if (state.current != 0) return
+        when (DuelFrame.PHASE_ORDER[index]) {
+            "battle" -> if (state.canAct.enterBattle) controller.enterBattle()
+            "main2" -> if (state.phase == "battle") {
+                controller.enterMain2()
+                exitModes()
+            }
+            "end" -> if (state.canAct.endTurn) {
+                controller.endTurn()
+                clearSelection()
+            }
+            else -> Unit  // draw/standby/main1: automatic phases
+        }
     }
 
     private fun onSummonClicked() {
@@ -1037,10 +1067,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private fun clearSelection() {
         selectedHandIndex = -1
         clearModes()
-        state?.let {
-            renderHandStrip(it)
-            updateEndControls(it)
-        }
+        state?.let { renderHandStrip(it) }
         dismissPopup()
         refreshField()
     }
@@ -1184,7 +1211,6 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         renderBanner(state)
         renderTurnChange(state)
         renderHandStrip(state)
-        updateEndControls(state)
         renderDetailForSelection(state)
         refreshField()
         if (!demoMode && state.window.open && state.window.owner == 0 && state.window.zones.isNotEmpty()) {
@@ -1233,6 +1259,9 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
      * on every state publish.
      */
     private fun renderPhasePills(state: DuelState) {
+        // T36: while the flip plays it owns the column - a state
+        // publish mid-flip must not swap the static cells underneath.
+        if (::flip.isInitialized && flip.isActive) return
         val ownerRow = if (state.current == 0) 0 else 90
         for ((i, phase) in DuelFrame.PHASE_ORDER.withIndex()) {
             val code = DuelFrame.PHASE_CODES.getValue(phase)
@@ -1307,6 +1336,38 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         turnBanner.onTurnChanged()
         mainHandler.removeCallbacks(turnBannerTick)
         mainHandler.post(turnBannerTick)
+        // T36: the pill column flips owner color with the turn
+        // (phase.txt pha_b_*/pha_r_* nine-frame sheets, L76).
+        flip.onOwnerChanged(toOpponent = side == 1)
+        mainHandler.removeCallbacks(flipTick)
+        mainHandler.post(flipTick)
+    }
+
+    /** Drives every pill through the nine-frame flip sheet, then static. */
+    private fun runFlipTick() {
+        val f = flip.tick()
+        if (f != null) {
+            renderPillFlip(f)
+            flip.dueInMs()?.let { mainHandler.postDelayed(flipTick, it) }
+        } else {
+            state?.let { renderPhasePills(it) }
+        }
+    }
+
+    /** One 40x90 frame of `pha_{b|r}_<code>` over every pill slot. */
+    private fun renderPillFlip(f: FlipPresenter.Flip) {
+        val dir = if (f.toRed) "b" else "r"
+        for ((i, phase) in DuelFrame.PHASE_ORDER.withIndex()) {
+            val code = DuelFrame.PHASE_CODES.getValue(phase)
+            val sheet = chromeArt.load("duel/phase/pha_${dir}_$code") ?: continue
+            if (sheet.width < f.frame * 40 + 40 || sheet.height < 90) continue
+            val cell = ChromeArt.chromaGreen(
+                Bitmap.createBitmap(sheet, f.frame * 40, 0, 40, 90),
+            )
+            phasePills[i].setImageBitmap(cell)
+            phasePills[i].visibility = View.VISIBLE
+            phasePillLabels[i].visibility = View.GONE
+        }
     }
 
     /** Drives the flash sweep + wordmark color cycle; hides when idle. */
@@ -1378,16 +1439,6 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             // pitch, top and visible fraction as orig_c_frame.png).
             handStrip.addView(image)
         }
-    }
-
-    /** Bottom-right pair: same enable rules as the popup presenter. */
-    private fun updateEndControls(state: DuelState) {
-        if (demoMode) return
-        val items = PopupPresenter.forFieldTap(state).associateBy { it.id }
-        endMain2.isEnabled = items.getValue(PopupPresenter.ACTION_MAIN2).enabled
-        endMain2.alpha = if (endMain2.isEnabled) 1f else 0.4f
-        endTurn.isEnabled = items.getValue(PopupPresenter.ACTION_END_TURN).enabled
-        endTurn.alpha = if (endTurn.isEnabled) 1f else 0.4f
     }
 
     private fun updateDetail(card: CatalogCard?) {
@@ -1462,7 +1513,6 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             fxAttackFrom = -1
             battleFx.cancel()
             mainHandler.removeCallbacks(battleFxTick)
-        mainHandler.removeCallbacks(turnBannerTick)
             duelView.setFx(null)
         }
         Toast.makeText(this, "Acción no válida: $kind (${ActionErrors.name(error)})", Toast.LENGTH_SHORT).show()
@@ -1517,7 +1567,6 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(cutInHider)
         mainHandler.removeCallbacks(cutInTick)
         mainHandler.removeCallbacks(battleFxTick)
-        mainHandler.removeCallbacks(turnBannerTick)
         cutInOverlay.show(model)
         mainHandler.postDelayed(cutInHider, model.durationMs)
     }
@@ -1550,7 +1599,6 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         fxAttackFrom = fromZone
         battleFx.onAttack(0, fromZone, toZone, id)
         mainHandler.removeCallbacks(battleFxTick)
-        mainHandler.removeCallbacks(turnBannerTick)
         mainHandler.post(battleFxTick)
     }
 
@@ -1586,7 +1634,6 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             fxAttackFrom = -1
             battleFx.resolve(victimDamage?.amount ?: 0, victimGone, alive)
             mainHandler.removeCallbacks(battleFxTick)
-        mainHandler.removeCallbacks(turnBannerTick)
             mainHandler.post(battleFxTick)
             return
         }
@@ -1597,7 +1644,6 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             val amount = damage.firstOrNull { it.side == ev.side }?.amount ?: 0
             battleFx.onImpactOnly(1 - ev.side, zone, amount, victimDestroyed = true)
             mainHandler.removeCallbacks(battleFxTick)
-        mainHandler.removeCallbacks(turnBannerTick)
             mainHandler.post(battleFxTick)
             break // one motion at a time
         }
