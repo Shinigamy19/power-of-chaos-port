@@ -74,9 +74,16 @@ class DuelView(
     /** T32 (S13.1): live battle motion frame (null = idle). */
     @Volatile
     private var fx: BattleFxPresenter.Fx? = null
+    private var summonFx: SummonFxPresenter.Fx? = null
 
     fun setFx(frame: BattleFxPresenter.Fx?) {
         fx = frame
+        invalidate()
+    }
+
+    /** T45 (S15.1): the rival's summon shine, null when not drawing. */
+    fun setSummonFx(frame: SummonFxPresenter.Fx?) {
+        summonFx = frame
         invalidate()
     }
 
@@ -110,6 +117,12 @@ class DuelView(
         val atkEff: Bitmap? = null,
         /** T32: the shipped 7-frame explosion (`effect/expl1..7`). */
         val expl: List<Bitmap>? = null,
+        /**
+         * T45: `duel/effect/summon.txt` layer stack, in manifest order -
+         * `eff_rainbow` then `eff_star0_y`, `eff_star1_y`.
+         */
+        val summonRainbow: Bitmap? = null,
+        val summonStars: List<Bitmap>? = null,
     )
 
     @Volatile
@@ -288,6 +301,8 @@ class DuelView(
         // T32: battle motion on top of the settled field (displaced
         // attacker, impact sprite, red damage digits, explosion frames).
         drawBattleFx(canvas, state)
+        // T45: the rival summon shine, over the just-landed card.
+        drawSummonFx(canvas)
         // Highlight marks (tributes / attack source). L38: drawn from the
         // zone rects WITHOUT aspect compensation - the grid frames stretch
         // with the painted field art, and the marks must sit on those
@@ -343,6 +358,33 @@ class DuelView(
             art?.expl?.getOrNull(f.explFrame)?.let { bmp -> drawCentre(canvas, bmp, vcx, vcy) }
         }
         f.number?.let { text -> drawDamageNumber(canvas, vcx, vcy, text) }
+    }
+
+    /**
+     * T45 (S15.1): the rival's normal-summon shine. The original stacks
+     * the three `duel/effect/summon.txt` layers over the just-landed card
+     * and grows a square that runs 64 -> 128 px across its 9 drawn frames
+     * (decoded from `0x4392d0`, see [SummonFxPresenter]).
+     */
+    private fun drawSummonFx(canvas: Canvas) {
+        val f = summonFx ?: return
+        val slot = DuelFrame.zoneRect(f.player, f.zone, monsterRow = true)
+        val cx = (slot.left + slot.right) / 2f
+        val cy = (slot.top + slot.bottom) / 2f
+        val art = sheetArt
+        val size = f.size
+        art?.summonRainbow?.let { bmp ->
+            withAspect(canvas, cx, cy) {
+                drawBitmap(
+                    bmp, null,
+                    RectF(-size / 2f, -size / 2f, size / 2f, size / 2f),
+                    glyphPaint,
+                )
+            }
+        }
+        art?.summonStars?.forEach { bmp ->
+            drawCentre(canvas, bmp, cx, cy)
+        }
     }
 
     private fun drawCentre(canvas: Canvas, bmp: Bitmap, cx: Float, cy: Float) {

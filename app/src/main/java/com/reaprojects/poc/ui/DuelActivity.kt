@@ -97,6 +97,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var battleFx: BattleFxPresenter
     private val battleFxTick = Runnable { runBattleFxTick() }
 
+    /** T45 (S15.1): rival normal-summon shine timeline + ticker. */
+    private lateinit var summonFx: SummonFxPresenter
+    private val summonFxTick = Runnable { runSummonFxTick() }
+
     /** T34 (S13.3): turn-change banner color cycle + blue flash. */
     private lateinit var turnBanner: TurnBannerPresenter
     private val turnBannerTick = Runnable { runTurnBannerTick() }
@@ -282,6 +286,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         // exactly like the original's demo loop.
         cutIn.suppressHumanInitiated = !demoMode
         battleFx = BattleFxPresenter()
+        summonFx = SummonFxPresenter()
         turnBanner = TurnBannerPresenter()
         flip = FlipPresenter()
         victoryFx = VictoryFxPresenter()
@@ -871,6 +876,11 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             expl = (1..7).map { chromeArt.load("duel/effect/expl$it") }
                 .filterNotNull()
                 .takeIf { frames -> frames.size == 7 },
+            // T45 (S15.1): the three summon.txt layers, in manifest order.
+            summonRainbow = chromeArt.load("duel/effect/eff_rainbow"),
+            summonStars = listOf("duel/effect/eff_star0_y", "duel/effect/eff_star1_y")
+                .mapNotNull { chromeArt.load(it) }
+                .takeIf { it.isNotEmpty() },
         )
         mainHandler.post {
             duelView.setSheetArt(sheetArt)
@@ -1780,6 +1790,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             battleFx.cancel()
             mainHandler.removeCallbacks(battleFxTick)
             duelView.setFx(null)
+            // T45: same rule for the summon shine.
+            summonFx.cancel()
+            mainHandler.removeCallbacks(summonFxTick)
+            duelView.setSummonFx(null)
         }
         Toast.makeText(this, "Acción no válida: $kind (${ActionErrors.name(error)})", Toast.LENGTH_SHORT).show()
     }
@@ -1813,6 +1827,8 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         // T32: third consumer - resolve the armed attack / derive the
         // AI battle from the same diff batch.
         resolveBattleFx(events)
+        // T45: fourth consumer - the rival's summon shine.
+        resolveSummonFx(events)
         // WindowOpen: the popup appears with the next state publish; the
         // audio cue is the only immediate feedback (kept from T7).
     }
@@ -1871,6 +1887,41 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private fun runBattleFxTick() {
         duelView.setFx(battleFx.tick())
         battleFx.dueInMs()?.let { delay -> mainHandler.postDelayed(battleFxTick, delay) }
+    }
+
+    // ------------------------------------------------ summon shine (T45/T52)
+
+    /**
+     * T52: turns a SPECIAL rival summon into the shine.
+     *
+     * The original shows this effect only for special summons and a few named
+     * card interactions; an ordinary summon has no effect at all. Gating on
+     * [com.reaprojects.poc.audio.PocEvent.MonsterSummoned.special] is what keeps
+     * the port from firing the shine on every rival summon, which was the
+     * reported bug. The engine has no special-summon signal yet, so nothing
+     * fires today — by design, not by accident.
+     */
+    private fun resolveSummonFx(events: List<com.reaprojects.poc.audio.PocEvent>) {
+        val summon = events.filterIsInstance<com.reaprojects.poc.audio.PocEvent.MonsterSummoned>()
+            .firstOrNull { it.side != 0 && it.special } ?: return
+        val zone = summonedZone(prevState, state, summon.side) ?: return
+        summonFx.onSummon(summon.side, zone)
+        mainHandler.removeCallbacks(summonFxTick)
+        mainHandler.post(summonFxTick)
+    }
+
+    private fun runSummonFxTick() {
+        duelView.setSummonFx(summonFx.tick())
+        summonFx.dueInMs()?.let { delay -> mainHandler.postDelayed(summonFxTick, delay) }
+    }
+
+    /** First zone of [side] that was empty before the publish and holds a monster now. */
+    private fun summonedZone(before: DuelState?, after: DuelState?, side: Int): Int? {
+        if (before == null || after == null) return null
+        for (z in 0..4) {
+            if (before.mon[side].getOrNull(z) == null && after.mon[side].getOrNull(z) != null) return z
+        }
+        return null
     }
 
     /**

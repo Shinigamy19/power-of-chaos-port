@@ -95,8 +95,22 @@ class StateDiffDetectorTest {
         assertEquals(listOf<PocEvent>(PocEvent.MonsterSummoned(1, 9)), events)
     }
 
-    // -------------------------------------------------------- destruction
+    /**
+     * T52: an ordinary summon is NOT special. The state diff has no
+     * special-summon signal, so the flag must stay false — the summon shine
+     * is gated on it and must not fire on every rival summon (reported bug).
+     */
+    @Test
+    fun `ordinary monster summon is not flagged special`() {
+        val events = StateDiffDetector.detect(
+            state(mon = oppMon(0, null)),
+            state(mon = oppMon(0, mon(9))),
+        )
+        val summon = events.filterIsInstance<PocEvent.MonsterSummoned>().single()
+        assertFalse("an ordinary summon must not be special", summon.special)
+    }
 
+    // -------------------------------------------------------- destruction
     @Test
     fun `monster destruction fires with side and card id`() {
         val events = StateDiffDetector.detect(

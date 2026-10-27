@@ -14,8 +14,24 @@ sealed class PocEvent {
     /** The turn passed to [side]. */
     data class TurnChanged(val side: Int) : PocEvent()
 
-    /** A `mon` slot went null -> non-null on [side]. */
-    data class MonsterSummoned(val side: Int, val cardId: Int) : PocEvent()
+    /**
+     * A `mon` slot went null -> non-null on [side].
+     *
+     * [special] distinguishes a special summon (ritual, fusion, revival, and
+     * the specific card interactions the original animates) from an ordinary
+     * one. T52: the original shows the summon effect ONLY for special summons
+     * — a normal summon has no shine at all — so this flag gates the effect.
+     *
+     * The C++ engine publishes no special-summon signal yet, so
+     * [StateDiffDetector] always leaves it false and the effect stays off
+     * rather than firing on every summon (the reported bug). It becomes true
+     * only once the engine can tell the two apart.
+     */
+    data class MonsterSummoned(
+        val side: Int,
+        val cardId: Int,
+        val special: Boolean = false,
+    ) : PocEvent()
 
     /** A `mon` slot went non-null -> null on [side] while the duel is not over. */
     data class MonsterDestroyed(val side: Int, val cardId: Int) : PocEvent()
