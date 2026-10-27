@@ -13,6 +13,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
@@ -220,7 +221,16 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private var currentPopup: View? = null
     private var prevPhase: String? = null
     private val pillCells = HashMap<String, Bitmap?>()
-    private val bannerHider = Runnable { banner.visibility = View.GONE }
+    private val bannerHider = Runnable {
+        banner.visibility = View.GONE
+        mainHandler.removeCallbacks(bannerTick)
+    }
+    /** T54 (S17): the banner's own clock + the sprite currently blitted. */
+    private var bannerPhase = ""
+    private var bannerTurn = false
+    private var bannerStartMs = 0L
+    private var bannerShown = ""
+    private val bannerTick = Runnable { runBannerTick() }
 
     /** Size guard for the one-shot frame transform (L35 ANR rule). */
     private var transformedForWidth = -1
@@ -343,6 +353,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     override fun onDestroy() {
         super.onDestroy()
         mainHandler.removeCallbacks(bannerHider)
+        mainHandler.removeCallbacks(bannerTick)
         mainHandler.removeCallbacks(cutInHider)
         mainHandler.removeCallbacks(cutInTick)
         mainHandler.removeCallbacks(battleFxTick)
@@ -462,11 +473,23 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         phasePills = pillViews
         phasePillLabels = pillLabels
 
-        // Phase banner (original e_<code>_<b|r> art), ~1.5 s per change.
-        // Rect centered at the MEASURED banner position (407,290).
-        banner = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+        // Phase banner (original e_<code>_<b|r> art). T54/S17: the sprite is
+        // blitted at its NATIVE size, centred on the MEASURED banner anchor
+        // (525,300) - four captures put the settled 264x44 box at
+        // x 393..656 / y 278..320 - and its pure-green matte is keyed
+        // (loadColorKey). ScaleType.CENTER keeps the art 1:1: FIT_CENTER had
+        // been magnifying a 264x44 sprite to fill the old 786x300 box.
+        banner = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER }
         lockAspect(banner)
-        frameContainer.addView(banner, frameLayout(14f, 140f, 786f, 300f))
+        frameContainer.addView(
+            banner,
+            frameLayout(
+                PhaseBannerPresenter.CENTER_X - PhaseBannerPresenter.BOX_WIDTH / 2f,
+                PhaseBannerPresenter.CENTER_Y - PhaseBannerPresenter.BOX_HEIGHT / 2f,
+                PhaseBannerPresenter.BOX_WIDTH,
+                PhaseBannerPresenter.BOX_HEIGHT,
+            ),
+        )
 
         // T34 (S13.3): turn-change wordmark + blue transition flash. The
         // wordmark is a drawn bitmap wordmark tinted per-cycle (no shipped
@@ -1526,25 +1549,56 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
     /** Phase banner art on CHANGE only, auto-hidden after 1.5 s. */
     private fun renderBanner(state: DuelState) {
-        val bannerState = PhaseBannerPresenter.onState(
-            prevPhase = prevPhase,
-            phase = state.phase,
-            playerTurn = state.current == 0,
-        )
+        val changed = PhaseBannerPresenter.isPhaseChange(prevPhase, state.phase)
         prevPhase = state.phase
+        // A republish of the SAME phase is not a phase change: leave the
+        // running banner (and its shimmer clock) untouched so it keeps the
+        // measured dwell instead of being hidden by unrelated state traffic.
+        if (!changed) return
+        val asset = PhaseBannerPresenter.bannerAsset(state.phase, state.current == 0)
         mainHandler.removeCallbacks(bannerHider)
-        if (!bannerState.show || bannerState.asset == null) {
+        mainHandler.removeCallbacks(bannerTick)
+        if (asset.isEmpty()) {
             banner.visibility = View.GONE
+            bannerShown = ""
             return
         }
-        val art = chromeArt.load(bannerState.asset)
-        if (art == null) {
-            banner.visibility = View.GONE
-            return
-        }
-        banner.setImageBitmap(art)
+        bannerPhase = state.phase
+        bannerTurn = state.current == 0
+        bannerStartMs = SystemClock.uptimeMillis()
+        bannerShown = ""
         banner.visibility = View.VISIBLE
-        mainHandler.postDelayed(bannerHider, 1500)
+        runBannerTick()
+        mainHandler.postDelayed(bannerHider, PhaseBannerPresenter.SHOW_MS)
+    }
+
+    /**
+     * T54 (S17): keeps the banner on the sprite [PhaseBannerPresenter]
+     * selects - step 0 is the plain phase art, 1..7 are Battle Phase's
+     * shipped バトルきらり sparkle frames (`e_ba_<b|r>1..7`), two 30 Hz frames
+     * each, exactly the cadence the original capture pulses at.
+     */
+    private fun runBannerTick() {
+        if (!::banner.isInitialized) return
+        val frame = PhaseBannerPresenter.frame(
+            elapsedMs = SystemClock.uptimeMillis() - bannerStartMs,
+            phase = bannerPhase,
+            playerTurn = bannerTurn,
+        )
+        if (!frame.visible) {
+            banner.visibility = View.GONE
+            return
+        }
+        if (frame.asset != bannerShown) {
+            val art = chromeArt.loadColorKey(frame.asset)
+            if (art == null) {
+                banner.visibility = View.GONE
+                return
+            }
+            banner.setImageBitmap(art)
+            bannerShown = frame.asset
+        }
+        mainHandler.postDelayed(bannerTick, 16L)
     }
 
     /**
