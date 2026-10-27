@@ -20,11 +20,11 @@ class PopupBubblePresenterTest {
     fun `single primary bubble overlaps the card top and centres on it`() {
         val items = listOf(PopupItem("summon", "¡Convocar!", true))
         val b = PopupBubblePresenter.layout(items, anchor).single()
-        assertEquals(9f, b.y - anchor.top, 0.001f)
+        assertEquals(12f, b.y - anchor.top, 0.001f)
         assertEquals((anchor.left + anchor.right) / 2f, b.cx, 0.001f)
-        // measured: ¡Convocar! = 10 glyphs -> 58 px wide
-        assertEquals(10 * 5.4f + 4f, b.w, 0.001f)
-        assertEquals(19f, b.h, 0.001f)
+        // scaled ~1.35x (T40/S14.3): ¡Convocar! = 10 glyphs -> 81 px wide
+        assertEquals(10 * 7.3f + 8f, b.w, 0.001f)
+        assertEquals(26f, b.h, 0.001f)
     }
 
     @Test
@@ -36,7 +36,7 @@ class PopupBubblePresenterTest {
         val mid = PopupBubblePresenter.layout(
             listOf(PopupItem("summon", "Invocar", true)), anchor,
         ).single()
-        assertEquals(7 * 5.4f + 4f, mid.w, 0.001f)
+        assertEquals(7 * 7.3f + 8f, mid.w, 0.001f)
         val long = PopupBubblePresenter.layout(
             listOf(PopupItem("x", "Una etiqueta muy larga de accion", true)), anchor,
         ).single()
@@ -50,9 +50,9 @@ class PopupBubblePresenterTest {
         ).single()
         assertEquals(3, b.chain.size)
         val o = b.chain
-        assertEquals(12f, o[0].width, 0.001f)
-        assertEquals(8f, o[1].width, 0.001f)
-        assertEquals(5f, o[2].width, 0.001f)
+        assertEquals(16f, o[0].width, 0.001f)
+        assertEquals(11f, o[1].width, 0.001f)
+        assertEquals(7f, o[2].width, 0.001f)
         val cx0 = (o[0].left + o[0].right) / 2f
         val cx1 = (o[1].left + o[1].right) / 2f
         val cx2 = (o[2].left + o[2].right) / 2f
@@ -74,7 +74,7 @@ class PopupBubblePresenterTest {
         assertEquals(2, bubbles.size)
         assertEquals("Invocar", bubbles[0].label)
         assertEquals("Set", bubbles[1].label)
-        assertEquals(9f, bubbles[0].y - anchor.top, 0.001f)
+        assertEquals(12f, bubbles[0].y - anchor.top, 0.001f)
         assertEquals(
             PopupBubblePresenter.PITCH,
             bubbles[0].y - bubbles[1].y, 0.001f,

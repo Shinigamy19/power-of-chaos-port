@@ -474,19 +474,21 @@ class DuelView(
 
     /**
      * T28 fallback (only when the font sheets fail to load): the
-     * measured text render - cyan ATK, maroon DEF, centred line,
-     * baseline = slot.bottom - 2 (T28 measured).
+     * measured text render, centred line, baseline = slot.bottom - 2
+     * (T28 measured). T39 (S14.2): all glyphs WHITE - the original
+     * only colors ATK/DEF when the value is MODIFIED; the fallback
+     * shows unmodified stats, so celeste/maroon are gone here too.
      */
     private fun drawStatsFallbackText(canvas: Canvas, slot: FrameRect, atk: Int, def: Int?) {
         val atkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = 15f
-            color = Color.rgb(120, 240, 255)
-            setShadowLayer(1.5f, 1.5f, 1.5f, Color.rgb(3, 60, 128))
+            color = Color.WHITE
+            setShadowLayer(1.5f, 1.5f, 1.5f, Color.rgb(0, 0, 0))
         }
-        val slashPaint = Paint(atkPaint).apply { color = Color.rgb(70, 70, 70) }
+        val slashPaint = Paint(atkPaint).apply { color = Color.WHITE }
         val defPaint = Paint(atkPaint).apply {
-            color = Color.rgb(200, 120, 155)
-            setShadowLayer(1.5f, 1.5f, 1.5f, Color.rgb(72, 0, 18))
+            color = Color.WHITE
+            setShadowLayer(1.5f, 1.5f, 1.5f, Color.rgb(0, 0, 0))
         }
         val atkStr = "$atk"
         val midStr = " / "

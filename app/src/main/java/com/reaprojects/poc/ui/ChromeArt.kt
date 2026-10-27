@@ -242,10 +242,17 @@ class ChromeArt(private val packDirs: List<File>, private val charDir: String) {
          * input array is never mutated and non-key pixels are preserved
          * bit for bit.
          */
-        fun keyPixels(pixels: IntArray, keyColor: Int): IntArray =
-            IntArray(pixels.size) { i ->
+        fun keyPixels(pixels: IntArray, keyColor: Int): IntArray {
+            // T43 (S14.6): mask the KEY too, not only the pixel - callers
+            // may pass 32-bit colors (Color.WHITE = 0xFFFFFFFF), which
+            // never matched the 24-bit pixel mask and left white mattes
+            // unkeyed (the deck pile's white wedge through the chassis'
+            // green hole).
+            val key = keyColor and 0x00FFFFFF
+            return IntArray(pixels.size) { i ->
                 // Bitmap pixel format is ARGB: mask keeps RGB, drops alpha.
-                if ((pixels[i] and 0x00FFFFFF) == keyColor) 0 else pixels[i]
+                if ((pixels[i] and 0x00FFFFFF) == key) 0 else pixels[i]
             }
+        }
     }
 }

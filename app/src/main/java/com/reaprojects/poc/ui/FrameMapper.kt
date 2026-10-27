@@ -469,6 +469,14 @@ object DuelFrame {
      * label follows the samemirroring as the art.
      */
     const val HAND_X0 = 271f
+
+    /**
+     * T38 (S14.1, measured hv201/m4, L77): the original's selected
+     * hand card lifts so its top goes 529 -> ~469 (60 px) and wears
+     * the celeste #5CDCE8 staple; the rail runs ~96 px down the card.
+     */
+    const val HAND_SELECTED_LIFT = 60f
+    const val HAND_SELECTED_RAIL_H = 96f
     const val HAND_TOP = 529f
     const val HAND_WIDTH = 93f
     const val HAND_HEIGHT = 135f

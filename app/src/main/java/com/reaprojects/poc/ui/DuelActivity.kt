@@ -5,7 +5,9 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.os.Bundle
@@ -182,6 +184,8 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var banner: ImageView
     private lateinit var turnWordmark: TextView
     private lateinit var turnFlash: View
+    /** T42 (S14.5): selected-hand card lifted outside the scroll view. */
+    private lateinit var liftedCard: ImageView
     /** T36 (S13.5): pill-column flip on turn-owner change. */
     private lateinit var flip: FlipPresenter
     private val flipTick = Runnable { runFlipTick() }
@@ -262,6 +266,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         // Cut-in state machine (T11f): maps the SAME diff events onto the
         // summon/attack overlay + floating damage number.
         cutIn = CutInPresenter(pack.game)
+        // T44 (S14.7): in the real duel only the rival's actions get
+        // character cut-ins; the demo (AI vs AI) animates every seat
+        // exactly like the original's demo loop.
+        cutIn.suppressHumanInitiated = !demoMode
         battleFx = BattleFxPresenter()
         turnBanner = TurnBannerPresenter()
         flip = FlipPresenter()
@@ -531,9 +539,18 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         )
 
         // Own hand: full-width bottom row, horizontally scrollable.
-        handStrip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        // T38 (S14.1): the selected card LIFTS ~60 px above the strip
+        // (measured hv201: top 529 -> 469) with a celeste staple, so
+        // the strip must not clip its children upward.
+        handStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            clipChildren = false
+            clipToPadding = false
+        }
         handScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
+            clipChildren = false
+            clipToPadding = false
             addView(handStrip)
         }
         frameContainer.addView(
@@ -543,6 +560,20 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 DuelFrame.HAND_VIEWPORT.width, DuelFrame.HAND_VIEWPORT.height,
             ),
         )
+        // T42 (S14.5): the lifted card lives OUTSIDE the scroll view -
+        // the HorizontalScrollView clips its content to its own top
+        // edge (525) no matter the clip flags, which sliced the raised
+        // card (measured: rails only visible from y525). The overlay is
+        // a plain frameContainer child (full-frame bounds) holding the
+        // selected card at its rect -60 px with the staple; the strip
+        // slot renders invisible underneath.
+        liftedCard = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+        }
+        frameContainer.addView(liftedCard, frameLayout(0f, 0f, 1f, 1f))
 
         // Floating hint bar (attack/tribute flows keep their exact texts,
         // styled like the original's small notices).
@@ -740,13 +771,19 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         // the game's standard green-gray matte (141,179,40), measured
         // byte-identical across the three games).
         val FONT_MATTE = 0xFF8DB328.toInt()
+        // T39 (S14.2, L77): ATK/DEF digits render WHITE (the original's
+        // `duel_fontm`); the celeste `_b` and red `_r` sheets are
+        // reserved for MODIFIED values - the engine state does not
+        // expose stat modifiers yet, so every stat is unmodified (the
+        // slash comes from fontm's own cell 10).
+        val FONT_WHITE = "duel/font/duel_fontm"
         val sheetArt = DuelView.SheetArt(
             deck = chromeArt.loadColorKey("duel/card/deck"),
             grave = chromeArt.loadColorKey("duel/card/grave"),
             shadow = chromeArt.loadKeyed("duel/card/deck_shadow", Color.WHITE),
-            statsAtk = chromeArt.loadKeyed("duel/font/duel_fontm_b", FONT_MATTE),
-            statsDef = chromeArt.loadKeyed("duel/font/duel_fontm_r", FONT_MATTE),
-            statsSlash = chromeArt.loadKeyed("duel/font/duel_fontm_k", FONT_MATTE),
+            statsAtk = chromeArt.loadKeyed(FONT_WHITE, FONT_MATTE),
+            statsDef = chromeArt.loadKeyed(FONT_WHITE, FONT_MATTE),
+            statsSlash = chromeArt.loadKeyed(FONT_WHITE, FONT_MATTE),
             counts = chromeArt.loadKeyed("duel/font/duel_fonts", FONT_MATTE),
             // T32 (S13.1): battle motion art - red damage digits (green
             // matte), the impact sprite and the shipped 7-frame
@@ -1331,16 +1368,30 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         prevTurnSide = side
         // First publish seeds the side; a real change fires the sequence.
         if (prev == null || prev == side || state.over) return
+        // T41 (S14.4, L78): the original plays ONE turn-change effect,
+        // chosen at random - the port used to fire the wordmark + the
+        // blue flash + the pill flip TOGETHER. All three are timer
+        // driven, so the chosen one advances on its own after the
+        // turn_change audio (no tap), matching the original.
         turnBanner.cancel()
-        turnBanner.flash()
-        turnBanner.onTurnChanged()
-        mainHandler.removeCallbacks(turnBannerTick)
-        mainHandler.post(turnBannerTick)
-        // T36: the pill column flips owner color with the turn
-        // (phase.txt pha_b_*/pha_r_* nine-frame sheets, L76).
-        flip.onOwnerChanged(toOpponent = side == 1)
-        mainHandler.removeCallbacks(flipTick)
-        mainHandler.post(flipTick)
+        flip.cancel()
+        when (kotlin.random.Random.nextInt(3)) {
+            0 -> {
+                turnBanner.onTurnChanged()
+                mainHandler.removeCallbacks(turnBannerTick)
+                mainHandler.post(turnBannerTick)
+            }
+            1 -> {
+                turnBanner.flash()
+                mainHandler.removeCallbacks(turnBannerTick)
+                mainHandler.post(turnBannerTick)
+            }
+            else -> {
+                flip.onOwnerChanged(toOpponent = side == 1)
+                mainHandler.removeCallbacks(flipTick)
+                mainHandler.post(flipTick)
+            }
+        }
     }
 
     /** Drives every pill through the nine-frame flip sheet, then static. */
@@ -1400,6 +1451,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
     private fun renderHandStrip(state: DuelState) {
         handStrip.removeAllViews()
+        if (::liftedCard.isInitialized) liftedCard.visibility = View.GONE
         val cards = state.hand[0]
         // Raw frame px inside the virtual 800x600 frame: dp() here
         // multiplied by density (~2.5 on the emulator) and oversize the
@@ -1426,7 +1478,12 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 setPadding(0, 0, (pitch - DuelFrame.HAND_WIDTH).toInt().coerceAtLeast(0), 0)
                 if (index == selectedHandIndex) {
-                    setBackgroundColor(0xFFE0B040.toInt())
+                    // T42 (S14.5): the lifted copy is drawn by the
+                    // overlay OUTSIDE the scroll view (the HSW clipped
+                    // the raised card at its top edge); the strip slot
+                    // stays invisible but clickable, so tapping the
+                    // lifted card reselects the same card.
+                    alpha = 0f
                 }
                 setImageBitmap(fullArt(id))
                 setOnClickListener { selectHand(index) }
@@ -1439,7 +1496,43 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             // pitch, top and visible fraction as orig_c_frame.png).
             handStrip.addView(image)
         }
+        // T42/T38: the selected card re-drawn lifted over the field.
+        val selected = selectedHandIndex
+        if (selected in 0 until count && ::liftedCard.isInitialized) {
+            val rect = DuelFrame.handCardRect(selected, count)
+            liftedCard.layoutParams = frameLayout(rect.left, rect.top, rect.width, rect.height)
+            liftedCard.setImageBitmap(fullArt(cards[selected]))
+            liftedCard.foreground = stapleDrawable()
+            liftedCard.translationY = -DuelFrame.HAND_SELECTED_LIFT
+            liftedCard.alpha = 1f
+            liftedCard.visibility = View.VISIBLE
+        }
     }
+
+    /**
+     * T38 (S14.1): the original's selection staple over a lifted hand
+     * card (measured hv201, L77): a celeste #5CDCE8 top bar across the
+     * card + two ~96 px side rails at its edges (the capture shows a
+     * 101 px top bar with rails ~4 px outside a 93 px card; the rails
+     * sit at the art edges here so the foreground stays unclipped).
+     */
+    private fun stapleDrawable(): android.graphics.drawable.Drawable =
+        object : android.graphics.drawable.Drawable() {
+            private val paint = Paint().apply { color = STAPLE_COLOR }
+            override fun draw(canvas: Canvas) {
+                val w = DuelFrame.HAND_WIDTH.toInt()
+                canvas.drawRect(0f, 0f, w.toFloat(), STAPLE_BAR_H, paint)
+                canvas.drawRect(0f, 0f, STAPLE_RAIL_W, DuelFrame.HAND_SELECTED_RAIL_H, paint)
+                canvas.drawRect(
+                    w - STAPLE_RAIL_W, 0f, w.toFloat(), DuelFrame.HAND_SELECTED_RAIL_H, paint,
+                )
+            }
+
+            override fun setAlpha(alpha: Int) = Unit
+            override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) = Unit
+            @Deprecated("Deprecated in android.graphics")
+            override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
+        }
 
     private fun updateDetail(card: CatalogCard?) {
         val content = DetailPresenter.present(card)
@@ -1760,6 +1853,11 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
          */
         const val TURN_WORDMARK = "TURNO DEL SIGUIENTE JUGADOR"
         const val TURN_WORDMARK_SIZE_PX = 34f
+
+        /** T38 (S14.1): selection staple colors/geometry (measured hv201). */
+        private val STAPLE_COLOR = 0xFF5CDCE8.toInt()
+        private const val STAPLE_BAR_H = 3f
+        private const val STAPLE_RAIL_W = 3f
         const val EXTRA_AI_LEVEL = "ai_level"
         const val EXTRA_FULL_DECK = "full_deck"
 

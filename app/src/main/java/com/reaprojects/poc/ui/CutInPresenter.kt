@@ -79,6 +79,15 @@ class CutInPresenter(
     /** Overflow slot: latest rate-limited candidate, flushed by [tick]. */
     private var pending: Candidate? = null
 
+    /**
+     * T44 (S14.7, L78): the original plays the character cut-ins ONLY
+     * for the RIVAL's actions (verified interactively: the human's
+     * summon showed no announce - series bb - while the rival's did).
+     * Set false in demo mode, where the AI plays both seats and every
+     * actor is "the rival" (the original's demo animates everything).
+     */
+    var suppressHumanInitiated: Boolean = true
+
     // ------------------------------------------------------------- events
 
     /** Handles one diff batch (the Activity's delivery shape). */
@@ -127,10 +136,20 @@ class CutInPresenter(
         val others = mutableListOf<Candidate>()
         for (event in events) {
             when (event) {
-                is PocEvent.MonsterSummoned -> summon = summonCandidate(event)
+                is PocEvent.MonsterSummoned -> {
+                    // T44: human seat summons never animate; the rival's do.
+                    if (!(suppressHumanInitiated && event.side == 0)) {
+                        summon = summonCandidate(event)
+                    }
+                }
                 is PocEvent.Damage -> {
                     latestDamage = event
-                    others += reactionCandidate(event)
+                    // T44: damage the RIVAL took from the human's attack
+                    // is a human-initiated reaction (victim side 1); the
+                    // rival hurting US (victim side 0) keeps animating.
+                    if (!(suppressHumanInitiated && event.side == 1)) {
+                        others += reactionCandidate(event)
+                    }
                 }
                 is PocEvent.DuelWon -> others += winCandidate(event)
                 else -> Unit

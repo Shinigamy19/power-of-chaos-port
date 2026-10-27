@@ -27,7 +27,13 @@ class CutInPresenterTest {
 
     private var now = 0L
 
-    private fun presenter(game: String) = CutInPresenter(game, clock = { now })
+    /**
+     * Mapping tests below predate T44 and pin WHICH art each event
+     * maps to; the rival-only gate (new in T44) gets its own tests at
+     * the bottom with the production default.
+     */
+    private fun presenter(game: String) =
+        CutInPresenter(game, clock = { now }).apply { suppressHumanInitiated = false }
 
     // ------------------------------------------------------ summon mapping
 
@@ -393,6 +399,31 @@ class CutInPresenterTest {
         assertEquals("700", model.text)
         assertEquals(42, model.detailCardId)
         assertNotNull(model.scene)
+    }
+
+    // --------------------------------------------------- T44 rival-only gate
+
+    @Test
+    fun `only the rival's actions animate cut-ins by default`() {
+        // Production default (L78/S14.7): the human's summon and the
+        // rival's own damage (from the human's attack) show nothing;
+        // the rival's summon and the rival hurting US keep animating.
+        val p = CutInPresenter("yugi", clock = { now })
+        assertNull("human summon suppressed", p.onEvent(PocEvent.MonsterSummoned(0, 42)))
+        assertNull(
+            "rival damaged by us suppressed",
+            p.onEvent(PocEvent.Damage(1, 800, direct = false)),
+        )
+        assertNotNull("rival summon animates", p.onEvent(PocEvent.MonsterSummoned(1, 7)))
+        now = 5000L
+        assertNotNull("rival hurting us animates", p.onEvent(PocEvent.Damage(0, 500, direct = false)))
+    }
+
+    @Test
+    fun `demo mode animates every seat like the original demo`() {
+        val p = CutInPresenter("yugi", clock = { now }).apply { suppressHumanInitiated = false }
+        assertNotNull(p.onEvent(PocEvent.MonsterSummoned(0, 42)))
+        assertNotNull(p.onEvent(PocEvent.Damage(1, 800, direct = false)))
     }
 
     // -------------------------------------------------- unmapped / no crash

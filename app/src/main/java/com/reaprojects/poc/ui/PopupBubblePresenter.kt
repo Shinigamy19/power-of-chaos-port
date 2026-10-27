@@ -18,6 +18,10 @@ package com.reaprojects.poc.ui
  *
  * ## Port adaptation (documented)
  *
+ * S14.3/T40 (L77): the user asked for the bubbles
+ * to be a bit bigger - geometry scaled ~1.35x from the measured
+ * original (H 19->26, text 13->17, chain/pitch scaled with it).
+ *
  * Touch has no cursor and the port's verified interaction keeps a
  * multi-item action list, so each item becomes its OWN bubble stacked
  * ABOVE the anchored card: item 0 (primary) sits closest to the card
@@ -86,28 +90,28 @@ object PopupBubblePresenter {
     private fun chainH(step: Int): Float = CHAIN_H[step]
 
     /** Bubble ellipse height (measured m4/hv201: ~19 px). */
-    const val H = 19f
+    const val H = 26f
 
     /** Measured text run: ~5.4 px per glyph at the original's bold. */
-    const val GLYPH_W = 5.4f
+    const val GLYPH_W = 7.3f
 
     /** Measured: ¡Convocar! = 58 px wide for 10 glyphs -> 4 px padding. */
-    const val PADDING_X = 4f
-    const val MIN_W = 34f
-    const val MAX_W = 220f
+    const val PADDING_X = 8f
+    const val MIN_W = 46f
+    const val MAX_W = 280f
 
     /** The primary bubble overlaps the card top by this much (m4: +9). */
-    const val BUBBLE_OVERLAP = 9f
+    const val BUBBLE_OVERLAP = 12f
 
     /** Vertical pitch between stacked bubbles (bubble + chain + gap). */
-    const val PITCH = 36f
+    const val PITCH = 47f
 
     /** Thought-chain geometry (measured 12/8/5 px ovals, shrinking). */
     const val CHAIN_OVALS = 3
-    val CHAIN_W = floatArrayOf(12f, 8f, 5f)
-    val CHAIN_H = floatArrayOf(5f, 4f, 3f)
-    const val CHAIN_GAP = 2f
-    const val CHAIN_STEP_H = 6f
-    const val CHAIN_DX = 14f
-    const val CHAIN_DRIFT = 3f
+    val CHAIN_W = floatArrayOf(16f, 11f, 7f)
+    val CHAIN_H = floatArrayOf(7f, 5f, 4f)
+    const val CHAIN_GAP = 3f
+    const val CHAIN_STEP_H = 8f
+    const val CHAIN_DX = 18f
+    const val CHAIN_DRIFT = 4f
 }

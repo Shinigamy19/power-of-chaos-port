@@ -100,16 +100,16 @@ class BubblePopupView(
 
     companion object {
         /** Measured: the original's bubble outline is ~1.5 px. */
-        private const val OUTLINE_PX = 1.5f
+        private const val OUTLINE_PX = 2f
 
         /** Measured text: ~13 px bold caps inside a 19 px ellipse. */
-        const val TEXT_PX = 13f
+        const val TEXT_PX = 17f
 
         /** Inner breathing room before the fit-shrink kicks in. */
-        private const val TEXT_FIT_PAD = 6f
+        private const val TEXT_FIT_PAD = 8f
 
         /** Baseline nudge so the caps sit vertically centred (measured). */
-        private const val TEXT_BASELINE_FUDGE = 4.5f
+        private const val TEXT_BASELINE_FUDGE = 6f
 
         private const val DISABLED_ALPHA = 0.45f
     }
