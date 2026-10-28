@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- LAN duels (S18/T55): raw TCP sockets + UDP discovery. INTERNET is
+         required even for same-Wi-Fi connections; no server is involved. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <application
         android:label="Power of Chaos"
         android:allowBackup="false"
@@ -62,6 +67,15 @@
         <activity
             android:name=".ui.RpsActivity"
             android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- LAN lobby (S18/T55): host/join a two-phone duel. exported=true
+             (like DuelActivity) so the device harness can open the lobby from
+             adb; it declares no intent filter, so only explicit starts reach it. -->
+        <activity
+            android:name=".ui.LanLobbyActivity"
+            android:exported="true"
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden" />
     </application>

@@ -36,9 +36,14 @@ import com.reaprojects.poc.deck.DeckValidator
 import com.reaprojects.poc.duel.DemoEvent
 import com.reaprojects.poc.duel.DemoLog
 import com.reaprojects.poc.duel.DuelController
+import com.reaprojects.poc.duel.DuelSession
 import com.reaprojects.poc.engine.ActionErrors
 import com.reaprojects.poc.engine.DuelState
 import com.reaprojects.poc.engine.NativeEngine
+import com.reaprojects.poc.net.LanGuestSession
+import com.reaprojects.poc.net.LanHandoff
+import com.reaprojects.poc.net.LanRole
+import com.reaprojects.poc.net.PvpHostSession
 import java.io.File
 import java.util.Random
 import java.util.concurrent.ExecutorService
@@ -85,7 +90,17 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var repo: PackRepository
     private lateinit var pack: PackRepository.Pack
     private lateinit var collection: CollectionStore
-    private lateinit var controller: DuelController
+    /**
+     * Whatever drives this duel: the single-player AI controller or a LAN
+     * session (S18/T55). Every intent call site is unchanged.
+     */
+    private lateinit var controller: DuelSession
+
+    /** S18/T55: true when this duel runs over the LAN (no AI, no rewards). */
+    private var networkMode = false
+    private var peerName = ""
+    /** "HOST"/"GUEST" while [networkMode]; the LAN diagnostic tag. */
+    private var lanRoleName = ""
     private lateinit var duelView: DuelView
     private lateinit var chromeArt: ChromeArt
     private lateinit var catalogById: Map<Int, CatalogCard>
@@ -259,6 +274,37 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         buildUi()
         duelView.slotTapListener = this
 
+        // S18/T55: LAN mode. The lobby negotiated game/seed/starting player
+        // and parked the OPEN socket in LanHandoff; a missing deal means the
+        // hand-off did not survive (process death), so say so instead of
+        // opening a dead connection.
+        val lanRole = LanRole.fromExtra(intent.getStringExtra(EXTRA_LAN_ROLE))
+        val lanDeal = if (lanRole != null) LanHandoff.take() else null
+        if (lanRole != null && lanDeal == null) {
+            networkMode = true
+            AlertDialog.Builder(this)
+                .setTitle("Conexión perdida")
+                .setMessage(
+                    "El duelo en red ya no está disponible. Volvé a crearlo desde " +
+                        "Modo Duelo > Duelo LAN.",
+                )
+                .setPositiveButton("Salir") { _, _ -> finish() }
+                .setCancelable(false)
+                .show()
+            return
+        }
+        networkMode = lanDeal != null
+        peerName = lanDeal?.peerName ?: ""
+        lanRoleName = lanDeal?.role?.name ?: ""
+        if (networkMode) {
+            // LanDiag: one line per side so a device log proves which seat a
+            // screen is rendering and that the snapshot arrived over the wire.
+            Log.i(LAN_TAG, "duel role=$lanRoleName peer=$peerName game=$game")
+        }
+        // A LAN duel has no demo seat: both seats are human, so the
+        // rival-only animation rule (T44/S14.7) stays on.
+        if (networkMode) demoMode = false
+
         // Startup work BELOW happens after setContentView; the chrome
         // bitmaps themselves are decoded on the executor and posted
         // back, so they never block the first frame either.
@@ -316,37 +362,61 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             PackRepository.poolsMasks(pack.poolsBin),
             Games.bit(game),
         )
-        deckPlan.notice?.let {
-            Toast.makeText(this, it, Toast.LENGTH_LONG).show()
+        if (!networkMode) {
+            deckPlan.notice?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
         }
-        // T24 (S12.2): the game's own starter deck ships as the pack's
-        // player.ydc (validated for this pool at load time); only packs
-        // without one fall back to a random bundle deck as before.
-        val playerDeck = pack.playerDeck ?: repo.opponentDeck(pack, random)
-        val aiDeck = repo.opponentDeck(pack, random)
-
         // Chrome bitmaps decoded off the UI thread, posted back (L35).
         executor.execute { loadChromeArt() }
 
-        controller = DuelController(
-            engine = NativeEngine,
-            playerDeckYdc = playerDeck,
-            playerDeckIds = deckPlan.ids,
-            aiDeckYdc = aiDeck,
-            aiLevel = aiLevel,
-            seed = System.nanoTime(),
-            poolsHandle = poolsHandle,
-            gameOrdinal = Games.ordinal(game),
-            fullDeck = fullDeck,
-            startingPlayer = startingPlayer,
-            collectionHandle = collection.handle,
-            onPersistCollection = { collection.persist() },
-            executor = executor,
-            deliver = { runnable -> mainHandler.post(runnable) },
-            listener = this,
-            demo = demoMode,
-            demoGame = game,
-        )
+        if (networkMode) {
+            // LAN duel (S18/T55): the lobby already validated BOTH decks and
+            // chose the starting player. The host owns the native duel; the
+            // guest only renders snapshots and forwards intents. No rewards.
+            val deal = lanDeal!!
+            controller = when (deal.role) {
+                LanRole.HOST -> PvpHostSession(
+                    engine = NativeEngine,
+                    localDeckIds = deal.localDeck,
+                    peerDeckIds = deal.peerDeck ?: IntArray(0),
+                    seed = deal.seed,
+                    startingPlayer = deal.startingPlayer,
+                    channel = deal.channel,
+                    deliver = { runnable -> mainHandler.post(runnable) },
+                    listener = this,
+                )
+                LanRole.GUEST -> LanGuestSession(
+                    channel = deal.channel,
+                    deliver = { runnable -> mainHandler.post(runnable) },
+                    listener = this,
+                )
+            }
+            Toast.makeText(this, "Duelo en red contra $peerName", Toast.LENGTH_LONG).show()
+        } else {
+            // T24 (S12.2): the game's own starter deck ships as the pack's
+            // player.ydc (validated for this pool at load time); only packs
+            // without one fall back to a random bundle deck as before.
+            val playerDeck = pack.playerDeck ?: repo.opponentDeck(pack, random)
+            val aiDeck = repo.opponentDeck(pack, random)
+            controller = DuelController(
+                engine = NativeEngine,
+                playerDeckYdc = playerDeck,
+                playerDeckIds = deckPlan.ids,
+                aiDeckYdc = aiDeck,
+                aiLevel = aiLevel,
+                seed = System.nanoTime(),
+                poolsHandle = poolsHandle,
+                gameOrdinal = Games.ordinal(game),
+                fullDeck = fullDeck,
+                startingPlayer = startingPlayer,
+                collectionHandle = collection.handle,
+                onPersistCollection = { collection.persist() },
+                executor = executor,
+                deliver = { runnable -> mainHandler.post(runnable) },
+                listener = this,
+                demo = demoMode,
+                demoGame = game,
+            )
+        }
         controller.start()
     }
 
@@ -1346,6 +1416,14 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     // ------------------------------------------------------- rendering
 
     override fun onState(state: DuelState) {
+        if (networkMode) {
+            Log.i(
+                LAN_TAG,
+                "state role=$lanRoleName current=${state.current} phase=${state.phase} " +
+                    "lp=${state.lp} hand=${state.hand[0].size} window=${state.window.open} " +
+                    "over=${state.over} winner=${state.winner}",
+            )
+        }
         prevState = this.state
         this.state = state
         if (!duelBegun) {
@@ -1427,6 +1505,16 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
      * and the end of the victory sequence.
      */
     private fun showEndDialogs(winner: Int) {
+        if (networkMode) {
+            // S18/T55: a LAN duel grants no collection cards (user decision);
+            // the result is the whole payoff.
+            when (winner) {
+                0 -> showEndDialog("¡Ganaste!", "Le ganaste el duelo en red a $peerName.")
+                1 -> showEndDialog("Derrota", "Te ganó $peerName en el duelo en red.")
+                else -> showEndDialog("Empate", "El duelo en red terminó sin ganador.")
+            }
+            return
+        }
         if (winner == 0) {
             // The controller delivers onReward right after this state.
             mainHandler.post { showRewardDialog() }
@@ -1869,7 +1957,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         if (dialogShown) return
         dialogShown = true
         AlertDialog.Builder(this)
-            .setTitle("Error")
+            .setTitle(if (networkMode) "Conexión" else "Error")
             .setMessage(message)
             .setPositiveButton("Salir") { _, _ -> finish() }
             .setCancelable(false)
@@ -2194,6 +2282,12 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
         /** Demo auto-play (T9a/S9): `adb shell am start ... --ez demo true`. */
         const val EXTRA_DEMO = "demo"
+
+        /** S18/T55: "host" | "guest"; the deal itself travels via LanHandoff. */
+        const val EXTRA_LAN_ROLE = "lan_role"
+
+        /** Logcat tag of the LAN diagnostic lines (device verification). */
+        const val LAN_TAG = "PoCLan"
         const val DEMO_OVERLAY_DONE = "DEMO COMPLETADA"
         const val DEMO_OVERLAY_FAILED = "DEMO FALLIDA"
         const val DEFAULT_AI_LEVEL = 5
@@ -2220,6 +2314,15 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                     .putExtra(EXTRA_AI_LEVEL, aiLevel)
                     .putExtra(EXTRA_FULL_DECK, fullDeck)
                     .putExtra(EXTRA_STARTING_PLAYER, startingPlayer),
+            )
+        }
+
+        /** LAN entry point (S18/T55): the lobby already parked the deal. */
+        fun startLan(context: android.content.Context, game: String, role: LanRole) {
+            context.startActivity(
+                Intent(context, DuelActivity::class.java)
+                    .putExtra(EXTRA_GAME, game)
+                    .putExtra(EXTRA_LAN_ROLE, role.extra),
             )
         }
     }

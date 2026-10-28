@@ -42,10 +42,18 @@ sealed class TitleTarget {
 
     /**
      * Engine-scope mode not built yet (tournament ladder, replay
-     * recording, scripted tutorial, LAN play): the screen shows the
-     * honest "Próximamente" dialog instead of dead navigation.
+     * recording, scripted tutorial): the screen shows the honest
+     * "Próximamente" dialog instead of dead navigation.
      */
     data class ComingSoon(val game: String, val label: String) : TitleTarget()
+
+    /**
+     * "Duelo LAN entre 2 jugadores" (S18/T55): opens the LAN lobby
+     * ([com.reaprojects.poc.ui.LanLobbyActivity]) for THIS game's pack -
+     * the row exists in the original yugi/kaiba submenu art and was a
+     * "Próximamente" until LAN play was built.
+     */
+    data class OpenLanLobby(val game: String) : TitleTarget()
 
     data class DeckEditor(val game: String) : TitleTarget()
     data class Collection(val game: String) : TitleTarget()
@@ -167,14 +175,15 @@ class TitlePresenter(private val game: String) {
     }
 
     /**
-     * Destination of one submenu row: only Duelo Individual is built
-     * (existing RPS flow, unchanged intent); every other painted mode
-     * is engine scope that does not exist yet (tournament ladder,
-     * replay recording, scripted tutorial, LAN play) and maps to the
-     * honest "Próximamente" dialog.
+     * Destination of one submenu row: Duelo Individual keeps the RPS flow
+     * and Duelo LAN opens the two-phone lobby (S18/T55); the remaining
+     * painted modes are engine scope that does not exist yet (tournament
+     * ladder, replay recording, scripted tutorial) and map to the honest
+     * "Próximamente" dialog.
      */
     fun duelTargetFor(entry: DuelEntry): TitleTarget = when (entry) {
         DuelEntry.INDIVIDUAL -> TitleTarget.StartRps(game)
+        DuelEntry.LAN -> TitleTarget.OpenLanLobby(game)
         else -> TitleTarget.ComingSoon(game, entry.label)
     }
 
@@ -192,8 +201,7 @@ class TitlePresenter(private val game: String) {
             "El modo Tutorial aún no está implementado en este port: " +
                 "falta el guion de tutorial del original."
         DuelEntry.LAN ->
-            "El modo Duelo LAN aún no está implementado en este port: " +
-                "falta la conexión entre dos jugadores."
+            error("Duelo LAN navega al lobby de red, nunca a Próximamente")
         DuelEntry.INDIVIDUAL ->
             error("Duelo Individual navega al RPS, nunca a Próximamente")
     }

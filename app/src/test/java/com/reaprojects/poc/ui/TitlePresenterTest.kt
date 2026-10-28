@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /**
@@ -390,7 +391,7 @@ class TitlePresenterTest {
     }
 
     @Test
-    fun `duel submenu entry destinations - only Duelo Individual is built`() {
+    fun `duel submenu entry destinations - Duelo Individual, Duelo LAN and the rest`() {
         for ((game, _) in Games.ALL) {
             val presenter = TitlePresenter(game)
             assertEquals(
@@ -400,6 +401,15 @@ class TitlePresenterTest {
             )
             for (entry in presenter.duelEntries) {
                 if (entry == DuelEntry.INDIVIDUAL) continue
+                if (entry == DuelEntry.LAN) {
+                    // S18/T55: LAN play is built - opens the two-phone lobby.
+                    assertEquals(
+                        "$game: Duelo LAN opens the LAN lobby",
+                        TitleTarget.OpenLanLobby(game),
+                        presenter.duelTargetFor(entry),
+                    )
+                    continue
+                }
                 assertEquals(
                     "$game/$entry -> honest coming-soon dialog",
                     TitleTarget.ComingSoon(game, entry.label),
@@ -443,10 +453,12 @@ class TitlePresenterTest {
                 "falta el guion de tutorial del original.",
             presenter.soonMessage(DuelEntry.TUTORIAL),
         )
-        assertEquals(
-            "El modo Duelo LAN aún no está implementado en este port: " +
-                "falta la conexión entre dos jugadores.",
-            presenter.soonMessage(DuelEntry.LAN),
-        )
+        // Duelo LAN is built (S18/T55): it must never reach this dialog.
+        try {
+            presenter.soonMessage(DuelEntry.LAN)
+            fail("Duelo LAN must not have a coming-soon message")
+        } catch (e: IllegalStateException) {
+            // expected: the target navigates to the lobby
+        }
     }
 }

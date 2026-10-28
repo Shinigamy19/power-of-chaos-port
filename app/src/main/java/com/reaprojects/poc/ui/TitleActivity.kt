@@ -530,6 +530,8 @@ class TitleActivity : Activity() {
             is TitleTarget.Options -> showOptionsDialog()
             is TitleTarget.ComingSoon ->
                 error("$target no sale del menú principal")
+            is TitleTarget.OpenLanLobby ->
+                error("Duelo LAN sale del submenú de duelo, no del menú principal")
             TitleTarget.Exit -> finish()
         }
     }
@@ -545,6 +547,7 @@ class TitleActivity : Activity() {
         when (val target = presenter.duelTargetFor(entry)) {
             is TitleTarget.StartRps ->
                 StartActivity.start(this, target.game, launch.aiLevel, launch.fullDeck)
+            is TitleTarget.OpenLanLobby -> LanLobbyActivity.start(this, target.game)
             is TitleTarget.ComingSoon -> showComingSoonDialog(entry)
             else -> error("$target no sale del submenú de duelo")
         }
