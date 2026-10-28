@@ -49,8 +49,31 @@ abstract class EngineBridge {
     /** Full UI snapshot as JSON (schema documented on stateJson in poc_jni.cpp). */
     abstract fun stateJson(handle: Long): String
 
+    /**
+     * LAN peer snapshot (S18/T55): the same schema rendered from `seat`'s
+     * point of view (row 0 = that seat, `current`/`winner`/`window.owner`
+     * remapped) with `can_act` computed for it and the RIVAL's hidden
+     * identities masked. Returns "{}" for an unknown handle or an
+     * out-of-range seat. Used ONLY to feed a network peer - the local
+     * single-player UI keeps [stateJson].
+     */
+    abstract fun stateJsonForSeat(handle: Long, seat: Int): String
+
     /** Parsed [stateJson]; overridable so tests hand-build DuelState objects. */
     open fun state(handle: Long): DuelState = DuelState.parse(stateJson(handle))
+
+    /**
+     * Starts a LAN duel (S18/T55) where BOTH seats are human: each deck is
+     * a card-id list already validated by the lobby. The native handle is
+     * built WITHOUT AI automations, so aiRunTurn/aiRespondWindow/aiStep
+     * answer 0. Returns 0 on failure.
+     */
+    abstract fun createPvpDuel(
+        seat0Ids: IntArray,
+        seat1Ids: IntArray,
+        seed: Long,
+        startingPlayer: Int = 0,
+    ): Long
 
     /**
      * Performs one player action. `kind` ∈ {summon, set_monster, set_st,

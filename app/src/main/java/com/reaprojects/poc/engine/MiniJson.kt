@@ -1,14 +1,20 @@
 package com.reaprojects.poc.engine
 
 /**
- * Minimal JSON reader: objects, arrays, strings (with escapes incl. \uXXXX),
- * numbers, booleans and null.
+ * Minimal JSON reader/writer: objects, arrays, strings (with escapes incl.
+ * \uXXXX), numbers, booleans and null.
  *
  * Why not org.json: it ships inside the Android runtime but NOT on the JVM
  * unit-test classpath, and the zero-new-dependency constraint rules out the
- * standalone org.json artifact. A ~150-line hand-rolled scanner keeps every
- * JSON-facing code path (state parsing, catalog parsing) JVM-testable with
- * zero dependencies. Malformed input throws IllegalArgumentException.
+ * standalone org.json artifact. A ~200-line hand-rolled scanner keeps every
+ * JSON-facing code path (state parsing, catalog parsing, LAN protocol)
+ * JVM-testable with zero dependencies. Malformed input throws
+ * IllegalArgumentException.
+ *
+ * [write] is the encoder used by the LAN wire protocol (S18/T55): it
+ * accepts Map<String, Any?>, Iterable, IntArray, String, Boolean, Int,
+ * Long, Double and null. Integral Doubles are written without a fractional
+ * part so a parse->write->parse round trip keeps Int-ness.
  */
 object MiniJson {
 
@@ -18,6 +24,73 @@ object MiniJson {
         p.skipWs()
         require(p.atEnd()) { "JSON: trailing content at offset ${p.pos}" }
         return value
+    }
+
+    fun write(value: Any?): String = StringBuilder(64).also { append(it, value) }.toString()
+
+    private fun append(sb: StringBuilder, value: Any?) {
+        when (value) {
+            null -> sb.append("null")
+            is String -> quote(sb, value)
+            is Boolean -> sb.append(if (value) "true" else "false")
+            is Int, is Long, is Short, is Byte -> sb.append(value.toString())
+            is Double -> {
+                require(value.isFinite()) { "JSON: non-finite number $value" }
+                if (value == Math.floor(value) && Math.abs(value) < 1e15) {
+                    sb.append(value.toLong().toString())
+                } else {
+                    sb.append(value.toString())
+                }
+            }
+            is Float -> append(sb, value.toDouble())
+            is Map<*, *> -> {
+                sb.append('{')
+                var first = true
+                for ((key, item) in value) {
+                    require(key is String) { "JSON: non-string object key $key" }
+                    if (!first) sb.append(',')
+                    first = false
+                    quote(sb, key)
+                    sb.append(':')
+                    append(sb, item)
+                }
+                sb.append('}')
+            }
+            is Iterable<*> -> {
+                sb.append('[')
+                var first = true
+                for (item in value) {
+                    if (!first) sb.append(',')
+                    first = false
+                    append(sb, item)
+                }
+                sb.append(']')
+            }
+            is IntArray -> append(sb, value.toList())
+            is LongArray -> append(sb, value.toList())
+            else -> throw IllegalArgumentException("JSON: cannot encode ${value::class.java}")
+        }
+    }
+
+    private fun quote(sb: StringBuilder, text: String) {
+        sb.append('"')
+        for (c in text) {
+            when (c) {
+                '"' -> sb.append("\\\"")
+                '\\' -> sb.append("\\\\")
+                '\n' -> sb.append("\\n")
+                '\r' -> sb.append("\\r")
+                '\t' -> sb.append("\\t")
+                '\b' -> sb.append("\\b")
+                '\u000C' -> sb.append("\\f")
+                else -> if (c < ' ') {
+                    sb.append("\\u").append(String.format("%04x", c.code))
+                } else {
+                    sb.append(c)
+                }
+            }
+        }
+        sb.append('"')
     }
 
     private class Parser(private val s: String) {

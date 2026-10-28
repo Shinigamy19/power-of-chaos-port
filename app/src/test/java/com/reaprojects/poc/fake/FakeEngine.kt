@@ -91,6 +91,16 @@ class FakeEngine : EngineBridge() {
     override fun stateJson(handle: Long): String =
         throw UnsupportedOperationException("FakeEngine tests use state() with hand-built states")
 
+    override fun stateJsonForSeat(handle: Long, seat: Int): String =
+        throw UnsupportedOperationException("LAN state views are covered by FakePvpEngine")
+
+    override fun createPvpDuel(
+        seat0Ids: IntArray,
+        seat1Ids: IntArray,
+        seed: Long,
+        startingPlayer: Int,
+    ): Long = throw UnsupportedOperationException("LAN duels are covered by FakePvpEngine")
+
     override fun state(handle: Long): DuelState =
         states.removeFirstOrNull()
             ?: throw AssertionError("FakeEngine: no scripted state left for state($handle)")

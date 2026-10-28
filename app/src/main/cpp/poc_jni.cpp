@@ -30,6 +30,26 @@
 // carry real ids/stats (local single-player data); the UI must not
 // display hidden values.
 //
+// -------- stateJsonForSeat(handle, seat) -> String (LAN, S18/T55) ------
+// Same schema rendered from `seat`'s point of view, for a NETWORK peer:
+//  - `hand`/`mon`/`st`/`gy`/`lp`/`deck` row 0 is `seat`, row 1 the rival;
+//  - `current`, `winner` and `window.owner` are remapped to that view
+//    (-1 stays -1);
+//  - `can_act` is computed for `seat` (so the peer's client gates its own
+//    buttons with the real engine legality);
+//  - the RIVAL's hidden identities are MASKED (hand ids and face-down
+//    card ids read 0) because those bytes cross the network: counts and
+//    face-down flags are public, identities are not. The local
+//    single-player view keeps real ids (stateJson above).
+// seat must be 0 or 1; any other value returns "{}".
+//
+// -------- createPvpDuel(seat0Ids, seat1Ids, seed, startingPlayer) ------
+// LAN duel (S18): both decks arrive as card-id lists (validated in the
+// lobby) and NEITHER seat carries an AI - the native handle has no
+// automation, so aiRunTurn/aiRespondWindow/aiStep are no-ops on it. The
+// engine's current_player() drives whose action is legal, exactly like
+// the single-player duel.
+//
 // -------- action(handle, kind, a, b) -> int (ActionError ordinal) ------
 // kind             a                    b
 // "summon"         hand index           bitfield of own tribute zones (bits 0..4)
@@ -218,8 +238,9 @@ bool free_st_zone(const PlayerState &state) {
     return false;
 }
 
-// seat-0 legality flags mirroring the Duel checks; the engine stays the
-// authority and a mismatch surfaces as a toast, never a crash.
+// Per-seat legality flags mirroring the Duel checks; the engine stays the
+// authority and a mismatch surfaces as a toast, never a crash. `seat` is
+// the VIEWER (0 = local single player, 1 = the LAN peer's view).
 struct CanAct {
     bool summon = false;
     bool set_monster = false;
@@ -231,14 +252,14 @@ struct CanAct {
     bool end_turn = false;
 };
 
-CanAct compute_can_act(const Duel &duel) {
+CanAct compute_can_act(const Duel &duel, int seat) {
     CanAct out;
-    if (duel.over() || duel.trigger_window_open() || duel.current_player() != 0) {
+    if (duel.over() || duel.trigger_window_open() || duel.current_player() != seat) {
         return out;
     }
     const Phase phase = duel.phase();
     const bool main_phase = phase == Phase::Main1 || phase == Phase::Main2;
-    const PlayerState &me = duel.player(0);
+    const PlayerState &me = duel.player(seat);
 
     bool feasible_monster = false;
     bool hand_st = false;
@@ -369,13 +390,18 @@ jint ai_step_locked(DuelHandle &bundle) {
     if (window.has_value()) {
         const int owner = window->owner;
         if (owner < 0 || owner > 1) return -1;  // corrupt window: report, never index OOB
-        DuelAI &ai = *bundle.ais[static_cast<std::size_t>(owner)];
+        DuelAI *ai_ptr = bundle.ais[static_cast<std::size_t>(owner)].get();
+        if (ai_ptr == nullptr) return 0;  // PvP handle: no automation at all
+        DuelAI &ai = *ai_ptr;
         before = ai.errors();
         ai.respond_window(duel);
         after = ai.errors();
     } else {
         const int seat = duel.current_player();
-        DuelAI &ai = *bundle.ais[static_cast<std::size_t>(seat)];
+        if (seat < 0 || seat > 1) return -1;
+        DuelAI *ai_ptr = bundle.ais[static_cast<std::size_t>(seat)].get();
+        if (ai_ptr == nullptr) return 0;  // PvP handle: no automation at all
+        DuelAI &ai = *ai_ptr;
         before = ai.errors();
         ai.run_turn(duel);
         after = ai.errors();
@@ -450,39 +476,92 @@ Java_com_reaprojects_poc_engine_NativeEngine_createDuelFromIds(JNIEnv *env, jobj
     return start_duel(synthetic, to_bytes(env, ai_deck), ai_level, seed, starting_player);
 }
 
-extern "C" JNIEXPORT jstring JNICALL
-Java_com_reaprojects_poc_engine_NativeEngine_stateJson(JNIEnv *env, jobject /* this */,
-                                                       jlong handle) {
-    std::lock_guard<std::mutex> guard(g_lock);
-    const auto it = g_duels.find(handle);
-    if (it == g_duels.end()) {
-        return env->NewStringUTF("{}");
+// LAN duel (S18/T55): both seats are human and both decks arrive as
+// validated id lists. No AI is constructed, so aiStep/aiRunTurn/
+// aiRespondWindow answer 0 on this handle (guarded in their exports).
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_createPvpDuel(JNIEnv *env, jobject /* this */,
+                                                           jintArray seat0_ids,
+                                                           jintArray seat1_ids, jlong seed,
+                                                           jint starting_player) {
+    if (seat0_ids == nullptr || seat1_ids == nullptr) return 0;
+    const jsize count0 = env->GetArrayLength(seat0_ids);
+    const jsize count1 = env->GetArrayLength(seat1_ids);
+    if (count0 <= 0 || count1 <= 0) return 0;
+
+    std::vector<jint> raw0(static_cast<std::size_t>(count0));
+    std::vector<jint> raw1(static_cast<std::size_t>(count1));
+    env->GetIntArrayRegion(seat0_ids, 0, count0, raw0.data());
+    env->GetIntArrayRegion(seat1_ids, 0, count1, raw1.data());
+
+    std::vector<std::uint16_t> ids0;
+    std::vector<std::uint16_t> ids1;
+    ids0.reserve(static_cast<std::size_t>(count0));
+    ids1.reserve(static_cast<std::size_t>(count1));
+    for (jint id : raw0) {
+        if (id < 0 || id > 0xFFFF) return 0;
+        ids0.push_back(static_cast<std::uint16_t>(id));
     }
-    const Duel &duel = *it->second->duel;
-    std::string json;
-    json.reserve(1024);
+    for (jint id : raw1) {
+        if (id < 0 || id > 0xFFFF) return 0;
+        ids1.push_back(static_cast<std::uint16_t>(id));
+    }
+
+    try {
+        std::unordered_map<std::uint16_t, CardProps> catalog_copy;
+        {
+            std::lock_guard<std::mutex> catalog_guard(g_lock);
+            catalog_copy = g_catalog;
+        }
+        auto handle = std::make_unique<DuelHandle>();
+        handle->effects = std::make_shared<EffectTable>(EffectTable::builtin());
+        DuelConfig config;
+        config.shuffle_decks = true;
+        config.starting_player = static_cast<int>(starting_player);
+        handle->duel = std::make_unique<Duel>(
+            deck_from_ids(catalog_copy, ids0), deck_from_ids(catalog_copy, ids1), config,
+            static_cast<std::uint32_t>(seed), handle->effects.get());
+        handle->duel->start();
+        return store(g_duels, std::move(handle));
+    } catch (...) {
+        return 0;
+    }
+}
+
+// Appends ONE UI snapshot to `json`. `viewer` is the seat that will read
+// it: row 0 of every pair is the viewer's own state, row 1 the rival's;
+// `current`/`winner`/`window.owner` are remapped to that view. With
+// `hide_opponent_hidden` the RIVAL's hidden identities (hand ids and
+// face-down card ids) are written as 0 - see the stateJsonForSeat notes
+// in the header block. viewer 0 + hide=false is the historical
+// single-player output, byte for byte.
+void append_state_json(std::string &json, const Duel &duel, int viewer,
+                       bool hide_opponent_hidden) {
+    const int other = 1 - viewer;
 
     json += "{\"phase\":\"";
     json += phase_name(duel.phase());
     json += "\",\"current\":";
-    json += std::to_string(duel.current_player());
+    json += std::to_string(duel.current_player() == viewer ? 0 : 1);
     json += ",\"over\":";
     json += duel.over() ? "true" : "false";
     json += ",\"winner\":";
-    json += std::to_string(duel.winner());
+    json += std::to_string(duel.winner() < 0 ? -1 : (duel.winner() == viewer ? 0 : 1));
 
-    json += ",\"lp\":[" + std::to_string(duel.player(0).life_points) + "," +
-            std::to_string(duel.player(1).life_points) + "]";
-    json += ",\"deck\":[" + std::to_string(duel.player(0).deck.size()) + "," +
-            std::to_string(duel.player(1).deck.size()) + "]";
+    json += ",\"lp\":[" + std::to_string(duel.player(viewer).life_points) + "," +
+            std::to_string(duel.player(other).life_points) + "]";
+    json += ",\"deck\":[" + std::to_string(duel.player(viewer).deck.size()) + "," +
+            std::to_string(duel.player(other).deck.size()) + "]";
 
     for (int p = 0; p < 2; ++p) {
         json += p == 0 ? ",\"hand\":[" : ",";
         json += "[";
-        const PlayerState &player = duel.player(p);
+        const int seat = p == 0 ? viewer : other;
+        const bool mask = p == 1 && hide_opponent_hidden;
+        const PlayerState &player = duel.player(seat);
         for (std::size_t i = 0; i < player.hand.size(); ++i) {
             if (i > 0) json += ",";
-            json += std::to_string(player.hand[i].id);
+            json += std::to_string(mask ? 0 : player.hand[i].id);
         }
         json += "]";
         if (p == 1) json += "]";
@@ -491,7 +570,9 @@ Java_com_reaprojects_poc_engine_NativeEngine_stateJson(JNIEnv *env, jobject /* t
     for (int p = 0; p < 2; ++p) {
         json += p == 0 ? ",\"mon\":[" : ",";
         json += "[";
-        const PlayerState &player = duel.player(p);
+        const int seat = p == 0 ? viewer : other;
+        const bool mask = p == 1 && hide_opponent_hidden;
+        const PlayerState &player = duel.player(seat);
         for (int z = 0; z < 5; ++z) {
             if (z > 0) json += ",";
             const auto &slot = player.monster_zones[z];
@@ -499,7 +580,7 @@ Java_com_reaprojects_poc_engine_NativeEngine_stateJson(JNIEnv *env, jobject /* t
                 json += "null";
                 continue;
             }
-            json += "{\"id\":" + std::to_string(slot->id) +
+            json += "{\"id\":" + std::to_string(mask && slot->face_down ? 0 : slot->id) +
                     ",\"pos\":\"" + (slot->position == Position::Attack ? "atk" : "def") +
                     "\",\"down\":" + (slot->face_down ? "true" : "false") +
                     ",\"attacked\":" + (slot->attacked_this_turn ? "true" : "false") +
@@ -513,7 +594,9 @@ Java_com_reaprojects_poc_engine_NativeEngine_stateJson(JNIEnv *env, jobject /* t
     for (int p = 0; p < 2; ++p) {
         json += p == 0 ? ",\"st\":[" : ",";
         json += "[";
-        const PlayerState &player = duel.player(p);
+        const int seat = p == 0 ? viewer : other;
+        const bool mask = p == 1 && hide_opponent_hidden;
+        const PlayerState &player = duel.player(seat);
         for (int z = 0; z < 5; ++z) {
             if (z > 0) json += ",";
             const auto &slot = player.spell_trap_zones[z];
@@ -521,7 +604,7 @@ Java_com_reaprojects_poc_engine_NativeEngine_stateJson(JNIEnv *env, jobject /* t
                 json += "null";
                 continue;
             }
-            json += "{\"id\":" + std::to_string(slot->id) +
+            json += "{\"id\":" + std::to_string(mask && slot->face_down ? 0 : slot->id) +
                     ",\"down\":" + (slot->face_down ? "true" : "false") + "}";
         }
         json += "]";
@@ -531,7 +614,7 @@ Java_com_reaprojects_poc_engine_NativeEngine_stateJson(JNIEnv *env, jobject /* t
     for (int p = 0; p < 2; ++p) {
         json += p == 0 ? ",\"gy\":[" : ",";
         json += "[";
-        const PlayerState &player = duel.player(p);
+        const PlayerState &player = duel.player(p == 0 ? viewer : other);
         for (std::size_t i = 0; i < player.graveyard.size(); ++i) {
             if (i > 0) json += ",";
             json += std::to_string(player.graveyard[i].id);
@@ -549,7 +632,7 @@ Java_com_reaprojects_poc_engine_NativeEngine_stateJson(JNIEnv *env, jobject /* t
             case poc::duel::EffectTiming::OnAttackDeclared: kind = "attack"; break;
             default: break;
         }
-        json += "\"open\":true,\"owner\":" + std::to_string(window->owner) +
+        json += "\"open\":true,\"owner\":" + std::to_string(window->owner == viewer ? 0 : 1) +
                 ",\"kind\":\"" + kind + "\",\"zones\":[";
         const std::vector<int> zones = duel.pending_triggers();
         for (std::size_t i = 0; i < zones.size(); ++i) {
@@ -561,7 +644,7 @@ Java_com_reaprojects_poc_engine_NativeEngine_stateJson(JNIEnv *env, jobject /* t
         json += "\"open\":false,\"owner\":-1,\"kind\":\"none\",\"zones\":[]}";
     }
 
-    const CanAct can = compute_can_act(duel);
+    const CanAct can = compute_can_act(duel, viewer);
     json += ",\"can_act\":{\"summon\":" + std::string(can.summon ? "true" : "false") +
             ",\"set_monster\":" + (can.set_monster ? "true" : "false") +
             ",\"set_st\":" + (can.set_st ? "true" : "false") +
@@ -570,7 +653,38 @@ Java_com_reaprojects_poc_engine_NativeEngine_stateJson(JNIEnv *env, jobject /* t
             ",\"attack\":" + (can.attack ? "true" : "false") +
             ",\"change_pos\":" + (can.change_pos ? "true" : "false") +
             ",\"end_turn\":" + (can.end_turn ? "true" : "false") + "}}";
+}
 
+// Historical single-player entry point (S6/T6a): seat-0 view, real ids.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_stateJson(JNIEnv *env, jobject /* this */,
+                                                       jlong handle) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    const auto it = g_duels.find(handle);
+    if (it == g_duels.end()) {
+        return env->NewStringUTF("{}");
+    }
+    std::string json;
+    json.reserve(1024);
+    append_state_json(json, *it->second->duel, 0, false);
+    return env->NewStringUTF(json.c_str());
+}
+
+// LAN peer view (S18/T55): rows from `seat`'s side, rival hidden ids masked.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_stateJsonForSeat(JNIEnv *env, jobject /* this */,
+                                                              jlong handle, jint seat) {
+    if (seat != 0 && seat != 1) {
+        return env->NewStringUTF("{}");
+    }
+    std::lock_guard<std::mutex> guard(g_lock);
+    const auto it = g_duels.find(handle);
+    if (it == g_duels.end()) {
+        return env->NewStringUTF("{}");
+    }
+    std::string json;
+    json.reserve(1024);
+    append_state_json(json, *it->second->duel, static_cast<int>(seat), true);
     return env->NewStringUTF(json.c_str());
 }
 
@@ -631,6 +745,7 @@ Java_com_reaprojects_poc_engine_NativeEngine_aiRunTurn(JNIEnv *env, jobject /* t
     const auto it = g_duels.find(handle);
     if (it == g_duels.end()) return 0;
     DuelHandle &bundle = *it->second;
+    if (!bundle.ais[1]) return 0;  // PvP handle: the rival is a human
     const int before = bundle.ais[1]->errors();
     bundle.ais[1]->run_turn(*bundle.duel);
     return bundle.ais[1]->errors() - before;
@@ -643,6 +758,7 @@ Java_com_reaprojects_poc_engine_NativeEngine_aiRespondWindow(JNIEnv *env, jobjec
     const auto it = g_duels.find(handle);
     if (it == g_duels.end()) return 0;
     DuelHandle &bundle = *it->second;
+    if (!bundle.ais[1]) return 0;  // PvP handle: the rival is a human
     const int before = bundle.ais[1]->errors();
     bundle.ais[1]->respond_window(*bundle.duel);
     return bundle.ais[1]->errors() - before;

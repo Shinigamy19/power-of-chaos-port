@@ -147,7 +147,29 @@ data class DuelState(
  * the values cross the JNI boundary as plain ints.
  */
 object ActionErrors {
+    // Ordinals of the C++ enum, also exposed as constants so intent guards
+    // and tests can name a rejection instead of writing a magic number.
+    // They MUST stay in lockstep with NAMES below (pinned by DuelStateParseTest).
     const val NONE = 0
+    const val DUEL_OVER = 1
+    const val WRONG_PHASE = 2
+    const val NO_CARD_IN_HAND = 3
+    const val HAND_INDEX_OUT_OF_RANGE = 4
+    const val INVALID_CARD_TYPE = 5
+    const val ZONE_FULL = 6
+    const val ALREADY_SUMMONED = 7
+    const val INVALID_TRIBUTES = 8
+    const val NO_MONSTERS_TO_TRIBUTE = 9
+    const val CANNOT_CHANGE_YET = 10
+    const val ALREADY_CHANGED = 11
+    const val CANNOT_ATTACK_FACE_DOWN = 12
+    const val CANNOT_ATTACK_DEFENSE = 13
+    const val ALREADY_ATTACKED = 14
+    const val INVALID_TARGET = 15
+    const val NO_EFFECT = 16
+    const val TRAP_JUST_SET = 17
+    const val WINDOW_OPEN = 18
+    const val ATTACK_LOCKED = 19
 
     val NAMES = listOf(
         "None", "DuelOver", "WrongPhase", "NoCardInHand", "HandIndexOutOfRange",

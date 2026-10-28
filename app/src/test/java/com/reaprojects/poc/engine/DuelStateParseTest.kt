@@ -92,6 +92,36 @@ class DuelStateParseTest {
     }
 
     @Test
+    fun `ActionErrors ordinals match their names`() {
+        val pinned = mapOf(
+            ActionErrors.NONE to "None",
+            ActionErrors.DUEL_OVER to "DuelOver",
+            ActionErrors.WRONG_PHASE to "WrongPhase",
+            ActionErrors.NO_CARD_IN_HAND to "NoCardInHand",
+            ActionErrors.HAND_INDEX_OUT_OF_RANGE to "HandIndexOutOfRange",
+            ActionErrors.INVALID_CARD_TYPE to "InvalidCardType",
+            ActionErrors.ZONE_FULL to "ZoneFull",
+            ActionErrors.ALREADY_SUMMONED to "AlreadySummoned",
+            ActionErrors.INVALID_TRIBUTES to "InvalidTributes",
+            ActionErrors.NO_MONSTERS_TO_TRIBUTE to "NoMonstersToTribute",
+            ActionErrors.CANNOT_CHANGE_YET to "CannotChangeYet",
+            ActionErrors.ALREADY_CHANGED to "AlreadyChanged",
+            ActionErrors.CANNOT_ATTACK_FACE_DOWN to "CannotAttackFaceDown",
+            ActionErrors.CANNOT_ATTACK_DEFENSE to "CannotAttackDefense",
+            ActionErrors.ALREADY_ATTACKED to "AlreadyAttacked",
+            ActionErrors.INVALID_TARGET to "InvalidTarget",
+            ActionErrors.NO_EFFECT to "NoEffect",
+            ActionErrors.TRAP_JUST_SET to "TrapJustSet",
+            ActionErrors.WINDOW_OPEN to "WindowOpen",
+            ActionErrors.ATTACK_LOCKED to "AttackLocked",
+        )
+        assertEquals(20, ActionErrors.NAMES.size)
+        for ((ordinal, name) in pinned) {
+            assertEquals("ordinal $ordinal", name, ActionErrors.name(ordinal))
+        }
+    }
+
+    @Test
     fun `ActionErrors names mirror the native ActionError enum`() {
         // Native order in core/include/poc/duel/duel.hpp ends:
         // ... TrapJustSet, WindowOpen, AttackLocked.

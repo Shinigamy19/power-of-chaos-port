@@ -41,6 +41,15 @@ object NativeEngine : EngineBridge() {
 
     external override fun stateJson(handle: Long): String
 
+    external override fun stateJsonForSeat(handle: Long, seat: Int): String
+
+    external override fun createPvpDuel(
+        seat0Ids: IntArray,
+        seat1Ids: IntArray,
+        seed: Long,
+        startingPlayer: Int,
+    ): Long
+
     external override fun action(handle: Long, kind: String, a: Int, b: Int): Int
 
     external override fun aiRunTurn(handle: Long): Int
