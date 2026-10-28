@@ -1,0 +1,70 @@
+package com.reaprojects.poc.duel
+
+import com.reaprojects.poc.engine.DuelState
+
+/**
+ * What the duel screen needs from a duel, independently of who drives it:
+ * the local AI duel ([DuelController]) or a two-phone LAN duel (S18/T55,
+ * [com.reaprojects.poc.net.PvpHostSession] and
+ * [com.reaprojects.poc.net.LanGuestSession]).
+ *
+ * The intent vocabulary is exactly the single-player one (kind + two ints,
+ * see the action() table in poc_jni.cpp) so the 800x600 duel screen, its
+ * contextual popups, its animations and its audio all run unchanged in
+ * LAN mode: the screen only ever sees [Listener.onState] snapshots taken
+ * from ITS OWN seat, which is why [com.reaprojects.poc.engine.EngineBridge
+ * .stateJsonForSeat] exists.
+ *
+ * Implementations are not thread-safe by contract; they post every
+ * callback through their own deliver lambda and serialize engine work on
+ * one executor.
+ */
+interface DuelSession {
+
+    interface Listener {
+        /** A snapshot seen from this device's seat (row 0 = me). */
+        fun onState(state: DuelState)
+
+        /** The engine (or the peer) rejected an intent. */
+        fun onIllegal(kind: String, error: Int)
+
+        /** Single-player reward (S10). LAN duels grant none (user decision). */
+        fun onReward(cards: IntArray) {}
+
+        /** Unrecoverable failure: no duel, peer lost, protocol error. */
+        fun onFatal(message: String)
+
+        /** Demo harness events (T9a/S9); LAN sessions never emit them. */
+        fun onDemoEvent(event: DemoEvent) {}
+
+        /** LAN only: connection status for the duel overlay/hint line. */
+        fun onPeerStatus(text: String) {}
+    }
+
+    fun start()
+
+    fun shutdown()
+
+    fun summonHand(handIndex: Int, tributeZones: IntArray)
+
+    fun setMonster(handIndex: Int, tributeZones: IntArray)
+
+    fun setSpellTrap(handIndex: Int)
+
+    fun activateSpell(handIndex: Int)
+
+    fun enterBattle()
+
+    fun enterMain2()
+
+    /** `targetZone == -1` is a direct attack. */
+    fun attack(myZone: Int, targetZone: Int)
+
+    fun changePos(zone: Int)
+
+    fun activateTrap(zone: Int)
+
+    fun resolveWindow()
+
+    fun endTurn()
+}

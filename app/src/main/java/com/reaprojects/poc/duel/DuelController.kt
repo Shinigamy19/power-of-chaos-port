@@ -55,17 +55,13 @@ class DuelController(
     private val demo: Boolean = false,
     private val demoGame: String = "",
     private val demoStepCap: Int = DemoRunner.DEFAULT_STEP_CAP,
-) {
+) : DuelSession {
 
-    interface Listener {
-        fun onState(state: DuelState)
-        fun onIllegal(kind: String, error: Int)
-        fun onReward(cards: IntArray)
-        fun onFatal(message: String)
-
-        /** Demo events (T9a/S9); no-op unless the listener opts in. */
-        fun onDemoEvent(event: DemoEvent) {}
-    }
+    /**
+     * Local single-player listener: the [DuelSession.Listener] contract
+     * plus the demo events. Activities/tests keep implementing THIS type.
+     */
+    interface Listener : DuelSession.Listener
 
     private val playerDeckYdc = playerDeckYdc
     private val playerDeckIds = playerDeckIds
@@ -76,7 +72,7 @@ class DuelController(
     private var handle = 0L
     private var rewardGranted = false
 
-    fun start() = executor.execute {
+    override fun start() = executor.execute {
         handle = if (playerDeckIds != null) {
             engine.createDuelFromIds(playerDeckIds, aiDeckYdc, aiLevel, seed, startingPlayer)
         } else {
@@ -95,17 +91,17 @@ class DuelController(
 
     // ------------------------------------------------------------ intents
 
-    fun summonHand(handIndex: Int, tributeZones: IntArray) =
+    override fun summonHand(handIndex: Int, tributeZones: IntArray) =
         submit(KIND_SUMMON, handIndex, bitfield(tributeZones))
 
-    fun setMonster(handIndex: Int, tributeZones: IntArray) =
+    override fun setMonster(handIndex: Int, tributeZones: IntArray) =
         submit(KIND_SET_MONSTER, handIndex, bitfield(tributeZones))
 
-    fun setSpellTrap(handIndex: Int) = submit(KIND_SET_ST, handIndex, 0)
+    override fun setSpellTrap(handIndex: Int) = submit(KIND_SET_ST, handIndex, 0)
 
-    fun activateSpell(handIndex: Int) = submit(KIND_ACTIVATE_SPELL, handIndex, 0)
+    override fun activateSpell(handIndex: Int) = submit(KIND_ACTIVATE_SPELL, handIndex, 0)
 
-    fun enterBattle() = submit(KIND_ENTER_BATTLE, 0, 0)
+    override fun enterBattle() = submit(KIND_ENTER_BATTLE, 0, 0)
 
     /**
      * Battle -> Main Phase 2 (T4b-3, era rule: legal from Battle even
@@ -113,20 +109,20 @@ class DuelController(
      * WindowOpen, DuelOver) reach the listener exactly like every other
      * intent, through [submit].
      */
-    fun enterMain2() = submit(KIND_ENTER_MAIN2, 0, 0)
+    override fun enterMain2() = submit(KIND_ENTER_MAIN2, 0, 0)
 
     /** `targetZone == -1` is a direct attack. */
-    fun attack(myZone: Int, targetZone: Int) = submit(KIND_ATTACK, myZone, targetZone)
+    override fun attack(myZone: Int, targetZone: Int) = submit(KIND_ATTACK, myZone, targetZone)
 
-    fun changePos(zone: Int) = submit(KIND_CHANGE_POS, zone, 0)
+    override fun changePos(zone: Int) = submit(KIND_CHANGE_POS, zone, 0)
 
-    fun activateTrap(zone: Int) = submit(KIND_ACTIVATE_TRAP, zone, 0)
+    override fun activateTrap(zone: Int) = submit(KIND_ACTIVATE_TRAP, zone, 0)
 
-    fun resolveWindow() = submit(KIND_RESOLVE_WINDOW, 0, 0)
+    override fun resolveWindow() = submit(KIND_RESOLVE_WINDOW, 0, 0)
 
-    fun endTurn() = submit(KIND_END_TURN, 0, 0)
+    override fun endTurn() = submit(KIND_END_TURN, 0, 0)
 
-    fun shutdown() {
+    override fun shutdown() {
         executor.execute {
             if (handle != 0L) {
                 engine.destroyDuel(handle)
