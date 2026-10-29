@@ -8,6 +8,7 @@
 #include "poc/duel/ai.hpp"
 #include "poc/duel/duel.hpp"
 #include "poc/duel/effects.hpp"
+#include "poc/duel/fusion.hpp"
 #include "test_support.hpp"
 
 using namespace poc::duel;
@@ -37,6 +38,19 @@ constexpr std::uint16_t kMagicianOfFaith = 427;
 constexpr std::uint16_t kMagicCylinder = 1214;
 constexpr std::uint16_t kHarpiesFeatherDuster = 671;
 constexpr std::uint16_t kMaskOfDarkness = 101;
+// S21.3: the fusion ids the measured table pairs up (see fusion_test.cpp).
+constexpr std::uint16_t kPolymerization = 1003;
+constexpr std::uint16_t kMetalDragon = 408;    // 408 <= 556 + 560
+constexpr std::uint16_t kSteelOgre = 556;
+constexpr std::uint16_t kLesserDragon = 560;
+// Two recipes with DISJOINT materials, for the "strongest result wins" rule:
+// 14 <= 141 + 292 and 29 <= 23 + 99 (measured table).
+constexpr std::uint16_t kFusionA = 14;
+constexpr std::uint16_t kFusionB = 29;
+constexpr std::uint16_t kMatA1 = 141;
+constexpr std::uint16_t kMatA2 = 292;
+constexpr std::uint16_t kMatB1 = 23;
+constexpr std::uint16_t kMatB2 = 99;
 
 // Synthetic vanilla helpers (same shape as duel_test/effects_test).
 CardInstance vanilla(std::uint16_t id, int atk, int def, int level = 4) {
@@ -122,6 +136,30 @@ Duel make_duel(std::vector<CardInstance> d1, std::vector<CardInstance> d2,
     DuelConfig config;
     config.shuffle_decks = false;  // deterministic: extras lead the deck
     Duel duel(std::move(d1), std::move(d2), config, seed, &test_table());
+    duel.start();
+    return duel;
+}
+
+// S21.3: the builtin fusion table outlives every Duel in this binary (the
+// Duel keeps a non-owning pointer, exactly like the effect table).
+const FusionTable &fusion_table() {
+    static const FusionTable table = FusionTable::builtin();
+    return table;
+}
+
+// A duel whose seat 0 owns a Fusion Deck: the table and the deck are
+// installed BEFORE start() so the order under test is the real one.
+Duel make_fusion_duel(std::vector<CardInstance> extras,
+                      std::vector<CardInstance> fusion_deck) {
+    std::vector<CardInstance> deck =
+        std::vector<CardInstance>(40 - extras.size(), vanilla(1, 1000, 1000));
+    extras.insert(extras.end(), deck.begin(), deck.end());
+    DuelConfig config;
+    config.shuffle_decks = false;  // deterministic: extras lead the hand
+    Duel duel(extras, uniform_deck(2, 40, 1000, 1000), config, 1234,
+              &test_table());
+    duel.set_fusion_table(&fusion_table());
+    duel.set_fusion_deck(0, std::move(fusion_deck));
     duel.start();
     return duel;
 }
@@ -1735,4 +1773,108 @@ TEST(ai_full_duel_with_batch3_cards_stays_legal_and_completes) {
     // run at level >= 3 on both sides.
     run_full_duel_batch3(6, 4, 913);
     run_full_duel_batch3(5, 5, 914);
+}
+
+// ------------------------------------------------------ S21.3: AI fusion
+
+TEST(ai_fuses_polymerization_into_the_measured_recipe) {
+    // Polymerization + both materials in hand, Metal Dragon in the Fusion
+    // Deck: the AI spends the spell and the two bodies for the bigger one.
+    Duel duel = make_fusion_duel(
+        {spell(kPolymerization), vanilla(kSteelOgre, 1400, 1200),
+         vanilla(kLesserDragon, 1200, 1000)},
+        {vanilla(kMetalDragon, 2500, 2100)});
+    DuelAI ai(0, AIConfig{3, 42});
+    CHECK(ai.run_turn(duel) > 0);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(field_has(duel, 0, kMetalDragon));      // the fused body entered
+    CHECK(graveyard_has(duel, 0, kPolymerization));
+    CHECK(graveyard_has(duel, 0, kSteelOgre));
+    CHECK(graveyard_has(duel, 0, kLesserDragon));
+}
+
+TEST(ai_level_gates_fusion_like_the_other_spells) {
+    // Level 2 never activates spells, so it never fuses either: the hand
+    // keeps Polymerization, the materials and the Fusion Deck entry.
+    Duel duel = make_fusion_duel(
+        {spell(kPolymerization), vanilla(kSteelOgre, 1400, 1200),
+         vanilla(kLesserDragon, 1200, 1000)},
+        {vanilla(kMetalDragon, 2500, 2100)});
+    DuelAI ai(0, AIConfig{2, 42});
+    CHECK(ai.run_turn(duel) > 0);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(!field_has(duel, 0, kMetalDragon));
+    CHECK(hand_index(duel, 0, kPolymerization) != static_cast<std::size_t>(-1));
+    CHECK(!graveyard_has(duel, 0, kSteelOgre));
+}
+
+TEST(ai_never_fuses_into_a_body_weaker_than_its_materials) {
+    // Metal Dragon at 1300 would be a downgrade against a 1400 material:
+    // two hand cards and a Polymerization are not worth a weaker body.
+    Duel duel = make_fusion_duel(
+        {spell(kPolymerization), vanilla(kSteelOgre, 1400, 1200),
+         vanilla(kLesserDragon, 1200, 1000)},
+        {vanilla(kMetalDragon, 1300, 2100)});
+    DuelAI ai(0, AIConfig{3, 42});
+    CHECK(ai.run_turn(duel) > 0);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(!field_has(duel, 0, kMetalDragon));
+    CHECK(hand_index(duel, 0, kPolymerization) != static_cast<std::size_t>(-1));
+}
+
+TEST(ai_picks_the_strongest_legal_fusion) {
+    // Two legal recipes with disjoint materials: 29 (2500) beats 14 (1800),
+    // whichever order the Fusion Deck lists them in.
+    Duel duel = make_fusion_duel(
+        {spell(kPolymerization), vanilla(kMatA1, 500, 500),
+         vanilla(kMatA2, 500, 500), vanilla(kMatB1, 500, 500),
+         vanilla(kMatB2, 500, 500)},
+        {vanilla(kFusionA, 1800, 1500), vanilla(kFusionB, 2500, 2000)});
+    DuelAI ai(0, AIConfig{3, 42});
+    CHECK(ai.run_turn(duel) > 0);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(field_has(duel, 0, kFusionB));   // 2500 wins
+    CHECK(!field_has(duel, 0, kFusionA));
+}
+
+TEST(ai_keeps_its_normal_summon_after_fusing) {
+    // A fusion is a Special Summon: the same turn still gets one normal
+    // summon, so the AI ends the Main Phase with TWO bodies.
+    Duel duel = make_fusion_duel(
+        {spell(kPolymerization), vanilla(kSteelOgre, 1400, 1200),
+         vanilla(kLesserDragon, 1200, 1000), vanilla(9, 900, 900),
+         vanilla(8, 800, 800)},
+        {vanilla(kMetalDragon, 2500, 2100)});
+    DuelAI ai(0, AIConfig{3, 42});
+    CHECK(ai.run_turn(duel) > 0);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(field_has(duel, 0, kMetalDragon));
+    CHECK_EQ(monster_count(duel, 0), 2);
+}
+
+TEST(ai_without_polymerization_never_fuses) {
+    // The materials and the Fusion Deck entry alone are not enough: the
+    // engine's options list needs Polymerization in hand.
+    Duel duel = make_fusion_duel(
+        {vanilla(kSteelOgre, 1400, 1200), vanilla(kLesserDragon, 1200, 1000)},
+        {vanilla(kMetalDragon, 2500, 2100)});
+    DuelAI ai(0, AIConfig{3, 42});
+    CHECK(ai.run_turn(duel) > 0);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(!field_has(duel, 0, kMetalDragon));
+    CHECK(!graveyard_has(duel, 0, kSteelOgre));
+}
+
+TEST(ai_with_an_empty_fusion_deck_never_fuses) {
+    // Same hand, but the result is not in the Fusion Deck: S21.2 refuses,
+    // and the AI must not even try (fusion_options is empty).
+    Duel duel = make_fusion_duel(
+        {spell(kPolymerization), vanilla(kSteelOgre, 1400, 1200),
+         vanilla(kLesserDragon, 1200, 1000)},
+        {});
+    DuelAI ai(0, AIConfig{3, 42});
+    CHECK(ai.run_turn(duel) > 0);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(hand_index(duel, 0, kPolymerization) != static_cast<std::size_t>(-1));
+    CHECK(!graveyard_has(duel, 0, kSteelOgre));
 }

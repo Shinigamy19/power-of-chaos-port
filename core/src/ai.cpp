@@ -57,6 +57,7 @@ constexpr int kMinLevelFeatherDuster = 6;     // T4b-5: Feather Duster gate >= 6
 constexpr int kFeatherDusterOppStMin = 3;     // T4b-5: >= 3 enemy spell/traps
 constexpr int kMinLevelCylinder = 4;          // T4b-5: Cylinder gate is >= 4
 constexpr int kCylinderMinDirectAtk = 500;    // T4b-5: direct atk >= this threatens
+constexpr int kMinLevelFusion = 3;            // S21.3: same gate as ignition spells
 
 int required_tributes(const CardInstance &card) {
     const int level = card.props.level;
@@ -169,6 +170,11 @@ int DuelAI::main_phase(Duel &duel) {
     actions += set_traps(duel);  // spell/trap setup FIRST, like the originals
     if (duel.over() || duel.trigger_window_open()) return actions;
     actions += activate_spells(duel);
+    if (duel.over() || duel.trigger_window_open()) return actions;
+    // S21.3: fusion AFTER the spells (draw/search effects change the hand
+    // first) and BEFORE the summon (it is a Special Summon, so it never
+    // consumes the normal summon the next line spends).
+    actions += fusion_summon(duel);
     if (duel.over() || duel.trigger_window_open()) return actions;
     actions += summon_or_set_monster(duel);
     return actions;
@@ -311,6 +317,52 @@ int DuelAI::activate_spells(Duel &duel) {
         // window; the harness answers it and calls run_turn again.
     }
     return actions;
+}
+
+// S21.3: fuses from hand. Polymerization is an ignition spell, so the same
+// level gate as the other spells applies; the engine's fusion_options() is
+// the SAME pre-check fusion_summon re-validates, so no rejection (errors_)
+// can come from here. Policy (pinned by ai_test.cpp):
+//   - never trade materials for a body that is not STRICTLY stronger than
+//     every material (a downgrade wastes cards and a Polymerization);
+//   - among the options that pass, take the highest result atk; ties keep
+//     Fusion Deck order (deterministic, no RNG).
+int DuelAI::fusion_summon(Duel &duel) {
+    if (config_.level < kMinLevelFusion) return 0;
+    const std::vector<Duel::FusionOption> options = duel.fusion_options();
+    if (options.empty()) return 0;
+    const PlayerState &me = duel.player(seat_);
+    // The Fusion Deck carries the props, so the result's atk needs no
+    // catalog lookup (S21.2 stored CardInstance, not ids).
+    const auto result_atk = [&me](std::uint16_t id) {
+        for (const CardInstance &card : me.fusion_deck) {
+            if (card.id == id) return card.props.atk();
+        }
+        return 0;
+    };
+    std::size_t best = options.size();
+    for (std::size_t i = 0; i < options.size(); ++i) {
+        const int atk = result_atk(options[i].result);
+        bool upgrade = true;
+        for (std::uint8_t k = 0; k < options[i].count; ++k) {
+            const std::size_t index = options[i].hand_indices[k];
+            if (index >= me.hand.size() || atk <= me.hand[index].props.atk()) {
+                upgrade = false;
+                break;
+            }
+        }
+        if (!upgrade) continue;
+        if (best == options.size() || atk > result_atk(options[best].result)) {
+            best = i;
+        }
+    }
+    if (best == options.size()) return 0;
+    const Duel::FusionOption &chosen = options[best];
+    const std::vector<std::size_t> materials(
+        chosen.hand_indices.begin(),
+        chosen.hand_indices.begin() + chosen.count);
+    note(duel.fusion_summon(chosen.result, materials));
+    return 1;  // a Special Summon: the normal summon stays available
 }
 
 int DuelAI::summon_or_set_monster(Duel &duel) {

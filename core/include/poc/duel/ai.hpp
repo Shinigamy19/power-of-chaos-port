@@ -19,9 +19,9 @@ namespace poc::duel {
 // ---- Implemented policy (every threshold pinned by ai_test.cpp) ----
 //
 // MAIN PHASE (order: FLIP set monsters -> set traps -> activate spells
-// -> summon/set a monster; interrupted early whenever a trigger window
-// opens or the duel ends, and re-entrant afterwards; only one summon per
-// turn):
+// -> fuse -> summon/set a monster; interrupted early whenever a trigger
+// window opens or the duel ends, and re-entrant afterwards; only one
+// summon per turn):
 //
 // Flip summons [T4b-3]: at the START of Main1 a level >= 3 AI flip-
 // summons each of its OWN face-down monsters that (a) was set on a
@@ -54,8 +54,9 @@ namespace poc::duel {
 //                                 opponent monsters >= our monsters.
 //   - Monster Reborn (1008):      iff our graveyard has a monster AND
 //                                 we have a free monster zone.
-//   - Fusion Sage (1040):         NEVER (no fusion summon support yet;
-//                                 documented gap).
+//   - Fusion Sage (1040):         NEVER (a search effect the engine does not
+//                                 implement; Polymerization itself is played
+//                                 through the fusion policy below).
 //   - Swords of Revealing Light (347) [T4b-2]: additionally gated at
 //                                 level >= 4, and only when the opponent
 //                                 controls >= 1 monster AND we control
@@ -91,6 +92,18 @@ namespace poc::duel {
 //                                 effects.hpp], so it falls into the
 //                                 "unknown effect: never" default.
 //   - any other spell:            never (unknown effect).
+//
+// Fusion [S21.3]: after the spells and before the summon, the AI fuses
+// from hand when it holds Polymerization (1003) and the recipe's materials
+// AND the result sits in its Fusion Deck - i.e. exactly what the engine's
+// fusion_options() reports. Gated at level >= 3 (Polymerization is an
+// ignition spell, the same gate as the rest). Two policy rules, both
+// pinned by ai_test.cpp: the result must be STRICTLY stronger than every
+// material (never trade two cards and a Polymerization for a weaker body),
+// and among the legal options the HIGHEST result atk wins (ties keep
+// Fusion Deck order - no RNG, so the choice is reproducible). At most one
+// fusion per main-phase pass; a second Polymerization in hand fuses only
+// after an intervening trigger window re-enters the phase.
 //
 // Monster summon/set: one normal summon per turn, monster zones must
 // have space (tribute-summoning on a full field is not attempted).
@@ -216,6 +229,10 @@ private:
     int battle_phase(Duel &duel);
     int set_traps(Duel &duel);
     int activate_spells(Duel &duel);
+    // S21.3: fuses from hand through Duel::fusion_options()/fusion_summon
+    // under the policy documented above (level gate, strict upgrade, best
+    // result atk). Returns the action count.
+    int fusion_summon(Duel &duel);
     int summon_or_set_monster(Duel &duel);
     void note(ActionError error);  // increments errors_ on != None
 
