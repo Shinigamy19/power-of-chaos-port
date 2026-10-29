@@ -1,6 +1,7 @@
 #include "poc/duel/duel.hpp"
 
 #include <algorithm>
+#include <functional>
 
 namespace poc::duel {
 
@@ -1071,9 +1072,150 @@ void Duel::set_life_points(int player, int life_points) {
     check_life_points(player);
 }
 
-void Duel::set_fusion_deck(int player, std::vector<std::uint16_t> ids) {
+void Duel::set_fusion_deck(int player, std::vector<CardInstance> cards) {
     if (player < 0 || player > 1) return;
-    players_[static_cast<std::size_t>(player)].fusion_deck = std::move(ids);
+    players_[static_cast<std::size_t>(player)].fusion_deck = std::move(cards);
+}
+
+std::vector<Duel::FusionOption> Duel::fusion_options() const {
+    std::vector<FusionOption> options;
+    if (fusion_ == nullptr || over_ || window_.open) return options;
+    if (phase_ != Phase::Main1 && phase_ != Phase::Main2) return options;
+    const PlayerState &state = players_[current_];
+
+    const bool has_spell = std::any_of(
+        state.hand.begin(), state.hand.end(), [](const CardInstance &card) {
+            return card.id == kPolymerizationCardId;
+        });
+    if (!has_spell) return options;
+    bool free_zone = false;
+    for (const auto &slot : state.monster_zones) free_zone = free_zone || !slot.has_value();
+    if (!free_zone) return options;  // nothing could be summoned anyway
+
+    for (const CardInstance &candidate : state.fusion_deck) {
+        // The ingredients are interchangeable, so taking the first unused
+        // copy of each required id is enough to answer "is this possible,
+        // and with which cards?".
+        for (const FusionRecipe &candidate_recipe : fusion_->recipes()) {
+            if (candidate_recipe.result != candidate.id) continue;
+            std::vector<bool> used(state.hand.size(), false);
+            FusionOption option;
+            option.result = candidate.id;
+            option.count = candidate_recipe.material_count;
+            bool ok = true;
+            for (std::size_t slot = 0; slot < candidate_recipe.material_count; ++slot) {
+                std::size_t pick = state.hand.size();
+                for (std::size_t i = 0; i < state.hand.size(); ++i) {
+                    if (used[i] || state.hand[i].id != candidate_recipe.materials[slot]) {
+                        continue;
+                    }
+                    pick = i;
+                    break;
+                }
+                if (pick == state.hand.size()) {
+                    ok = false;
+                    break;
+                }
+                used[pick] = true;
+                option.hand_indices[slot] = pick;
+            }
+            if (ok) {
+                options.push_back(option);
+                break;
+            }
+        }
+    }
+    return options;
+}
+
+// STUB (S21.2 RED): accepts nothing, which is exactly today's behavior.
+ActionError Duel::fusion_summon(std::uint16_t result_id,
+                                const std::vector<std::size_t> &material_indices) {
+    if (over_) return ActionError::DuelOver;
+    if (window_.open) return ActionError::WindowOpen;
+    if (phase_ != Phase::Main1 && phase_ != Phase::Main2) {
+        return ActionError::WrongPhase;
+    }
+    PlayerState &state = players_[current_];
+
+    // Every chosen index must name a card in hand, and the same physical
+    // card can never fill two ingredient slots (the ids alone would not
+    // catch that: two copies of one card look identical).
+    for (const std::size_t index : material_indices) {
+        if (index >= state.hand.size()) return ActionError::HandIndexOutOfRange;
+    }
+    std::vector<std::size_t> unique = material_indices;
+    std::sort(unique.begin(), unique.end());
+    if (std::adjacent_find(unique.begin(), unique.end()) != unique.end()) {
+        return ActionError::InvalidFusionMaterials;
+    }
+
+    // Polymerization must be in the hand. The player only picks ingredients,
+    // so which copy of the spell is consumed is not part of the request.
+    const auto spell = std::find_if(state.hand.begin(), state.hand.end(),
+                                    [](const CardInstance &card) {
+                                        return card.id == kPolymerizationCardId;
+                                    });
+    if (spell == state.hand.end()) return ActionError::NoPolymerization;
+
+    // The result must sit in the Fusion Deck: a Fusion monster is summoned
+    // FROM there, never invented.
+    const auto target = std::find_if(
+        state.fusion_deck.begin(), state.fusion_deck.end(),
+        [result_id](const CardInstance &card) { return card.id == result_id; });
+    if (fusion_ == nullptr || target == state.fusion_deck.end()) {
+        return ActionError::NoFusionTarget;
+    }
+
+    std::vector<std::uint16_t> ids;
+    ids.reserve(material_indices.size());
+    for (const std::size_t index : material_indices) ids.push_back(state.hand[index].id);
+    if (fusion_->find(result_id, ids) == nullptr) {
+        return ActionError::InvalidFusionMaterials;
+    }
+
+    // A free zone is required. Checked BEFORE any mutation so a full field
+    // rejects without consuming the spell or the materials.
+    int zone = -1;
+    for (int z = 0; z < 5; ++z) {
+        if (!state.monster_zones[z].has_value()) {
+            zone = z;
+            break;
+        }
+    }
+    if (zone < 0) return ActionError::ZoneFull;
+
+    CardInstance summoned = *target;
+    state.fusion_deck.erase(target);
+
+    // The spell and every material go to the graveyard. Remove by index in
+    // DESCENDING order, and as one batch: erasing the spell first would
+    // shift every material index above it.
+    std::vector<std::size_t> doomed;
+    doomed.reserve(material_indices.size() + 1);
+    doomed.push_back(static_cast<std::size_t>(spell - state.hand.begin()));
+    doomed.insert(doomed.end(), material_indices.begin(), material_indices.end());
+    std::sort(doomed.begin(), doomed.end(), std::greater<std::size_t>());
+    for (const std::size_t index : doomed) {
+        state.graveyard.push_back(state.hand[index]);
+        state.hand.erase(state.hand.begin() + static_cast<long>(index));
+    }
+
+    summoned.face_down = false;
+    summoned.position = Position::Attack;
+    summoned.set_this_turn = false;
+    summoned.summoned_this_turn = true;  // no position change this turn
+    summoned.position_changed_this_turn = false;
+    summoned.attacked_this_turn = false;
+    // A fusion IS a Special Summon, so the turn's normal summon survives;
+    // the flag also drives the summon effect the original shows for special
+    // summons (PocEvent.MonsterSummoned.special).
+    summoned.special_summoned = true;
+    state.monster_zones[zone] = summoned;
+    // A special summon is still a summon: the opponent's OnSummon window
+    // opens exactly as it does for a normal one.
+    maybe_open_summon_window(current_, zone);
+    return ActionError::None;
 }
 
 }  // namespace poc::duel

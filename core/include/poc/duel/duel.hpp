@@ -8,6 +8,7 @@
 
 #include "poc/duel/cards.hpp"
 #include "poc/duel/effects.hpp"
+#include "poc/duel/fusion.hpp"
 
 namespace poc::duel {
 
@@ -19,6 +20,10 @@ int starting_life_points();
 enum class Phase : std::uint8_t { Draw, Standby, Main1, Battle, Main2, End };
 
 enum class Position : std::uint8_t { Attack, Defense };
+
+// S21.2: Polymerization's id in the master catalog - the spell that turns
+// a recipe into a Special Summon.
+constexpr std::uint16_t kPolymerizationCardId = 1003;
 
 struct CardInstance {
     std::uint16_t id{0};
@@ -52,7 +57,9 @@ struct PlayerState {
     // states it (dlg_textspa.bin #465: "las cartas de tu Fusion Deck no
     // cuentan de cara al requisito minimo de 40 cartas de tu Deck").
     // Never shuffled and never drawn by start(); S21.2 reads it.
-    std::vector<std::uint16_t> fusion_deck;
+    // S21.2: CardInstance, not bare ids, because the fused monster ENTERS
+    // THE FIELD with these props - an ids-only list would summon a 0/0 body.
+    std::vector<CardInstance> fusion_deck;
 };
 
 struct DuelConfig {
@@ -94,6 +101,11 @@ enum class ActionError : std::uint8_t {
     // T4b-2 addition (appended; existing values keep their positions).
     AttackLocked,  // the player is under an attack lock (Swords of
                    // Revealing Light): no attacking this turn
+    // S21.2 additions (appended; existing values keep their positions).
+    NoPolymerization,       // Polymerization (1003) is not in the hand
+    InvalidFusionMaterials, // the chosen cards are not the recipe's materials
+    NoFusionTarget,         // the result is not in the Fusion Deck (or there
+                            // is no Fusion Deck / no fusion table at all)
 };
 
 // Era-2003 Power of Chaos duel rules: turn structure, normal/tribute
@@ -125,10 +137,49 @@ public:
     // Test/simulation hook; the UI will not need it.
     void set_life_points(int player, int life_points);
 
-    // S19.7: installs `player`'s Fusion Deck (card ids). It is NOT part of
-    // the main deck: start() neither shuffles nor draws it, and it is
+    // S19.7: installs `player`'s Fusion Deck (card instances). It is NOT part
+    // of the main deck: start() neither shuffles nor draws it, and it is
     // reported separately by the UI snapshot.
-    void set_fusion_deck(int player, std::vector<std::uint16_t> ids);
+    void set_fusion_deck(int player, std::vector<CardInstance> cards);
+
+    // S21.2: the fusion recipes (non-owning, exactly like `effects`): the
+    // table must outlive the Duel. nullptr (the default) means no fusion is
+    // ever legal, so pure-vanilla call sites keep compiling and behaving.
+    void set_fusion_table(const FusionTable *table) { fusion_ = table; }
+
+    // --- S21.2: Polymerization special summon ---
+    // Fuses `material_indices` (into the CURRENT player's hand) into
+    // `result_id`, which must sit in that player's Fusion Deck.
+    //
+    // Legality, in this order - a rejected call consumes NOTHING (the hand,
+    // both graveyards, the field and the Fusion Deck are unchanged):
+    //   DuelOver -> WindowOpen -> WrongPhase (Main1/Main2 only)
+    //   -> HandIndexOutOfRange (any material index outside the hand)
+    //   -> NoPolymerization (no card 1003 in the hand)
+    //   -> NoFusionTarget (no table, or `result_id` not in the Fusion Deck)
+    //   -> InvalidFusionMaterials (the ids are not a recipe's multiset)
+    //   -> ZoneFull (no free monster zone)
+    //
+    // On success Polymerization and every material go to the graveyard, the
+    // result leaves the Fusion Deck and enters the first free zone face-up
+    // in ATTACK position with the special-summon flag (it is a Special
+    // Summon: the turn's normal summon is NOT consumed).
+    ActionError fusion_summon(std::uint16_t result_id,
+                              const std::vector<std::size_t> &material_indices);
+
+    // S21.2: one fusion the current player can perform RIGHT NOW: the result
+    // and the hand indices that would pay for it (the first copy of each
+    // ingredient; a third index is meaningful only when count == 3).
+    struct FusionOption {
+        std::uint16_t result{0};
+        std::uint8_t count{0};
+        std::array<std::size_t, 3> hand_indices{0, 0, 0};
+    };
+    // Every legal fusion for the current player, in Fusion Deck order.
+    // Empty when there is no table, the phase is not Main1/Main2, no
+    // Polymerization is in hand, no zone is free, or no recipe matches.
+    // The UI lists these; fusion_summon re-validates everything.
+    std::vector<FusionOption> fusion_options() const;
 
     ActionError end_turn();
     ActionError enter_battle();
@@ -334,6 +385,8 @@ private:
     int winner_{-1};
     std::mt19937 rng_;
     const EffectTable *effects_{nullptr};
+    // S21.2: the fusion recipes (non-owning, same contract as effects_).
+    const FusionTable *fusion_{nullptr};
     TriggerWindow window_;
     // T4b-5: pending-attack CANCEL marker (see activate_set_trap and the
     // CancelPendingAttack op). Set ONLY while an OnAttackDeclared trap's
