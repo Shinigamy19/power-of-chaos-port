@@ -103,6 +103,64 @@ class OptionsActivity : Activity() {
             setOnClickListener { finish() }
         }
 
+        // S11.1/T82-followup: the port-only controls the old dialog owned
+        // (AI difficulty 1..9 and Joey's Full Deck) are re-integrated as a
+        // compact text row inside the plate. The original's screen has no
+        // such row, so this is a DECLARED addition drawn with text instead
+        // of inventing chrome art.
+        val gameOptions = gameOptions()
+        val levelRow = android.widget.TextView(this).apply {
+            setTextColor(0xFFE8D9A8.toInt())
+            textSize = 12f
+            gravity = android.view.Gravity.CENTER
+            text = "IA: ${gameOptions.level(game)}"
+        }
+        frameContainer.addView(levelRow, frameParams(222f, 443f, 120f, 26f))
+        fun refreshLevel() {
+            levelRow.text = "IA: ${gameOptions.level(game)}"
+        }
+        val minus = android.widget.TextView(this).apply {
+            text = " - "
+            textSize = 16f
+            setTextColor(0xFFE8D9A8.toInt())
+            isClickable = true
+            contentDescription = "Bajar dificultad"
+            setOnClickListener {
+                gameOptions.setLevel(game, gameOptions.level(game) - 1)
+                refreshLevel()
+            }
+        }
+        frameContainer.addView(minus, frameParams(346f, 443f, 34f, 26f))
+        val plus = android.widget.TextView(this).apply {
+            text = " + "
+            textSize = 16f
+            setTextColor(0xFFE8D9A8.toInt())
+            isClickable = true
+            contentDescription = "Subir dificultad"
+            setOnClickListener {
+                gameOptions.setLevel(game, gameOptions.level(game) + 1)
+                refreshLevel()
+            }
+        }
+        frameContainer.addView(plus, frameParams(384f, 443f, 34f, 26f))
+
+        if (game == "joey") {
+            val fullDeck = android.widget.TextView(this).apply {
+                textSize = 12f
+                setTextColor(0xFFE8D9A8.toInt())
+                gravity = android.view.Gravity.CENTER
+                text = "Full Deck: ${if (gameOptions.fullDeck()) "SI" else "NO"}"
+                isClickable = true
+                contentDescription = "Full Deck"
+                setOnClickListener {
+                    val now = gameOptions.fullDeck()
+                    gameOptions.setFullDeck(!now)
+                    text = "Full Deck: ${if (!now) "SI" else "NO"}"
+                }
+            }
+            frameContainer.addView(fullDeck, frameParams(430f, 443f, 190f, 26f))
+        }
+
         val full = addArt(OptionFrame.full, "title/op_s_full")
         full.isClickable = true
         full.contentDescription = "Pantalla completa"
