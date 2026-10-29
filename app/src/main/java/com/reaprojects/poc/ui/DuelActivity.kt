@@ -126,6 +126,17 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var cardFlips: CardFlipPresenter
     private val cardFlipTick = Runnable { runCardFlipTick() }
 
+    /** S21.7: fusion animation timeline + ticker (measured, see the presenter). */
+    private lateinit var fusionFx: FusionFxPresenter
+    private val fusionFxTick = Runnable { runFusionFxTick() }
+
+    /**
+     * S21.7: the material cards the player picked, with the rect they
+     * occupied, captured when the fusion is requested. The animation starts
+     * when the engine confirms the summon in the next publish.
+     */
+    private var pendingFusionCards: List<Pair<Int, FrameRect>>? = null
+
     /** T34 (S13.3): turn-change banner color cycle + blue flash. */
     private lateinit var turnBanner: TurnBannerPresenter
     private val turnBannerTick = Runnable { runTurnBannerTick() }
@@ -361,6 +372,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         battleFx = BattleFxPresenter()
         summonFx = SummonFxPresenter()
         cardFlips = CardFlipPresenter()
+        fusionFx = FusionFxPresenter()
         turnBanner = TurnBannerPresenter()
         flip = FlipPresenter()
         victoryFx = VictoryFxPresenter()
@@ -446,6 +458,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(cutInTick)
         mainHandler.removeCallbacks(battleFxTick)
         mainHandler.removeCallbacks(cardFlipTick)
+        mainHandler.removeCallbacks(fusionFxTick)
         mainHandler.removeCallbacks(turnBannerTick)
         mainHandler.removeCallbacks(flipTick)
         mainHandler.removeCallbacks(victoryTick)
@@ -999,8 +1012,17 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 .mapNotNull { chromeArt.load(it) }
                 .takeIf { it.isNotEmpty() },
         )
+        // S21.7 (L101/L103): the fusion animation art - the violet spiral,
+        // the white ring and the six sparkle frames, in manifest order.
+        val fusionUzu = chromeArt.load("duel/effect/fusion_uzu")
+        val fusionCir = chromeArt.load("duel/effect/fusion_cir")
+        // The sparkle art ships on a BLACK matte (measured device capture:
+        // un-keyed they drew as black diamonds), so they are black-keyed.
+        val fusionSparkles = listOf("a1", "a2", "a3", "b1", "b2", "b3")
+            .mapNotNull { chromeArt.loadKeyed("duel/effect/fu_kira_$it", Color.BLACK) }
         mainHandler.post {
             duelView.setSheetArt(sheetArt)
+            duelView.setFusionArt(fusionUzu, fusionCir, fusionSparkles)
             applyChromeArt(detail, field, crystal, digits, water, line, scrollTrack)
         }
     }
@@ -1138,6 +1160,25 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private fun executeFusion() {
         val selection = fusionSelection ?: return
         if (!selection.ready) return
+        // S21.7: remember where the material cards were, so the animation
+        // can fly them to the vortex (hand slot or monster zone).
+        val current = state
+        pendingFusionCards = if (current == null) {
+            emptyList()
+        } else {
+            val handCount = current.hand[0].size
+            selection.materials.mapNotNull { material ->
+                if (material.fromField) {
+                    val id = current.mon[0].getOrNull(material.index)?.id
+                        ?: return@mapNotNull null
+                    id to DuelFrame.zoneRect(0, material.index, monsterRow = true)
+                } else {
+                    val id = current.hand[0].getOrNull(material.index)
+                        ?: return@mapNotNull null
+                    id to DuelFrame.handCardRect(material.index, handCount)
+                }
+            }
+        }
         controller.fusionSummon(selection.resultId, selection.refs())
         fusionSelection = null
         clearSelection()
@@ -1684,6 +1725,15 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         // the squashed one and not the settled card.
         resolveCardFlips(prevState, state)
         refreshField()
+        // S21.7: a confirmed fusion starts the animation over its zone.
+        val pendingFusion = pendingFusionCards
+        if (pendingFusion != null && prevState != null) {
+            val zone = summonedZone(prevState, state, 0)
+            if (zone != null) {
+                pendingFusionCards = null
+                startFusionFx(zone, pendingFusion)
+            }
+        }
         if (!demoMode && state.window.open && state.window.owner == 0 && state.window.zones.isNotEmpty()) {
             showWindowPopup(state)
         } else if (!state.window.open || state.window.owner != 0) {
@@ -2172,6 +2222,13 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     }
 
     override fun onIllegal(kind: String, error: Int) {
+        // S21.7: a rejected fusion must not leave a pending animation.
+        if (pendingFusionCards != null) {
+            pendingFusionCards = null
+            mainHandler.removeCallbacks(fusionFxTick)
+            fusionFx.cancel()
+            duelView.setFusionFx(null)
+        }
         if (fxAttackFrom >= 0) {
             // T32: a rejected action must not leave the attacker parked mid-field.
             fxAttackFrom = -1
@@ -2185,6 +2242,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             // T53: and for any card caught mid-flip.
             cardFlips.cancel()
             mainHandler.removeCallbacks(cardFlipTick)
+        mainHandler.removeCallbacks(fusionFxTick)
             duelView.setCardFlips(emptyList())
         }
         Toast.makeText(this, "Acción no válida: $kind (${ActionErrors.name(error)})", Toast.LENGTH_SHORT).show()
@@ -2331,8 +2389,32 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         }
         if (!armed) return
         mainHandler.removeCallbacks(cardFlipTick)
+        mainHandler.removeCallbacks(fusionFxTick)
         duelView.setCardFlips(cardFlips.tick())
         mainHandler.post(cardFlipTick)
+    }
+
+    // ------------------------------------------------ fusion animation (S21.7)
+
+    /** Starts the measured fusion effect over the zone the result lands in. */
+    private fun startFusionFx(zone: Int, cards: List<Pair<Int, FrameRect>>) {
+        val rect = DuelFrame.zoneRect(0, zone, monsterRow = true)
+        fusionFx.start(
+            SystemClock.uptimeMillis(),
+            zone,
+            (rect.left + rect.right) / 2f,
+            (rect.top + rect.bottom) / 2f,
+            cards,
+        )
+        mainHandler.removeCallbacks(fusionFxTick)
+        mainHandler.post(fusionFxTick)
+    }
+
+    /** One animation frame; stops by itself once the timeline is over. */
+    private fun runFusionFxTick() {
+        val frame = fusionFx.frame(SystemClock.uptimeMillis())
+        duelView.setFusionFx(frame)
+        if (frame != null) mainHandler.postDelayed(fusionFxTick, 33L)
     }
 
     private fun runCardFlipTick() {

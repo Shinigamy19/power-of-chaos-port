@@ -87,6 +87,13 @@ class DuelView(
     /** T53 (S16): zones mid-flip, keyed by player and zone. */
     private var cardFlips: List<CardFlipPresenter.Flip> = emptyList()
 
+    /** S21.7: fusion animation frame + its art. */
+    private var fusionFx: FusionFxPresenter.Fx? = null
+    private var fusionUzu: Bitmap? = null
+    private var fusionCir: Bitmap? = null
+    private var fusionSparkles: List<Bitmap> = emptyList()
+    private val spritePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
     private fun flipOf(player: Int, zone: Int): CardFlipPresenter.Flip? =
         cardFlips.firstOrNull { it.player == player && it.zone == zone }
 
@@ -104,6 +111,24 @@ class DuelView(
     /** T53 (S16): cards currently flipping, empty when the board is at rest. */
     fun setCardFlips(flips: List<CardFlipPresenter.Flip>) {
         cardFlips = flips
+        invalidate()
+    }
+
+    /** S21.7: the fusion animation frame, null when it is not running. */
+    fun setFusionFx(frame: FusionFxPresenter.Fx?) {
+        fusionFx = frame
+        invalidate()
+    }
+
+    /**
+     * S21.7: the original's fusion art - `duel/effect/fusion_uzu` (spiral),
+     * `duel/effect/fusion_cir` (white ring) and the six `fu_kira_*` sparkles.
+     * Loaded by the activity off the UI thread and handed over here.
+     */
+    fun setFusionArt(uzu: Bitmap?, cir: Bitmap?, sparkles: List<Bitmap>) {
+        fusionUzu = uzu
+        fusionCir = cir
+        fusionSparkles = sparkles
         invalidate()
     }
 
@@ -337,6 +362,8 @@ class DuelView(
         drawBattleFx(canvas, state)
         // T45: the rival summon shine, over the just-landed card.
         drawSummonFx(canvas)
+        // S21.7: the fusion vortex / ring / sparkles, over the field.
+        drawFusionFx(canvas)
         // Highlight marks (tributes / attack source). L38: drawn from the
         // zone rects WITHOUT aspect compensation - the grid frames stretch
         // with the painted field art, and the marks must sit on those
@@ -459,6 +486,18 @@ class DuelView(
     companion object {
         /** T32: `font/damage00.bmp` is 192x40 = 12 glyphs of 16x40. */
         private const val DAMAGE_GLYPH_W = 16
+
+        /**
+         * S21.7: six sparkle positions around the fusion vortex, measured on
+         * the recording's peak frame (240) relative to the vortex centre.
+         */
+        private val SPARKLE_OFFSETS = listOf(
+            -75f to -105f, 155f to -95f, -155f to 10f,
+            205f to 35f, -100f to 135f, 100f to 150f,
+        )
+
+        /** `fu_kira_*` art is 10..22 px; drawn ~1.2x so it reads. */
+        private const val SPARKLE_SCALE = 1.2f
     }
 
     /**
@@ -478,8 +517,11 @@ class DuelView(
         down: Boolean,
         rotate: Boolean,
         squash: Float = 1f,
+        alpha: Float = 1f,
     ) {
         val bitmap = if (down) backFor(rect) else art(id) ?: backFor(rect)
+        val previousAlpha = cardPaint.alpha
+        cardPaint.alpha = (255f * alpha.coerceIn(0f, 1f)).toInt()
         val cx = (rect.left + rect.right) / 2f
         val cy = (rect.top + rect.bottom) / 2f
         canvas.save()
@@ -513,6 +555,67 @@ class DuelView(
             }
         }
         canvas.restore()
+        cardPaint.alpha = previousAlpha
+    }
+
+    /**
+     * S21.7: the fusion effect over the field. The material cards fly to the
+     * vortex's sides (they are drawn with the pack's own card art), the
+     * spiral grows and fades, the white ring flashes and the six sparkle
+     * frames cycle - geometry and durations measured in the fusion recording
+     * (see [FusionFxPresenter]).
+     */
+    private fun drawFusionFx(canvas: Canvas) {
+        val f = fusionFx ?: return
+        for (card in f.cards) {
+            if (card.alpha <= 0f) continue
+            drawCard(
+                canvas, card.rect, card.cardId,
+                down = false, rotate = false, alpha = card.alpha,
+            )
+        }
+        fusionUzu?.let { bitmap ->
+            if (f.uzuScale > 0f && f.uzuAlpha > 0f) {
+                drawFxSprite(canvas, bitmap, f.centerX, f.centerY, f.uzuScale, f.uzuAlpha)
+            }
+        }
+        fusionCir?.let { bitmap ->
+            if (f.circleScale > 0f && f.circleAlpha > 0f) {
+                drawFxSprite(canvas, bitmap, f.centerX, f.centerY, f.circleScale, f.circleAlpha)
+            }
+        }
+        if (f.sparkle >= 0 && fusionSparkles.isNotEmpty()) {
+            val bitmap = fusionSparkles[f.sparkle % fusionSparkles.size]
+            // Six fixed star positions around the vortex (measured on the
+            // peak frame): up-left, up-right, left, right, down-left, down-right.
+            val offsets = SPARKLE_OFFSETS
+            for (index in offsets.indices) {
+                val (dx, dy) = offsets[index]
+                drawFxSprite(
+                    canvas, bitmap, f.centerX + dx, f.centerY + dy,
+                    SPARKLE_SCALE * (1f + 0.15f * (index % 2)), f.uzuAlpha,
+                )
+            }
+        }
+    }
+
+    /** Draws [bitmap] centred at (cx,cy) scaled by [scale] with [alpha]. */
+    private fun drawFxSprite(
+        canvas: Canvas,
+        bitmap: Bitmap,
+        cx: Float,
+        cy: Float,
+        scale: Float,
+        alpha: Float,
+    ) {
+        val w = bitmap.width * scale
+        val h = bitmap.height * scale
+        spritePaint.alpha = (255f * alpha.coerceIn(0f, 1f)).toInt()
+        canvas.drawBitmap(
+            bitmap, null,
+            RectF(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f),
+            spritePaint,
+        )
     }
 
     /**
