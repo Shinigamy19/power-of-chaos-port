@@ -83,18 +83,6 @@ object RpsFrame {
     /** The opponent's throw is drawn upside down (owner = the top side). */
     const val AI_REVEAL_ROTATION = 180f
 
-    /**
-     * T51 pre-RPS intro slot (original janken "mode 6"): ONE hand at
-     * x=400 with projection scale 7.0 against the three-hand row's 5.0,
-     * i.e. 1.4x the 200x200 hand art = 280x280. x is the MEASURED centre
-     * (400) so the slot is 260..540; the record does not fix its y, so it
-     * is centred on the stage band (160..440). A tap skips the beat.
-     */
-    val introHand = FrameRect(260f, 160f, 540f, 440f)
-
-    /** 7.0 / 5.0: the measured projection-scale ratio of mode 6. */
-    const val INTRO_SCALE = 1.4f
-
     /** `jya_win_?` 235x85 banner, centred in the gap between the throws. */
     val winBanner = FrameRect(282.5f, 232f, 517.5f, 317f)
 

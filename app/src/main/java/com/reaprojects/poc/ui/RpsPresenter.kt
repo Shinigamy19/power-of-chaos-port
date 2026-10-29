@@ -46,30 +46,6 @@ class RpsPresenter(private val random: Random = Random()) {
     /** The AI's throw (the only consumer of the injected [Random]). */
     fun aiHand(): Hand = Hand.values()[random.nextInt(Hand.values().size)]
 
-    /** One hand of the pre-RPS intro (T51): gesture + which cut-out frame. */
-    data class IntroThrow(val hand: Hand, val frame: Int)
-
-    /**
-     * T51 (S19/assumption): the original opens the janken scene with ONE
-     * random hand before the three-choice row appears ("la intro sigue
-     * mostrando las tres... originalmente se muestra una sola de manera
-     * aleatoria", L84/L78). The measured mode-6 branch of the original's
-     * janken scene (`+0xac = 6`) fixes the geometry - one hand at x=400,
-     * projection scale 7.0 against the row's 5.0 - and a RANDOM bit
-     * (`+0xe4 = FUN_00531140() & 1`) choosing between the two throw frames;
-     * the gesture itself is random too.
-     *
-     * What the binary record does NOT fix is how long the intro stays: the
-     * duration is adopted from `j_bm.wav` (the janken clip, 6.757 s) per the
-     * "audio is the clock" rule (L84/L85). This is an ASSUMPTION, recorded
-     * in odd/tasks/janken-intro.md; the screen lets a tap skip it, so a
-     * wrong duration never blocks the flow.
-     */
-    fun intro(): IntroThrow = IntroThrow(
-        hand = Hand.values()[random.nextInt(Hand.values().size)],
-        frame = 4 + random.nextInt(2),
-    )
-
     private fun winnerOf(a: Hand, b: Hand): Hand = when {
         a == Hand.ROCK && b == Hand.SCISSORS -> a
         a == Hand.SCISSORS && b == Hand.PAPER -> a

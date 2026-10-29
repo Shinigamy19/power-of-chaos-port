@@ -52,7 +52,7 @@ import java.util.Random
  */
 class RpsActivity : Activity() {
 
-    private enum class Phase { INTRO, PICK, REVEAL, CHOOSE, DONE }
+    private enum class Phase { PICK, REVEAL, CHOOSE, DONE }
 
     private lateinit var game: String
     private var aiLevel = DuelActivity.DEFAULT_AI_LEVEL
@@ -65,8 +65,6 @@ class RpsActivity : Activity() {
     private lateinit var eyeView: ImageView
     private var labelView: ImageView? = null
     private lateinit var handsRow: List<ImageView>
-    /** T51: the ONE random hand shown before the pick row. */
-    private lateinit var introView: ImageView
     private lateinit var playerReveal: ImageView
     private lateinit var aiReveal: ImageView
     private lateinit var winView: ImageView
@@ -74,7 +72,7 @@ class RpsActivity : Activity() {
     private lateinit var secondChoice: ImageView
     private lateinit var status: TextView
 
-    private var phase = Phase.INTRO
+    private var phase = Phase.PICK
     private var startingPlayer = -1
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -87,7 +85,6 @@ class RpsActivity : Activity() {
         }
     }
     private val advance = Runnable { advanceToDuel() }
-    private val showPick = Runnable { showPickScreen() }
 
     private var transformedForWidth = -1
     private var transformedForHeight = -1
@@ -105,7 +102,6 @@ class RpsActivity : Activity() {
             Games.chromeDir(game),
         )
         buildUi()
-        startIntro()
         mainHandler.postDelayed(blink, EYE_PERIOD_MS)
     }
 
@@ -113,7 +109,6 @@ class RpsActivity : Activity() {
         super.onDestroy()
         mainHandler.removeCallbacks(blink)
         mainHandler.removeCallbacks(advance)
-        mainHandler.removeCallbacks(showPick)
     }
 
     // ----------------------------------------------------------- layout
@@ -149,14 +144,6 @@ class RpsActivity : Activity() {
         eyeView = aspectImage(RpsFrame.eye)
         eyeView.contentDescription = "Ojos del rival"
         chrome.load("janken/jya_eye_1")?.let(eyeView::setImageBitmap)
-
-        introView = aspectImage(RpsFrame.introHand).apply {
-            visibility = android.view.View.INVISIBLE
-            contentDescription = "Mano del rival"
-        }
-        frameContainer.setOnClickListener {
-            if (phase == Phase.INTRO) showPickScreen()
-        }
 
         handsRow = RpsPresenter.Hand.values().mapIndexed { index, hand ->
             val slot = RpsFrame.hands[index]
@@ -244,50 +231,6 @@ class RpsActivity : Activity() {
     }
 
     // ------------------------------------------------------------- flow
-
-    /**
-     * T51: the original opens the janken scene with ONE random hand (its
-     * "mode 6") and moves on by itself. The geometry is the measured one
-     * ([RpsFrame.introHand], 1.4x); the beat lasts [INTRO_MS], the
-     * `j_bm.wav` clip per the audio-is-the-clock rule - an assumption
-     * recorded in odd/tasks/janken-intro.md. A tap on the frame skips it.
-     *
-     * If the throw art is missing from the bundle the intro is skipped
-     * entirely instead of leaving the player on an empty screen.
-     */
-    private fun startIntro() {
-        val intro = presenter.intro()
-        val art = chrome.loadFloodKeyed(revealPath(intro.hand, intro.frame))
-        if (art == null) {
-            showPickScreen(force = true)
-            return
-        }
-        phase = Phase.INTRO
-        introView.setImageBitmap(art)
-        introView.visibility = android.view.View.VISIBLE
-        handsRow.forEach {
-            it.visibility = android.view.View.INVISIBLE
-            it.isClickable = false
-        }
-        labelView?.visibility = android.view.View.INVISIBLE
-        status.text = ""
-        mainHandler.removeCallbacks(showPick)
-        mainHandler.postDelayed(showPick, INTRO_MS)
-    }
-
-    /** Shows the three-choice row, either after the intro or on a tap. */
-    private fun showPickScreen(force: Boolean = false) {
-        if (phase != Phase.INTRO && !force) return
-        mainHandler.removeCallbacks(showPick)
-        phase = Phase.PICK
-        introView.visibility = android.view.View.GONE
-        handsRow.forEach {
-            it.visibility = android.view.View.VISIBLE
-            it.isClickable = true
-        }
-        if (labelView != null) labelView?.visibility = android.view.View.VISIBLE
-        else status.text = HEADER_TEXT
-    }
 
     private fun onPick(hand: RpsPresenter.Hand) {
         if (phase != Phase.PICK) return
@@ -437,14 +380,6 @@ class RpsActivity : Activity() {
         /** Eye blink order over `jya_eye_1..3` (open, half, closed, half). */
         private val EYE_LOOP = intArrayOf(1, 1, 2, 3, 2)
         private const val EYE_PERIOD_MS = 280L
-
-        /**
-         * T51: how long the ONE-hand intro stays. Taken from `j_bm.wav`
-         * (6.757 s = 203 frames at 30 fps), the janken clip, per the
-         * "audio is the clock" rule (L84/L85). ASSUMPTION - see
-         * odd/tasks/janken-intro.md; a tap skips it either way.
-         */
-        const val INTRO_MS = 6757L
 
         /** Time on the reveal before the turn-order screen. */
         private const val CHOICE_DELAY_MS = 2200L
