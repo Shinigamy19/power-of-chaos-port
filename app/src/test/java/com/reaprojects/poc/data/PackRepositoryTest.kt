@@ -25,10 +25,12 @@ class PackRepositoryTest {
     private val trap = CatalogCard(
         id = 11, name = "Hole Trap", attribute = "Trap", level = 0,
         typeCode = "Trap", subType = "Trap", atk = 0, def = 0,
+        spellTrapType = "Counter",
     )
     private val spell = CatalogCard(
         id = 13, name = "Draw Spell", attribute = "Spell", level = 0,
         typeCode = "Spell", subType = "Spell", atk = 0, def = 0,
+        spellTrapType = "Equip",
     )
     private val weakMonster = CatalogCard(
         id = 9, name = "Weak Monster", attribute = "Dark", level = 2,
@@ -39,8 +41,8 @@ class PackRepositoryTest {
         [
          {"id":7,"name":"Strong Monster","description":"d","attribute":"Earth","level":4,"type_code":"Warrior","sub_type":"Effect","atk":1800,"def":1200,"set":"yugi"},
          {"id":9,"name":"Weak Monster","description":"d","attribute":"Dark","level":2,"type_code":"Dragon","sub_type":"Normal","atk":1000,"def":500,"set":"yugi"},
-         {"id":11,"name":"Hole Trap","description":"d","attribute":"Trap","level":0,"type_code":"Trap","sub_type":"Trap","atk":0,"def":0,"set":"yugi"},
-         {"id":13,"name":"Draw Spell","description":"d","attribute":"Spell","level":0,"type_code":"Spell","sub_type":"Spell","atk":0,"def":0,"set":"yugi"}
+         {"id":11,"name":"Hole Trap","description":"d","attribute":"Trap","level":0,"type_code":"Trap","sub_type":"Trap","spell_trap_type":"Counter","atk":0,"def":0,"set":"yugi"},
+         {"id":13,"name":"Draw Spell","description":"d","attribute":"Spell","level":0,"type_code":"Spell","sub_type":"Spell","spell_trap_type":"Equip","atk":0,"def":0,"set":"yugi"}
         ]
     """.trimIndent()
 
@@ -100,6 +102,17 @@ class PackRepositoryTest {
         assertEquals("games mask follows the id", 0b111, pack.poolsBin[4].toInt() and 0xFF)
         assertEquals("the broken deck must be rejected", 1, pack.deckFiles.size)
         assertTrue(pack.deckFiles[0].name == "cpu01.ydc")
+    }
+
+    @Test
+    fun `catalog carries the spell trap subtype and defaults to empty`() {
+        // S15.6/T76: the 3-bit spell/trap subtype selects the affect icons;
+        // monsters (and older bundles) simply carry an empty string.
+        writeBundle()
+        val pack = PackRepository(tmp.root, engine).load("yugi")
+        assertEquals("Counter", pack.catalog[2].spellTrapType)
+        assertEquals("Equip", pack.catalog[3].spellTrapType)
+        assertEquals("", pack.catalog[0].spellTrapType)
     }
 
     @Test

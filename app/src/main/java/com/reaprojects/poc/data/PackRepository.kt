@@ -25,6 +25,13 @@ data class CatalogCard(
     val atk: Int,
     val def: Int,
     val description: String = "",
+    /**
+     * S15.6/T76: the 3-bit spell/trap subtype the original stores in bits
+     * 17..19 of the card property (`Normal`, `Counter`, `Field`, `Equip`,
+     * `Quick`, `Continuous`, `Ritual`). Empty for monsters and for bundles
+     * built before the field existed.
+     */
+    val spellTrapType: String = "",
 )
 
 /** The expected content-pack folder is missing on this device. */
@@ -358,6 +365,8 @@ object CatalogJson {
                 // S11.7/T11a: `description` is Spanish; tolerate older
                 // bundles that shipped without it.
                 description = obj["description"] as? String ?: "",
+                // S15.6/T76: older bundles have no spell_trap_type.
+                spellTrapType = obj["spell_trap_type"] as? String ?: "",
             )
         }
     }

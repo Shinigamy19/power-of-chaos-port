@@ -180,6 +180,11 @@ def catalog_records(
                 "level": card.level,
                 "type_code": card.type,
                 "sub_type": card.subtype,
+                # S15.6/T76: the 3-bit spell/trap subtype (Normal/Counter/
+                # Field/Equip/Quick/Continuous/Ritual) - the affect icons
+                # (ico_equip/ico_conti/ico_field) need it and older bundles
+                # dropped it.
+                "spell_trap_type": card.spell_trap_type,
                 "atk": card.atk,
                 "def": card.def_,
                 "set": set_field(card.version_raw),
