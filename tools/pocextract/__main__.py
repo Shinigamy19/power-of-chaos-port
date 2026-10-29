@@ -4,6 +4,10 @@
 - extract  <archive.dat> -o DIR          extract an archive to a directory
 - yga      <file.yga> -o out.png         decode one .yga image to PNG
 - catalog  <extracted-data-dir>          JSON summary of the card catalog
+- fusion   <Yugi_Pc.exe> [-o out.json]   the fusion recipes read from the
+                                         shipped executable (S21.1):
+                                         two-material + three-material
+                                         tables, with the anchor check
 - build-pack --data-dir DIR|Data.dat --game G -o DIR [--voice Voice.dat]
                                          build a per-game content pack (S8);
                                          adds chrome/ UI art (T11a/S11),
@@ -19,7 +23,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import cards, dat, packbuild, yga
+from . import cards, dat, fusion, packbuild, yga
 
 
 def _resolve_bin_dir(path: str) -> Path | None:
@@ -71,6 +75,13 @@ def main(argv: list[str] | None = None) -> int:
         help="extracted data directory containing bin#\\ (or the bin# directory itself)",
     )
 
+    p_fusion = sub.add_parser(
+        "fusion",
+        help="read the fusion recipes from the shipped executable (S21.1)",
+    )
+    p_fusion.add_argument("exe", help="path to the game executable (Yugi_Pc.exe)")
+    p_fusion.add_argument("-o", "--out", help="write the JSON here instead of stdout")
+
     p_pack = sub.add_parser(
         "build-pack",
         help="build a per-game content pack bundle (S8; chrome art + ES text, S11; official card back as cards/back[_mini].bmp, T11e)",
@@ -118,6 +129,33 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         catalog = cards.load_catalog(bin_dir)
         print(json.dumps(_catalog_summary(catalog), indent=2))
+        return 0
+
+    if args.command == "fusion":
+        exe = Path(args.exe)
+        try:
+            blob = exe.read_bytes()
+        except OSError as exc:
+            print(f"error: cannot read {exe}: {exc}", file=sys.stderr)
+            return 2
+        try:
+            table = fusion.parse(blob)
+        except fusion.FusionFormatError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        payload = {
+            "source": str(exe),
+            "size": len(blob),
+            "anchor": list(fusion.ANCHOR),
+            "anchor_occurrences": fusion.anchor_occurrences(blob),
+            **table.to_dict(),
+        }
+        text = json.dumps(payload, indent=2)
+        if args.out:
+            Path(args.out).write_text(text + "\n", encoding="utf-8")
+            print(json.dumps({k: payload[k] for k in ("source", "count")}, indent=2))
+        else:
+            print(text)
         return 0
 
     if args.command == "build-pack":
