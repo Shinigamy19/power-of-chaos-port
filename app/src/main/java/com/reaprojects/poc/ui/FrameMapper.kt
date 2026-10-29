@@ -432,6 +432,45 @@ object DuelFrame {
 
     data class ZoneRef(val player: Int, val zone: Int, val monsterRow: Boolean)
 
+    /**
+     * S20.1: the pile a tap landed on. Only the graveyard is hittable for
+     * now - the deck piles stay decorative until their viewer is specified.
+     */
+    data class PileRef(val player: Int)
+
+    /**
+     * S20.1: the drawn BODY of a graveyard pile, not its slot. [DuelView]
+     * draws a 60x82 chassis whose 50x72 opening lands on the slot; the
+     * player's piles keep their pages to the LEFT of the opening and the
+     * mirrored opponent pile to the right (see `DuelView.drawPile`), so the
+     * hit target follows the same rule.
+     */
+    fun gyHitRect(player: Int): FrameRect {
+        val slot = if (player == 1) OPP_GY else MY_GY
+        val left = if (player == 1) slot.left else slot.left - PILE_PAGES_W
+        return FrameRect(left, slot.top, left + PILE_CHASSIS_W, slot.top + PILE_CHASSIS_H)
+    }
+
+    /** S20.1: opponent first, like [hitZone]. */
+    fun hitPile(x: Float, y: Float): PileRef? {
+        for (player in intArrayOf(1, 0)) {
+            if (gyHitRect(player).contains(x, y)) return PileRef(player)
+        }
+        return null
+    }
+
+    /**
+     * S20.1: the graveyard viewer's panel box in frame px. The original's
+     * viewer was never captured (L88), so this is a port decision: a modal
+     * list over the field, aspect-locked like every other in-duel panel, so
+     * it renders at the field's 1.8x and its 12 px title comes out ~21 device
+     * px - readable, unlike a 1:1 frame box would be.
+     */
+    const val GRAVE_LEFT = 250f
+    const val GRAVE_TOP = 120f
+    const val GRAVE_W = 300
+    const val GRAVE_H = 360
+
     fun zoneRect(player: Int, zone: Int, monsterRow: Boolean): FrameRect {
         val top = when {
             player == 1 && !monsterRow -> OPP_ST_TOP

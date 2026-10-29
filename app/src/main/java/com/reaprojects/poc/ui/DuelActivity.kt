@@ -22,6 +22,7 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.reaprojects.poc.audio.AudioDirector
@@ -86,7 +87,8 @@ import java.util.concurrent.Executors
  * Demo mode (T9a/S9) renders through this same Activity; taps are ignored
  * while [demoMode] is set, exactly like before.
  */
-class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListener {
+class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListener,
+    DuelView.PileTapListener {
 
     private lateinit var repo: PackRepository
     private lateinit var pack: PackRepository.Pack
@@ -274,6 +276,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         // work below runs. NOTHING heavy may be added above this line.
         buildUi()
         duelView.slotTapListener = this
+        duelView.pileTapListener = this
 
         // S18/T55: LAN mode. The lobby negotiated game/seed/starting player
         // and parked the OPEN socket in LanHandoff; a missing deal means the
@@ -1197,6 +1200,11 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         }
     }
 
+    override fun onGraveTap(player: Int) {
+        // S20.1: the viewer is read-only, so it works in demo mode too.
+        showGrave(player)
+    }
+
     override fun onSlotTap(player: Int, zone: Int, monsterRow: Boolean) {
         if (demoMode) return  // the demo harness owns both seats; taps do nothing
         val state = state ?: return
@@ -1417,6 +1425,92 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         }
         showPopup(FrameRect(300f, 240f, 480f, 360f), items)
     }
+
+    /**
+     * S20.1: the graveyard viewer. A tap on either grave pile lists its cards
+     * with the game's own labels (`GravePresenter`), in the ENGINE's order.
+     *
+     * The panel FORM is a documented port decision - the original's viewer was
+     * never captured here (the shipped executable ignores synthetic input, L88)
+     * - so it reuses the duel screen's own dialog chrome instead of inventing
+     * art. It is aspect-locked like every other in-duel panel, which is what
+     * makes its 300x360 frame box render at the field's 1.8x, and it is
+     * replaced on the next state publish (`currentPopup`).
+     */
+    private fun showGrave(player: Int) {
+        dismissPopup()
+        val st = state ?: return
+        val panel = GravePresenter.panel(player, st.gy.getOrElse(player) { emptyList() }) { id ->
+            catalogById[id]?.name
+        }
+        val density = resources.displayMetrics.density
+        val pad = (6 * density).toInt()
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        column.addView(
+            TextView(this).apply {
+                text = panel.title
+                setTextColor(0xFFFFE9B0.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(pad, pad / 2, pad, pad / 2)
+            },
+        )
+        for (row in panel.rows) {
+            column.addView(
+                TextView(this).apply {
+                    text = row
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
+                    setPadding(pad, pad / 3, pad, pad / 3)
+                },
+            )
+        }
+        val scroll = ScrollView(this).apply {
+            addView(column)
+            isFillViewport = true
+        }
+        val panelView = FrameLayout(this).apply {
+            val back = chromeArt.load("duel/dialog/back")
+            if (back != null) {
+                // S20.1: the pack ships a parchment TEXTURE (363x208), not a
+                // nine-patch. Stretching it into the 300x360 panel squashes
+                // the grain and the panel reads as a flat brown slab, so it is
+                // COVER-cropped: one uniform scale, the excess width trimmed.
+                val crop = GravePresenter.coverCrop(
+                    back.width,
+                    back.height,
+                    DuelFrame.GRAVE_W,
+                    DuelFrame.GRAVE_H,
+                )
+                val piece = Bitmap.createBitmap(back, crop.left, crop.top, crop.width, crop.height)
+                background = BitmapDrawable(
+                    resources,
+                    Bitmap.createScaledBitmap(piece, DuelFrame.GRAVE_W, DuelFrame.GRAVE_H, true),
+                )
+            } else {
+                setBackgroundColor(0xEE202838.toInt())
+            }
+            addView(
+                scroll,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                ),
+            )
+        }
+        lockAspect(panelView, register = false)
+        popupHost.addView(
+            panelView,
+            frameLayout(
+                DuelFrame.GRAVE_LEFT,
+                DuelFrame.GRAVE_TOP,
+                DuelFrame.GRAVE_W.toFloat(),
+                DuelFrame.GRAVE_H.toFloat(),
+            ),
+        )
+        currentPopup = panelView
+    }
+
 
     // ------------------------------------------------------- rendering
 

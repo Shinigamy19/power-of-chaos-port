@@ -230,6 +230,32 @@ class FrameMapperTest {
     }
 
     @Test
+    fun `the graveyard piles are hittable on their drawn chassis`() {
+        // S20.1: the piles are drawn as a 60x82 chassis whose 50x72 opening
+        // lands on the slot; player piles extend LEFT of it (pages) and the
+        // mirrored opponent pile extends right. The tap target is the drawn
+        // body, so the piles open even when the count label is under the
+        // finger.
+        val mySlot = DuelFrame.MY_GY
+        val oppSlot = DuelFrame.OPP_GY
+        assertEquals(DuelFrame.PileRef(0), DuelFrame.hitPile(mySlot.left + 2f, mySlot.top + 2f))
+        assertEquals(
+            DuelFrame.PileRef(0),
+            DuelFrame.hitPile(mySlot.left - DuelFrame.PILE_PAGES_W + 1f, mySlot.top + 1f),
+        )
+        assertEquals(DuelFrame.PileRef(1), DuelFrame.hitPile(oppSlot.left + 2f, oppSlot.top + 2f))
+        assertEquals(
+            DuelFrame.PileRef(1),
+            DuelFrame.hitPile(oppSlot.left + DuelFrame.PILE_CHASSIS_W - 1f, oppSlot.top + 1f),
+        )
+        // A zone tap must keep resolving to its ZONE: the piles sit outside
+        // the 330..717 grid, so no pile swallows a zone and vice versa.
+        assertNull("the grid is not a pile", DuelFrame.hitPile(380f, 340f))
+        assertNull("the empty field is not a pile", DuelFrame.hitPile(410f, 290f))
+        assertEquals(DuelFrame.ZoneRef(0, 0, true), DuelFrame.hitZone(380f, 340f))
+    }
+
+    @Test
     fun `hit testing round-trips through the view transform`() {
         val t = FrameMapper.compute(2400, 1080)
         val zone = DuelFrame.zoneRect(0, 3, monsterRow = true)

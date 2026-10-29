@@ -56,6 +56,14 @@ class DuelView(
 
     var slotTapListener: SlotTapListener? = null
 
+    /** S20.1: a tap on a graveyard pile opens its contents. */
+    interface PileTapListener {
+        /** player 1 = opponent, 0 = human. */
+        fun onGraveTap(player: Int)
+    }
+
+    var pileTapListener: PileTapListener? = null
+
     /**
      * L38 counter-scale (= sy/sx of the container transform), published
      * by [DuelActivity.applyFrameTransform]. Sprite/text draws wrap in
@@ -231,6 +239,12 @@ class DuelView(
         // x/sx, y/sy before we see it. FrameMapper.toFrameX/toFrameY pin
         // that same per-axis inverse on the JVM.
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            // S20.1: the graveyard piles are bodies OUTSIDE the 330..717 zone
+            // grid, so they are hit first and never shadow a zone.
+            DuelFrame.hitPile(event.x, event.y)?.let { ref ->
+                pileTapListener?.onGraveTap(ref.player)
+                return true
+            }
             DuelFrame.hitZone(event.x, event.y)?.let { ref ->
                 slotTapListener?.onSlotTap(ref.player, ref.zone, ref.monsterRow)
                 return true
