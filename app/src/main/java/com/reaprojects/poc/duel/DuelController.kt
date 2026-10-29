@@ -3,6 +3,7 @@ package com.reaprojects.poc.duel
 import com.reaprojects.poc.engine.ActionErrors
 import com.reaprojects.poc.engine.DuelState
 import com.reaprojects.poc.engine.EngineBridge
+import com.reaprojects.poc.engine.FusionOptions
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 
@@ -49,6 +50,11 @@ class DuelController(
     // T11b/S11.6: who opens the duel - the RPS winner. 0 (default, the
     // previous behavior) = the player starts, 1 = the AI starts.
     private val startingPlayer: Int = 0,
+    /**
+     * S21.3: `false` keeps the saved deck in id order (deterministic opening
+     * hand). Verification-only; the `no_shuffle` extra is its only caller.
+     */
+    private val shuffleDeck: Boolean = true,
     private val collectionHandle: Long,
     private val onPersistCollection: (ByteArray) -> Unit,
     private val executor: Executor,
@@ -78,6 +84,7 @@ class DuelController(
         handle = if (playerDeckIds != null) {
             engine.createDuelFromIds(
                 playerDeckIds, playerFusionIds, aiDeckYdc, aiLevel, seed, startingPlayer,
+                shuffleDeck,
             )
         } else {
             engine.createDuel(playerDeckYdc, aiDeckYdc, aiLevel, seed, startingPlayer)
@@ -125,6 +132,22 @@ class DuelController(
     override fun resolveWindow() = submit(KIND_RESOLVE_WINDOW, 0, 0)
 
     override fun endTurn() = submit(KIND_END_TURN, 0, 0)
+
+    /**
+     * S21.2: the Polymerization special summon. It cannot ride [submit]
+     * because the intent carries a variable-length material list, so it
+     * calls the dedicated bridge entry and pumps exactly like every other
+     * accepted action (a fusion opens the opponent's OnSummon window).
+     */
+    override fun fusionSummon(resultId: Int, handIndices: IntArray) = executor.execute {
+        if (handle == 0L) return@execute
+        val result = engine.fusionSummon(handle, resultId, handIndices)
+        if (result != ActionErrors.NONE) {
+            deliver { listener.onIllegal(KIND_FUSION, result) }
+            return@execute
+        }
+        pump()
+    }
 
     override fun shutdown() {
         executor.execute {
@@ -220,7 +243,19 @@ class DuelController(
         deliver { listener.onReward(cards) }
     }
 
-    private fun publish(state: DuelState) = deliver { listener.onState(state) }
+    private fun publish(state: DuelState) = deliver { listener.onState(withFusionOptions(state)) }
+
+    /**
+     * S21.2: attaches the engine's legal fusions to the snapshot. The
+     * recipe table lives in the engine, so the UI must never derive the
+     * options itself; the engine answers `empty` outside Main1/Main2, with
+     * a window open, without Polymerization, without a matching hand or
+     * with no free zone.
+     */
+    private fun withFusionOptions(state: DuelState): DuelState {
+        if (handle == 0L) return state
+        return state.copy(fusionOptions = FusionOptions.decode(engine.fusionOptions(handle)))
+    }
 
     private fun bitfield(zones: IntArray): Int {
         var bits = 0
@@ -240,6 +275,9 @@ class DuelController(
         const val KIND_ACTIVATE_TRAP = "activate_trap"
         const val KIND_RESOLVE_WINDOW = "resolve_window"
         const val KIND_END_TURN = "end_turn"
+        // S21.2: not an `action()` kind - it labels the fusion rejection for
+        // Listener.onIllegal (the summon uses EngineBridge.fusionSummon).
+        const val KIND_FUSION = "fusion"
 
         const val PLAYER = 0
         const val OPPONENT = 1

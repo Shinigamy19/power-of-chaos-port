@@ -41,6 +41,7 @@ import com.reaprojects.poc.duel.DuelController
 import com.reaprojects.poc.duel.DuelSession
 import com.reaprojects.poc.engine.ActionErrors
 import com.reaprojects.poc.engine.DuelState
+import com.reaprojects.poc.engine.FusionOptions
 import com.reaprojects.poc.engine.NativeEngine
 import com.reaprojects.poc.net.LanGuestSession
 import com.reaprojects.poc.net.LanHandoff
@@ -416,6 +417,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 gameOrdinal = Games.ordinal(game),
                 fullDeck = fullDeck,
                 startingPlayer = startingPlayer,
+                shuffleDeck = !intent.getBooleanExtra(EXTRA_NO_SHUFFLE, false),
                 collectionHandle = collection.handle,
                 onPersistCollection = { collection.persist() },
                 executor = executor,
@@ -1047,6 +1049,9 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 clearSelection()
             }
             PopupPresenter.ACTION_RESOLVE_WINDOW -> controller.resolveWindow()
+            // S21.2: Polymerization opens the chooser of the fusions the
+            // ENGINE reports as legal right now.
+            FusionPresenter.ACTION_FUSION -> showFusionChooser()
             "direct" -> {
                 // L67c: this item had NO dispatch - tapping Directo did
                 // nothing at all (the pre-existing "combat is broken"
@@ -1059,6 +1064,13 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             }
             else -> if (item.id.startsWith("${PopupPresenter.ACTION_ACTIVATE_TRAP}:")) {
                 controller.activateTrap(item.id.substringAfterLast(':').toInt())
+            } else {
+                // S21.2: a chooser row carries the result and its materials.
+                val fusion = FusionPresenter.parseRow(item.id)
+                if (fusion != null) {
+                    controller.fusionSummon(fusion.first, fusion.second)
+                    clearSelection()
+                }
             }
         }
     }
@@ -1289,7 +1301,13 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         renderHandStrip(state)
         if (!state.window.open && !state.over) {
             val card = selectedCard()
-            val items = PopupPresenter.forHandCard(card, state.canAct)
+            // S21.2: Polymerization has no activatable effect (it is a fusion
+            // enabler), so its popup offers "Fusionar" instead of "Activar".
+            val items = if (card != null && card.id == FusionOptions.POLYMERIZATION_ID) {
+                FusionPresenter.forPolymerization(state.fusionOptions, state.canAct.setSt)
+            } else {
+                PopupPresenter.forHandCard(card, state.canAct)
+            }
             if (items.isNotEmpty()) {
                 showPopup(
                     DuelFrame.handCardRect(index, state.hand[0].size),
@@ -1509,6 +1527,26 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             ),
         )
         currentPopup = panelView
+    }
+
+    /**
+     * S21.2: the fusion chooser - one row per fusion the ENGINE reports as
+     * legal right now (result + the hand indices it already picked).
+     *
+     * The panel FORM is a documented port decision: the original's chooser
+     * was never captured here (the shipped executable ignores synthetic
+     * input, L88), so it reuses the same dialog chrome and the same
+     * non-bubble popup form as the trap window, and the chooser rows carry
+     * the payload, never a copy of the recipe table.
+     */
+    private fun showFusionChooser() {
+        val st = state ?: return
+        val items = FusionPresenter.items(st.fusionOptions) { id ->
+            catalogById[id]?.name ?: "#$id"
+        }
+        if (items.isEmpty()) return
+        popupMonsterZone = -1
+        showPopup(FrameRect(300f, 240f, 480f, 360f), items)
     }
 
 
@@ -2378,6 +2416,14 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
          * 1 = AI; default 0 keeps the demo/adb path byte-identical).
          */
         const val EXTRA_STARTING_PLAYER = "starting_player"
+
+        /**
+         * S21.3: verification hook - `adb shell am start ... --ez no_shuffle true`
+         * keeps the saved deck in id order, so the opening hand is the first
+         * five ids and a UI path (a fusion, a specific board) can be reached
+         * deterministically. Default false: real duels always shuffle.
+         */
+        const val EXTRA_NO_SHUFFLE = "no_shuffle"
 
         /** Demo auto-play (T9a/S9): `adb shell am start ... --ez demo true`. */
         const val EXTRA_DEMO = "demo"

@@ -38,6 +38,7 @@ object NativeEngine : EngineBridge() {
         aiLevel: Int,
         seed: Long,
         startingPlayer: Int,
+        shuffle: Boolean,
     ): Long
 
     external override fun stateJson(handle: Long): String
@@ -52,6 +53,12 @@ object NativeEngine : EngineBridge() {
     ): Long
 
     external override fun action(handle: Long, kind: String, a: Int, b: Int): Int
+
+    // S21.2: the fusion queries cross the bridge as packed ints/arrays; the
+    // C++ side re-validates every request (fusionOptions is only a hint).
+    external override fun fusionOptions(handle: Long): IntArray
+
+    external override fun fusionSummon(handle: Long, resultId: Int, handIndices: IntArray): Int
 
     external override fun aiRunTurn(handle: Long): Int
 

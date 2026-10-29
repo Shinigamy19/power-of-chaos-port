@@ -4,8 +4,10 @@ import com.reaprojects.poc.deck.DeckModel
 import com.reaprojects.poc.deck.DeckValidator
 import com.reaprojects.poc.deck.LoadResult
 import com.reaprojects.poc.deck.PlayerDeckPlan
+import com.reaprojects.poc.engine.ActionErrors
 import com.reaprojects.poc.engine.CanAct
 import com.reaprojects.poc.engine.DuelState
+import com.reaprojects.poc.engine.FusionOption
 import com.reaprojects.poc.engine.SetCard
 import com.reaprojects.poc.engine.WindowInfo
 import com.reaprojects.poc.engine.ZoneMonster
@@ -50,6 +52,7 @@ class DuelControllerTest {
         fullDeck: Boolean = false,
         aiLevel: Int = 5,
         startingPlayer: Int = 0,
+        shuffleDeck: Boolean = true,
         demo: Boolean = false,
         demoStepCap: Int = DemoRunner.DEFAULT_STEP_CAP,
     ): DuelController = DuelController(
@@ -64,6 +67,7 @@ class DuelControllerTest {
         gameOrdinal = 0,
         fullDeck = fullDeck,
         startingPlayer = startingPlayer,
+        shuffleDeck = shuffleDeck,
         collectionHandle = 99L,
         onPersistCollection = { persisted.add(it) },
         executor = directExecutor,
@@ -472,6 +476,27 @@ class DuelControllerTest {
     }
 
     @Test
+    fun `no_shuffle reaches createDuelFromIds so a verification run is deterministic`() {
+        // S21.3: the deck order decides the opening hand only while the
+        // engine is told not to shuffle, so the flag must survive the trip
+        // from the Activity's extra to the native call.
+        fake.states.add(state())
+        newController(playerDeckIds = intArrayOf(1003, 556, 560), shuffleDeck = false).start()
+
+        assertEquals(1, fake.createDuelFromIdsCalls)
+        assertFalse("no_shuffle must reach the engine", fake.lastShuffle)
+    }
+
+    @Test
+    fun `every real duel still shuffles`() {
+        fake.states.add(state())
+        newController(playerDeckIds = intArrayOf(1003, 556, 560)).start()
+
+        assertEquals(1, fake.createDuelFromIdsCalls)
+        assertTrue("the default must keep shuffling", fake.lastShuffle)
+    }
+
+    @Test
     fun `default startingPlayer is 0 - the previous player-first behavior`() {
         fake.states.add(state())
         newController().start()
@@ -493,5 +518,56 @@ class DuelControllerTest {
         assertEquals(0, fake.lastStartingPlayer)
         assertEquals(1, fake.aiStepCalls)
         assertTrue(fake.actions.isEmpty())
+    }
+
+    // ------------------------------------------------- S21.2: fusion
+
+    @Test
+    fun `published states carry the engine's fusion options`() {
+        // The recipe table lives in the engine, so every published snapshot
+        // must already carry the legal fusions - the UI never computes them.
+        fake.fusionOptionsResult = intArrayOf(408, 2, 1, 2, 0)
+        fake.states.add(state(current = 0))
+
+        val controller = newController()
+        controller.start()
+
+        assertEquals(
+            listOf(FusionOption(408, listOf(1, 2))),
+            published.single().fusionOptions,
+        )
+    }
+
+    @Test
+    fun `fusion summon goes through the bridge and pumps on success`() {
+        val before = state(current = 0)
+        val after = state(current = 0)
+        fake.states.addAll(listOf(before, after))
+
+        val controller = newController()
+        controller.start()
+        controller.fusionSummon(408, intArrayOf(1, 2))
+
+        assertEquals(listOf(408 to listOf(1, 2)), fake.fusionSummons)
+        // A fusion is a summon: the pump republishes, exactly like every
+        // other accepted action (the opponent may get an OnSummon window).
+        assertEquals(listOf(before, after), published)
+        assertTrue(illegal.isEmpty())
+    }
+
+    @Test
+    fun `a rejected fusion reports the engine error without pumping`() {
+        fake.nextFusionResult = ActionErrors.INVALID_FUSION_MATERIALS
+        fake.states.add(state(current = 0))
+
+        val controller = newController()
+        controller.start()
+        controller.fusionSummon(408, intArrayOf(1, 2))
+
+        assertEquals(
+            listOf(DuelController.KIND_FUSION to ActionErrors.INVALID_FUSION_MATERIALS),
+            illegal,
+        )
+        assertEquals("a rejection must not republish", 1, published.size)
     }
 }

@@ -46,8 +46,18 @@ class FakeEngine : EngineBridge() {
     var lastSeed = -1L
     /** startingPlayer of the last createDuel* call (T11b/S11.6 RPS winner). */
     var lastStartingPlayer = -1
+    /** S21.3: the shuffle flag of the last createDuelFromIds call. */
+    var lastShuffle = true
     /** Result returned by every action() call; tests flip it to simulate rejections. */
     var nextActionResult = 0
+
+    // --- S21.2: fusion ---
+    /** Packed 5-int records returned by [fusionOptions]. */
+    var fusionOptionsResult = IntArray(0)
+    /** Fusion summons performed through the bridge: result id + hand indices. */
+    val fusionSummons = mutableListOf<Pair<Int, List<Int>>>()
+    /** Result returned by [fusionSummon]; tests flip it to simulate rejections. */
+    var nextFusionResult = 0
 
     // --- rewards / collection ---
     var rewardsToDraw = intArrayOf()
@@ -80,10 +90,11 @@ class FakeEngine : EngineBridge() {
         return createDuelResult
     }
 
-    override fun createDuelFromIds(playerIds: IntArray, playerFusionIds: IntArray, aiDeckYdc: ByteArray, aiLevel: Int, seed: Long, startingPlayer: Int): Long {
+    override fun createDuelFromIds(playerIds: IntArray, playerFusionIds: IntArray, aiDeckYdc: ByteArray, aiLevel: Int, seed: Long, startingPlayer: Int, shuffle: Boolean): Long {
         createDuelFromIdsCalls++
         lastPlayerIds = playerIds
         lastPlayerFusionIds = playerFusionIds
+        lastShuffle = shuffle
         lastAiDeck = aiDeckYdc
         lastAiLevel = aiLevel
         lastSeed = seed
@@ -111,6 +122,13 @@ class FakeEngine : EngineBridge() {
     override fun action(handle: Long, kind: String, a: Int, b: Int): Int {
         actions.add(Triple(kind, a, b))
         return nextActionResult
+    }
+
+    override fun fusionOptions(handle: Long): IntArray = fusionOptionsResult
+
+    override fun fusionSummon(handle: Long, resultId: Int, handIndices: IntArray): Int {
+        fusionSummons.add(resultId to handIndices.toList())
+        return nextFusionResult
     }
 
     override fun aiRunTurn(handle: Long): Int {

@@ -9,6 +9,7 @@ package com.reaprojects.poc.engine
  *  "phase":"draw"|"standby"|"main1"|"battle"|"main2"|"end",
  *  "current":0|1, "over":bool, "winner":-1|0|1,
  *  "lp":[p0,p1], "deck":[n,n], "fusion":[n,n],  // S19.7: Fusion Deck sizes
+ *  "fusion_ids":[[ids...],[ids...]],           // S21.2: Fusion Deck contents
  *  "hand":[[ids...],[ids...]],
  *  "mon":[[{"id","pos":"atk"|"def","down":bool,"attacked":bool,"changed":bool,
  *          "special":bool}|null x5] x2],
@@ -86,6 +87,20 @@ data class DuelState(
      * snapshots and fakes, so it defaults to empty rather than failing.
      */
     val fusion: List<Int> = emptyList(),
+    /**
+     * S21.2: the Fusion Deck CONTENTS `[mine, rival]`, so the fusion
+     * chooser can name the results. The rival's row comes back empty from
+     * `stateJsonForSeat` (hidden identities are masked); absent from
+     * pre-S21 snapshots and fakes, hence the default.
+     */
+    val fusionIds: List<List<Int>> = emptyList(),
+    /**
+     * S21.2: the fusions the player can perform RIGHT NOW, filled by
+     * [com.reaprojects.poc.duel.DuelController] from the engine query (the
+     * JSON snapshot never carries them: the recipe table lives in the
+     * engine). Empty for hand-built states, fakes and LAN sessions.
+     */
+    val fusionOptions: List<FusionOption> = emptyList(),
 ) {
     companion object {
 
@@ -137,6 +152,8 @@ data class DuelState(
                 st = arr("st").map { row -> setRow(row as List<*>) },
                 gy = arr("gy").map { row -> idRow(row as List<*>) },
                 fusion = (root["fusion"] as? List<*>)?.map { int(it) } ?: emptyList(),
+                fusionIds = (root["fusion_ids"] as? List<*>)
+                    ?.map { row -> idRow(row as List<*>) } ?: emptyList(),
                 window = WindowInfo(
                     open = bool(window["open"]),
                     owner = int(window["owner"]),
@@ -186,6 +203,10 @@ object ActionErrors {
     const val TRAP_JUST_SET = 17
     const val WINDOW_OPEN = 18
     const val ATTACK_LOCKED = 19
+    // S21.2: Polymerization's rejections, appended in C++ too.
+    const val NO_POLYMERIZATION = 20
+    const val INVALID_FUSION_MATERIALS = 21
+    const val NO_FUSION_TARGET = 22
 
     val NAMES = listOf(
         "None", "DuelOver", "WrongPhase", "NoCardInHand", "HandIndexOutOfRange",
@@ -195,7 +216,7 @@ object ActionErrors {
         "InvalidTarget", "NoEffect", "TrapJustSet", "WindowOpen",
         // Mirrors poc::duel::ActionError in duel.hpp — keep in lockstep
         // (pinned by ActionErrorsTest).
-        "AttackLocked",
+        "AttackLocked", "NoPolymerization", "InvalidFusionMaterials", "NoFusionTarget",
     )
 
     fun name(ordinal: Int): String = NAMES.getOrElse(ordinal) { "Error#$ordinal" }

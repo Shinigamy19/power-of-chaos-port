@@ -67,4 +67,15 @@ interface DuelSession {
     fun resolveWindow()
 
     fun endTurn()
+
+    /**
+     * S21.2: performs the Polymerization special summon of [resultId] with
+     * the hand indices in [handIndices] (as returned by the engine's fusion
+     * query through `DuelState.fusionOptions`).
+     *
+     * Default = no-op so a session without fusion support (a LAN duel has
+     * no Fusion Deck) simply does nothing instead of throwing; the engine
+     * re-validates and reports through [Listener.onIllegal] anyway.
+     */
+    fun fusionSummon(resultId: Int, handIndices: IntArray) = Unit
 }

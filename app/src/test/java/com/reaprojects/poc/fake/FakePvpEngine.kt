@@ -79,6 +79,7 @@ class FakePvpEngine : EngineBridge() {
         aiLevel: Int,
         seed: Long,
         startingPlayer: Int,
+        shuffle: Boolean,
     ): Long = 0L
 
     override fun createPvpDuel(
@@ -155,6 +156,16 @@ class FakePvpEngine : EngineBridge() {
             else -> ActionErrors.NONE
         }
     }
+
+    /**
+     * S21.2: a LAN duel has no Fusion Deck (createPvpDuel takes main ids
+     * only), so the LAN seat never offers a fusion - the engine-side
+     * contract is "nothing is legal" and a summon request is refused.
+     */
+    override fun fusionOptions(handle: Long): IntArray = IntArray(0)
+
+    override fun fusionSummon(handle: Long, resultId: Int, handIndices: IntArray): Int =
+        ActionErrors.DUEL_OVER
 
     override fun aiRunTurn(handle: Long): Int =
         throw UnsupportedOperationException("PvP has no AI")

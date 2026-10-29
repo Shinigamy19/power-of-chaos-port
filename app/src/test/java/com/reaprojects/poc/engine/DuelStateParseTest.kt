@@ -155,8 +155,12 @@ class DuelStateParseTest {
             ActionErrors.TRAP_JUST_SET to "TrapJustSet",
             ActionErrors.WINDOW_OPEN to "WindowOpen",
             ActionErrors.ATTACK_LOCKED to "AttackLocked",
+            // S21.2 additions.
+            ActionErrors.NO_POLYMERIZATION to "NoPolymerization",
+            ActionErrors.INVALID_FUSION_MATERIALS to "InvalidFusionMaterials",
+            ActionErrors.NO_FUSION_TARGET to "NoFusionTarget",
         )
-        assertEquals(20, ActionErrors.NAMES.size)
+        assertEquals(23, ActionErrors.NAMES.size)
         for ((ordinal, name) in pinned) {
             assertEquals("ordinal $ordinal", name, ActionErrors.name(ordinal))
         }
@@ -165,10 +169,14 @@ class DuelStateParseTest {
     @Test
     fun `ActionErrors names mirror the native ActionError enum`() {
         // Native order in core/include/poc/duel/duel.hpp ends:
-        // ... TrapJustSet, WindowOpen, AttackLocked.
+        // ... TrapJustSet, WindowOpen, AttackLocked, NoPolymerization,
+        // InvalidFusionMaterials, NoFusionTarget.
         assertEquals("TrapJustSet", ActionErrors.name(17))
         assertEquals("WindowOpen", ActionErrors.name(18))
         assertEquals("AttackLocked", ActionErrors.name(19))
+        assertEquals("NoPolymerization", ActionErrors.name(20))
+        assertEquals("InvalidFusionMaterials", ActionErrors.name(21))
+        assertEquals("NoFusionTarget", ActionErrors.name(22))
         // Out-of-range falls back instead of crashing.
         assertEquals("Error#99", ActionErrors.name(99))
     }

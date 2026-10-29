@@ -49,6 +49,13 @@ abstract class EngineBridge {
         aiLevel: Int,
         seed: Long,
         startingPlayer: Int = 0,
+        /**
+         * S21.3: `false` keeps the deck in EXACT id order, so the opening
+         * hand is the first five ids. It exists for deterministic device
+         * verification (the `no_shuffle` extra) and is always `true` for a
+         * real duel.
+         */
+        shuffle: Boolean = true,
     ): Long
 
     /** Full UI snapshot as JSON (schema documented on stateJson in poc_jni.cpp). */
@@ -91,6 +98,28 @@ abstract class EngineBridge {
      * Returns the ActionError ordinal (0 = None).
      */
     abstract fun action(handle: Long, kind: String, a: Int, b: Int): Int
+
+    /**
+     * S21.2: every fusion the current player can perform RIGHT NOW, packed
+     * as fixed 5-int records `[result, materialCount, i0, i1, i2]` (the
+     * unused slots repeat 0). Empty when nothing is legal: wrong phase, no
+     * Polymerization in hand, no matching recipe, no free zone, or an empty
+     * Fusion Deck.
+     *
+     * The ENGINE owns the recipe table (55 recipes measured out of the
+     * shipped executable), so the app never carries a copy of it: this query
+     * is the only source of fusion options in the UI.
+     */
+    abstract fun fusionOptions(handle: Long): IntArray
+
+    /**
+     * S21.2: performs the Polymerization special summon of [resultId] using
+     * the hand indices in [handIndices]. The native side re-validates
+     * everything (spell, recipe multiset, result in the Fusion Deck, free
+     * zone) and returns the ActionError ordinal (0 = None); a rejected call
+     * consumes nothing.
+     */
+    abstract fun fusionSummon(handle: Long, resultId: Int, handIndices: IntArray): Int
 
     /** Drives the seat-1 AI through one (re-entrant) turn; returns the AI error count delta. */
     abstract fun aiRunTurn(handle: Long): Int

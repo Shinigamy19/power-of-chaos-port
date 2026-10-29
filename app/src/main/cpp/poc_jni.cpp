@@ -13,6 +13,10 @@
 //  "over":bool, "winner":-1|0|1,       // -1 while the duel runs
 //  "lp":[p0,p1], "deck":[n,n], "fusion":[n,n],  // S19.7: Fusion Deck sizes,
 //                                              // never part of "deck"
+//  "fusion_ids":[[ids...],[ids...]],   // S21.2: the Fusion Deck CONTENTS, so
+//                                      // the fusion chooser can name the
+//                                      // results; the rival's row is empty
+//                                      // under stateJsonForSeat's masking
 //  "hand":[[ids...],[ids...]],         // row 0 = human player
 //  "mon":[[{"id","pos":"atk"|"def","down":bool,"attacked":bool,
 //           "changed":bool,"special":bool}|null x5],  // null = empty zone;
@@ -70,6 +74,19 @@
 // "end_turn"       -                    -
 // Returns 0 (ActionErrors::None) on success, the ActionError ordinal
 // otherwise (core/include/poc/duel/duel.hpp).
+//
+// -------- fusionOptions(handle) -> int[] (S21.2) -----------------------
+// Every fusion the CURRENT player can perform right now, packed as fixed
+// 5-int records: [result id, material count, hand index 0, 1, 2]. The
+// engine owns the recipe table, so the UI never carries a copy of it.
+// Empty when nothing is legal (wrong phase, no Polymerization, no matching
+// hand, no free zone, empty Fusion Deck).
+//
+// -------- fusionSummon(handle, resultId, handIndices) -> int ------------
+// Performs the Polymerization special summon: the result must be in the
+// Fusion Deck and `handIndices` must be the recipe's materials. Returns the
+// ActionError ordinal (0 = None). Both calls re-validate on the native
+// side; fusionOptions is only a hint.
 //
 // -------- parseYdc(byte[]) -> byte[] (packed) --------------------------
 // u16 LE main-count + main ids (u16 LE) + u16 LE fusion-count + fusion
@@ -157,6 +174,7 @@ using poc::duel::Duel;
 using poc::duel::DuelAI;
 using poc::duel::DuelConfig;
 using poc::duel::EffectTable;
+using poc::duel::FusionTable;
 using poc::duel::Game;
 using poc::duel::ParsedDeck;
 using poc::duel::Phase;
@@ -177,6 +195,9 @@ std::unordered_map<std::uint16_t, CardProps> g_catalog;
 // path keeps using the seat-1 AI only (aiRunTurn/aiRespondWindow).
 struct DuelHandle {
     std::shared_ptr<EffectTable> effects;
+    // S21.2: the fusion recipes (the Duel keeps a non-owning pointer, so
+    // this must outlive it - same contract as `effects`).
+    std::shared_ptr<FusionTable> fusion;
     std::unique_ptr<Duel> duel;
     std::array<std::unique_ptr<DuelAI>, 2> ais;  // index = seat 0|1
 };
@@ -342,7 +363,7 @@ void append_u16_le(std::vector<std::uint8_t> &out, std::uint16_t value) {
 // any parse/construction failure.
 jlong start_duel(const std::vector<std::uint8_t> &player_raw,
                  const std::vector<std::uint8_t> &ai_raw, jint ai_level,
-                 jlong seed, jint starting_player) {
+                 jlong seed, jint starting_player, bool shuffle) {
     try {
         const ParsedDeck player_parsed =
             poc::duel::parse_ydc(player_raw.data(), player_raw.size());
@@ -355,8 +376,13 @@ jlong start_duel(const std::vector<std::uint8_t> &player_raw,
         }
         auto handle = std::make_unique<DuelHandle>();
         handle->effects = std::make_shared<EffectTable>(EffectTable::builtin());
+        handle->fusion = std::make_shared<FusionTable>(FusionTable::builtin());
         DuelConfig config;
-        config.shuffle_decks = true;
+        // S21.3: shuffle is ON for every real duel; the `no_shuffle` debug
+        // extra turns it off so a verification run gets a DETERMINISTIC
+        // opening hand (the first five deck ids), which is the only way to
+        // prove a fusion on a device without waiting for a lucky draw.
+        config.shuffle_decks = shuffle;
         // T11b/S11.6: RPS winner decides who opens; the core normalizes
         // anything other than 1 to seat 0.
         config.starting_player = static_cast<int>(starting_player);
@@ -364,10 +390,14 @@ jlong start_duel(const std::vector<std::uint8_t> &player_raw,
             deck_from_ids(catalog_copy, player_parsed.main_ids),
             deck_from_ids(catalog_copy, ai_parsed.main_ids),
             config, static_cast<std::uint32_t>(seed), handle->effects.get());
+        // S21.2: the recipes are engine data, not deck data.
+        handle->duel->set_fusion_table(handle->fusion.get());
         // S19.7: the Fusion Deck is separate from the main deck - it rides
-        // in the .ydc as block 1 and never counts toward 40..60.
-        handle->duel->set_fusion_deck(0, player_parsed.fusion_ids);
-        handle->duel->set_fusion_deck(1, ai_parsed.fusion_ids);
+        // in the .ydc as block 1 and never counts toward 40..60. Its cards
+        // carry CATALOG props (S21.2): the fused monster enters the field as
+        // one of them, so ids alone would summon a 0/0 body.
+        handle->duel->set_fusion_deck(0, deck_from_ids(catalog_copy, player_parsed.fusion_ids));
+        handle->duel->set_fusion_deck(1, deck_from_ids(catalog_copy, ai_parsed.fusion_ids));
         AIConfig ai_config;
         ai_config.level = static_cast<int>(ai_level);
         ai_config.seed = static_cast<std::uint32_t>(seed) ^ 0x9E3779B9u;
@@ -453,7 +483,7 @@ Java_com_reaprojects_poc_engine_NativeEngine_createDuel(JNIEnv *env, jobject /* 
                                                         jlong seed,
                                                         jint starting_player) {
     return start_duel(to_bytes(env, player_deck), to_bytes(env, ai_deck), ai_level, seed,
-                      starting_player);
+                      starting_player, /*shuffle=*/true);
 }
 
 extern "C" JNIEXPORT jlong JNICALL
@@ -462,7 +492,8 @@ Java_com_reaprojects_poc_engine_NativeEngine_createDuelFromIds(JNIEnv *env, jobj
                                                                jintArray player_fusion_ids,
                                                                jbyteArray ai_deck,
                                                                jint ai_level, jlong seed,
-                                                               jint starting_player) {
+                                                               jint starting_player,
+                                                               jboolean shuffle) {
     if (player_ids == nullptr) return 0;
     const jsize count = env->GetArrayLength(player_ids);
     if (count <= 0) return 0;
@@ -497,7 +528,9 @@ Java_com_reaprojects_poc_engine_NativeEngine_createDuelFromIds(JNIEnv *env, jobj
         append_u16_le(synthetic, static_cast<std::uint16_t>(id));
     }
     append_u16_le(synthetic, 0);  // extra block (empty)
-    return start_duel(synthetic, to_bytes(env, ai_deck), ai_level, seed, starting_player);
+    return start_duel(
+        synthetic, to_bytes(env, ai_deck), ai_level, seed, starting_player,
+        shuffle == JNI_TRUE);
 }
 
 // LAN duel (S18/T55): both seats are human and both decks arrive as
@@ -539,12 +572,15 @@ Java_com_reaprojects_poc_engine_NativeEngine_createPvpDuel(JNIEnv *env, jobject 
         }
         auto handle = std::make_unique<DuelHandle>();
         handle->effects = std::make_shared<EffectTable>(EffectTable::builtin());
+        handle->fusion = std::make_shared<FusionTable>(FusionTable::builtin());
         DuelConfig config;
         config.shuffle_decks = true;
         config.starting_player = static_cast<int>(starting_player);
         handle->duel = std::make_unique<Duel>(
             deck_from_ids(catalog_copy, ids0), deck_from_ids(catalog_copy, ids1), config,
             static_cast<std::uint32_t>(seed), handle->effects.get());
+        // S21.2: same table; a LAN seat simply has no Fusion Deck ids yet.
+        handle->duel->set_fusion_table(handle->fusion.get());
         handle->duel->start();
         return store(g_duels, std::move(handle));
     } catch (...) {
@@ -580,6 +616,22 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
     json += ",\"fusion\":[" +
             std::to_string(duel.player(viewer).fusion_deck.size()) + "," +
             std::to_string(duel.player(other).fusion_deck.size()) + "]";
+
+    // S21.2: the Fusion Deck CONTENTS, so the chooser can name the results.
+    // The rival's row is masked like every other hidden identity.
+    for (int p = 0; p < 2; ++p) {
+        json += p == 0 ? ",\"fusion_ids\":[" : ",";
+        json += "[";
+        const int seat = p == 0 ? viewer : other;
+        const bool mask = p == 1 && hide_opponent_hidden;
+        const PlayerState &player = duel.player(seat);
+        for (std::size_t i = 0; i < player.fusion_deck.size(); ++i) {
+            if (i > 0) json += ",";
+            json += std::to_string(mask ? 0 : player.fusion_deck[i].id);
+        }
+        json += "]";
+        if (p == 1) json += "]";
+    }
 
     for (int p = 0; p < 2; ++p) {
         json += p == 0 ? ",\"hand\":[" : ",";
@@ -766,6 +818,55 @@ Java_com_reaprojects_poc_engine_NativeEngine_action(JNIEnv *env, jobject /* this
         return static_cast<jint>(ActionError::InvalidTarget);
     }
     return static_cast<jint>(error);
+}
+
+// S21.2: the legal fusions for the current player, packed as fixed 5-int
+// records [result, count, i0, i1, i2].
+extern "C" JNIEXPORT jintArray JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_fusionOptions(JNIEnv *env, jobject /* this */,
+                                                           jlong handle) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    const auto it = g_duels.find(handle);
+    if (it == g_duels.end()) return env->NewIntArray(0);
+    const std::vector<Duel::FusionOption> options = it->second->duel->fusion_options();
+    std::vector<jint> flat;
+    flat.reserve(options.size() * 5);
+    for (const Duel::FusionOption &option : options) {
+        flat.push_back(static_cast<jint>(option.result));
+        flat.push_back(static_cast<jint>(option.count));
+        for (int slot = 0; slot < 3; ++slot) {
+            flat.push_back(static_cast<jint>(option.hand_indices[slot]));
+        }
+    }
+    jintArray result = env->NewIntArray(static_cast<jsize>(flat.size()));
+    if (result != nullptr && !flat.empty()) {
+        env->SetIntArrayRegion(result, 0, static_cast<jsize>(flat.size()), flat.data());
+    }
+    return result;
+}
+
+// S21.2: the Polymerization special summon. `hand_indices` are the material
+// hand indices; the native side re-validates everything.
+extern "C" JNIEXPORT jint JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_fusionSummon(JNIEnv *env, jobject /* this */,
+                                                          jlong handle, jint result_id,
+                                                          jintArray hand_indices) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    const auto it = g_duels.find(handle);
+    if (it == g_duels.end()) return static_cast<jint>(ActionError::DuelOver);
+    std::vector<std::size_t> indices;
+    if (hand_indices != nullptr) {
+        const jsize count = env->GetArrayLength(hand_indices);
+        std::vector<jint> raw(static_cast<std::size_t>(count));
+        if (count > 0) env->GetIntArrayRegion(hand_indices, 0, count, raw.data());
+        indices.reserve(static_cast<std::size_t>(count));
+        for (const jint index : raw) {
+            indices.push_back(index < 0 ? static_cast<std::size_t>(-1)
+                                        : static_cast<std::size_t>(index));
+        }
+    }
+    return static_cast<jint>(
+        it->second->duel->fusion_summon(static_cast<std::uint16_t>(result_id), indices));
 }
 
 extern "C" JNIEXPORT jint JNICALL
