@@ -62,7 +62,7 @@ class RpsActivity : Activity() {
 
     private lateinit var root: FrameLayout
     private lateinit var frameContainer: FrameLayout
-    private lateinit var eyeView: ImageView
+    private var eyeViews: List<ImageView> = emptyList()
     private var labelView: ImageView? = null
     private lateinit var handsRow: List<ImageView>
     private lateinit var revealPanel: android.view.View
@@ -85,7 +85,8 @@ class RpsActivity : Activity() {
     private val blink = object : Runnable {
         override fun run() {
             eyeStep = (eyeStep + 1) % EYE_LOOP.size
-            chrome.load("janken/jya_eye_${EYE_LOOP[eyeStep]}")?.let(eyeView::setImageBitmap)
+            val art = chrome.load("janken/jya_eye_${EYE_LOOP[eyeStep]}")
+            if (art != null) eyeViews.forEach { it.setImageBitmap(art) }
             mainHandler.postDelayed(this, EYE_PERIOD_MS)
         }
     }
@@ -189,13 +190,27 @@ class RpsActivity : Activity() {
             }
         }
 
-        eyeView = aspectImage(RpsFrame.eye)
-        eyeView.contentDescription = "Ojos del rival"
-        chrome.load("janken/jya_eye_1")?.let(eyeView::setImageBitmap)
+        // S21.10/T81: four eye slots, measured off the original's pick grid.
+        eyeViews = RpsFrame.eyes.map { slot ->
+            val view = aspectImage(slot)
+            view.contentDescription = "Ojos del rival"
+            chrome.load("janken/jya_eye_1")?.let(view::setImageBitmap)
+            view
+        }
 
-        handsRow = RpsPresenter.Hand.values().mapIndexed { index, hand ->
+        // The measured four-tile hand row: the two scissors slots
+        // (`jya_cyo_1` / `jya_cyo_2`) map to the SAME gesture, which is what
+        // the capture shows (two scissors tiles framing paper and rock).
+        val handTiles = listOf(
+            RpsPresenter.Hand.SCISSORS to "janken/jya_cyo_1",
+            RpsPresenter.Hand.PAPER to "janken/jya_pa_1",
+            RpsPresenter.Hand.ROCK to "janken/jya_gu_1",
+            RpsPresenter.Hand.SCISSORS to "janken/jya_cyo_2",
+        )
+        handsRow = handTiles.mapIndexed { index, tile ->
+            val (hand, artPath) = tile
             val slot = RpsFrame.hands[index]
-            val art = chrome.load(HAND_ART.getValue(hand))
+            val art = chrome.load(artPath)
             val view = aspectImage(slot)
             view.contentDescription = handLabel(hand)
             view.isClickable = true

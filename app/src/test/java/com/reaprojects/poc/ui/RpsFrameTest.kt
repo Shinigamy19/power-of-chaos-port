@@ -96,8 +96,9 @@ class RpsFrameTest {
     @Test
     fun `label slot and art differ per game`() {
         // yugi/joey bake "Selecciona tu mano" into the 400x100 strip.
-        assertEquals(FrameRect(200f, 200f, 600f, 300f), RpsFrame.labelRect("yugi"))
-        assertEquals(FrameRect(200f, 250f, 600f, 350f), RpsFrame.labelRect("joey"))
+        // S21.10/T81: measured on the pick screen (400x100 strip at y 265).
+        assertEquals(FrameRect(200f, 265f, 600f, 365f), RpsFrame.labelRect("yugi"))
+        assertEquals(FrameRect(200f, 265f, 600f, 365f), RpsFrame.labelRect("joey"))
         val yugi = RpsFrame.labelTile("yugi")
         assertNotNull(yugi)
         assertEquals("janken/bg_mid_m2_s", yugi!!.path)
@@ -118,27 +119,25 @@ class RpsFrameTest {
     // ----------------------------------------------------------------- hands
 
     @Test
-    fun `three opaque 200x200 hand tiles form one centred 600-wide row`() {
-        // The `jya_*_1` tiles are opaque scene images (four different
-        // corner colors, no chroma key), so they butt together as one
-        // strip of table. Three of them need 600 px, which is wider than
-        // the 400 px stage, so the row is centred on the frame.
-        assertEquals(3, RpsFrame.hands.size)
-        for (slot in RpsFrame.hands) {
-            assertEquals(200f, slot.width, 0.001f)
+    fun `the captured pick grid is four slots per row`() {
+        // S21.10/T81: the original's pick screen (janken_capture.mkv, frame
+        // at t=31 s) shows FOUR 200 px slots per row at 200 px pitch, the
+        // eyes at y 50..250 and the hands at y 360..560.
+        assertEquals(4, RpsFrame.eyes.size)
+        assertEquals(4, RpsFrame.hands.size)
+        for (slot in RpsFrame.eyes + RpsFrame.hands) {
+            assertEquals(190f, slot.width, 0.001f)
             assertEquals(200f, slot.height, 0.001f)
-            assertEquals(RpsFrame.hands[0].top, slot.top, 0.001f)
-            assertEquals(RpsFrame.hands[0].bottom, slot.bottom, 0.001f)
         }
-        assertEquals(100f, RpsFrame.hands[0].left, 0.001f)
-        assertEquals(700f, RpsFrame.hands[2].right, 0.001f)
-        // Contiguous: no seam, no overlap.
-        assertEquals(RpsFrame.hands[0].right, RpsFrame.hands[1].left, 0.001f)
-        assertEquals(RpsFrame.hands[1].right, RpsFrame.hands[2].left, 0.001f)
-        // The row sits on the bottom band with a small margin, so the card
-        // borders are not flush with the screen edge.
-        assertEquals(384f, RpsFrame.hands[0].top, 0.001f)
-        assertEquals(584f, RpsFrame.hands[0].bottom, 0.001f)
+        assertEquals(50f, RpsFrame.eyes[0].top, 0.001f)
+        assertEquals(250f, RpsFrame.eyes[0].bottom, 0.001f)
+        assertEquals(360f, RpsFrame.hands[0].top, 0.001f)
+        assertEquals(560f, RpsFrame.hands[0].bottom, 0.001f)
+        // Four slots at ~200 px pitch across the full width.
+        for (i in 1..3) {
+            assertEquals(200f, RpsFrame.hands[i].left - RpsFrame.hands[i - 1].left, 0.001f)
+            assertEquals(200f, RpsFrame.eyes[i].left - RpsFrame.eyes[i - 1].left, 0.001f)
+        }
     }
 
     // ---------------------------------------------------------------- reveal

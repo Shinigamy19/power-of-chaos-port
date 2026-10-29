@@ -36,24 +36,25 @@ data class RpsTile(val path: String, val rect: FrameRect)
 
 object RpsFrame {
 
-    /** Opponent eye frames (`jya_eye_1..3`, 200x200) inside the top frame. */
-    val eye = FrameRect(300f, 10f, 500f, 210f)
-
-    /** "Selecciona tu mano" strip slot (400x100), centred on the stage. */
-    val label = FrameRect(200f, 200f, 600f, 300f)
-
     /**
-     * Three 200x200 opaque hand tiles in one row. They need 600 px, which
-     * is wider than the 400 px stage, so the row is centred on the frame
-     * (100..700) and overlaps the decorative side walls - the alternative
-     * would be scaling the original chrome down, which this port does not
-     * do (L49).
+     * S21.10/T81: the pick screen's measured GRID - four 200x200 slots per
+     * row, off the original's capture (`app/build/janken_capture.mkv`, frame
+     * at t=31 s): the "eyes" row sits at y 50..250 and the hands row at
+     * y 360..560, four slots at ~200 px pitch across the full width (the
+     * captured tiles start at x=8/208/408/608 with a ~10 px chrome margin).
+     * T19/T21 had ONE eye and THREE hands; the capture shows four of each.
      */
-    val hands: List<FrameRect> = listOf(
-        FrameRect(100f, 384f, 300f, 584f),
-        FrameRect(300f, 384f, 500f, 584f),
-        FrameRect(500f, 384f, 700f, 584f),
-    )
+    val eyes: List<FrameRect> = (0..3).map { i ->
+        FrameRect(i * 200f, 50f, i * 200f + 190f, 250f)
+    }
+
+    /** "Selecciona tu mano" strip slot, measured at x 200..600 / y 265..330. */
+    val label = FrameRect(200f, 265f, 600f, 365f)
+
+    /** Four 200x200 opaque hand tiles in one row (measured pitch 200). */
+    val hands: List<FrameRect> = (0..3).map { i ->
+        FrameRect(10f + i * 200f, 360f, 200f + i * 200f, 560f)
+    }
 
     /**
      * Reveal slots (T79): MEASURED off the original's reveal screen in the
@@ -101,7 +102,7 @@ object RpsFrame {
 
     /** Label slot; joey's kabe walls push the strip down 50px. */
     fun labelRect(game: String): FrameRect = when (game) {
-        "joey" -> FrameRect(200f, 250f, 600f, 350f)
+        "joey" -> FrameRect(200f, 265f, 600f, 365f)
         else -> label
     }
 
