@@ -41,6 +41,7 @@ import com.reaprojects.poc.duel.DuelController
 import com.reaprojects.poc.duel.DuelSession
 import com.reaprojects.poc.engine.ActionErrors
 import com.reaprojects.poc.engine.DuelState
+import com.reaprojects.poc.engine.FusionMaterial
 import com.reaprojects.poc.engine.FusionOptions
 import com.reaprojects.poc.engine.NativeEngine
 import com.reaprojects.poc.net.LanGuestSession
@@ -198,6 +199,13 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private var changeMode = false
     private var dialogShown = false
     private var pendingReward: IntArray? = null
+
+    /**
+     * S21.6 (L101): non-null while the player is picking the materials of a
+     * fusion, after choosing its result in the chooser. The selection starts
+     * pre-filled with the engine's suggestion, so accepting it is one tap.
+     */
+    private var fusionSelection: FusionSelectionPresenter? = null
 
     /** Demo auto-play (T9a/S9); true only when launched with `demo=true`. */
     private var demoMode = false
@@ -1052,6 +1060,9 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             // S21.2: Polymerization opens the chooser of the fusions the
             // ENGINE reports as legal right now.
             FusionPresenter.ACTION_FUSION -> showFusionChooser()
+            // S21.6: confirm/cancel the manual material step.
+            FUSION_EXEC -> executeFusion()
+            FUSION_CANCEL -> cancelFusionSelection()
             "direct" -> {
                 // L67c: this item had NO dispatch - tapping Directo did
                 // nothing at all (the pre-existing "combat is broken"
@@ -1065,14 +1076,78 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             else -> if (item.id.startsWith("${PopupPresenter.ACTION_ACTIVATE_TRAP}:")) {
                 controller.activateTrap(item.id.substringAfterLast(':').toInt())
             } else {
-                // S21.2: a chooser row carries the result and its materials.
+                // S21.2/S21.6: a chooser row carries the result and the
+                // engine's suggested materials; it now opens the manual
+                // material step instead of summoning straight away.
                 val fusion = FusionPresenter.parseRow(item.id)
-                if (fusion != null) {
-                    controller.fusionSummon(fusion.first, fusion.second)
-                    clearSelection()
-                }
+                if (fusion != null) startFusionSelection(fusion.first, fusion.second)
             }
         }
+    }
+
+    // ------------------------------------------------------ fusion (S21.6)
+
+    /**
+     * S21.6 (L101): after the result is chosen, the original asks the player
+     * to select the 2 materials ("Selecciona los 2 monstruos que deseas usar
+     * como material"), from the hand and/or the field. The engine's first
+     * playable set pre-fills the selection.
+     */
+    private fun startFusionSelection(resultId: Int, refs: IntArray) {
+        val picks = mutableListOf<FusionMaterial>()
+        var slot = 0
+        while (slot + 1 < refs.size) {
+            picks += FusionMaterial(fromField = refs[slot] != 0, index = refs[slot + 1])
+            slot += 2
+        }
+        if (picks.isEmpty()) return
+        clearModes()
+        fusionSelection = FusionSelectionPresenter(resultId, picks.size, picks)
+        selectedHandIndex = -1
+        refreshHint()
+        refreshField()
+        showFusionConfirmIfReady()
+    }
+
+    private fun afterFusionPick() {
+        val selection = fusionSelection ?: return
+        selectedHandIndex =
+            selection.materials.lastOrNull { !it.fromField }?.index ?: selectedHandIndex
+        state?.let { renderHandStrip(it) }
+        refreshHint()
+        refreshField()
+        showFusionConfirmIfReady()
+    }
+
+    /** Two items over the field once the material count is complete. */
+    private fun showFusionConfirmIfReady() {
+        val selection = fusionSelection ?: return
+        if (!selection.ready) {
+            dismissPopup()
+            return
+        }
+        showPopup(
+            FrameRect(300f, 240f, 500f, 372f),
+            listOf(
+                PopupItem(FUSION_EXEC, "Fusionar", true),
+                PopupItem(FUSION_CANCEL, "Cancelar", true),
+            ),
+        )
+    }
+
+    private fun executeFusion() {
+        val selection = fusionSelection ?: return
+        if (!selection.ready) return
+        controller.fusionSummon(selection.resultId, selection.refs())
+        fusionSelection = null
+        clearSelection()
+    }
+
+    private fun cancelFusionSelection() {
+        if (fusionSelection == null) return
+        fusionSelection = null
+        dismissPopup()
+        clearSelection()
     }
 
     /** Bottom-right pair reuses the popup presenter's exact enable rules. */
@@ -1085,6 +1160,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private fun onEmptyTap() {
         val state = state ?: return
         if (demoMode || state.over) return
+        if (fusionSelection != null) {
+            cancelFusionSelection()
+            return
+        }
         dismissPopup()
         // T36 (S13.5): the canister column is the original's phase
         // control - a tap on any pill advances through it first.
@@ -1220,6 +1299,17 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     override fun onSlotTap(player: Int, zone: Int, monsterRow: Boolean) {
         if (demoMode) return  // the demo harness owns both seats; taps do nothing
         val state = state ?: return
+        // S21.6: during a fusion, tapping one of YOUR monsters picks it as a
+        // material (hand and field are both legal, per the recording).
+        val fusion = fusionSelection
+        if (fusion != null) {
+            if (player == 0 && monsterRow) {
+                fusionSelection = fusion.toggle(FusionMaterial(fromField = true, index = zone))
+                state.mon[0].getOrNull(zone)?.let { mon -> updateDetail(catalogById[mon.id]) }
+                afterFusionPick()
+            }
+            return
+        }
         when {
             tributeNeeded >= 0 && player == 0 && monsterRow -> {
                 if (!tributeMarks.remove(zone)) tributeMarks.add(zone)
@@ -1294,9 +1384,18 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
     private fun selectHand(index: Int) {
         if (demoMode) return  // no human input during auto-play
+        val state = state ?: return
+        // S21.6: during a fusion the tap PICKS a material instead of opening
+        // the normal card popup.
+        val fusion = fusionSelection
+        if (fusion != null) {
+            fusionSelection = fusion.toggle(FusionMaterial(fromField = false, index = index))
+            updateDetail(catalogById[state.hand[0].getOrNull(index) ?: return])
+            afterFusionPick()
+            return
+        }
         selectedHandIndex = index
         clearModes()
-        val state = state ?: return
         updateDetail(catalogById[state.hand[0].getOrNull(index) ?: return])
         renderHandStrip(state)
         if (!state.window.open && !state.over) {
@@ -1327,6 +1426,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     }
 
     private fun clearModes() {
+        fusionSelection = null
         tributeNeeded = -1
         tributeMarks.clear()
         attackMode = false
@@ -2105,6 +2205,8 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         val state = state ?: return
         val highlights = LinkedHashSet(tributeMarks)
         if (attackFromZone >= 0) highlights.add(attackFromZone)
+        // S21.6: field materials picked for the armed fusion.
+        fusionSelection?.materials?.forEach { if (it.fromField) highlights.add(it.index) }
         duelView.update(state, highlights)
     }
 
@@ -2309,6 +2411,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
     private fun refreshHint() {
         val text = when {
+            fusionSelection != null -> fusionSelection!!.hint()
             tributeNeeded >= 0 ->
                 "Sacrifica $tributeNeeded monstruo(s): toca los tuyos para marcar (toca de nuevo para quitar). Quedan ${tributeNeeded - tributeMarks.size}."
             attackMode && attackFromZone < 0 -> "Toca tu monstruo para atacar."
@@ -2424,6 +2527,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
          * deterministically. Default false: real duels always shuffle.
          */
         const val EXTRA_NO_SHUFFLE = "no_shuffle"
+
+        /** S21.6: confirm/cancel the manual fusion material step. */
+        const val FUSION_EXEC = "fusion_exec"
+        const val FUSION_CANCEL = "fusion_cancel"
 
         /** Demo auto-play (T9a/S9): `adb shell am start ... --ez demo true`. */
         const val EXTRA_DEMO = "demo"
