@@ -112,6 +112,30 @@ class RpsPresenterTest {
     }
 
     @Test
+    fun `the intro throws one random hand with one of the two throw frames`() {
+        // T51: the intro consumes exactly two draws - the gesture, then the
+        // throw frame (4 or 5, the original's random bit).
+        assertEquals(
+            RpsPresenter.IntroThrow(RpsPresenter.Hand.PAPER, 4),
+            scripted(1, 0).intro(),
+        )
+        assertEquals(
+            RpsPresenter.IntroThrow(RpsPresenter.Hand.SCISSORS, 5),
+            scripted(2, 1).intro(),
+        )
+    }
+
+    @Test
+    fun `the intro does not steal the AI throw from play`() {
+        val presenter = scripted(0, 1, 2)
+        val intro = presenter.intro()
+        assertEquals(RpsPresenter.Hand.ROCK, intro.hand)
+        assertEquals(5, intro.frame)
+        val outcome = presenter.play(RpsPresenter.Hand.ROCK) as RpsPresenter.Outcome.Decided
+        assertEquals(RpsPresenter.Hand.SCISSORS, outcome.aiHand)
+    }
+
+    @Test
     fun `the default presenter consumes the injected-seed sequence deterministically`() {
         val a = RpsPresenter(Random(42))
         val b = RpsPresenter(Random(42))

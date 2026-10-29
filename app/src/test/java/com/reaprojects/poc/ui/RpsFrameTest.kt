@@ -16,6 +16,20 @@ class RpsFrameTest {
 
     private val games = listOf("yugi", "kaiba", "joey")
 
+    // -------------------------------------------------------------- T51 intro
+
+    @Test
+    fun `the intro hand is one 1_4x hand centred on the frame`() {
+        // Measured mode 6: x=400, projection scale 7.0 vs the row's 5.0.
+        val rect = RpsFrame.introHand
+        assertEquals("1.4x the 200 px hand art", 280f, rect.width, 0.001f)
+        assertEquals(280f, rect.height, 0.001f)
+        assertEquals(200f * RpsFrame.INTRO_SCALE, rect.width, 0.001f)
+        assertEquals(1.4f, RpsFrame.INTRO_SCALE, 0.001f)
+        assertEquals("x is the measured centre", 400f, (rect.left + rect.right) / 2f, 0.001f)
+        assertEquals("y is centred on the stage", 300f, (rect.top + rect.bottom) / 2f, 0.001f)
+    }
+
     // ------------------------------------------------------------ background
 
     @Test
