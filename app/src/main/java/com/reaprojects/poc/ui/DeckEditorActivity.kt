@@ -340,6 +340,10 @@ class DeckEditorActivity : Activity() {
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER_VERTICAL
+            // S19.2: the band carries the MEASURED 251 px of text (see
+            // DeckEditorFrame.headerTitle); a wrap would die on the 36 px
+            // band edge, so keep it on one line.
+            maxLines = 1
             setShadowLayer(1.5f, 1f, 1f, 0xFFEAD5A8.toInt())
         }
         frameContainer.addView(headerTitle, frameLayoutParams(DeckEditorFrame.headerTitle))
@@ -356,9 +360,14 @@ class DeckEditorActivity : Activity() {
         lockAspect(headerStatus)
         val legend = TextView(this).apply {
             text = "poseídas · en mazo"
-            setTextColor(0xFF7A3A16.toInt())
+            // S19.2: the mid-brown legend ink measured 2.90:1 over this wood
+            // (median background luminance 0.30), below the 4.5:1 a 9 px label
+            // needs. #4A0E04 is the darkest ink that still reads as the same
+            // maroon family: ~4.6:1, plus a tight halo for the darker grain.
+            setTextColor(0xFF4A0E04.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 9f)
             gravity = Gravity.CENTER_VERTICAL
+            setShadowLayer(3f, 0f, 0f, 0xFFEAD5A8.toInt())
         }
         frameContainer.addView(legend, frameLayoutParams(DeckEditorFrame.headerLegend))
         lockAspect(legend)
@@ -444,8 +453,13 @@ class DeckEditorActivity : Activity() {
         lockAspect(prev)
         pageLabel = TextView(this).apply {
             gravity = Gravity.CENTER
-            setTextColor(0xFF6B1508.toInt())
+            // S19.2: the flanks are parchment chips (`buttonDrawable`), but the
+            // label went naked over the DARK wood: ink vs wood measured 1.85:1.
+            // Same chip as its siblings fixes it at the source, contrast ~6:1.
+            setTextColor(0xFF3A1004.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            background = buttonDrawable()
         }
         frameContainer.addView(pageLabel, frameLayoutParams(DeckEditorFrame.pageLabel))
         lockAspect(pageLabel)

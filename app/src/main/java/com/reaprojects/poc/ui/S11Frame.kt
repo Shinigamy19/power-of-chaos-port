@@ -168,14 +168,38 @@ object DeckEditorFrame {
     val listContent = FrameRect(4f, 95f, 185f, 548f)
 
     /**
-     * S19.2: three disjoint header bands. The old status band spanned
-     * 418..1058 (640 px on an 800 px frame) over the legend and its wrapped
-     * second line died at the band edge. Title 8..290, status 296..620
-     * (two 10 px lines inside 4..40), legend 626..796.
+     * S19.2: three disjoint header bands, ALL starting right of the deck
+     * list panel (`kaban.bmp` 189 wide + its `right.bmp` scrollbar at
+     * 189..220, drawn OVER the header strip).
+     *
+     * The header TextViews are ASPECT-LOCKED (`lockAspect`: scaleX =
+     * aspectCounter = sy/sx = 0.6 with a CENTERED pivot), so a band's
+     * ON-SCREEN box is NOT its layout box: for `sx=3.0, sy=1.8` the net
+     * visual box is `3*left + 0.6*W .. 3*left + 2.4*W` in device px - i.e.
+     * the visual box is 1.8*W wide and shifted right by 0.6*W, while the
+     * TEXT inside it shrinks by the same 0.6 and therefore still needs
+     * `textWidth` LAYOUT px to fit. The band width is a LOCAL budget:
+     *
+     *     title  250 px = "Construcción de Deck · Yugi the Destiny"
+     *     status  78 px = "40/40-60 · válido"          (10 px)
+     *     legend  81 px = "poseídas · en mazo"         (9 px)
+     *
+     * Text widths measured with the emulator's OWN font (the image maps
+     * sans-serif to the Roboto VARIABLE file, so weight 700 comes from its
+     * `wght` axis) at the band's text size, and corroborated on device: the
+     * old 206 px title band clipped after "…Yugi the", whose prefix
+     * measures 201 px (<= 206) while the full string measures 251 (> 206) -
+     * exactly the truncation the screenshot shows (S19 evidence, L94).
+     *
+     * Bands: title 224..480 (256 for the 251 px title, 5 px slack), status
+     * 486..636 (150 for 78), legend 644..796 (152 for 81). Disjoint in
+     * layout space AND in net visual space (the visual boxes are
+     * 825.6..1286.4 / 1548..1818 / 2023.2..2296.8 device px at 2400x1080,
+     * all clear of the scrollbar's visual right edge at 660).
      */
-    val headerTitle = FrameRect(8f, 4f, 290f, 40f)
-    val headerStatus = FrameRect(296f, 4f, 620f, 40f)
-    val headerLegend = FrameRect(626f, 4f, 796f, 40f)
+    val headerTitle = FrameRect(224f, 4f, 480f, 40f)
+    val headerStatus = FrameRect(486f, 4f, 636f, 40f)
+    val headerLegend = FrameRect(644f, 4f, 796f, 40f)
 
     /** Four type tabs (Monstruos / Hechizos / Trampas / Fusión), 80 wide each. */
     val tabsRow = FrameRect(230f, 44f, 550f, 74f)

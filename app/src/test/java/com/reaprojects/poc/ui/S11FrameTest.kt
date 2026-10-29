@@ -91,20 +91,56 @@ class S11FrameTest {
     }
 
     @Test
-    fun `deck header bands are disjoint and stay inside the frame`() {
-        // S19.2: the old status band was 418..1058 (640 wide on an 800
-        // frame) and its second line was clipped at the band edge.
+    fun `deck header bands fit their text and clear the deck list panel`() {
+        // S19.2: the bands are aspect-locked (scaleX = sy/sx = 0.6, centered
+        // pivot), so the ON-SCREEN box is `3*left + 0.6*W .. 3*left + 2.4*W`
+        // at 2400x1080 - narrower than the layout box and shifted right. The
+        // text shrinks by the same 0.6, so the band width is still a LOCAL
+        // budget that must exceed the text width.
+        //
+        // Text widths measured with the emulator's own font (sans-serif maps
+        // to the Roboto variable file; weight 700 via its wght axis) at each
+        // band's size. Corroborated on device: the old 206 px title band cut
+        // after "…Yugi the" (prefix 201 px <= 206, full string 251 px > 206).
+        val titleText = 251f   // "Construcción de Deck · Yugi the Destiny" @13 bold
+        val statusText = 78f   // "40/40-60 · válido" @10
+        val legendText = 81f   // "poseídas · en mazo" @9
         val title = DeckEditorFrame.headerTitle
         val status = DeckEditorFrame.headerStatus
         val legend = DeckEditorFrame.headerLegend
+
+        // Layout budget: every band fits its own text.
+        assertTrue("title band ${title.width} >= $titleText", title.width >= titleText)
+        assertTrue("status band ${status.width} >= $statusText", status.width >= statusText)
+        assertTrue("legend band ${legend.width} >= $legendText", legend.width >= legendText)
+
+        // Layout boxes are disjoint, in order, and inside the header strip.
         assertTrue("title must end before the status band", title.right <= status.left)
         assertTrue("status must end before the legend", status.right <= legend.left)
         assertTrue("legend must stay inside the frame", legend.right <= 800f)
         assertEquals("all three bands share the header strip", title.top, status.top)
         assertEquals(title.top, legend.top)
         assertEquals(title.bottom, status.bottom)
-        assertTrue("status band must fit a two-line message", status.width >= 320f)
         assertTrue("bands must stay in the header", title.bottom <= DeckEditorFrame.GRID_Y0)
+
+        // NET VISUAL boxes at the reference 2400x1080 screen: that is what the
+        // player actually sees, and what the scrollbar was cutting.
+        val w = 2400
+        val h = 1080
+        val visTitle = DuelLayout.aspectLockedRect(w, h, title)
+        val visStatus = DuelLayout.aspectLockedRect(w, h, status)
+        val visLegend = DuelLayout.aspectLockedRect(w, h, legend)
+        // The scrollbar is NOT aspect-locked: it draws its layout box *sx.
+        val scrollbarVisualRight = DeckEditorFrame.listScrollbar.right * (w / 800f)
+        assertTrue(
+            "title must clear the scrollbar visually (${visTitle.left} > $scrollbarVisualRight)",
+            visTitle.left > scrollbarVisualRight,
+        )
+        assertTrue("visual title must end before status", visTitle.right <= visStatus.left)
+        assertTrue("visual status must end before legend", visStatus.right <= visLegend.left)
+        // The aspect lock shrinks the box to 1.8x the layout width, and the
+        // title text shrinks with it, so the text still fits on screen.
+        assertTrue("visual title box must fit the text", visTitle.width >= titleText * 1.5f)
     }
 
     @Test
