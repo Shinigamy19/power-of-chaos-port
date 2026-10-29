@@ -89,6 +89,9 @@ class DuelView(
 
     /** S21.7: fusion animation frame + its art. */
     private var fusionFx: FusionFxPresenter.Fx? = null
+
+    /** S15.4/T48: non-battle destruction explosions, drawn over their zones. */
+    private var destroyFx: List<DestroyFxPresenter.Fx> = emptyList()
     private var fusionUzu: Bitmap? = null
     private var fusionCir: Bitmap? = null
     private var fusionSparkles: List<Bitmap> = emptyList()
@@ -111,6 +114,12 @@ class DuelView(
     /** T53 (S16): cards currently flipping, empty when the board is at rest. */
     fun setCardFlips(flips: List<CardFlipPresenter.Flip>) {
         cardFlips = flips
+        invalidate()
+    }
+
+    /** S15.4/T48: effect-driven destruction explosions (one per zone). */
+    fun setDestroyFx(frames: List<DestroyFxPresenter.Fx>) {
+        destroyFx = frames
         invalidate()
     }
 
@@ -364,6 +373,8 @@ class DuelView(
         drawSummonFx(canvas)
         // S21.7: the fusion vortex / ring / sparkles, over the field.
         drawFusionFx(canvas)
+        // S15.4/T48: explosions for effect-driven destruction.
+        drawDestroyFx(canvas)
         // Highlight marks (tributes / attack source). L38: drawn from the
         // zone rects WITHOUT aspect compensation - the grid frames stretch
         // with the painted field art, and the marks must sit on those
@@ -596,6 +607,25 @@ class DuelView(
                     SPARKLE_SCALE * (1f + 0.15f * (index % 2)), f.uzuAlpha,
                 )
             }
+        }
+    }
+
+    /**
+     * S15.4/T48: the shipped 7-frame explosion over a zone whose monster was
+     * removed by a card effect (no battle). Placement matches the battle
+     * explosion: centred on the zone slot.
+     */
+    private fun drawDestroyFx(canvas: Canvas) {
+        if (destroyFx.isEmpty()) return
+        val expl = sheetArt?.expl ?: return
+        for (frame in destroyFx) {
+            val bitmap = expl.getOrNull(frame.frame) ?: continue
+            val slot = DuelFrame.zoneRect(frame.side, frame.zone, monsterRow = true)
+            drawCentre(
+                canvas, bitmap,
+                (slot.left + slot.right) / 2f,
+                (slot.top + slot.bottom) / 2f,
+            )
         }
     }
 

@@ -130,6 +130,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var fusionFx: FusionFxPresenter
     private val fusionFxTick = Runnable { runFusionFxTick() }
 
+    /** S15.4/T48: effect-driven destruction explosions + their ticker. */
+    private lateinit var destroyFx: DestroyFxPresenter
+    private val destroyFxTick = Runnable { runDestroyFxTick() }
+
     /**
      * S21.7: the material cards the player picked, with the rect they
      * occupied, captured when the fusion is requested. The animation starts
@@ -373,6 +377,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         summonFx = SummonFxPresenter()
         cardFlips = CardFlipPresenter()
         fusionFx = FusionFxPresenter()
+        destroyFx = DestroyFxPresenter()
         turnBanner = TurnBannerPresenter()
         flip = FlipPresenter()
         victoryFx = VictoryFxPresenter()
@@ -459,6 +464,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(battleFxTick)
         mainHandler.removeCallbacks(cardFlipTick)
         mainHandler.removeCallbacks(fusionFxTick)
+        mainHandler.removeCallbacks(destroyFxTick)
         mainHandler.removeCallbacks(turnBannerTick)
         mainHandler.removeCallbacks(flipTick)
         mainHandler.removeCallbacks(victoryTick)
@@ -2226,9 +2232,13 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         if (pendingFusionCards != null) {
             pendingFusionCards = null
             mainHandler.removeCallbacks(fusionFxTick)
+        mainHandler.removeCallbacks(destroyFxTick)
             fusionFx.cancel()
             duelView.setFusionFx(null)
         }
+        mainHandler.removeCallbacks(destroyFxTick)
+        destroyFx.cancel()
+        duelView.setDestroyFx(emptyList())
         if (fxAttackFrom >= 0) {
             // T32: a rejected action must not leave the attacker parked mid-field.
             fxAttackFrom = -1
@@ -2243,6 +2253,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             cardFlips.cancel()
             mainHandler.removeCallbacks(cardFlipTick)
         mainHandler.removeCallbacks(fusionFxTick)
+        mainHandler.removeCallbacks(destroyFxTick)
             duelView.setCardFlips(emptyList())
         }
         Toast.makeText(this, "Acción no válida: $kind (${ActionErrors.name(error)})", Toast.LENGTH_SHORT).show()
@@ -2390,6 +2401,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         if (!armed) return
         mainHandler.removeCallbacks(cardFlipTick)
         mainHandler.removeCallbacks(fusionFxTick)
+        mainHandler.removeCallbacks(destroyFxTick)
         duelView.setCardFlips(cardFlips.tick())
         mainHandler.post(cardFlipTick)
     }
@@ -2407,6 +2419,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             cards,
         )
         mainHandler.removeCallbacks(fusionFxTick)
+        mainHandler.removeCallbacks(destroyFxTick)
         mainHandler.post(fusionFxTick)
     }
 
@@ -2471,6 +2484,43 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             mainHandler.post(battleFxTick)
             break // one motion at a time
         }
+
+        // S15.4/T48: a destroyed monster with NO damage for its side was
+        // removed by a card effect (Dark Hole...), not by a battle. The
+        // battle timeline draws nothing for it, so the effect destruction
+        // plays the same measured 7-frame explosion on every freed zone.
+        val effectDestroyed = destroyed.filter { ev -> damage.none { it.side == ev.side } }
+        if (effectDestroyed.isNotEmpty()) {
+            var armed = false
+            for ((side, events) in effectDestroyed.groupBy { it.side }) {
+                for (zone in destroyedZones(prevState, state, side).take(events.size)) {
+                    destroyFx.onDestroyed(side, zone)
+                    armed = true
+                }
+            }
+            if (armed) {
+                mainHandler.removeCallbacks(destroyFxTick)
+                mainHandler.post(destroyFxTick)
+            }
+        }
+    }
+
+    /** Every zone of [side] that held a monster before the publish and does not anymore. */
+    private fun destroyedZones(before: DuelState?, after: DuelState?, side: Int): List<Int> {
+        if (before == null || after == null) return emptyList()
+        val zones = mutableListOf<Int>()
+        for (z in 0..4) {
+            if (before.mon[side].getOrNull(z) != null && after.mon[side].getOrNull(z) == null) {
+                zones.add(z)
+            }
+        }
+        return zones
+    }
+
+    /** S15.4/T48: one frame of every running destruction explosion. */
+    private fun runDestroyFxTick() {
+        duelView.setDestroyFx(destroyFx.frames())
+        destroyFx.dueInMs()?.let { mainHandler.postDelayed(destroyFxTick, it) }
     }
 
     /** First zone of [side] that held a monster before the publish and does not anymore. */
