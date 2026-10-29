@@ -95,6 +95,13 @@ class DuelView(
 
     /** S15.3/T47: activation rays frame + the four kouka layers. */
     private var activateFx: ActivateFxPresenter.Fx? = null
+
+    /** S15.2/T75: set flash frame + art. */
+    private var setFx: SetFxPresenter.Fx? = null
+    private var setFlashYellow: Bitmap? = null
+    private var setFlashBlue: Bitmap? = null
+    private var setStarsYellow: List<Bitmap> = emptyList()
+    private var setStarsBlue: List<Bitmap> = emptyList()
     private var koukaBlue: List<Bitmap> = emptyList()
     private var koukaYellow: List<Bitmap> = emptyList()
     private var fusionUzu: Bitmap? = null
@@ -137,6 +144,21 @@ class DuelView(
     /** S15.3/T47: the magic/trap activation rays frame. */
     fun setActivateFx(frame: ActivateFxPresenter.Fx?) {
         activateFx = frame
+        invalidate()
+    }
+
+    /** S15.2/T75: the set flash frame. */
+    fun setSetFx(frame: SetFxPresenter.Fx?) {
+        setFx = frame
+        invalidate()
+    }
+
+    /** S15.2/T75: `eff_set_y/b` plus the `eff_star0/1` specks. */
+    fun setSetArt(yellow: Bitmap?, blue: Bitmap?, starsYellow: List<Bitmap>, starsBlue: List<Bitmap>) {
+        setFlashYellow = yellow
+        setFlashBlue = blue
+        setStarsYellow = starsYellow
+        setStarsBlue = starsBlue
         invalidate()
     }
 
@@ -403,6 +425,8 @@ class DuelView(
         drawDestroyFx(canvas)
         // S15.3/T47: the activation rays over the field centre.
         drawActivateFx(canvas)
+        // S15.2/T75: the set flash.
+        drawSetFx(canvas)
         // Highlight marks (tributes / attack source). L38: drawn from the
         // zone rects WITHOUT aspect compensation - the grid frames stretch
         // with the painted field art, and the marks must sit on those
@@ -635,6 +659,50 @@ class DuelView(
                     SPARKLE_SCALE * (1f + 0.15f * (index % 2)), f.uzuAlpha,
                 )
             }
+        }
+    }
+
+    /**
+     * S15.2/T75: the set flash + ring of stars over the card's zone. The
+     * flash art (79x78) is drawn at the decoded size (up to 176 px) and the
+     * eight stars at their native size on the measured ring.
+     */
+    private fun drawSetFx(canvas: Canvas) {
+        val frame = setFx ?: return
+        val slot = DuelFrame.zoneRect(frame.side, frame.zone, monsterRow = frame.monster)
+        val cx = (slot.left + slot.right) / 2f
+        val cy = (slot.top + slot.bottom) / 2f
+        val flash = if (frame.monster) setFlashYellow else setFlashBlue
+        if (flash != null && frame.flashSize > 0f) {
+            val scale = frame.flashSize / SetFxPresenter.FLASH_ART_W
+            spritePaint.alpha = (255f * frame.flashAlpha.coerceIn(0f, 1f)).toInt()
+            withAspect(canvas, cx, cy) {
+                drawBitmap(
+                    flash, null,
+                    RectF(
+                        -SetFxPresenter.FLASH_ART_W * scale / 2f,
+                        -SetFxPresenter.FLASH_ART_H * scale / 2f,
+                        SetFxPresenter.FLASH_ART_W * scale / 2f,
+                        SetFxPresenter.FLASH_ART_H * scale / 2f,
+                    ),
+                    spritePaint,
+                )
+            }
+        }
+        val stars = if (frame.monster) setStarsYellow else setStarsBlue
+        for ((index, star) in frame.stars.withIndex()) {
+            val bitmap = stars.getOrNull(index % stars.size.coerceAtLeast(1)) ?: continue
+            spritePaint.alpha = (255f * frame.flashAlpha.coerceIn(0f, 1f)).toInt()
+            canvas.drawBitmap(
+                bitmap, null,
+                RectF(
+                    cx + star.x - bitmap.width / 2f,
+                    cy + star.y - bitmap.height / 2f,
+                    cx + star.x + bitmap.width / 2f,
+                    cy + star.y + bitmap.height / 2f,
+                ),
+                spritePaint,
+            )
         }
     }
 

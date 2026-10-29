@@ -43,10 +43,28 @@ object StateDiffDetector {
                 val was = before[zone]
                 val now = after.getOrNull(zone)
                 when {
-                    was == null && now != null ->
+                    was == null && now != null -> {
                         events += PocEvent.MonsterSummoned(side, now.id, special = now.special)
+                        // S15.2/T75: a FACE-DOWN arrival is the Normal Set; the
+                        // set flash needs the zone, which the summon event
+                        // does not carry.
+                        if (now.down) events += PocEvent.MonsterSet(side, now.id, zone)
+                    }
                     was != null && now == null && !next.over ->
                         events += PocEvent.MonsterDestroyed(side, was.id)
+                }
+            }
+        }
+
+        // S15.2/T75: a face-down spell/trap arriving in a zone is a Set.
+        for (side in 0..1) {
+            val before = prev.st.getOrElse(side) { emptyList() }
+            val after = next.st.getOrElse(side) { emptyList() }
+            for (zone in before.indices) {
+                val was = before[zone]
+                val now = after.getOrNull(zone)
+                if (was == null && now != null && now.down) {
+                    events += PocEvent.SpellTrapSet(side, now.id, zone)
                 }
             }
         }

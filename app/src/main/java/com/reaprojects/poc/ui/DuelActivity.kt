@@ -138,6 +138,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var activateFx: ActivateFxPresenter
     private val activateFxTick = Runnable { runActivateFxTick() }
 
+    /** S15.2/T75: the set flash timeline + ticker. */
+    private lateinit var setFx: SetFxPresenter
+    private val setFxTick = Runnable { runSetFxTick() }
+
     /**
      * S21.7: the material cards the player picked, with the rect they
      * occupied, captured when the fusion is requested. The animation starts
@@ -383,6 +387,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         fusionFx = FusionFxPresenter()
         destroyFx = DestroyFxPresenter()
         activateFx = ActivateFxPresenter()
+        setFx = SetFxPresenter()
         turnBanner = TurnBannerPresenter()
         flip = FlipPresenter()
         victoryFx = VictoryFxPresenter()
@@ -471,6 +476,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(fusionFxTick)
         mainHandler.removeCallbacks(destroyFxTick)
         mainHandler.removeCallbacks(activateFxTick)
+        mainHandler.removeCallbacks(setFxTick)
         mainHandler.removeCallbacks(turnBannerTick)
         mainHandler.removeCallbacks(flipTick)
         mainHandler.removeCallbacks(victoryTick)
@@ -1037,12 +1043,23 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         val koukaBlueLower = chromeArt.load("duel/effect/kouka_sita_b")
         val koukaYellowUpper = chromeArt.load("duel/effect/kouka_ue_y")
         val koukaYellowLower = chromeArt.load("duel/effect/kouka_sita_y")
+        // S15.2/T75: the set flash + the star specks (green-matte art).
+        val setFlashYellow = chromeArt.loadColorKey("duel/effect/eff_set_y")
+        val setFlashBlue = chromeArt.loadColorKey("duel/effect/eff_set_b")
+        // The set family ships on the pure-green matte the RE notes measured
+        // for the effect art (`#00FF00`), so both the flash and the stars
+        // are green-keyed.
+        val starsYellow = listOf("eff_star0_y", "eff_star1_y")
+            .mapNotNull { chromeArt.loadColorKey("duel/effect/$it") }
+        val starsBlue = listOf("eff_star0_b", "eff_star1_b")
+            .mapNotNull { chromeArt.loadColorKey("duel/effect/$it") }
         mainHandler.post {
             duelView.setSheetArt(sheetArt)
             duelView.setFusionArt(fusionUzu, fusionCir, fusionSparkles)
             duelView.setActivateArt(
                 koukaBlueUpper, koukaBlueLower, koukaYellowUpper, koukaYellowLower,
             )
+            duelView.setSetArt(setFlashYellow, setFlashBlue, starsYellow, starsBlue)
             applyChromeArt(detail, field, crystal, digits, water, line, scrollTrack)
         }
     }
@@ -2248,6 +2265,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             mainHandler.removeCallbacks(fusionFxTick)
         mainHandler.removeCallbacks(destroyFxTick)
         mainHandler.removeCallbacks(activateFxTick)
+        mainHandler.removeCallbacks(setFxTick)
             fusionFx.cancel()
             duelView.setFusionFx(null)
         }
@@ -2257,6 +2275,9 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(activateFxTick)
         activateFx.cancel()
         duelView.setActivateFx(null)
+        mainHandler.removeCallbacks(setFxTick)
+        setFx.cancel()
+        duelView.setSetFx(null)
         if (fxAttackFrom >= 0) {
             // T32: a rejected action must not leave the attacker parked mid-field.
             fxAttackFrom = -1
@@ -2273,6 +2294,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(fusionFxTick)
         mainHandler.removeCallbacks(destroyFxTick)
         mainHandler.removeCallbacks(activateFxTick)
+        mainHandler.removeCallbacks(setFxTick)
             duelView.setCardFlips(emptyList())
         }
         Toast.makeText(this, "Acción no válida: $kind (${ActionErrors.name(error)})", Toast.LENGTH_SHORT).show()
@@ -2318,6 +2340,22 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             activateFx.onActivated()
             mainHandler.removeCallbacks(activateFxTick)
             mainHandler.post(activateFxTick)
+        }
+        // S15.2/T75: a face-down arrival is the set flash on that zone.
+        for (event in events) {
+            when (event) {
+                is com.reaprojects.poc.audio.PocEvent.MonsterSet -> {
+                    setFx.onSet(event.side, event.zone, monster = true)
+                    mainHandler.removeCallbacks(setFxTick)
+                    mainHandler.post(setFxTick)
+                }
+                is com.reaprojects.poc.audio.PocEvent.SpellTrapSet -> {
+                    setFx.onSet(event.side, event.zone, monster = false)
+                    mainHandler.removeCallbacks(setFxTick)
+                    mainHandler.post(setFxTick)
+                }
+                else -> {}
+            }
         }
         // WindowOpen: the popup appears with the next state publish; the
         // audio cue is the only immediate feedback (kept from T7).
@@ -2430,6 +2468,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(fusionFxTick)
         mainHandler.removeCallbacks(destroyFxTick)
         mainHandler.removeCallbacks(activateFxTick)
+        mainHandler.removeCallbacks(setFxTick)
         duelView.setCardFlips(cardFlips.tick())
         mainHandler.post(cardFlipTick)
     }
@@ -2449,6 +2488,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(fusionFxTick)
         mainHandler.removeCallbacks(destroyFxTick)
         mainHandler.removeCallbacks(activateFxTick)
+        mainHandler.removeCallbacks(setFxTick)
         mainHandler.post(fusionFxTick)
     }
 
@@ -2556,6 +2596,12 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private fun runActivateFxTick() {
         duelView.setActivateFx(activateFx.frame())
         activateFx.dueInMs()?.let { mainHandler.postDelayed(activateFxTick, it) }
+    }
+
+    /** S15.2/T75: one frame of the set flash. */
+    private fun runSetFxTick() {
+        duelView.setSetFx(setFx.frame())
+        setFx.dueInMs()?.let { mainHandler.postDelayed(setFxTick, it) }
     }
 
     /** First zone of [side] that held a monster before the publish and does not anymore. */

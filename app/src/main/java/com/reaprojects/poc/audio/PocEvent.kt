@@ -52,6 +52,12 @@ sealed class PocEvent {
     /** The duel ended; [winner] is 0 (player won) or 1 (opponent won). */
     data class DuelWon(val winner: Int) : PocEvent()
 
-    /** One card left [side]'s hand with no summon/set/window: a spell activation. */
+    /** A monster entered a zone FACE DOWN: the Normal Set, [zone] known. */
+data class MonsterSet(val side: Int, val cardId: Int, val zone: Int) : PocEvent()
+
+/** A spell/trap entered a zone FACE DOWN: the Set, [zone] known. */
+data class SpellTrapSet(val side: Int, val cardId: Int, val zone: Int) : PocEvent()
+
+/** One card left [side]'s hand with no summon/set/window: a spell activation. */
     data class SpellActivated(val side: Int, val cardId: Int) : PocEvent()
 }

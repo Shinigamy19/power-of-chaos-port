@@ -92,7 +92,15 @@ class StateDiffDetectorTest {
             state(mon = oppMon(0, null)),
             state(mon = oppMon(0, mon(9, down = true))),
         )
-        assertEquals(listOf<PocEvent>(PocEvent.MonsterSummoned(1, 9)), events)
+        // S15.2/T75: a FACE-DOWN arrival also reports its zone for the set
+        // flash, so the batch carries the extra MonsterSet event.
+        assertEquals(
+            listOf<PocEvent>(
+                PocEvent.MonsterSummoned(1, 9),
+                PocEvent.MonsterSet(1, 9, 0),
+            ),
+            events,
+        )
     }
 
     /**
@@ -293,7 +301,12 @@ class StateDiffDetectorTest {
                 ),
             ),
         )
-        assertEquals(emptyList<PocEvent>(), events)
+        // S15.2/T75: the set card itself is reported (the spell activation
+        // stays suppressed).
+        assertEquals(
+            listOf<PocEvent>(PocEvent.SpellTrapSet(0, 1002, 0)),
+            events,
+        )
     }
 
     @Test
