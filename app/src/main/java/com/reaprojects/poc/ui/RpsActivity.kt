@@ -74,6 +74,10 @@ class RpsActivity : Activity() {
     private lateinit var status: TextView
 
     private var phase = Phase.PICK
+
+    /** S21.9/T80: janken audio (background + pick/outcome cues). */
+    private var soundBank: com.reaprojects.poc.audio.SoundBank? = null
+    private var bgmPlayer: android.media.MediaPlayer? = null
     private var startingPlayer = -1
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -102,6 +106,15 @@ class RpsActivity : Activity() {
             listOfNotNull(getExternalFilesDir(null), filesDir).map { File(it, game) },
             Games.chromeDir(game),
         )
+        // S21.9/T80: the pack's janken clips (no audio before this).
+        for (root in listOfNotNull(getExternalFilesDir(null), filesDir)) {
+            val audioDir = java.io.File(java.io.File(root, game), "audio/$game")
+            if (audioDir.isDirectory) {
+                soundBank = com.reaprojects.poc.audio.SoundBank(audioDir, game)
+                break
+            }
+        }
+        playJankenBgm()
         buildUi()
         mainHandler.postDelayed(blink, EYE_PERIOD_MS)
     }
@@ -110,6 +123,40 @@ class RpsActivity : Activity() {
         super.onDestroy()
         mainHandler.removeCallbacks(blink)
         mainHandler.removeCallbacks(advance)
+        bgmPlayer?.release()
+        bgmPlayer = null
+    }
+
+    // ------------------------------------------------------------- audio
+
+    /** Loops `j_bm.wav` behind the pick screen; silent when absent. */
+    private fun playJankenBgm() {
+        val file = soundBank?.resolve(JankenSound.BGM) ?: return
+        val player = android.media.MediaPlayer()
+        try {
+            player.setDataSource(file.absolutePath)
+            player.isLooping = true
+            player.setVolume(0.55f, 0.55f)
+            player.prepare()
+            player.start()
+            bgmPlayer = player
+        } catch (e: Exception) {
+            player.release()
+        }
+    }
+
+    /** One-shot cue resolved through the pack (missing clip = silence). */
+    private fun playJankenCue(path: String) {
+        val file = soundBank?.resolve(path) ?: return
+        val player = android.media.MediaPlayer()
+        try {
+            player.setDataSource(file.absolutePath)
+            player.prepare()
+            player.start()
+            player.setOnCompletionListener { it.release() }
+        } catch (e: Exception) {
+            player.release()
+        }
     }
 
     // ----------------------------------------------------------- layout
@@ -242,6 +289,7 @@ class RpsActivity : Activity() {
 
     private fun onPick(hand: RpsPresenter.Hand) {
         if (phase != Phase.PICK) return
+        playJankenCue(JankenSound.PICK)
         when (val outcome = presenter.play(hand)) {
             is RpsPresenter.Outcome.Tie -> {
                 // The original re-prompts on the same screen, no result art.
@@ -253,6 +301,7 @@ class RpsActivity : Activity() {
 
     private fun showReveal(player: RpsPresenter.Hand, outcome: RpsPresenter.Outcome.Decided) {
         phase = Phase.REVEAL
+        playJankenCue(JankenSound.outcome(outcome.playerWon))
         status.text = if (outcome.playerWon) "¡Ganaste!" else "Perdiste."
         // The reveal cut-outs own the bottom band the hands sat on, and the
         // "Selecciona tu mano" prompt no longer applies.
