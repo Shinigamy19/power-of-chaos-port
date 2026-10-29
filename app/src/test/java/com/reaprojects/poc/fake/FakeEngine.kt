@@ -52,9 +52,9 @@ class FakeEngine : EngineBridge() {
     var nextActionResult = 0
 
     // --- S21.2: fusion ---
-    /** Packed 5-int records returned by [fusionOptions]. */
+    /** Packed 8-int records returned by [fusionOptions] (S21.5). */
     var fusionOptionsResult = IntArray(0)
-    /** Fusion summons performed through the bridge: result id + hand indices. */
+    /** Fusion summons performed through the bridge: result id + material refs. */
     val fusionSummons = mutableListOf<Pair<Int, List<Int>>>()
     /** Result returned by [fusionSummon]; tests flip it to simulate rejections. */
     var nextFusionResult = 0
@@ -126,8 +126,8 @@ class FakeEngine : EngineBridge() {
 
     override fun fusionOptions(handle: Long): IntArray = fusionOptionsResult
 
-    override fun fusionSummon(handle: Long, resultId: Int, handIndices: IntArray): Int {
-        fusionSummons.add(resultId to handIndices.toList())
+    override fun fusionSummon(handle: Long, resultId: Int, materialRefs: IntArray): Int {
+        fusionSummons.add(resultId to materialRefs.toList())
         return nextFusionResult
     }
 

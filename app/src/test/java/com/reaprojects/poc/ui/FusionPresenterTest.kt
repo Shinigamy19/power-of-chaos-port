@@ -1,5 +1,6 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.engine.FusionMaterial
 import com.reaprojects.poc.engine.FusionOption
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,13 +9,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * S21.2: the Polymerization entry point and the fusion chooser. Pure data, so
- * the JVM tests pin every label and the payload round-trip that the duel
- * screen relies on.
+ * S21.2/S21.5: the Polymerization entry point and the fusion chooser. Pure
+ * data, so the JVM tests pin every label and the payload round-trip that the
+ * duel screen relies on, including materials taken from the hand and from the
+ * field (the recorded original case).
  */
 class FusionPresenterTest {
 
-    private val metalDragon = FusionOption(408, listOf(1, 2))
+    private val metalDragon = FusionOption(
+        408,
+        listOf(FusionMaterial(false, 1), FusionMaterial(false, 2)),
+    )
+
+    private val fieldAndHand = FusionOption(
+        408,
+        listOf(FusionMaterial(true, 0), FusionMaterial(false, 2)),
+    )
 
     private val names = mapOf(
         408 to "Metal Dragon",
@@ -49,7 +59,7 @@ class FusionPresenterTest {
     @Test
     fun `one chooser row per option labelled with the result name`() {
         val rows = FusionPresenter.items(
-            listOf(metalDragon, FusionOption(379, listOf(4, 6, 7))),
+            listOf(metalDragon, FusionOption(379, listOf(FusionMaterial(false, 4), FusionMaterial(false, 6), FusionMaterial(false, 7)))),
         ) { names[it] ?: "#$it" }
         assertEquals(
             listOf("Fusionar: Metal Dragon", "Fusionar: #379"),
@@ -59,20 +69,33 @@ class FusionPresenterTest {
     }
 
     @Test
-    fun `a chooser row round-trips into the engine payload`() {
+    fun `a hand-only chooser row round-trips into the engine payload`() {
         val row = FusionPresenter.items(listOf(metalDragon)) { names[it] ?: "#$it" }.single()
+        assertEquals("fusion:408:h1:h2", row.id)
         val parsed = FusionPresenter.parseRow(row.id)
         assertTrue(parsed != null)
         assertEquals(408, parsed!!.first)
-        assertEquals(listOf(1, 2), parsed.second.toList())
+        assertEquals(listOf(0, 1, 0, 2), parsed.second.toList())
+    }
+
+    @Test
+    fun `a field plus hand row round-trips with its sources`() {
+        // L101: the recording fuses the field Steel Ogre with the hand Dragon.
+        val row = FusionPresenter.items(listOf(fieldAndHand)) { names[it] ?: "#$it" }.single()
+        assertEquals("fusion:408:f0:h2", row.id)
+        val parsed = FusionPresenter.parseRow(row.id)
+        assertEquals(listOf(1, 0, 0, 2), parsed!!.second.toList())
     }
 
     @Test
     fun `a three-material row round-trips too`() {
-        val id = FusionPresenter.rowId(FusionOption(379, listOf(4, 6, 7)))
-        val parsed = FusionPresenter.parseRow(id)
+        val option = FusionOption(
+            379,
+            listOf(FusionMaterial(true, 0), FusionMaterial(false, 6), FusionMaterial(false, 7)),
+        )
+        val parsed = FusionPresenter.parseRow(FusionPresenter.rowId(option))
         assertEquals(379, parsed!!.first)
-        assertEquals(listOf(4, 6, 7), parsed.second.toList())
+        assertEquals(listOf(1, 0, 0, 6, 0, 7), parsed.second.toList())
     }
 
     @Test
@@ -82,10 +105,11 @@ class FusionPresenterTest {
         assertNull(FusionPresenter.parseRow(PopupPresenter.ACTION_SUMMON))
         assertNull(FusionPresenter.parseRow("${FusionPresenter.ROW_PREFIX}408"))
         assertNull(FusionPresenter.parseRow("${FusionPresenter.ROW_PREFIX}408:"))
-        assertNull(FusionPresenter.parseRow("${FusionPresenter.ROW_PREFIX}408:1"))
-        assertNull(FusionPresenter.parseRow("${FusionPresenter.ROW_PREFIX}408:1,2,3,4"))
-        assertNull(FusionPresenter.parseRow("${FusionPresenter.ROW_PREFIX}x:1,2"))
-        assertNull(FusionPresenter.parseRow("${FusionPresenter.ROW_PREFIX}408:1,y"))
-        assertNull(FusionPresenter.parseRow("${FusionPresenter.ROW_PREFIX}408:-1,2"))
+        assertNull(FusionPresenter.parseRow("${FusionPresenter.ROW_PREFIX}408:h1"))
+        assertNull(FusionPresenter.parseRow("${FusionPresenter.ROW_PREFIX}408:h1:h2:h3:h4"))
+        assertNull(FusionPresenter.parseRow("${FusionPresenter.ROW_PREFIX}x:h1:h2"))
+        assertNull(FusionPresenter.parseRow("${FusionPresenter.ROW_PREFIX}408:1:2"))
+        assertNull(FusionPresenter.parseRow("${FusionPresenter.ROW_PREFIX}408:z1:h2"))
+        assertNull(FusionPresenter.parseRow("${FusionPresenter.ROW_PREFIX}408:h-1:h2"))
     }
 }

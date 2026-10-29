@@ -147,38 +147,53 @@ public:
     // ever legal, so pure-vanilla call sites keep compiling and behaving.
     void set_fusion_table(const FusionTable *table) { fusion_ = table; }
 
-    // --- S21.2: Polymerization special summon ---
-    // Fuses `material_indices` (into the CURRENT player's hand) into
-    // `result_id`, which must sit in that player's Fusion Deck.
+    // --- S21.2/S21.5: Polymerization special summon ---
+    // One fusion ingredient, addressed either in the CURRENT player's hand
+    // (`from_field == false`, `index` = hand slot) or on that player's monster
+    // row (`from_field == true`, `index` = zone 0..4). Measured in the fusion
+    // video (L101): the original accepts a field monster AND a hand card in
+    // the same fusion, and the user confirmed two hand cards also work - the
+    // materials never have to be summoned.
+    struct FusionMaterialRef {
+        bool from_field{false};
+        std::size_t index{0};
+    };
+
+    // Fuses `materials` into `result_id`, which must sit in the current
+    // player's Fusion Deck.
     //
     // Legality, in this order - a rejected call consumes NOTHING (the hand,
     // both graveyards, the field and the Fusion Deck are unchanged):
     //   DuelOver -> WindowOpen -> WrongPhase (Main1/Main2 only)
-    //   -> HandIndexOutOfRange (any material index outside the hand)
+    //   -> HandIndexOutOfRange (a HAND ref outside the hand)
+    //   -> InvalidFusionMaterials (a FIELD ref to an empty zone, a repeated
+    //      physical card, or ids that are not a recipe's multiset)
     //   -> NoPolymerization (no card 1003 in the hand)
     //   -> NoFusionTarget (no table, or `result_id` not in the Fusion Deck)
-    //   -> InvalidFusionMaterials (the ids are not a recipe's multiset)
-    //   -> ZoneFull (no free monster zone)
+    //   -> ZoneFull (no zone available even after the field materials leave;
+    //      hand-only materials on a full field are the case)
     //
-    // On success Polymerization and every material go to the graveyard, the
-    // result leaves the Fusion Deck and enters the first free zone face-up
-    // in ATTACK position with the special-summon flag (it is a Special
-    // Summon: the turn's normal summon is NOT consumed).
+    // On success Polymerization and every material go to the graveyard (a
+    // field material leaves its zone), the result leaves the Fusion Deck and
+    // enters the FIRST free zone after the materials are gone, face-up in
+    // ATTACK position with the special-summon flag (it is a Special Summon:
+    // the turn's normal summon is NOT consumed).
     ActionError fusion_summon(std::uint16_t result_id,
-                              const std::vector<std::size_t> &material_indices);
+                              const std::vector<FusionMaterialRef> &materials);
 
-    // S21.2: one fusion the current player can perform RIGHT NOW: the result
-    // and the hand indices that would pay for it (the first copy of each
-    // ingredient; a third index is meaningful only when count == 3).
+    // S21.2/S21.5: one fusion the current player can perform RIGHT NOW: the
+    // result and the physical cards that would pay for it (the first copy of
+    // each ingredient, hand copies first, then field monsters; a third entry
+    // is meaningful only when count == 3).
     struct FusionOption {
         std::uint16_t result{0};
         std::uint8_t count{0};
-        std::array<std::size_t, 3> hand_indices{0, 0, 0};
+        std::array<FusionMaterialRef, 3> materials{};
     };
     // Every legal fusion for the current player, in Fusion Deck order.
     // Empty when there is no table, the phase is not Main1/Main2, no
-    // Polymerization is in hand, no zone is free, or no recipe matches.
-    // The UI lists these; fusion_summon re-validates everything.
+    // Polymerization is in hand, no zone could hold the result, or no recipe
+    // matches. The UI lists these; fusion_summon re-validates everything.
     std::vector<FusionOption> fusion_options() const;
 
     ActionError end_turn();

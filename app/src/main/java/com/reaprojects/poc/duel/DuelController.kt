@@ -139,9 +139,9 @@ class DuelController(
      * calls the dedicated bridge entry and pumps exactly like every other
      * accepted action (a fusion opens the opponent's OnSummon window).
      */
-    override fun fusionSummon(resultId: Int, handIndices: IntArray) = executor.execute {
+    override fun fusionSummon(resultId: Int, materialRefs: IntArray) = executor.execute {
         if (handle == 0L) return@execute
-        val result = engine.fusionSummon(handle, resultId, handIndices)
+        val result = engine.fusionSummon(handle, resultId, materialRefs)
         if (result != ActionErrors.NONE) {
             deliver { listener.onIllegal(KIND_FUSION, result) }
             return@execute

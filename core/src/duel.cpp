@@ -1088,49 +1088,69 @@ std::vector<Duel::FusionOption> Duel::fusion_options() const {
             return card.id == kPolymerizationCardId;
         });
     if (!has_spell) return options;
-    bool free_zone = false;
-    for (const auto &slot : state.monster_zones) free_zone = free_zone || !slot.has_value();
-    if (!free_zone) return options;  // nothing could be summoned anyway
+
+    int free_zones = 0;
+    for (const auto &slot : state.monster_zones) free_zones += slot.has_value() ? 0 : 1;
 
     for (const CardInstance &candidate : state.fusion_deck) {
         // The ingredients are interchangeable, so taking the first unused
-        // copy of each required id is enough to answer "is this possible,
-        // and with which cards?".
+        // physical copy of each required id is enough to answer "is this
+        // possible, and with which cards?". Hand copies are preferred so a
+        // fusion never eats a body the player already committed to the field
+        // unless the field copy is the only one (S21.5 policy, documented).
         for (const FusionRecipe &candidate_recipe : fusion_->recipes()) {
             if (candidate_recipe.result != candidate.id) continue;
-            std::vector<bool> used(state.hand.size(), false);
+            std::vector<bool> used_hand(state.hand.size(), false);
+            std::array<bool, 5> used_zone{false, false, false, false, false};
             FusionOption option;
             option.result = candidate.id;
             option.count = candidate_recipe.material_count;
+            int field_materials = 0;
             bool ok = true;
             for (std::size_t slot = 0; slot < candidate_recipe.material_count; ++slot) {
-                std::size_t pick = state.hand.size();
+                const std::uint16_t needed = candidate_recipe.materials[slot];
+                std::size_t hand_pick = state.hand.size();
                 for (std::size_t i = 0; i < state.hand.size(); ++i) {
-                    if (used[i] || state.hand[i].id != candidate_recipe.materials[slot]) {
-                        continue;
-                    }
-                    pick = i;
+                    if (used_hand[i] || state.hand[i].id != needed) continue;
+                    hand_pick = i;
                     break;
                 }
-                if (pick == state.hand.size()) {
+                if (hand_pick != state.hand.size()) {
+                    used_hand[hand_pick] = true;
+                    option.materials[slot] = FusionMaterialRef{false, hand_pick};
+                    continue;
+                }
+                int zone_pick = -1;
+                for (int z = 0; z < 5; ++z) {
+                    if (used_zone[static_cast<std::size_t>(z)]) continue;
+                    const auto &slot_card = state.monster_zones[static_cast<std::size_t>(z)];
+                    if (!slot_card.has_value() || slot_card->id != needed) continue;
+                    zone_pick = z;
+                    break;
+                }
+                if (zone_pick < 0) {
                     ok = false;
                     break;
                 }
-                used[pick] = true;
-                option.hand_indices[slot] = pick;
+                used_zone[static_cast<std::size_t>(zone_pick)] = true;
+                option.materials[slot] = FusionMaterialRef{true, static_cast<std::size_t>(zone_pick)};
+                ++field_materials;
             }
-            if (ok) {
-                options.push_back(option);
-                break;
-            }
+            // The result needs a zone: either one that was already free, or
+            // one the field materials vacate (S21.5). Another recipe for the
+            // same result is only tried when this one cannot be paid for.
+            if (!ok || free_zones + field_materials < 1) continue;
+            options.push_back(option);
+            break;
         }
     }
     return options;
 }
 
-// STUB (S21.2 RED): accepts nothing, which is exactly today's behavior.
+// S21.2/S21.5: the Polymerization special summon with materials taken from
+// the hand and/or the current player's monster row.
 ActionError Duel::fusion_summon(std::uint16_t result_id,
-                                const std::vector<std::size_t> &material_indices) {
+                                const std::vector<FusionMaterialRef> &materials) {
     if (over_) return ActionError::DuelOver;
     if (window_.open) return ActionError::WindowOpen;
     if (phase_ != Phase::Main1 && phase_ != Phase::Main2) {
@@ -1138,16 +1158,34 @@ ActionError Duel::fusion_summon(std::uint16_t result_id,
     }
     PlayerState &state = players_[current_];
 
-    // Every chosen index must name a card in hand, and the same physical
-    // card can never fill two ingredient slots (the ids alone would not
-    // catch that: two copies of one card look identical).
-    for (const std::size_t index : material_indices) {
-        if (index >= state.hand.size()) return ActionError::HandIndexOutOfRange;
-    }
-    std::vector<std::size_t> unique = material_indices;
-    std::sort(unique.begin(), unique.end());
-    if (std::adjacent_find(unique.begin(), unique.end()) != unique.end()) {
-        return ActionError::InvalidFusionMaterials;
+    // Every chosen ref must name a physical card of THIS player, and no card
+    // can fill two ingredient slots (ids alone would not catch that: two
+    // copies of one card look identical).
+    std::vector<std::size_t> hand_slots;
+    std::vector<int> field_zones;
+    for (const FusionMaterialRef &ref : materials) {
+        if (ref.from_field) {
+            if (ref.index >= state.monster_zones.size()) {
+                return ActionError::InvalidFusionMaterials;
+            }
+            if (!state.monster_zones[ref.index].has_value()) {
+                return ActionError::InvalidFusionMaterials;
+            }
+            if (std::find(field_zones.begin(), field_zones.end(),
+                          static_cast<int>(ref.index)) != field_zones.end()) {
+                return ActionError::InvalidFusionMaterials;
+            }
+            field_zones.push_back(static_cast<int>(ref.index));
+        } else {
+            if (ref.index >= state.hand.size()) {
+                return ActionError::HandIndexOutOfRange;
+            }
+            if (std::find(hand_slots.begin(), hand_slots.end(), ref.index) !=
+                hand_slots.end()) {
+                return ActionError::InvalidFusionMaterials;
+            }
+            hand_slots.push_back(ref.index);
+        }
     }
 
     // Polymerization must be in the hand. The player only picks ingredients,
@@ -1168,17 +1206,23 @@ ActionError Duel::fusion_summon(std::uint16_t result_id,
     }
 
     std::vector<std::uint16_t> ids;
-    ids.reserve(material_indices.size());
-    for (const std::size_t index : material_indices) ids.push_back(state.hand[index].id);
+    ids.reserve(materials.size());
+    for (const FusionMaterialRef &ref : materials) {
+        ids.push_back(ref.from_field ? state.monster_zones[ref.index]->id
+                                     : state.hand[ref.index].id);
+    }
     if (fusion_->find(result_id, ids) == nullptr) {
         return ActionError::InvalidFusionMaterials;
     }
 
-    // A free zone is required. Checked BEFORE any mutation so a full field
-    // rejects without consuming the spell or the materials.
+    // A zone must be free AFTER the field materials leave (S21.5): a full
+    // field is still legal when one of the ingredients is on it. The result
+    // takes the FIRST zone that is free once the materials are gone, which is
+    // exactly the field-material zone when that is the lowest one.
     int zone = -1;
     for (int z = 0; z < 5; ++z) {
-        if (!state.monster_zones[z].has_value()) {
+        const bool freed = std::find(field_zones.begin(), field_zones.end(), z) != field_zones.end();
+        if (!state.monster_zones[static_cast<std::size_t>(z)].has_value() || freed) {
             zone = z;
             break;
         }
@@ -1188,13 +1232,18 @@ ActionError Duel::fusion_summon(std::uint16_t result_id,
     CardInstance summoned = *target;
     state.fusion_deck.erase(target);
 
-    // The spell and every material go to the graveyard. Remove by index in
-    // DESCENDING order, and as one batch: erasing the spell first would
-    // shift every material index above it.
+    // Field materials leave their zones first (their cards go to the GY),
+    // then the hand batch (spell + hand materials) is removed by index in
+    // DESCENDING order so earlier erases never shift later ones.
+    for (const int field_zone : field_zones) {
+        auto &slot = state.monster_zones[static_cast<std::size_t>(field_zone)];
+        if (slot.has_value()) state.graveyard.push_back(*slot);
+        slot.reset();
+    }
     std::vector<std::size_t> doomed;
-    doomed.reserve(material_indices.size() + 1);
+    doomed.reserve(hand_slots.size() + 1);
     doomed.push_back(static_cast<std::size_t>(spell - state.hand.begin()));
-    doomed.insert(doomed.end(), material_indices.begin(), material_indices.end());
+    doomed.insert(doomed.end(), hand_slots.begin(), hand_slots.end());
     std::sort(doomed.begin(), doomed.end(), std::greater<std::size_t>());
     for (const std::size_t index : doomed) {
         state.graveyard.push_back(state.hand[index]);
@@ -1211,11 +1260,10 @@ ActionError Duel::fusion_summon(std::uint16_t result_id,
     // the flag also drives the summon effect the original shows for special
     // summons (PocEvent.MonsterSummoned.special).
     summoned.special_summoned = true;
-    state.monster_zones[zone] = summoned;
+    state.monster_zones[static_cast<std::size_t>(zone)] = summoned;
     // A special summon is still a summon: the opponent's OnSummon window
     // opens exactly as it does for a normal one.
     maybe_open_summon_window(current_, zone);
     return ActionError::None;
 }
-
 }  // namespace poc::duel

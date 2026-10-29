@@ -7,6 +7,7 @@ import com.reaprojects.poc.deck.PlayerDeckPlan
 import com.reaprojects.poc.engine.ActionErrors
 import com.reaprojects.poc.engine.CanAct
 import com.reaprojects.poc.engine.DuelState
+import com.reaprojects.poc.engine.FusionMaterial
 import com.reaprojects.poc.engine.FusionOption
 import com.reaprojects.poc.engine.SetCard
 import com.reaprojects.poc.engine.WindowInfo
@@ -526,14 +527,21 @@ class DuelControllerTest {
     fun `published states carry the engine's fusion options`() {
         // The recipe table lives in the engine, so every published snapshot
         // must already carry the legal fusions - the UI never computes them.
-        fake.fusionOptionsResult = intArrayOf(408, 2, 1, 2, 0)
+        // S21.5 record: result 408, two HAND materials (slots 1 and 2).
+        fake.fusionOptionsResult = intArrayOf(408, 2, 0, 1, 0, 2, 0, 0)
         fake.states.add(state(current = 0))
 
         val controller = newController()
         controller.start()
 
         assertEquals(
-            listOf(FusionOption(408, listOf(1, 2))),
+            listOf(
+                FusionOption(
+                    408,
+                    listOf(FusionMaterial(fromField = false, index = 1),
+                           FusionMaterial(fromField = false, index = 2)),
+                ),
+            ),
             published.single().fusionOptions,
         )
     }
@@ -546,9 +554,9 @@ class DuelControllerTest {
 
         val controller = newController()
         controller.start()
-        controller.fusionSummon(408, intArrayOf(1, 2))
+        controller.fusionSummon(408, intArrayOf(0, 1, 0, 2))
 
-        assertEquals(listOf(408 to listOf(1, 2)), fake.fusionSummons)
+        assertEquals(listOf(408 to listOf(0, 1, 0, 2)), fake.fusionSummons)
         // A fusion is a summon: the pump republishes, exactly like every
         // other accepted action (the opponent may get an OnSummon window).
         assertEquals(listOf(before, after), published)
@@ -562,7 +570,7 @@ class DuelControllerTest {
 
         val controller = newController()
         controller.start()
-        controller.fusionSummon(408, intArrayOf(1, 2))
+        controller.fusionSummon(408, intArrayOf(0, 1, 0, 2))
 
         assertEquals(
             listOf(DuelController.KIND_FUSION to ActionErrors.INVALID_FUSION_MATERIALS),

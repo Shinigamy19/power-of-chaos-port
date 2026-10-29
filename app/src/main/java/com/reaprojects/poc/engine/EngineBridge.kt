@@ -100,11 +100,12 @@ abstract class EngineBridge {
     abstract fun action(handle: Long, kind: String, a: Int, b: Int): Int
 
     /**
-     * S21.2: every fusion the current player can perform RIGHT NOW, packed
-     * as fixed 5-int records `[result, materialCount, i0, i1, i2]` (the
-     * unused slots repeat 0). Empty when nothing is legal: wrong phase, no
-     * Polymerization in hand, no matching recipe, no free zone, or an empty
-     * Fusion Deck.
+     * S21.2/S21.5: every fusion the current player can perform RIGHT NOW,
+     * packed as fixed 8-int records
+     * `[result, materialCount, src0, i0, src1, i1, src2, i2]` (src 0 = hand,
+     * 1 = monster zone; unused slots repeat 0). Empty when nothing is legal:
+     * wrong phase, no Polymerization in hand, no matching hand/field
+     * material, no zone for the result, or an empty Fusion Deck.
      *
      * The ENGINE owns the recipe table (55 recipes measured out of the
      * shipped executable), so the app never carries a copy of it: this query
@@ -113,13 +114,14 @@ abstract class EngineBridge {
     abstract fun fusionOptions(handle: Long): IntArray
 
     /**
-     * S21.2: performs the Polymerization special summon of [resultId] using
-     * the hand indices in [handIndices]. The native side re-validates
-     * everything (spell, recipe multiset, result in the Fusion Deck, free
-     * zone) and returns the ActionError ordinal (0 = None); a rejected call
-     * consumes nothing.
+     * S21.2/S21.5: performs the Polymerization special summon of [resultId]
+     * with the materials [materialRefs], a flat `[src, index, ...]` array
+     * (src 0 = hand slot, 1 = monster zone). The native side re-validates
+     * everything (spell, recipe multiset, result in the Fusion Deck, a zone
+     * after the field materials leave) and returns the ActionError ordinal
+     * (0 = None); a rejected call consumes nothing.
      */
-    abstract fun fusionSummon(handle: Long, resultId: Int, handIndices: IntArray): Int
+    abstract fun fusionSummon(handle: Long, resultId: Int, materialRefs: IntArray): Int
 
     /** Drives the seat-1 AI through one (re-entrant) turn; returns the AI error count delta. */
     abstract fun aiRunTurn(handle: Long): Int

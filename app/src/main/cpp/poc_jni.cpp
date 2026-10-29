@@ -75,18 +75,23 @@
 // Returns 0 (ActionErrors::None) on success, the ActionError ordinal
 // otherwise (core/include/poc/duel/duel.hpp).
 //
-// -------- fusionOptions(handle) -> int[] (S21.2) -----------------------
+// -------- fusionOptions(handle) -> int[] (S21.2/S21.5) -----------------
 // Every fusion the CURRENT player can perform right now, packed as fixed
-// 5-int records: [result id, material count, hand index 0, 1, 2]. The
-// engine owns the recipe table, so the UI never carries a copy of it.
-// Empty when nothing is legal (wrong phase, no Polymerization, no matching
-// hand, no free zone, empty Fusion Deck).
+// 8-int records:
+//   [result id, material count, src0, index0, src1, index1, src2, index2]
+// where `src` is 0 for a HAND material (index = hand slot) and 1 for a FIELD
+// material (index = monster zone 0..4). The engine owns the recipe table, so
+// the UI never carries a copy of it. Empty when nothing is legal (wrong
+// phase, no Polymerization, no matching hand/field material, no zone for the
+// result, empty Fusion Deck).
 //
-// -------- fusionSummon(handle, resultId, handIndices) -> int ------------
-// Performs the Polymerization special summon: the result must be in the
-// Fusion Deck and `handIndices` must be the recipe's materials. Returns the
-// ActionError ordinal (0 = None). Both calls re-validate on the native
-// side; fusionOptions is only a hint.
+// -------- fusionSummon(handle, resultId, materialRefs) -> int -----------
+// Performs the Polymerization special summon. `materialRefs` is a flat
+// [src0, index0, src1, index1, ...] array with the same 0/1 source codes as
+// fusionOptions; the result must be in the Fusion Deck and the refs must be
+// the recipe's physical cards (hand and/or the current player's monster
+// row). Returns the ActionError ordinal (0 = None). Both calls re-validate
+// on the native side; fusionOptions is only a hint.
 //
 // -------- parseYdc(byte[]) -> byte[] (packed) --------------------------
 // u16 LE main-count + main ids (u16 LE) + u16 LE fusion-count + fusion
@@ -830,12 +835,14 @@ Java_com_reaprojects_poc_engine_NativeEngine_fusionOptions(JNIEnv *env, jobject 
     if (it == g_duels.end()) return env->NewIntArray(0);
     const std::vector<Duel::FusionOption> options = it->second->duel->fusion_options();
     std::vector<jint> flat;
-    flat.reserve(options.size() * 5);
+    flat.reserve(options.size() * 8);
     for (const Duel::FusionOption &option : options) {
         flat.push_back(static_cast<jint>(option.result));
         flat.push_back(static_cast<jint>(option.count));
         for (int slot = 0; slot < 3; ++slot) {
-            flat.push_back(static_cast<jint>(option.hand_indices[slot]));
+            const Duel::FusionMaterialRef &ref = option.materials[slot];
+            flat.push_back(ref.from_field ? 1 : 0);
+            flat.push_back(static_cast<jint>(ref.index));
         }
     }
     jintArray result = env->NewIntArray(static_cast<jsize>(flat.size()));
@@ -854,19 +861,24 @@ Java_com_reaprojects_poc_engine_NativeEngine_fusionSummon(JNIEnv *env, jobject /
     std::lock_guard<std::mutex> guard(g_lock);
     const auto it = g_duels.find(handle);
     if (it == g_duels.end()) return static_cast<jint>(ActionError::DuelOver);
-    std::vector<std::size_t> indices;
+    std::vector<Duel::FusionMaterialRef> refs;
     if (hand_indices != nullptr) {
         const jsize count = env->GetArrayLength(hand_indices);
         std::vector<jint> raw(static_cast<std::size_t>(count));
         if (count > 0) env->GetIntArrayRegion(hand_indices, 0, count, raw.data());
-        indices.reserve(static_cast<std::size_t>(count));
-        for (const jint index : raw) {
-            indices.push_back(index < 0 ? static_cast<std::size_t>(-1)
-                                        : static_cast<std::size_t>(index));
+        if (count % 2 != 0) return static_cast<jint>(ActionError::InvalidFusionMaterials);
+        refs.reserve(static_cast<std::size_t>(count / 2));
+        for (jsize i = 0; i + 1 < count; i += 2) {
+            Duel::FusionMaterialRef ref;
+            ref.from_field = raw[static_cast<std::size_t>(i)] != 0;
+            const jint index = raw[static_cast<std::size_t>(i + 1)];
+            if (index < 0) return static_cast<jint>(ActionError::InvalidFusionMaterials);
+            ref.index = static_cast<std::size_t>(index);
+            refs.push_back(ref);
         }
     }
     return static_cast<jint>(
-        it->second->duel->fusion_summon(static_cast<std::uint16_t>(result_id), indices));
+        it->second->duel->fusion_summon(static_cast<std::uint16_t>(result_id), refs));
 }
 
 extern "C" JNIEXPORT jint JNICALL

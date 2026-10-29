@@ -58,7 +58,7 @@ object NativeEngine : EngineBridge() {
     // C++ side re-validates every request (fusionOptions is only a hint).
     external override fun fusionOptions(handle: Long): IntArray
 
-    external override fun fusionSummon(handle: Long, resultId: Int, handIndices: IntArray): Int
+    external override fun fusionSummon(handle: Long, resultId: Int, materialRefs: IntArray): Int
 
     external override fun aiRunTurn(handle: Long): Int
 

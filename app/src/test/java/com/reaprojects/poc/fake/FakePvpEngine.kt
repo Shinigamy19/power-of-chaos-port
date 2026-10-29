@@ -164,7 +164,7 @@ class FakePvpEngine : EngineBridge() {
      */
     override fun fusionOptions(handle: Long): IntArray = IntArray(0)
 
-    override fun fusionSummon(handle: Long, resultId: Int, handIndices: IntArray): Int =
+    override fun fusionSummon(handle: Long, resultId: Int, materialRefs: IntArray): Int =
         ActionErrors.DUEL_OVER
 
     override fun aiRunTurn(handle: Long): Int =

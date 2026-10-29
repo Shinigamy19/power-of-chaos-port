@@ -81,8 +81,10 @@ Duel make_fusion_duel() {
                      {monster(kMetalDragon, 2800, 2800)});
 }
 
-std::vector<std::size_t> materials_for(const Duel &duel) {
-    return {hand_index(duel, 0, kSteelOgre), hand_index(duel, 0, kLesserDragon)};
+// The standard two-hand request (S21.5: `from_field == false`).
+std::vector<Duel::FusionMaterialRef> materials_for(const Duel &duel) {
+    return {{false, hand_index(duel, 0, kSteelOgre)},
+            {false, hand_index(duel, 0, kLesserDragon)}};
 }
 
 }  // namespace
@@ -224,10 +226,10 @@ TEST(fusion_summon_needs_materials_that_match_the_recipe) {
     CHECK_EQ(duel.fusion_summon(kMetalDragon, {}), ActionError::InvalidFusionMaterials);
     // One ingredient twice is not the recipe.
     const std::size_t ogre = hand_index(duel, 0, kSteelOgre);
-    CHECK_EQ(duel.fusion_summon(kMetalDragon, {ogre, ogre}),
+    CHECK_EQ(duel.fusion_summon(kMetalDragon, {{false, ogre}, {false, ogre}}),
              ActionError::InvalidFusionMaterials);
     // An index outside the hand is not a material.
-    CHECK_EQ(duel.fusion_summon(kMetalDragon, {ogre, 99}),
+    CHECK_EQ(duel.fusion_summon(kMetalDragon, {{false, ogre}, {false, 99}}),
              ActionError::HandIndexOutOfRange);
 }
 
@@ -244,9 +246,10 @@ TEST(fusion_summon_consumes_one_card_per_ingredient_slot) {
     CHECK_EQ(duel.player(0).hand[first].id, static_cast<std::uint16_t>(424));
     CHECK_EQ(duel.player(0).hand[second].id, static_cast<std::uint16_t>(424));
 
-    CHECK_EQ(duel.fusion_summon(kTwinHeadedThunder, {first, first}),
+    CHECK_EQ(duel.fusion_summon(kTwinHeadedThunder, {{false, first}, {false, first}}),
              ActionError::InvalidFusionMaterials);
-    CHECK_EQ(duel.fusion_summon(kTwinHeadedThunder, {first, second}), ActionError::None);
+    CHECK_EQ(duel.fusion_summon(kTwinHeadedThunder, {{false, first}, {false, second}}),
+             ActionError::None);
     // Both copies left the hand; the spell and the two ingredients are in
     // the graveyard.
     CHECK_EQ(duel.player(0).graveyard.size(), 3u);
@@ -273,24 +276,150 @@ TEST(fusion_summon_rejects_without_consuming_anything) {
     CHECK(!duel.monster_slot(0, 0).has_value());
 }
 
+// --- S21.5: materials from the hand AND the field (measured in the video) ----
+
+TEST(fusion_summon_uses_one_field_monster_and_one_hand_card) {
+    // The recording (L101): Steel Ogre Grotto #1 summoned, Lesser Dragon still
+    // in the hand, Polymerization activated from the hand. The fusion must be
+    // legal without summoning the second ingredient.
+    Duel duel = make_duel({spell(kPolymerization), monster(kSteelOgre, 1000, 1000),
+                           monster(kLesserDragon, 1000, 1000), monster(9, 900, 900),
+                           monster(8, 800, 800)},
+                          {monster(kMetalDragon, 2800, 2800)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, kSteelOgre), Position::Attack, {}),
+             ActionError::None);
+    const std::size_t dragon = hand_index(duel, 0, kLesserDragon);
+    CHECK(dragon != static_cast<std::size_t>(-1));
+    CHECK_EQ(duel.fusion_summon(kMetalDragon, {{true, 0}, {false, dragon}}),
+             ActionError::None);
+    // The freed zone holds the result; the hand card left the hand.
+    CHECK_EQ(duel.monster_slot(0, 0)->id, static_cast<std::uint16_t>(kMetalDragon));
+    CHECK_EQ(duel.player(0).graveyard.size(), 3u);  // spell + ogre + dragon
+    CHECK_EQ(duel.player(0).hand.size(), 2u);       // the two fillers stayed
+}
+
+TEST(fusion_summon_takes_both_materials_from_the_field) {
+    Duel duel = make_duel({spell(kPolymerization), monster(kSteelOgre, 1000, 1000),
+                           monster(kLesserDragon, 1000, 1000), monster(9, 900, 900),
+                           monster(8, 800, 800)},
+                          {monster(kMetalDragon, 2800, 2800)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, kSteelOgre), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, kLesserDragon), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.fusion_summon(kMetalDragon, {{true, 0}, {true, 1}}), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->id, static_cast<std::uint16_t>(kMetalDragon));
+    CHECK(!duel.monster_slot(0, 1).has_value());
+    CHECK_EQ(duel.player(0).graveyard.size(), 3u);
+}
+
+TEST(fusion_summon_on_a_full_field_is_legal_when_a_material_is_on_the_field) {
+    // Five bodies: the field is full, but the field material vacates its zone.
+    Duel duel = make_duel({spell(kPolymerization), monster(kSteelOgre, 1000, 1000),
+                           monster(kLesserDragon, 1000, 1000), monster(9, 900, 900),
+                           monster(9, 900, 900)},
+                          {monster(kMetalDragon, 2800, 2800)}, 9);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, kSteelOgre), Position::Attack, {}),
+             ActionError::None);
+    for (int i = 0; i < 4; ++i) {
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9), Position::Attack, {}),
+                 ActionError::None);
+    }
+    for (int zone = 0; zone < 5; ++zone) CHECK(duel.monster_slot(0, zone).has_value());
+    const std::size_t dragon = hand_index(duel, 0, kLesserDragon);
+    CHECK(dragon != static_cast<std::size_t>(-1));
+    // Hand-only would be ZoneFull; the field Ogre frees zone 0.
+    CHECK_EQ(duel.fusion_summon(kMetalDragon, {{true, 0}, {false, dragon}}),
+             ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->id, static_cast<std::uint16_t>(kMetalDragon));
+}
+
+TEST(fusion_summon_rejects_a_field_ref_to_an_empty_zone) {
+    Duel duel = make_duel({spell(kPolymerization), monster(kSteelOgre, 1000, 1000),
+                           monster(kLesserDragon, 1000, 1000), monster(9, 900, 900),
+                           monster(8, 800, 800)},
+                          {monster(kMetalDragon, 2800, 2800)});
+    const std::size_t dragon = hand_index(duel, 0, kLesserDragon);
+    CHECK_EQ(duel.fusion_summon(kMetalDragon, {{true, 4}, {false, dragon}}),
+             ActionError::InvalidFusionMaterials);
+}
+
+TEST(fusion_summon_rejects_the_same_field_zone_twice) {
+    Duel duel = make_duel({spell(kPolymerization), monster(kSteelOgre, 1000, 1000),
+                           monster(kLesserDragon, 1000, 1000), monster(9, 900, 900),
+                           monster(8, 800, 800)},
+                          {monster(kMetalDragon, 2800, 2800)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, kSteelOgre), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.fusion_summon(kMetalDragon, {{true, 0}, {true, 0}}),
+             ActionError::InvalidFusionMaterials);
+}
+
+TEST(fusion_summon_accepts_a_face_down_field_monster) {
+    // The engine treats a set body as a legal material (real-era rule: a
+    // face-down monster can be fused). Documented as an assumption because
+    // the recording only shows a face-up one.
+    Duel duel = make_duel({spell(kPolymerization), monster(kSteelOgre, 1000, 1000),
+                           monster(kLesserDragon, 1000, 1000), monster(9, 900, 900),
+                           monster(8, 800, 800)},
+                          {monster(kMetalDragon, 2800, 2800)});
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, kSteelOgre), {}), ActionError::None);
+    CHECK(duel.monster_slot(0, 0)->face_down);
+    const std::size_t dragon = hand_index(duel, 0, kLesserDragon);
+    CHECK_EQ(duel.fusion_summon(kMetalDragon, {{true, 0}, {false, dragon}}),
+             ActionError::None);
+    CHECK(!duel.monster_slot(0, 0)->face_down);
+    CHECK_EQ(duel.monster_slot(0, 0)->id, static_cast<std::uint16_t>(kMetalDragon));
+}
+
+TEST(fusion_options_offers_a_fusion_whose_material_is_on_the_field) {
+    Duel duel = make_duel({spell(kPolymerization), monster(kSteelOgre, 1000, 1000),
+                           monster(kLesserDragon, 1000, 1000), monster(9, 900, 900),
+                           monster(8, 800, 800)},
+                          {monster(kMetalDragon, 2800, 2800)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, kSteelOgre), Position::Attack, {}),
+             ActionError::None);
+    const std::vector<Duel::FusionOption> options = duel.fusion_options();
+    CHECK_EQ(options.size(), 1u);
+    if (options.size() == 1) {
+        CHECK_EQ(options[0].result, static_cast<std::uint16_t>(kMetalDragon));
+        // Slot 0 of the recipe is Steel Ogre Grotto #1 (only on the field);
+        // slot 1 is Lesser Dragon (still in hand).
+        CHECK(options[0].materials[0].from_field);
+        CHECK_EQ(options[0].materials[0].index, static_cast<std::size_t>(0));
+        CHECK(!options[0].materials[1].from_field);
+        CHECK_EQ(duel.player(0).hand[options[0].materials[1].index].id,
+                 static_cast<std::uint16_t>(kLesserDragon));
+        CHECK_EQ(duel.fusion_summon(
+                     options[0].result,
+                     {options[0].materials[0], options[0].materials[1]}),
+                 ActionError::None);
+    }
+}
 // --- S21.2: fusion_options, the query the selection UI lists ----------------
 
-TEST(fusion_options_lists_the_recipe_and_the_hand_indices_that_pay_for_it) {
+TEST(fusion_options_lists_the_recipe_and_the_hand_cards_that_pay_for_it) {
     Duel duel = make_fusion_duel();
     const std::vector<Duel::FusionOption> options = duel.fusion_options();
     CHECK_EQ(options.size(), 1u);
     if (options.size() == 1) {
         CHECK_EQ(options[0].result, static_cast<std::uint16_t>(kMetalDragon));
         CHECK_EQ(options[0].count, static_cast<std::uint8_t>(2));
-        // The indices point at Steel Ogre Grotto #1 and Lesser Dragon.
-        CHECK_EQ(duel.player(0).hand[options[0].hand_indices[0]].id,
+        // The refs point at Steel Ogre Grotto #1 and Lesser Dragon in hand.
+        CHECK(!options[0].materials[0].from_field);
+        CHECK(!options[0].materials[1].from_field);
+        CHECK_EQ(duel.player(0).hand[options[0].materials[0].index].id,
                  static_cast<std::uint16_t>(kSteelOgre));
-        CHECK_EQ(duel.player(0).hand[options[0].hand_indices[1]].id,
+        CHECK_EQ(duel.player(0).hand[options[0].materials[1].index].id,
                  static_cast<std::uint16_t>(kLesserDragon));
         // The answer is directly usable: the same request must be accepted.
-        CHECK_EQ(duel.fusion_summon(options[0].result,
-                                    {options[0].hand_indices[0],
-                                     options[0].hand_indices[1]}),
+        CHECK_EQ(duel.fusion_summon(
+                     options[0].result,
+                     {options[0].materials[0], options[0].materials[1]}),
                  ActionError::None);
     }
 }

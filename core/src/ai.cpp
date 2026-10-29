@@ -340,13 +340,21 @@ int DuelAI::fusion_summon(Duel &duel) {
         }
         return 0;
     };
+    // S21.5: a material may sit in the hand OR on this seat's monster row, so
+    // the upgrade test reads the physical card the option names.
+    const auto material_atk = [&duel, &me, this](const Duel::FusionMaterialRef &ref) {
+        if (ref.from_field) {
+            const auto &slot = duel.monster_slot(seat_, static_cast<int>(ref.index));
+            return slot.has_value() ? slot->props.atk() : 0;
+        }
+        return ref.index < me.hand.size() ? me.hand[ref.index].props.atk() : 0;
+    };
     std::size_t best = options.size();
     for (std::size_t i = 0; i < options.size(); ++i) {
         const int atk = result_atk(options[i].result);
         bool upgrade = true;
         for (std::uint8_t k = 0; k < options[i].count; ++k) {
-            const std::size_t index = options[i].hand_indices[k];
-            if (index >= me.hand.size() || atk <= me.hand[index].props.atk()) {
+            if (atk <= material_atk(options[i].materials[k])) {
                 upgrade = false;
                 break;
             }
@@ -358,9 +366,9 @@ int DuelAI::fusion_summon(Duel &duel) {
     }
     if (best == options.size()) return 0;
     const Duel::FusionOption &chosen = options[best];
-    const std::vector<std::size_t> materials(
-        chosen.hand_indices.begin(),
-        chosen.hand_indices.begin() + chosen.count);
+    const std::vector<Duel::FusionMaterialRef> materials(
+        chosen.materials.begin(),
+        chosen.materials.begin() + chosen.count);
     note(duel.fusion_summon(chosen.result, materials));
     return 1;  // a Special Summon: the normal summon stays available
 }
