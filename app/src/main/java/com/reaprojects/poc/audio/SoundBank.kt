@@ -122,6 +122,10 @@ class SoundBank(
             is PocEvent.SpellActivated -> Entry("internal/magic_active.wav")
             is PocEvent.DuelWon ->
                 Entry(if (event.winner == 0) winJingle(game) else loseJingle(game))
+            // S15.2/S15.5/T78: the set and special-summon FX events have no
+            // cue of their own yet (the summon cue already fires through
+            // MonsterSummoned), so they stay silent instead of guessing.
+            is PocEvent.MonsterSet, is PocEvent.SpellTrapSet, is PocEvent.SpecialSummoned -> null
         }
 
         fun rewardJingle(game: String): String =

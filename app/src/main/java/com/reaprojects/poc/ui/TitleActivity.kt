@@ -527,7 +527,9 @@ class TitleActivity : Activity() {
                 StartActivity.start(this, target.game, launch.aiLevel, launch.fullDeck)
             is TitleTarget.DeckEditor -> DeckEditorActivity.start(this, target.game)
             is TitleTarget.Collection -> CollectionActivity.start(this, target.game)
-            is TitleTarget.Options -> showOptionsDialog()
+            // S11.1/T82: the original's OPTIONS screen with its own chrome
+            // (`title/op_s_*`) replaces the AlertDialog gap.
+            is TitleTarget.Options -> OptionsActivity.start(this, target.game)
             is TitleTarget.ComingSoon ->
                 error("$target no sale del menú principal")
             is TitleTarget.OpenLanLobby ->
