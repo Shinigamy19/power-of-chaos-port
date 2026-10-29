@@ -134,6 +134,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var destroyFx: DestroyFxPresenter
     private val destroyFxTick = Runnable { runDestroyFxTick() }
 
+    /** S15.3/T47: activation rays timeline + ticker. */
+    private lateinit var activateFx: ActivateFxPresenter
+    private val activateFxTick = Runnable { runActivateFxTick() }
+
     /**
      * S21.7: the material cards the player picked, with the rect they
      * occupied, captured when the fusion is requested. The animation starts
@@ -378,6 +382,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         cardFlips = CardFlipPresenter()
         fusionFx = FusionFxPresenter()
         destroyFx = DestroyFxPresenter()
+        activateFx = ActivateFxPresenter()
         turnBanner = TurnBannerPresenter()
         flip = FlipPresenter()
         victoryFx = VictoryFxPresenter()
@@ -465,6 +470,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(cardFlipTick)
         mainHandler.removeCallbacks(fusionFxTick)
         mainHandler.removeCallbacks(destroyFxTick)
+        mainHandler.removeCallbacks(activateFxTick)
         mainHandler.removeCallbacks(turnBannerTick)
         mainHandler.removeCallbacks(flipTick)
         mainHandler.removeCallbacks(victoryTick)
@@ -1026,9 +1032,17 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         // un-keyed they drew as black diamonds), so they are black-keyed.
         val fusionSparkles = listOf("a1", "a2", "a3", "b1", "b2", "b3")
             .mapNotNull { chromeArt.loadKeyed("duel/effect/fu_kira_$it", Color.BLACK) }
+        // S15.3/T47: the four activation ray layers (alpha PNGs).
+        val koukaBlueUpper = chromeArt.load("duel/effect/kouka_ue_b")
+        val koukaBlueLower = chromeArt.load("duel/effect/kouka_sita_b")
+        val koukaYellowUpper = chromeArt.load("duel/effect/kouka_ue_y")
+        val koukaYellowLower = chromeArt.load("duel/effect/kouka_sita_y")
         mainHandler.post {
             duelView.setSheetArt(sheetArt)
             duelView.setFusionArt(fusionUzu, fusionCir, fusionSparkles)
+            duelView.setActivateArt(
+                koukaBlueUpper, koukaBlueLower, koukaYellowUpper, koukaYellowLower,
+            )
             applyChromeArt(detail, field, crystal, digits, water, line, scrollTrack)
         }
     }
@@ -2233,12 +2247,16 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             pendingFusionCards = null
             mainHandler.removeCallbacks(fusionFxTick)
         mainHandler.removeCallbacks(destroyFxTick)
+        mainHandler.removeCallbacks(activateFxTick)
             fusionFx.cancel()
             duelView.setFusionFx(null)
         }
         mainHandler.removeCallbacks(destroyFxTick)
         destroyFx.cancel()
         duelView.setDestroyFx(emptyList())
+        mainHandler.removeCallbacks(activateFxTick)
+        activateFx.cancel()
+        duelView.setActivateFx(null)
         if (fxAttackFrom >= 0) {
             // T32: a rejected action must not leave the attacker parked mid-field.
             fxAttackFrom = -1
@@ -2254,6 +2272,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             mainHandler.removeCallbacks(cardFlipTick)
         mainHandler.removeCallbacks(fusionFxTick)
         mainHandler.removeCallbacks(destroyFxTick)
+        mainHandler.removeCallbacks(activateFxTick)
             duelView.setCardFlips(emptyList())
         }
         Toast.makeText(this, "Acción no válida: $kind (${ActionErrors.name(error)})", Toast.LENGTH_SHORT).show()
@@ -2292,6 +2311,14 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         resolveBattleFx(events)
         // T45: fourth consumer - the rival's summon shine.
         resolveSummonFx(events)
+        // S15.3/T47: a spell/trap activation flashes the kouka rays. Only
+        // the human/opponent SPELL path has an event today; traps resolve
+        // through the window and have no activation event yet (declared).
+        if (events.any { it is com.reaprojects.poc.audio.PocEvent.SpellActivated }) {
+            activateFx.onActivated()
+            mainHandler.removeCallbacks(activateFxTick)
+            mainHandler.post(activateFxTick)
+        }
         // WindowOpen: the popup appears with the next state publish; the
         // audio cue is the only immediate feedback (kept from T7).
     }
@@ -2402,6 +2429,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(cardFlipTick)
         mainHandler.removeCallbacks(fusionFxTick)
         mainHandler.removeCallbacks(destroyFxTick)
+        mainHandler.removeCallbacks(activateFxTick)
         duelView.setCardFlips(cardFlips.tick())
         mainHandler.post(cardFlipTick)
     }
@@ -2420,6 +2448,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         )
         mainHandler.removeCallbacks(fusionFxTick)
         mainHandler.removeCallbacks(destroyFxTick)
+        mainHandler.removeCallbacks(activateFxTick)
         mainHandler.post(fusionFxTick)
     }
 
@@ -2521,6 +2550,12 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private fun runDestroyFxTick() {
         duelView.setDestroyFx(destroyFx.frames())
         destroyFx.dueInMs()?.let { mainHandler.postDelayed(destroyFxTick, it) }
+    }
+
+    /** S15.3/T47: one frame of the activation rays. */
+    private fun runActivateFxTick() {
+        duelView.setActivateFx(activateFx.frame())
+        activateFx.dueInMs()?.let { mainHandler.postDelayed(activateFxTick, it) }
     }
 
     /** First zone of [side] that held a monster before the publish and does not anymore. */

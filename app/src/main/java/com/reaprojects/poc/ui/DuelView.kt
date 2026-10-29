@@ -92,6 +92,11 @@ class DuelView(
 
     /** S15.4/T48: non-battle destruction explosions, drawn over their zones. */
     private var destroyFx: List<DestroyFxPresenter.Fx> = emptyList()
+
+    /** S15.3/T47: activation rays frame + the four kouka layers. */
+    private var activateFx: ActivateFxPresenter.Fx? = null
+    private var koukaBlue: List<Bitmap> = emptyList()
+    private var koukaYellow: List<Bitmap> = emptyList()
     private var fusionUzu: Bitmap? = null
     private var fusionCir: Bitmap? = null
     private var fusionSparkles: List<Bitmap> = emptyList()
@@ -126,6 +131,27 @@ class DuelView(
     /** S21.7: the fusion animation frame, null when it is not running. */
     fun setFusionFx(frame: FusionFxPresenter.Fx?) {
         fusionFx = frame
+        invalidate()
+    }
+
+    /** S15.3/T47: the magic/trap activation rays frame. */
+    fun setActivateFx(frame: ActivateFxPresenter.Fx?) {
+        activateFx = frame
+        invalidate()
+    }
+
+    /**
+     * S15.3/T47: `duel/effect/activate.txt` - `kouka_ue_*`/`kouka_sita_*`,
+     * blue for magic/traps and yellow for monster effects (164x164 each).
+     */
+    fun setActivateArt(
+        blueUpper: Bitmap?,
+        blueLower: Bitmap?,
+        yellowUpper: Bitmap?,
+        yellowLower: Bitmap?,
+    ) {
+        koukaBlue = listOfNotNull(blueUpper, blueLower)
+        koukaYellow = listOfNotNull(yellowUpper, yellowLower)
         invalidate()
     }
 
@@ -375,6 +401,8 @@ class DuelView(
         drawFusionFx(canvas)
         // S15.4/T48: explosions for effect-driven destruction.
         drawDestroyFx(canvas)
+        // S15.3/T47: the activation rays over the field centre.
+        drawActivateFx(canvas)
         // Highlight marks (tributes / attack source). L38: drawn from the
         // zone rects WITHOUT aspect compensation - the grid frames stretch
         // with the painted field art, and the marks must sit on those
@@ -607,6 +635,31 @@ class DuelView(
                     SPARKLE_SCALE * (1f + 0.15f * (index % 2)), f.uzuAlpha,
                 )
             }
+        }
+    }
+
+    /**
+     * S15.3/T47: the kouka rays at the measured (525, 300) anchor, scaled by
+     * the decoded cosine envelope. Both layers share the centre: the `ue`
+     * art draws the upper rays and the `sita` art the lower ones.
+     */
+    private fun drawActivateFx(canvas: Canvas) {
+        val frame = activateFx ?: return
+        if (frame.scale <= 0f || frame.alpha <= 0f) return
+        val layers = if (frame.monsterEffect) koukaYellow else koukaBlue
+        val size = ActivateFxPresenter.ART_SIZE * frame.scale
+        for (bitmap in layers) {
+            spritePaint.alpha = (255f * frame.alpha.coerceIn(0f, 1f)).toInt()
+            canvas.drawBitmap(
+                bitmap, null,
+                RectF(
+                    ActivateFxPresenter.CENTER_X - size / 2f,
+                    ActivateFxPresenter.CENTER_Y - size / 2f,
+                    ActivateFxPresenter.CENTER_X + size / 2f,
+                    ActivateFxPresenter.CENTER_Y + size / 2f,
+                ),
+                spritePaint,
+            )
         }
     }
 
