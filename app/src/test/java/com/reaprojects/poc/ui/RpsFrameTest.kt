@@ -144,37 +144,30 @@ class RpsFrameTest {
     // ---------------------------------------------------------------- reveal
 
     @Test
-    fun `the throws are stacked - rival above, player below`() {
-        // T21: two upright hands side by side did not say which was whose.
-        // The rival hangs from the top edge, the player rises from the
-        // bottom.
+    fun `the throws are stacked and centred, as measured on the capture`() {
+        // S21.8/T79: the original's reveal (app/build/janken_capture.mkv,
+        // frame at t=36.6 s) shows both hands CENTRED (x~395-400) one above
+        // the other inside a black panel, not at 33%/69% of the width.
         val ai = RpsFrame.AI_REVEAL
         val player = RpsFrame.PLAYER_REVEAL
-        assertEquals("rival flush with the top edge", 0f, ai.top, 0.001f)
-        assertEquals("player flush with the bottom edge", 600f, player.bottom, 0.001f)
         assertTrue("the rival is strictly above the player", ai.bottom < player.top)
-        assertEquals(ai.width, player.width, 0.001f)
-        assertEquals(ai.height, player.height, 0.001f)
         for (rect in listOf(ai, player)) {
+            val cx = (rect.left + rect.right) / 2f
+            assertEquals("centred", 400f, cx, 10f)
             assertTrue("reveal inside the frame", rect.left >= 0f && rect.right <= 800f)
             assertTrue("reveal inside the frame", rect.top >= 0f && rect.bottom <= 600f)
         }
     }
 
     @Test
-    fun `each throw keeps a fixed side - player right, rival left`() {
-        // T22: the hands keep the original's horizontal positions but with
-        // the sides INVERTED: the player's throw on the right (x=554), the
-        // rival's on the left (x=264). Stacking must not move them to a
-        // shared centre: X says WHO, the edge says the same vertically.
-        val playerCx = (RpsFrame.PLAYER_REVEAL.left + RpsFrame.PLAYER_REVEAL.right) / 2f
-        val aiCx = (RpsFrame.AI_REVEAL.left + RpsFrame.AI_REVEAL.right) / 2f
-        assertEquals(554f, playerCx, 0.5f)
-        assertEquals(264f, aiCx, 0.5f)
-        assertTrue("the player's hand sits on the right", playerCx > 400f)
-        assertTrue("the rival's hand sits on the left", aiCx < 400f)
-        // The two slots never overlap horizontally.
-        assertTrue(RpsFrame.AI_REVEAL.right < RpsFrame.PLAYER_REVEAL.left)
+    fun `the black panel contains both throws`() {
+        val panel = RpsFrame.REVEAL_PANEL
+        val ai = RpsFrame.AI_REVEAL
+        val player = RpsFrame.PLAYER_REVEAL
+        assertTrue("panel above the rival hand", panel.top <= ai.top)
+        assertTrue("panel below the player hand", panel.bottom >= player.bottom)
+        assertTrue("panel left of both hands", panel.left <= ai.left && panel.left <= player.left)
+        assertTrue("panel right of both hands", panel.right >= ai.right && panel.right >= player.right)
     }
 
     @Test
@@ -183,20 +176,18 @@ class RpsFrameTest {
     }
 
     @Test
-    fun `banner and result line fit in the gap between the throws`() {
-        // The three middle bands must not collide: banner 232..317, result
-        // line 320..358, then the player's throw starts at 370.
+    fun `the win banner sits over the middle of the reveal panel`() {
+        // S21.8/T79: on the measured reveal the "GANAS" banner overlaps the
+        // middle of the panel (the hands are stacked through it), so the
+        // old "no collision" bands no longer apply.
+        val banner = RpsFrame.winBanner
+        val panel = RpsFrame.REVEAL_PANEL
+        val bannerCx = (banner.left + banner.right) / 2f
+        assertEquals("banner centred", 400f, bannerCx, 20f)
+        assertTrue("banner inside the panel", banner.top >= panel.top && banner.bottom <= panel.bottom)
         assertTrue(
-            "banner below the rival's slot",
-            RpsFrame.winBanner.top >= RpsFrame.AI_REVEAL.bottom,
-        )
-        assertTrue(
-            "result line below the banner",
-            RpsFrame.statusText.top >= RpsFrame.winBanner.bottom,
-        )
-        assertTrue(
-            "player's throw below the result line",
-            RpsFrame.PLAYER_REVEAL.top >= RpsFrame.statusText.bottom,
+            "banner between the rival hand and the player hand's middle",
+            banner.top >= RpsFrame.AI_REVEAL.top && banner.bottom <= RpsFrame.PLAYER_REVEAL.bottom,
         )
         assertEquals(
             "the banner stays centred on the stage",

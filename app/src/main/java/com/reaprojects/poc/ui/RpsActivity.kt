@@ -65,6 +65,7 @@ class RpsActivity : Activity() {
     private lateinit var eyeView: ImageView
     private var labelView: ImageView? = null
     private lateinit var handsRow: List<ImageView>
+    private lateinit var revealPanel: android.view.View
     private lateinit var playerReveal: ImageView
     private lateinit var aiReveal: ImageView
     private lateinit var winView: ImageView
@@ -160,6 +161,13 @@ class RpsActivity : Activity() {
             view
         }
 
+        // S21.8/T79: the measured black backdrop of the reveal screen sits
+        // BEHIND both hands, so it has to be added first.
+        revealPanel = android.view.View(this).apply {
+            setBackgroundColor(0xFF000000.toInt())
+            visibility = android.view.View.INVISIBLE
+        }
+        frameContainer.addView(revealPanel, frameParams(RpsFrame.REVEAL_PANEL))
         playerReveal = aspectImage(RpsFrame.PLAYER_REVEAL).apply {
             visibility = android.view.View.INVISIBLE
             contentDescription = "Tu mano"
@@ -251,6 +259,7 @@ class RpsActivity : Activity() {
         handsRow.forEach { it.visibility = android.view.View.INVISIBLE; it.isClickable = false }
         labelView?.visibility = android.view.View.INVISIBLE
 
+        revealPanel.visibility = android.view.View.VISIBLE
         chrome.loadFloodKeyed(revealPath(player, 4))?.let {
             playerReveal.setImageBitmap(it)
             playerReveal.visibility = android.view.View.VISIBLE

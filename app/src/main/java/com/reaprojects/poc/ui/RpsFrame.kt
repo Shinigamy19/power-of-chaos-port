@@ -56,29 +56,26 @@ object RpsFrame {
     )
 
     /**
-     * Reveal slots (T21): the throws are STACKED, not side by side. The
-     * rival owns the TOP of this frame exactly like it owns the top of the
-     * duel screen, and two upright hands next to each other never said
-     * which one was whose ("como para que se entienda que mano pertenece a
-     * quien"). [AI_REVEAL] therefore hangs from the top edge and
-     * [AI_REVEAL_ROTATION] turns it 180 degrees so the fingers point DOWN,
-     * reading as a hand coming from the opponent; [PLAYER_REVEAL] rises
-     * from the bottom edge.
+     * Reveal slots (T79): MEASURED off the original's reveal screen in the
+     * janken capture (`app/build/janken_capture.mkv`, frame at t=36.6 s,
+     * 800x600): the throws are STACKED and CENTRED - the rival's hand hangs
+     * from the top of a black panel rotated 180 degrees with its centre at
+     * x=395, and the player's rises from the bottom at x=400. T21/T22 had
+     * them at 33%/69% of the width (centres 264/554), which the capture
+     * disproves; X says WHO through the vertical stacking (top = rival,
+     * bottom = you), not through a side.
      *
-     * T22: each hand keeps a fixed HORIZONTAL POSITION, measured off the
-     * original's reveal screen (player's throw at 33% of the width, rival's
-     * at 69%). Stacking them at a shared centre threw that away, so the two
-     * axes now carry different information: X says WHO and the edge says
-     * the same thing vertically (bottom = you, top = opponent).
+     * The black panel behind them is [REVEAL_PANEL] (180..620 x 50..550),
+     * measured on the same frame.
      *
-     * The sides are the INVERSE of the original's: the player's hand is on
-     * the RIGHT (centre x=554) and the rival's on the LEFT (centre x=264).
-     *
-     * Slots are 200x230: the tallest cut-out is `jya_pa_5` (174x279) and
-     * FIT_CENTER inside 200x230 keeps its aspect at 143x230.
+     * Slots are 110x240: the tallest cut-out is `jya_pa_5` (174x279) and
+     * FIT_CENTER inside the slot keeps its aspect.
      */
-    val AI_REVEAL = FrameRect(164f, 0f, 364f, 230f)
-    val PLAYER_REVEAL = FrameRect(454f, 370f, 654f, 600f)
+    val AI_REVEAL = FrameRect(340f, 45f, 450f, 285f)
+    val PLAYER_REVEAL = FrameRect(345f, 300f, 455f, 550f)
+
+    /** Measured black backdrop of the reveal screen. */
+    val REVEAL_PANEL = FrameRect(180f, 40f, 620f, 560f)
 
     /** The opponent's throw is drawn upside down (owner = the top side). */
     const val AI_REVEAL_ROTATION = 180f
