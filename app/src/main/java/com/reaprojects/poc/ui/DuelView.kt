@@ -98,6 +98,13 @@ class DuelView(
 
     /** S15.2/T75: set flash frame + art. */
     private var setFx: SetFxPresenter.Fx? = null
+
+    /** S15.6/T77: affect icons over face-up S/T cards. */
+    private var affectIcons: List<AffectIconPresenter.Mark> = emptyList()
+    private var affectAlpha = 0f
+    private var icoEquip: Bitmap? = null
+    private var icoConti: Bitmap? = null
+    private var icoField: Bitmap? = null
     private var setFlashYellow: Bitmap? = null
     private var setFlashBlue: Bitmap? = null
     private var setStarsYellow: List<Bitmap> = emptyList()
@@ -150,6 +157,21 @@ class DuelView(
     /** S15.2/T75: the set flash frame. */
     fun setSetFx(frame: SetFxPresenter.Fx?) {
         setFx = frame
+        invalidate()
+    }
+
+    /** S15.6/T77: the affect icons and their animated alpha. */
+    fun setAffectIcons(marks: List<AffectIconPresenter.Mark>, alpha: Float) {
+        affectIcons = marks
+        affectAlpha = alpha
+        invalidate()
+    }
+
+    /** S15.6/T77: `ico_equip`/`ico_conti`/`ico_field` (50x50). */
+    fun setAffectArt(equip: Bitmap?, conti: Bitmap?, field: Bitmap?) {
+        icoEquip = equip
+        icoConti = conti
+        icoField = field
         invalidate()
     }
 
@@ -427,6 +449,8 @@ class DuelView(
         drawActivateFx(canvas)
         // S15.2/T75: the set flash.
         drawSetFx(canvas)
+        // S15.6/T77: the affect icons over face-up S/T cards.
+        drawAffectIcons(canvas)
         // Highlight marks (tributes / attack source). L38: drawn from the
         // zone rects WITHOUT aspect compensation - the grid frames stretch
         // with the painted field art, and the marks must sit on those
@@ -659,6 +683,36 @@ class DuelView(
                     SPARKLE_SCALE * (1f + 0.15f * (index % 2)), f.uzuAlpha,
                 )
             }
+        }
+    }
+
+    /**
+     * S15.6/T77: the affect icon over its face-up S/T card, centred on the
+     * card's sprite box (the placement the decoded blit arguments describe).
+     */
+    private fun drawAffectIcons(canvas: Canvas) {
+        if (affectIcons.isEmpty() || affectAlpha <= 0f) return
+        spritePaint.alpha = (255f * affectAlpha.coerceIn(0f, 1f)).toInt()
+        for (mark in affectIcons) {
+            val bitmap = when (mark.icon) {
+                AffectIconPresenter.Icon.EQUIP -> icoEquip
+                AffectIconPresenter.Icon.CONTINUOUS -> icoConti
+                AffectIconPresenter.Icon.FIELD -> icoField
+            } ?: continue
+            val slot = DuelFrame.zoneRect(mark.side, mark.zone, monsterRow = false)
+            val box = DuelFrame.zoneCardRect(slot, withStats = false)
+            val cx = (box.left + box.right) / 2f
+            val cy = (box.top + box.bottom) / 2f
+            canvas.drawBitmap(
+                bitmap, null,
+                RectF(
+                    cx - bitmap.width / 2f,
+                    cy - bitmap.height / 2f,
+                    cx + bitmap.width / 2f,
+                    cy + bitmap.height / 2f,
+                ),
+                spritePaint,
+            )
         }
     }
 

@@ -142,6 +142,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var setFx: SetFxPresenter
     private val setFxTick = Runnable { runSetFxTick() }
 
+    /** S15.6/T77: affect icons + their pulse ticker. */
+    private lateinit var affectIcons: AffectIconPresenter
+    private val affectTick = Runnable { runAffectTick() }
+
     /**
      * S21.7: the material cards the player picked, with the rect they
      * occupied, captured when the fusion is requested. The animation starts
@@ -388,6 +392,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         destroyFx = DestroyFxPresenter()
         activateFx = ActivateFxPresenter()
         setFx = SetFxPresenter()
+        affectIcons = AffectIconPresenter()
         turnBanner = TurnBannerPresenter()
         flip = FlipPresenter()
         victoryFx = VictoryFxPresenter()
@@ -477,6 +482,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(destroyFxTick)
         mainHandler.removeCallbacks(activateFxTick)
         mainHandler.removeCallbacks(setFxTick)
+        mainHandler.removeCallbacks(affectTick)
         mainHandler.removeCallbacks(turnBannerTick)
         mainHandler.removeCallbacks(flipTick)
         mainHandler.removeCallbacks(victoryTick)
@@ -1053,6 +1059,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             .mapNotNull { chromeArt.loadColorKey("duel/effect/$it") }
         val starsBlue = listOf("eff_star0_b", "eff_star1_b")
             .mapNotNull { chromeArt.loadColorKey("duel/effect/$it") }
+        // S15.6/T77: the affect badges.
+        val icoEquip = chromeArt.loadColorKey("duel/effect/ico_equip")
+        val icoConti = chromeArt.loadColorKey("duel/effect/ico_conti")
+        val icoField = chromeArt.loadColorKey("duel/effect/ico_field")
         mainHandler.post {
             duelView.setSheetArt(sheetArt)
             duelView.setFusionArt(fusionUzu, fusionCir, fusionSparkles)
@@ -1060,6 +1070,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 koukaBlueUpper, koukaBlueLower, koukaYellowUpper, koukaYellowLower,
             )
             duelView.setSetArt(setFlashYellow, setFlashBlue, starsYellow, starsBlue)
+            duelView.setAffectArt(icoEquip, icoConti, icoField)
             applyChromeArt(detail, field, crystal, digits, water, line, scrollTrack)
         }
     }
@@ -1762,6 +1773,8 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         // the squashed one and not the settled card.
         resolveCardFlips(prevState, state)
         refreshField()
+        // S15.6/T77: the affect icons follow the published board.
+        refreshAffectIcons(state)
         // S21.7: a confirmed fusion starts the animation over its zone.
         val pendingFusion = pendingFusionCards
         if (pendingFusion != null && prevState != null) {
@@ -2266,6 +2279,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(destroyFxTick)
         mainHandler.removeCallbacks(activateFxTick)
         mainHandler.removeCallbacks(setFxTick)
+        mainHandler.removeCallbacks(affectTick)
             fusionFx.cancel()
             duelView.setFusionFx(null)
         }
@@ -2278,6 +2292,8 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(setFxTick)
         setFx.cancel()
         duelView.setSetFx(null)
+        mainHandler.removeCallbacks(affectTick)
+        duelView.setAffectIcons(emptyList(), 0f)
         if (fxAttackFrom >= 0) {
             // T32: a rejected action must not leave the attacker parked mid-field.
             fxAttackFrom = -1
@@ -2295,6 +2311,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(destroyFxTick)
         mainHandler.removeCallbacks(activateFxTick)
         mainHandler.removeCallbacks(setFxTick)
+        mainHandler.removeCallbacks(affectTick)
             duelView.setCardFlips(emptyList())
         }
         Toast.makeText(this, "Acción no válida: $kind (${ActionErrors.name(error)})", Toast.LENGTH_SHORT).show()
@@ -2469,6 +2486,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(destroyFxTick)
         mainHandler.removeCallbacks(activateFxTick)
         mainHandler.removeCallbacks(setFxTick)
+        mainHandler.removeCallbacks(affectTick)
         duelView.setCardFlips(cardFlips.tick())
         mainHandler.post(cardFlipTick)
     }
@@ -2489,6 +2507,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(destroyFxTick)
         mainHandler.removeCallbacks(activateFxTick)
         mainHandler.removeCallbacks(setFxTick)
+        mainHandler.removeCallbacks(affectTick)
         mainHandler.post(fusionFxTick)
     }
 
@@ -2602,6 +2621,28 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private fun runSetFxTick() {
         duelView.setSetFx(setFx.frame())
         setFx.dueInMs()?.let { mainHandler.postDelayed(setFxTick, it) }
+    }
+
+    /**
+     * S15.6/T77: recompute the affect icons for [current] and keep the pulse
+     * running only while at least one icon is on the board.
+     */
+    private fun refreshAffectIcons(current: DuelState) {
+        val marks = affectIcons.marks(current) { id -> catalogById[id]?.spellTrapType ?: "" }
+        mainHandler.removeCallbacks(affectTick)
+        duelView.setAffectIcons(marks, affectIcons.alpha())
+        if (marks.isNotEmpty()) mainHandler.postDelayed(affectTick, AffectIconPresenter.FRAME_MS)
+    }
+
+    private fun runAffectTick() {
+        val current = state ?: return
+        val marks = affectIcons.marks(current) { id -> catalogById[id]?.spellTrapType ?: "" }
+        if (marks.isEmpty()) {
+            duelView.setAffectIcons(emptyList(), 0f)
+            return
+        }
+        duelView.setAffectIcons(marks, affectIcons.alpha())
+        mainHandler.postDelayed(affectTick, AffectIconPresenter.FRAME_MS)
     }
 
     /** First zone of [side] that held a monster before the publish and does not anymore. */
