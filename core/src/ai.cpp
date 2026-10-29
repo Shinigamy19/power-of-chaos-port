@@ -390,7 +390,16 @@ int DuelAI::summon_or_set_monster(Duel &duel) {
         if (config_.level < kMinLevelSmartSelection) {
             set_face_down = monster_count(duel, opp) >= 1;  // any monster
         } else {
-            set_face_down = max_field_atk(duel, opp) > max_field_atk(duel, seat_);
+            // T62: a TIE also favors the set. The old strict '>' made the
+            // smart tiers summon a weak body face-up whenever both fields
+            // topped at the same ATK (e.g. a mirror of weak flip monsters),
+            // so the AI never set - and therefore never flip-summoned - in
+            // those matchups. Equal best ATK means attacking into it trades,
+            // so the face-down body is the better play. Against an EMPTY
+            // field it still summons (setting there wastes the body).
+            const int opp_best = max_field_atk(duel, opp);
+            const int my_best = max_field_atk(duel, seat_);
+            set_face_down = monster_count(duel, opp) >= 1 && opp_best >= my_best;
         }
     }
 

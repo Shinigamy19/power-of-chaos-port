@@ -1004,6 +1004,51 @@ TEST(ai_full_duel_with_flip_monsters_stays_legal_and_never_enters_main2) {
     run_full_duel_with_flip_monsters(1, 9, 902);
 }
 
+TEST(ai_sets_face_down_when_the_best_atk_ties) {
+    // T62: with the SAME best ATK on both fields the smart tiers must SET the
+    // weak body. The old strict '>' rule summoned it face-up, so the AI never
+    // set (and therefore never flip-summoned) in mirror-ish matchups; that is
+    // exactly what made the flip simulation above stop observing flips.
+    // EVERY card is a weak 450 body: the level-5 tier picks the highest-ATK
+    // playable monster, so a 1200 filler in hand would be summoned face-up
+    // and the set rule under test would never be consulted.
+    std::vector<CardInstance> d0 = deck_with(
+        uniform_deck(8000, 30, 450, 600),
+        {vanilla(9000, 450, 600), vanilla(9001, 450, 600),
+         vanilla(9002, 450, 600), vanilla(9003, 450, 600),
+         vanilla(9004, 450, 600)});
+    std::vector<CardInstance> d1 = deck_with(
+        uniform_deck(8500, 30, 450, 600),
+        {vanilla(9500, 450, 600), vanilla(9501, 450, 600),
+         vanilla(9502, 450, 600), vanilla(9503, 450, 600),
+         vanilla(9504, 450, 600)});
+    Duel duel = make_duel(std::move(d0), std::move(d1));
+
+    // Equal face-up bodies: 450 vs 450.
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9000), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9500), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+
+    DuelAI ai(0, AIConfig{5, 77});
+    ai.run_turn(duel);
+    CHECK_EQ(ai.errors(), 0);
+    int face_down = 0;
+    int face_up = 0;
+    for (int z = 0; z < 5; ++z) {
+        const auto &slot = duel.monster_slot(0, z);
+        if (!slot.has_value()) continue;
+        if (slot->face_down) ++face_down;
+        else ++face_up;
+    }
+    // The new body was SET (a face-up summon would have left no face-down
+    // body once the even battle traded or was declined).
+    CHECK_EQ(face_down, 1);
+    CHECK(face_up <= 1);
+}
+
 // ------------------------------------------------- T4b-4: batch-2 AI policy
 
 constexpr std::uint16_t kHeavyStorm = 1061;
