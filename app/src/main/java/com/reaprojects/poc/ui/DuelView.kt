@@ -101,6 +101,11 @@ class DuelView(
 
     /** S15.6/T77: affect icons over face-up S/T cards. */
     private var affectIcons: List<AffectIconPresenter.Mark> = emptyList()
+
+    /** S15.5/T78: special summon swirl frame + its two four-frame sets. */
+    private var specialSummonFx: SpecialSummonFxPresenter.Fx? = null
+    private var spSumAttack: List<Bitmap> = emptyList()
+    private var spSumDefense: List<Bitmap> = emptyList()
     private var affectAlpha = 0f
     private var icoEquip: Bitmap? = null
     private var icoConti: Bitmap? = null
@@ -157,6 +162,19 @@ class DuelView(
     /** S15.2/T75: the set flash frame. */
     fun setSetFx(frame: SetFxPresenter.Fx?) {
         setFx = frame
+        invalidate()
+    }
+
+    /** S15.5/T78: the special summon swirl frame. */
+    fun setSpecialSummonFx(frame: SpecialSummonFxPresenter.Fx?) {
+        specialSummonFx = frame
+        invalidate()
+    }
+
+    /** S15.5/T78: `sp_sum_a1..4` and `sp_sum_d1..4`. */
+    fun setSpecialSummonArt(attack: List<Bitmap>, defense: List<Bitmap>) {
+        spSumAttack = attack
+        spSumDefense = defense
         invalidate()
     }
 
@@ -451,6 +469,8 @@ class DuelView(
         drawSetFx(canvas)
         // S15.6/T77: the affect icons over face-up S/T cards.
         drawAffectIcons(canvas)
+        // S15.5/T78: the special summon swirl.
+        drawSpecialSummonFx(canvas)
         // Highlight marks (tributes / attack source). L38: drawn from the
         // zone rects WITHOUT aspect compensation - the grid frames stretch
         // with the painted field art, and the marks must sit on those
@@ -684,6 +704,31 @@ class DuelView(
                 )
             }
         }
+    }
+
+    /**
+     * S15.5/T78: the decoded `sp_summon` swirl, centred on the summoned zone
+     * and cycling the four frames of the a/d set with the cosine alpha.
+     */
+    private fun drawSpecialSummonFx(canvas: Canvas) {
+        val frame = specialSummonFx ?: return
+        if (frame.alpha <= 0f) return
+        val layers = if (frame.defense) spSumDefense else spSumAttack
+        val bitmap = layers.getOrNull(frame.frame) ?: return
+        val slot = DuelFrame.zoneRect(frame.side, frame.zone, monsterRow = true)
+        val cx = (slot.left + slot.right) / 2f
+        val cy = (slot.top + slot.bottom) / 2f
+        spritePaint.alpha = (255f * frame.alpha.coerceIn(0f, 1f)).toInt()
+        canvas.drawBitmap(
+            bitmap, null,
+            RectF(
+                cx - bitmap.width / 2f,
+                cy - bitmap.height / 2f,
+                cx + bitmap.width / 2f,
+                cy + bitmap.height / 2f,
+            ),
+            spritePaint,
+        )
     }
 
     /**

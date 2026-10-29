@@ -52,7 +52,19 @@ sealed class PocEvent {
     /** The duel ended; [winner] is 0 (player won) or 1 (opponent won). */
     data class DuelWon(val winner: Int) : PocEvent()
 
-    /** A monster entered a zone FACE DOWN: the Normal Set, [zone] known. */
+    /**
+ * S15.5/T78: a SPECIAL summon (fusion, Monster Reborn...) landed on [zone],
+ * so the sp_summon effect knows where to play. [defense] selects the
+ * sp_sum_d* layers over the sp_sum_a* ones.
+ */
+data class SpecialSummoned(
+    val side: Int,
+    val cardId: Int,
+    val zone: Int,
+    val defense: Boolean,
+) : PocEvent()
+
+/** A monster entered a zone FACE DOWN: the Normal Set, [zone] known. */
 data class MonsterSet(val side: Int, val cardId: Int, val zone: Int) : PocEvent()
 
 /** A spell/trap entered a zone FACE DOWN: the Set, [zone] known. */

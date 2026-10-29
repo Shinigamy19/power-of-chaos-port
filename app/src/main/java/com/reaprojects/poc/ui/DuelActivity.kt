@@ -146,6 +146,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var affectIcons: AffectIconPresenter
     private val affectTick = Runnable { runAffectTick() }
 
+    /** S15.5/T78: special summon swirl + its ticker. */
+    private lateinit var specialSummonFx: SpecialSummonFxPresenter
+    private val specialSummonTick = Runnable { runSpecialSummonTick() }
+
     /**
      * S21.7: the material cards the player picked, with the rect they
      * occupied, captured when the fusion is requested. The animation starts
@@ -393,6 +397,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         activateFx = ActivateFxPresenter()
         setFx = SetFxPresenter()
         affectIcons = AffectIconPresenter()
+        specialSummonFx = SpecialSummonFxPresenter()
         turnBanner = TurnBannerPresenter()
         flip = FlipPresenter()
         victoryFx = VictoryFxPresenter()
@@ -483,6 +488,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(activateFxTick)
         mainHandler.removeCallbacks(setFxTick)
         mainHandler.removeCallbacks(affectTick)
+        mainHandler.removeCallbacks(specialSummonTick)
         mainHandler.removeCallbacks(turnBannerTick)
         mainHandler.removeCallbacks(flipTick)
         mainHandler.removeCallbacks(victoryTick)
@@ -1063,6 +1069,9 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         val icoEquip = chromeArt.loadColorKey("duel/effect/ico_equip")
         val icoConti = chromeArt.loadColorKey("duel/effect/ico_conti")
         val icoField = chromeArt.loadColorKey("duel/effect/ico_field")
+        // S15.5/T78: the special summon swirl frames.
+        val spSumAttack = (1..4).mapNotNull { chromeArt.load("duel/effect/sp_sum_a$it") }
+        val spSumDefense = (1..4).mapNotNull { chromeArt.load("duel/effect/sp_sum_d$it") }
         mainHandler.post {
             duelView.setSheetArt(sheetArt)
             duelView.setFusionArt(fusionUzu, fusionCir, fusionSparkles)
@@ -1071,6 +1080,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             )
             duelView.setSetArt(setFlashYellow, setFlashBlue, starsYellow, starsBlue)
             duelView.setAffectArt(icoEquip, icoConti, icoField)
+            duelView.setSpecialSummonArt(spSumAttack, spSumDefense)
             applyChromeArt(detail, field, crystal, digits, water, line, scrollTrack)
         }
     }
@@ -2280,6 +2290,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(activateFxTick)
         mainHandler.removeCallbacks(setFxTick)
         mainHandler.removeCallbacks(affectTick)
+        mainHandler.removeCallbacks(specialSummonTick)
             fusionFx.cancel()
             duelView.setFusionFx(null)
         }
@@ -2294,6 +2305,9 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         duelView.setSetFx(null)
         mainHandler.removeCallbacks(affectTick)
         duelView.setAffectIcons(emptyList(), 0f)
+        mainHandler.removeCallbacks(specialSummonTick)
+        specialSummonFx.cancel()
+        duelView.setSpecialSummonFx(null)
         if (fxAttackFrom >= 0) {
             // T32: a rejected action must not leave the attacker parked mid-field.
             fxAttackFrom = -1
@@ -2312,6 +2326,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(activateFxTick)
         mainHandler.removeCallbacks(setFxTick)
         mainHandler.removeCallbacks(affectTick)
+        mainHandler.removeCallbacks(specialSummonTick)
             duelView.setCardFlips(emptyList())
         }
         Toast.makeText(this, "Acción no válida: $kind (${ActionErrors.name(error)})", Toast.LENGTH_SHORT).show()
@@ -2358,6 +2373,14 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             mainHandler.removeCallbacks(activateFxTick)
             mainHandler.post(activateFxTick)
         }
+        // S15.5/T78: a special summon plays the swirl on its zone.
+        events.filterIsInstance<com.reaprojects.poc.audio.PocEvent.SpecialSummoned>()
+            .firstOrNull()
+            ?.let { event ->
+                specialSummonFx.onSummoned(event.side, event.zone, event.defense)
+                mainHandler.removeCallbacks(specialSummonTick)
+                mainHandler.post(specialSummonTick)
+            }
         // S15.2/T75: a face-down arrival is the set flash on that zone.
         for (event in events) {
             when (event) {
@@ -2487,6 +2510,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(activateFxTick)
         mainHandler.removeCallbacks(setFxTick)
         mainHandler.removeCallbacks(affectTick)
+        mainHandler.removeCallbacks(specialSummonTick)
         duelView.setCardFlips(cardFlips.tick())
         mainHandler.post(cardFlipTick)
     }
@@ -2508,6 +2532,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(activateFxTick)
         mainHandler.removeCallbacks(setFxTick)
         mainHandler.removeCallbacks(affectTick)
+        mainHandler.removeCallbacks(specialSummonTick)
         mainHandler.post(fusionFxTick)
     }
 
@@ -2632,6 +2657,12 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         mainHandler.removeCallbacks(affectTick)
         duelView.setAffectIcons(marks, affectIcons.alpha())
         if (marks.isNotEmpty()) mainHandler.postDelayed(affectTick, AffectIconPresenter.FRAME_MS)
+    }
+
+    /** S15.5/T78: one frame of the special summon swirl. */
+    private fun runSpecialSummonTick() {
+        duelView.setSpecialSummonFx(specialSummonFx.frame())
+        specialSummonFx.dueInMs()?.let { mainHandler.postDelayed(specialSummonTick, it) }
     }
 
     private fun runAffectTick() {

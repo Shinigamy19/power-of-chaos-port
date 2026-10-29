@@ -49,6 +49,13 @@ object StateDiffDetector {
                         // set flash needs the zone, which the summon event
                         // does not carry.
                         if (now.down) events += PocEvent.MonsterSet(side, now.id, zone)
+                        // S15.5/T78: the special summon effect needs the zone
+                        // and the battle position (a/d layer set).
+                        if (now.special && !now.down) {
+                            events += PocEvent.SpecialSummoned(
+                                side, now.id, zone, defense = now.pos == "def",
+                            )
+                        }
                     }
                     was != null && now == null && !next.over ->
                         events += PocEvent.MonsterDestroyed(side, was.id)
