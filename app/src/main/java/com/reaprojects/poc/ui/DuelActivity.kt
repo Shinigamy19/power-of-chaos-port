@@ -181,6 +181,8 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var victoryBubble: ImageView
     private val victoryTick = Runnable { runVictoryTick() }
     private var victoryWinner = -1
+    private var duelSeed: Long = 0L
+    private var startingPlayerSaved: Int = 0
     private var victoryAwaitingDialog = false
     private var victoryEndDialogShown = false
     private var letteringReady = false
@@ -320,6 +322,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         // T11b/S11.6: who the RPS said starts (0 = player, 1 = AI). The
         // demo adb path never passes it and keeps the previous behavior.
         val startingPlayer = intent.getIntExtra(EXTRA_STARTING_PLAYER, 0)
+        startingPlayerSaved = startingPlayer
         demoMode = intent.getBooleanExtra(EXTRA_DEMO, false)
 
         // L35 ANR rule: the window goes up FIRST. buildUi performs no
@@ -414,7 +417,8 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         flip = FlipPresenter()
         victoryFx = VictoryFxPresenter()
 
-        val random = Random()
+        duelSeed = System.nanoTime()
+        val random = Random(duelSeed)
         // Saved deck (S6/S10): validated against THIS game's pool; an
         // invalid/corrupt deck falls back to a random bundle deck with the
         // rejection reason surfaced as a toast (never silent).
@@ -469,7 +473,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                     ?: IntArray(0),
                 aiDeckYdc = aiDeck,
                 aiLevel = aiLevel,
-                seed = System.nanoTime(),
+                seed = duelSeed,
                 poolsHandle = poolsHandle,
                 gameOrdinal = Games.ordinal(game),
                 fullDeck = fullDeck,
@@ -1987,8 +1991,11 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             sb.append("PoC replay v1\n")
             sb.append("game=${pack.game}\n")
             sb.append("winner=$victoryWinner\n")
+            sb.append("seed=$duelSeed\n")
+            sb.append("starting_player=${if (startingPlayerSaved == 0) 0 else 1}\n")
             sb.append("actions=\n")
-            // Action log capture is a declared follow-up (core has no serializer yet).
+            val ctrl = controller as? com.reaprojects.poc.duel.DuelController
+            sb.append(ctrl?.replayLog() ?: "")
             out.writeText(sb.toString(), Charsets.UTF_8)
         } catch (e: Exception) {
             // Best effort: never crash the end flow.
