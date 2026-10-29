@@ -43,7 +43,8 @@ object StateDiffDetector {
                 val was = before[zone]
                 val now = after.getOrNull(zone)
                 when {
-                    was == null && now != null -> events += PocEvent.MonsterSummoned(side, now.id)
+                    was == null && now != null ->
+                        events += PocEvent.MonsterSummoned(side, now.id, special = now.special)
                     was != null && now == null && !next.over ->
                         events += PocEvent.MonsterDestroyed(side, was.id)
                 }

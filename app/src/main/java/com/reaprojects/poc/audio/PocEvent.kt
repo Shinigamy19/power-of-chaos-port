@@ -22,10 +22,10 @@ sealed class PocEvent {
      * one. T52: the original shows the summon effect ONLY for special summons
      * — a normal summon has no shine at all — so this flag gates the effect.
      *
-     * The C++ engine publishes no special-summon signal yet, so
-     * [StateDiffDetector] always leaves it false and the effect stays off
-     * rather than firing on every summon (the reported bug). It becomes true
-     * only once the engine can tell the two apart.
+     * T52: the engine now marks effect summons on the card instance
+     * (`special_summoned` -> `"special"` in the state JSON), so the detector
+     * forwards the real value. It stays false for normal/tribute/set
+     * summons, which is why the shine no longer fires on every summon.
      */
     data class MonsterSummoned(
         val side: Int,

@@ -10,7 +10,8 @@ package com.reaprojects.poc.engine
  *  "current":0|1, "over":bool, "winner":-1|0|1,
  *  "lp":[p0,p1], "deck":[n,n],
  *  "hand":[[ids...],[ids...]],
- *  "mon":[[{"id","pos":"atk"|"def","down":bool,"attacked":bool,"changed":bool}|null x5] x2],
+ *  "mon":[[{"id","pos":"atk"|"def","down":bool,"attacked":bool,"changed":bool,
+ *          "special":bool}|null x5] x2],
  *  "st":[[{"id","down":bool}|null x5] x2],
  *  "gy":[[ids...],[ids...]],
  *  "window":{"open":bool,"owner":-1|0|1,"kind":"none"|"summon"|"attack","zones":[...]},
@@ -30,6 +31,13 @@ data class ZoneMonster(
     val down: Boolean,
     val attacked: Boolean,
     val changed: Boolean,
+    /**
+     * T52 (S15.1): this instance reached the field through an EFFECT
+     * (Monster Reborn and friends), not a normal/tribute/set summon. The
+     * original animates ONLY these summons, so the UI uses the flag to gate
+     * the shine. Defaults to false so older snapshots/tests stay valid.
+     */
+    val special: Boolean = false,
 )
 
 data class SetCard(val id: Int, val down: Boolean)
@@ -97,6 +105,8 @@ data class DuelState(
                     down = bool(obj["down"]),
                     attacked = bool(obj["attacked"]),
                     changed = bool(obj["changed"]),
+                    // T52: absent in pre-T52 snapshots/fakes -> false.
+                    special = (obj["special"] as? Boolean) ?: false,
                 )
             }
 

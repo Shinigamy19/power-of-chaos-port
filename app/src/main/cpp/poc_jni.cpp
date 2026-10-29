@@ -14,7 +14,10 @@
 //  "lp":[p0,p1], "deck":[n,n],
 //  "hand":[[ids...],[ids...]],         // row 0 = human player
 //  "mon":[[{"id","pos":"atk"|"def","down":bool,"attacked":bool,
-//           "changed":bool}|null x5],  // null = empty zone; row 0 = player
+//           "changed":bool,"special":bool}|null x5],  // null = empty zone;
+//                                              row 0 = player; "special" =
+//                                              T52: the instance was
+//                                              special-summoned by an effect
 //   [...]],
 //  "st":[[{"id","down":bool}|null x5],[...]],   // spell/trap rows
 //  "gy":[[ids...],[ids...]],
@@ -585,6 +588,8 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
                     "\",\"down\":" + (slot->face_down ? "true" : "false") +
                     ",\"attacked\":" + (slot->attacked_this_turn ? "true" : "false") +
                     ",\"changed\":" + (slot->position_changed_this_turn ? "true" : "false") +
+                    // T52: effect summon (the only one the original animates).
+                    ",\"special\":" + (slot->special_summoned ? "true" : "false") +
                     "}";
         }
         json += "]";

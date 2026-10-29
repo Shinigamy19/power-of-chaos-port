@@ -29,6 +29,15 @@ struct CardInstance {
     bool summoned_this_turn{false};          // normal/tribute/set summon this turn
     bool position_changed_this_turn{false};
     bool attacked_this_turn{false};
+    // T52 / S15.1: TRUE when this instance reached the field through an
+    // EFFECT (SpecialSummonFromGraveyard, e.g. Monster Reborn) instead of a
+    // normal/tribute/set summon. The original shows the summon shine ONLY
+    // for these (the user's report, L84/L86): the UI reads it through the
+    // state JSON and the diff detector turns it into
+    // PocEvent.MonsterSummoned(special = true). Permanent for the instance:
+    // a summon happens once, so no turn-flag clearing (a destroyed and
+    // re-summoned monster is a different instance).
+    bool special_summoned{false};
 };
 
 struct PlayerState {

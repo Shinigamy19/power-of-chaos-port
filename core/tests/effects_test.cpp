@@ -193,6 +193,8 @@ TEST(monster_reborn_revives_first_graveyard_monster_in_attack_position) {
     CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9002), Position::Attack,
                                 {}),
              ActionError::None);
+    // T52: a NORMAL summon never carries the special-summon marker.
+    CHECK(!duel.monster_slot(0, 0)->special_summoned);
     CHECK_EQ(duel.end_turn(), ActionError::None);
     CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 2), Position::Attack, {}),
              ActionError::None);
@@ -206,6 +208,9 @@ TEST(monster_reborn_revives_first_graveyard_monster_in_attack_position) {
     CHECK_EQ(duel.monster_slot(0, 0)->id, 9001);  // FRONT of the graveyard
     CHECK(duel.monster_slot(0, 0)->position == Position::Attack);
     CHECK(!duel.monster_slot(0, 0)->face_down);
+    // T52: the revival IS a special summon - the only kind the original
+    // animates, and the signal the UI gates the shine on.
+    CHECK(duel.monster_slot(0, 0)->special_summoned);
     CHECK_EQ(duel.player(0).graveyard.size(), 2u);  // 9001 out, Reborn in
     CHECK_EQ(duel.player(0).graveyard[1].id, kMonsterReborn);
 }

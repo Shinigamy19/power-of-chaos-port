@@ -96,9 +96,27 @@ class StateDiffDetectorTest {
     }
 
     /**
-     * T52: an ordinary summon is NOT special. The state diff has no
-     * special-summon signal, so the flag must stay false — the summon shine
-     * is gated on it and must not fire on every rival summon (reported bug).
+     * T52: the engine now marks effect summons (`special_summoned` ->
+     * `"special"` in the state JSON), so the detector forwards the real
+     * value instead of pinning it false.
+     */
+    @Test
+    fun `special monster summon carries the flag`() {
+        // T52: a monster the engine marks as effect-summoned (Monster Reborn
+        // and friends) must reach the detector as special = true.
+        val events = StateDiffDetector.detect(
+            state(),
+            state(mon = oppMon(2, mon(11).copy(special = true))),
+        )
+        val summon = events.filterIsInstance<PocEvent.MonsterSummoned>().single()
+        assertEquals(1, summon.side)
+        assertEquals(11, summon.cardId)
+        assertTrue(summon.special)
+    }
+
+    /**
+     * T52: an ordinary summon is NOT special — the summon shine is gated on
+     * the flag and must not fire on every rival summon (reported bug).
      */
     @Test
     fun `ordinary monster summon is not flagged special`() {

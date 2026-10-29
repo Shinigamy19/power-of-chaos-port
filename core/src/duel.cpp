@@ -421,6 +421,9 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 revived.summoned_this_turn = true;  // no position change this turn
                 revived.position_changed_this_turn = false;
                 revived.attacked_this_turn = false;
+                // T52: an effect summon is the ONLY summon the original
+                // animates (the shine gates on this flag).
+                revived.special_summoned = true;
                 state.monster_zones[zone] = revived;
                 revived_zone = zone;
                 break;
