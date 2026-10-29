@@ -1,4 +1,4 @@
-package com.reaprojects.poc.ui
+﻿package com.reaprojects.poc.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -7,17 +7,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * T37 (S13.6): the original's victory sequence measured from the demo
- * win capture series `k315..k322` (L80):
+ * S22 (T71-T75): the human duel end-of-duel flow measured from
+ * `2026-10-29_04-22-09.mp4` (30 fps content):
  *
- * - HAS GANADO lettering over the dimmed field (k315/k316): ink
- *   capture x172..630 y285..360 -> frame (169,259)-(627,334), centred
- *   on x407 (the same centre the phase banner uses);
- * - horizontal slat wipe to black (k317): bars on a 16 px pitch, ~6 px
- *   dark mid-sweep with the top rows further along -> staggered
- *   top-to-bottom growth, fully black at k318;
- * - hieroglyph wall fade-in (k319..k321, mean brightness 45.6 ->
- *   100.8 -> 146.8) then the title/logo (k322).
+ * - LETTERING over the dimmed field (~4.67 s)
+ * - REPLAY prompt (waits for the answer)
+ * - BURST (~1.37 s)
+ * - PRIZE caption + card flip + NUEVO (~4.5 s)
+ * - WIPE slat wipe (~0.6 s)
+ * - VICTORY screen (terminal, stays until Continuar)
  *
  * Clock injected; assertions read the presenter's own constants.
  */
@@ -29,41 +27,53 @@ class VictoryFxPresenterTest {
     private fun advance(ms: Long) { now += ms }
 
     @Test
-    fun `sequence runs lettering then wipe then reveal then ends`() {
+    fun `sequence runs lettering then replay then burst then prize then wipe then victory`() {
         fx.start()
         val l = fx.tick()!!
         assertEquals(VictoryFxPresenter.Phase.LETTERING, l.phase)
         assertTrue("lettering progress starts low", l.progress < 0.5f)
 
         advance(VictoryFxPresenter.LETTERING_MS + 5)
+        val rp = fx.tick()!!
+        assertEquals(VictoryFxPresenter.Phase.REPLAY, rp.phase)
+
+        // Answer the replay prompt to advance.
+        fx.answer(true)
+        val b = fx.tick()!!
+        assertEquals(VictoryFxPresenter.Phase.BURST, b.phase)
+        assertTrue("burst progress fresh", b.progress < 0.2f)
+
+        advance(VictoryFxPresenter.BURST_MS + 5)
+        val p = fx.tick()!!
+        assertEquals(VictoryFxPresenter.Phase.PRIZE, p.phase)
+        assertTrue("prize progress fresh", p.progress < 0.2f)
+
+        advance(VictoryFxPresenter.PRIZE_MS + 5)
         val w = fx.tick()!!
         assertEquals(VictoryFxPresenter.Phase.WIPE, w.phase)
         assertTrue("wipe progress fresh", w.progress < 0.2f)
 
-        advance(VictoryFxPresenter.WIPE_MS / 2)
-        val w2 = fx.tick()!!
-        assertEquals(VictoryFxPresenter.Phase.WIPE, w2.phase)
-        assertTrue("wipe mid progress", w2.progress in 0.3f..0.8f)
+        advance(VictoryFxPresenter.WIPE_MS + 5)
+        val v = fx.tick()!!
+        assertEquals(VictoryFxPresenter.Phase.VICTORY, v.phase)
+    }
 
-        advance(VictoryFxPresenter.WIPE_MS / 2 + 5)
-        val r = fx.tick()!!
-        assertEquals(VictoryFxPresenter.Phase.REVEAL, r.phase)
-        assertTrue("reveal alpha fresh", r.progress < 0.2f)
-
-        advance(VictoryFxPresenter.REVEAL_MS / 2)
-        val r2 = fx.tick()!!
-        assertEquals(VictoryFxPresenter.Phase.REVEAL, r2.phase)
-        assertTrue("reveal alpha mid", r2.progress in 0.3f..0.8f)
-
-        advance(VictoryFxPresenter.REVEAL_MS / 2 + 5)
-        assertNull("sequence done", fx.tick())
-        assertNull(fx.dueInMs())
+    @Test
+    fun `replay phase waits for an answer`() {
+        fx.start()
+        advance(VictoryFxPresenter.LETTERING_MS + 5)
+        fx.tick() // REPLAY
+        // No answer yet: still REPLAY.
+        advance(1000)
+        assertEquals(VictoryFxPresenter.Phase.REPLAY, fx.tick()!!.phase)
+        assertTrue("replayPending", fx.replayPending)
     }
 
     @Test
     fun `wipe reaches full coverage at its end`() {
         fx.start()
-        advance(VictoryFxPresenter.LETTERING_MS + VictoryFxPresenter.WIPE_MS - 1)
+        fx.answer(false)
+        advance(VictoryFxPresenter.BURST_MS + VictoryFxPresenter.PRIZE_MS + VictoryFxPresenter.WIPE_MS - 1)
         val w = fx.tick()!!
         assertEquals(VictoryFxPresenter.Phase.WIPE, w.phase)
         assertTrue("near-full wipe", w.progress > 0.95f)
@@ -75,14 +85,13 @@ class VictoryFxPresenterTest {
         val due = fx.dueInMs()
         assertNotNull(due)
         assertTrue("due within the lettering", due!! > 0 && due <= VictoryFxPresenter.LETTERING_MS)
-        advance(VictoryFxPresenter.LETTERING_MS * 4)
-        assertNull("expired without a tick", fx.tick())
     }
 
     @Test
     fun `a restart replays from the lettering`() {
         fx.start()
-        advance(VictoryFxPresenter.LETTERING_MS + VictoryFxPresenter.WIPE_MS + VictoryFxPresenter.REVEAL_MS - 10)
+        fx.answer(true)
+        advance(VictoryFxPresenter.BURST_MS + VictoryFxPresenter.PRIZE_MS + VictoryFxPresenter.WIPE_MS - 10)
         val mid = fx.tick()
         assertNotNull("still inside the sequence", mid)
         fx.start()
@@ -92,7 +101,6 @@ class VictoryFxPresenterTest {
     @Test
     fun `slat geometry matches the measured sheet`() {
         assertEquals(16, VictoryFxPresenter.SLAT_PITCH)
-        // 600 px of frame at pitch 16 needs a partial bar to reach full cover
         assertTrue("enough slats to cover the frame", VictoryFxPresenter.slatCount() * VictoryFxPresenter.SLAT_PITCH >= 600)
         assertTrue("staggered top-to-bottom", VictoryFxPresenter.SLAT_STAGGER in 0.3f..0.7f)
     }

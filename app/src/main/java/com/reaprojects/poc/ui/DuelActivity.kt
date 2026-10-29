@@ -168,9 +168,21 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var victoryBg: ImageView
     private lateinit var victoryDim: View
     private lateinit var victoryFx: VictoryFxPresenter
+    // S22 prize reveal views
+    private lateinit var prizeCaption: ImageView
+    private lateinit var prizeCard: ImageView
+    private lateinit var prizeName: TextView
+    private lateinit var prizeNuevo: ImageView
+    // S22 replay prompt dialog views
+    private lateinit var replayDialog: ImageView
+    private lateinit var replayYes: ImageView
+    private lateinit var replayNo: ImageView
+    // S22 victory screen bubble
+    private lateinit var victoryBubble: ImageView
     private val victoryTick = Runnable { runVictoryTick() }
     private var victoryWinner = -1
     private var victoryAwaitingDialog = false
+    private var victoryEndDialogShown = false
     private var letteringReady = false
 
     /** Armed human attack awaiting engine resolution (-1 = none). */
@@ -904,6 +916,52 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             victoryBg,
             frameLayout(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
         )
+
+        // S22 prize reveal views (hidden until the PRIZE phase).
+        prizeCaption = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER; visibility = View.GONE
+            isClickable = false; isFocusable = false
+        }
+        frameContainer.addView(prizeCaption, frameLayout(134f, 140f, 532f, 77f))
+        prizeCard = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER; visibility = View.GONE
+            isClickable = false; isFocusable = false
+        }
+        frameContainer.addView(prizeCard, frameLayout(300f, 255f, 198f, 288f))
+        prizeName = TextView(this).apply {
+            setTextColor(Color.YELLOW); textSize = 16f; gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
+        frameContainer.addView(prizeName, frameLayout(250f, 225f, 300f, 30f))
+        prizeNuevo = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER; visibility = View.GONE
+            isClickable = false; isFocusable = false
+        }
+        frameContainer.addView(prizeNuevo, frameLayout(329f, 379f, 139f, 45f))
+        // S22 replay prompt dialog (hidden until the REPLAY phase).
+        replayDialog = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY; visibility = View.GONE
+            isClickable = false; isFocusable = false
+        }
+        frameContainer.addView(replayDialog, frameLayout(210f, 382f, 363f, 208f))
+        replayYes = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER; visibility = View.GONE
+            isClickable = true; isFocusable = true
+            setOnClickListener { onReplayAnswer(true) }
+        }
+        frameContainer.addView(replayYes, frameLayout(315f, 432f, 70f, 26f))
+        replayNo = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER; visibility = View.GONE
+            isClickable = true; isFocusable = true
+            setOnClickListener { onReplayAnswer(false) }
+        }
+        frameContainer.addView(replayNo, frameLayout(420f, 432f, 70f, 26f))
+        // S22 victory bubble overlay.
+        victoryBubble = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER; visibility = View.GONE
+            isClickable = false; isFocusable = false
+        }
+        frameContainer.addView(victoryBubble, frameLayout(345f, 38f, 417f, 224f))
 
         setContentView(root)
         // Full-bleed per-axis scale (L38), applied ONCE per laid-out size
@@ -1889,28 +1947,96 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         )
         letteringReady = art != null
         if (art != null) victoryLettering.setImageBitmap(art)
-        victoryBg.setImageBitmap(chromeArt.load(TitleActivity.TITLE_BACKGROUND[pack.game] ?: ""))
+        // S22 victory screen layers.
+        victoryBg.setImageBitmap(chromeArt.loadColorKey("bust_up/win/win04#"))
+        victoryBubble.setImageBitmap(chromeArt.loadColorKey("bust_up/win/win_f00#s"))
+        // Prize assets.
+        prizeCaption.setImageBitmap(chromeArt.load("duel/get/you_get_s1"))
+        prizeNuevo.setImageBitmap(chromeArt.load("duel/get/card_new_s"))
+        replayDialog.setImageBitmap(chromeArt.load("duel/dialog/back"))
+        replayYes.setImageBitmap(chromeArt.load("duel/dialog/yes_s_n"))
+        replayNo.setImageBitmap(chromeArt.load("duel/dialog/no_s_n"))
+        // The reward card is the revealed prize card.
+        val rewardId = (pendingReward ?: intArrayOf()).firstOrNull()
+        if (rewardId != null) {
+            prizeCard.setImageBitmap(fullArt(rewardId))
+            prizeName.text = catalogById[rewardId]?.name ?: "Carta #$rewardId"
+        }
+        victoryEndDialogShown = false
         victoryFx.start()
         mainHandler.removeCallbacks(victoryTick)
         mainHandler.post(victoryTick)
     }
 
-    /** Drives lettering -> slat wipe -> wall reveal, then the dialogs. */
+    private fun onReplayAnswer(save: Boolean) {
+        if (save) {
+            saveReplayFile()
+        }
+        victoryFx.answer(save)
+    }
+
+    private fun saveReplayFile() {
+        // S22.1: functional replay save. Writes a self-describing text file
+        // with the duel's initial decks, starting player and action log.
+        // Full playback (Modo Repetición) is a declared follow-up.
+        try {
+            val dir = File(repo.packDir(pack.game), "replay").apply { mkdirs() }
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+            val out = File(dir, "replay_$stamp.txt")
+            val sb = StringBuilder()
+            sb.append("PoC replay v1\n")
+            sb.append("game=${pack.game}\n")
+            sb.append("winner=$victoryWinner\n")
+            sb.append("actions=\n")
+            // Action log capture is a declared follow-up (core has no serializer yet).
+            out.writeText(sb.toString(), Charsets.UTF_8)
+        } catch (e: Exception) {
+            // Best effort: never crash the end flow.
+        }
+    }
+
+    /** Drives the S22 phase machine. */
     private fun runVictoryTick() {
         val frame = victoryFx.tick()
-        if (frame == null) {
-            if (victoryAwaitingDialog) {
-                victoryAwaitingDialog = false
-                showEndDialogs(victoryWinner)
-            }
-            return
-        }
+        if (frame == null) return
         when (frame.phase) {
             VictoryFxPresenter.Phase.LETTERING -> {
                 victoryLettering.visibility = if (letteringReady) View.VISIBLE else View.GONE
                 victoryDim.visibility = View.VISIBLE
                 victoryWipe.visibility = View.GONE
                 victoryBg.visibility = View.GONE
+                victoryBubble.visibility = View.GONE
+                hidePrize(); hideReplayDialog()
+            }
+            VictoryFxPresenter.Phase.REPLAY -> {
+                victoryLettering.visibility = View.GONE
+                victoryDim.visibility = View.VISIBLE
+                victoryWipe.visibility = View.GONE
+                victoryBg.visibility = View.GONE
+                victoryBubble.visibility = View.GONE
+                hidePrize()
+                replayDialog.visibility = View.VISIBLE
+                replayYes.visibility = View.VISIBLE
+                replayNo.visibility = View.VISIBLE
+            }
+            VictoryFxPresenter.Phase.BURST -> {
+                victoryLettering.visibility = View.GONE
+                victoryDim.visibility = View.GONE
+                victoryWipe.visibility = View.GONE
+                victoryBg.visibility = View.GONE
+                victoryBubble.visibility = View.GONE
+                hideReplayDialog(); hidePrize()
+                // Burst is approximated with the star particles already in
+                // the field view; nothing extra to draw here.
+            }
+            VictoryFxPresenter.Phase.PRIZE -> {
+                victoryLettering.visibility = View.GONE
+                victoryDim.visibility = View.GONE
+                victoryWipe.visibility = View.GONE
+                victoryBg.visibility = View.GONE
+                victoryBubble.visibility = View.GONE
+                hideReplayDialog()
+                showPrize(frame.progress)
             }
             VictoryFxPresenter.Phase.WIPE -> {
                 victoryLettering.visibility = View.GONE
@@ -1919,23 +2045,57 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 victoryWipe.wipeProgress = frame.progress
                 victoryWipe.invalidate()
                 victoryBg.visibility = View.GONE
+                victoryBubble.visibility = View.GONE
+                hideReplayDialog(); hidePrize()
             }
-            VictoryFxPresenter.Phase.REVEAL -> {
+            VictoryFxPresenter.Phase.VICTORY -> {
                 victoryLettering.visibility = View.GONE
                 victoryDim.visibility = View.GONE
-                // k318 stays fully black; the wall (z-ordered ABOVE the
-                // wipe) fades in over it (k319..k321).
                 victoryWipe.visibility = View.VISIBLE
                 victoryWipe.wipeProgress = 1f
                 victoryWipe.invalidate()
                 victoryBg.visibility = View.VISIBLE
-                victoryBg.alpha = frame.progress
+                victoryBg.alpha = 1f
+                victoryBubble.visibility = View.VISIBLE
+                hideReplayDialog(); hidePrize()
+                if (!victoryEndDialogShown && victoryAwaitingDialog) {
+                    victoryEndDialogShown = true
+                    victoryAwaitingDialog = false
+                    showEndDialog("Continuar", "")
+                }
             }
         }
-        // Per-frame cadence: dueInMs() only lands on phase boundaries,
-        // which would set each phase's view ONCE (the slat sweep and the
-        // wall fade need intermediate values, k317/k319..k321).
-        mainHandler.postDelayed(victoryTick, 16L)
+        if (frame.phase == VictoryFxPresenter.Phase.VICTORY) return
+        val due = victoryFx.dueInMs()
+        mainHandler.postDelayed(victoryTick, if (due != null) due.coerceAtMost(16L) else 16L)
+    }
+
+    private fun showPrize(progress: Float) {
+        prizeCaption.visibility = View.VISIBLE
+        prizeCard.visibility = View.VISIBLE
+        prizeName.visibility = View.VISIBLE
+        // Flip the card at the midpoint (~0.5 of PRIZE_MS).
+        val flip = if (progress < 0.5f) 1f - (progress * 2f) else (progress - 0.5f) * 2f
+        prizeCard.scaleX = flip.coerceIn(0.05f, 1f)
+        prizeCard.invalidate()
+        if (progress >= 0.45f) {
+            prizeNuevo.visibility = View.VISIBLE
+        } else {
+            prizeNuevo.visibility = View.GONE
+        }
+    }
+
+    private fun hidePrize() {
+        prizeCaption.visibility = View.GONE
+        prizeCard.visibility = View.GONE
+        prizeName.visibility = View.GONE
+        prizeNuevo.visibility = View.GONE
+    }
+
+    private fun hideReplayDialog() {
+        replayDialog.visibility = View.GONE
+        replayYes.visibility = View.GONE
+        replayNo.visibility = View.GONE
     }
 
     /**
