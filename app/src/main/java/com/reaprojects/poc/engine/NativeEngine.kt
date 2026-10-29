@@ -60,6 +60,8 @@ object NativeEngine : EngineBridge() {
 
     external override fun fusionSummon(handle: Long, resultId: Int, materialRefs: IntArray): Int
 
+    external override fun replayLog(handle: Long): String
+
     external override fun aiRunTurn(handle: Long): Int
 
     external override fun aiRespondWindow(handle: Long): Int

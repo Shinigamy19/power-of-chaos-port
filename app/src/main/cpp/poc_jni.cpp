@@ -822,6 +822,9 @@ Java_com_reaprojects_poc_engine_NativeEngine_action(JNIEnv *env, jobject /* this
     } else {
         return static_cast<jint>(ActionError::InvalidTarget);
     }
+    if (error == ActionError::None) {
+        duel.record_action(k + " " + std::to_string(a) + " " + std::to_string(b));
+    }
     return static_cast<jint>(error);
 }
 
@@ -877,8 +880,13 @@ Java_com_reaprojects_poc_engine_NativeEngine_fusionSummon(JNIEnv *env, jobject /
             refs.push_back(ref);
         }
     }
-    return static_cast<jint>(
-        it->second->duel->fusion_summon(static_cast<std::uint16_t>(result_id), refs));
+    ActionError err = it->second->duel->fusion_summon(static_cast<std::uint16_t>(result_id), refs);
+    if (err == ActionError::None) {
+        std::string line = "fusion_summon " + std::to_string(result_id);
+        for (const auto &r : refs) line += " " + std::to_string(r.from_field ? 1 : 0) + ":" + std::to_string(r.index);
+        it->second->duel->record_action(line);
+    }
+    return static_cast<jint>(err);
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -1058,4 +1066,13 @@ Java_com_reaprojects_poc_engine_NativeEngine_parseYdc(JNIEnv *env, jobject /* th
                                 reinterpret_cast<const jbyte *>(packed.data()));
     }
     return result;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_replayLog(JNIEnv *env, jobject /* this */,
+                                                        jlong handle) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    const auto it = g_duels.find(handle);
+    if (it == g_duels.end()) return env->NewStringUTF("");
+    return env->NewStringUTF(it->second->duel->replay_log().c_str());
 }

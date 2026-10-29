@@ -167,6 +167,8 @@ class FakePvpEngine : EngineBridge() {
     override fun fusionSummon(handle: Long, resultId: Int, materialRefs: IntArray): Int =
         ActionErrors.DUEL_OVER
 
+    override fun replayLog(handle: Long): String = ""
+
     override fun aiRunTurn(handle: Long): Int =
         throw UnsupportedOperationException("PvP has no AI")
 

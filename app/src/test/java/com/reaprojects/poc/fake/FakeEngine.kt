@@ -131,6 +131,8 @@ class FakeEngine : EngineBridge() {
         return nextFusionResult
     }
 
+    override fun replayLog(handle: Long): String = ""
+
     override fun aiRunTurn(handle: Long): Int {
         aiRunTurnCalls++
         return 0

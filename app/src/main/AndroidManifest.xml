@@ -82,6 +82,13 @@
             android:exported="true"
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- S22.1: minimal replay viewer (saved replay files). -->
+        <activity
+            android:name=".ui.ReplayActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
     </application>
 
 </manifest>

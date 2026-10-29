@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <random>
+#include <string>
 #include <vector>
 
 #include "poc/duel/cards.hpp"
@@ -197,6 +198,13 @@ public:
     std::vector<FusionOption> fusion_options() const;
 
     ActionError end_turn();
+
+    // S22.1: replay capture. The JNI dispatcher records every accepted
+    // action here; replay_log() serialises it as newline-joined lines of
+    // "kind a b" (a/b are the raw params the caller passed).
+    void record_action(const std::string &line);
+    const std::vector<std::string> &action_log() const { return actionLog_; }
+    std::string replay_log() const;
     ActionError enter_battle();
     // --- T4b-3: Main Phase 2 (era 2003) ---
     // Legal ONLY from the Battle phase - even when zero attacks were
@@ -426,6 +434,8 @@ private:
     // the queue is non-empty and no other window is open — every queuing
     // action drains through open_next_self_trigger before returning).
     std::vector<SelfTrigger> self_triggers_;
+    // S22.1: replay capture.
+    std::vector<std::string> actionLog_;
 };
 
 }  // namespace poc::duel

@@ -410,6 +410,15 @@ class TitlePresenterTest {
                     )
                     continue
                 }
+                if (entry == DuelEntry.REPLAY) {
+                    // S22.1: replay viewer is built - opens the replay list.
+                    assertEquals(
+                        "$game: Modo Repeticion opens the replay viewer",
+                        TitleTarget.OpenReplay(game),
+                        presenter.duelTargetFor(entry),
+                    )
+                    continue
+                }
                 assertEquals(
                     "$game/$entry -> honest coming-soon dialog",
                     TitleTarget.ComingSoon(game, entry.label),
@@ -442,11 +451,6 @@ class TitlePresenterTest {
         assertEquals(
             "El modo Torneo aún no está implementado en este port: falta el llavero de torneo.",
             presenter.soonMessage(DuelEntry.TORNEO),
-        )
-        assertEquals(
-            "El modo Repetición aún no está implementado en este port: " +
-                "falta la grabación y reproducción de duelos.",
-            presenter.soonMessage(DuelEntry.REPLAY),
         )
         assertEquals(
             "El modo Tutorial aún no está implementado en este port: " +

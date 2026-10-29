@@ -40,6 +40,8 @@ sealed class TitleTarget {
     /** "Duelo Individual" goes through the RPS first (S11.6), then the duel. */
     data class StartRps(val game: String) : TitleTarget()
 
+    data class OpenReplay(val game: String) : TitleTarget()
+
     /**
      * Engine-scope mode not built yet (tournament ladder, replay
      * recording, scripted tutorial): the screen shows the honest
@@ -184,6 +186,7 @@ class TitlePresenter(private val game: String) {
     fun duelTargetFor(entry: DuelEntry): TitleTarget = when (entry) {
         DuelEntry.INDIVIDUAL -> TitleTarget.StartRps(game)
         DuelEntry.LAN -> TitleTarget.OpenLanLobby(game)
+        DuelEntry.REPLAY -> TitleTarget.OpenReplay(game)
         else -> TitleTarget.ComingSoon(game, entry.label)
     }
 

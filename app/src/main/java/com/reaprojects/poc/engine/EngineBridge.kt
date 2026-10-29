@@ -123,6 +123,9 @@ abstract class EngineBridge {
      */
     abstract fun fusionSummon(handle: Long, resultId: Int, materialRefs: IntArray): Int
 
+    /** S22.1: serialised action log for replay capture. */
+    abstract fun replayLog(handle: Long): String
+
     /** Drives the seat-1 AI through one (re-entrant) turn; returns the AI error count delta. */
     abstract fun aiRunTurn(handle: Long): Int
 

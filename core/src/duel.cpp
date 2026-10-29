@@ -1266,4 +1266,12 @@ ActionError Duel::fusion_summon(std::uint16_t result_id,
     maybe_open_summon_window(current_, zone);
     return ActionError::None;
 }
+void Duel::record_action(const std::string &line) { actionLog_.push_back(line); }
+
+std::string Duel::replay_log() const {
+    std::string out;
+    for (const auto &l : actionLog_) { out += l; out += '\n'; }
+    return out;
+}
 }  // namespace poc::duel
+

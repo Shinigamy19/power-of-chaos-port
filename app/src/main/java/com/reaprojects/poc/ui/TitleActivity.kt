@@ -1,4 +1,4 @@
-package com.reaprojects.poc.ui
+﻿package com.reaprojects.poc.ui
 
 
 import java.io.File
@@ -45,36 +45,36 @@ import kotlin.math.roundToInt
  *   accessibility/uiautomator. Press shows the `ani1` glow frame as an
  *   OVERLAY at [TitlePresenter.menuGlowRect] (T16: yugi's/kaiba's
  *   `ani1` frames are smaller than the block and anchored by title.txt
- *   — swapping the whole image letterboxed them over the block, the
+ *   â€” swapping the whole image letterboxed them over the block, the
  *   click artifact the user reported; joey's frame is full-size). When
  *   no block resolves, the previous styled text-button column is kept
  *   as fallback.
- * - duel submenu (T14): clicking MODO DUELO does NOT jump to the RPS —
+ * - duel submenu (T14): clicking MODO DUELO does NOT jump to the RPS â€”
  *   the original opens its duel-mode submenu, so the block swaps in
  *   place to `title/menu_s_duel` (yugi/kaiba) or `title/menu_s_d_ani0`
- *   (joey — its rest frame, no `_duel` file) with the same
+ *   (joey â€” its rest frame, no `_duel` file) with the same
  *   placement/aspect mechanics. Its rows carry `contentDescription =
  *   DuelEntry.label`; press swaps in the `menu_s_d_ani1` glow, placed
  *   over the rest art at [TitlePresenter.duelGlowRect] (yugi/kaiba
  *   glow frames are SMALLER overlays per title.txt anchors; joey's are
  *   full frames). "Duelo Individual" fires the unchanged RPS intent;
- *   Torneo / Modo Repetición / Tutorial / Duelo LAN show the honest
- *   "Próximamente" dialog ([TitlePresenter.soonMessage] names the
+ *   Torneo / Modo RepeticiÃ³n / Tutorial / Duelo LAN show the honest
+ *   "PrÃ³ximamente" dialog ([TitlePresenter.soonMessage] names the
  *   missing engine-scope feature: tournament ladder, replay recording,
  *   scripted tutorial, LAN play). The system back (gesture or
  *   KEYCODE_BACK) inside the submenu returns to the main block; no
- *   painted "Atrás" affordance exists in the three submenu arts, so
+ *   painted "AtrÃ¡s" affordance exists in the three submenu arts, so
  *   back-gesture only (documented in the presenter's back contract).
  *   Joey's baked copper "Rango del Duelista" plate is a rank display
  *   (not a row) and gets no hit slice.
  *
  * Layout note (T15, L38 aspect policy): the block is ANCHORED at its
- * original title.txt coords — [TitlePresenter.blockOrigin] /
+ * original title.txt coords â€” [TitlePresenter.blockOrigin] /
  * [TitlePresenter.duelBlockOrigin], the block's true top-left on the
- * 800x600 canvas — scaled per-axis onto the fullscreen-stretched
+ * 800x600 canvas â€” scaled per-axis onto the fullscreen-stretched
  * background (the same mapping its FIT_XY scaling applies). The T12
  * centered column is gone: the original places the block in the LOWER
- * half (y 320-343), below the logo ("título arriba y menú abajo", the
+ * half (y 320-343), below the logo ("tÃ­tulo arriba y menÃº abajo", the
  * user's report against the original screenshots), which the centered
  * column overlapped for yugi (its logo is baked into the background
  * with no overlay; kaiba/joey only looked right by coincidence). The
@@ -152,7 +152,7 @@ class TitleActivity : Activity() {
 
         // Block stage: main menu or duel submenu (T14), swapped in
         // place; ANCHORED at the block's title.txt origin (T15) instead
-        // of the T12 centered column — see [anchorStage].
+        // of the T12 centered column â€” see [anchorStage].
         stage = android.widget.FrameLayout(this)
         root.addView(
             stage,
@@ -168,7 +168,7 @@ class TitleActivity : Activity() {
     /**
      * (Re)builds the visible block: the duel submenu when
      * [TitlePresenter.submenuOpen], else the main menu block (or the
-     * styled fallback columns when a pack ships no block art — see the
+     * styled fallback columns when a pack ships no block art â€” see the
      * class doc).
      */
     private fun renderStage() {
@@ -318,7 +318,7 @@ class TitleActivity : Activity() {
     private data class BlockPlacement(val left: Int, val top: Int, val width: Int, val height: Int)
 
     /**
-     * T18: invisible press-glow overlay for ONE menu row — the [slice] of
+     * T18: invisible press-glow overlay for ONE menu row â€” the [slice] of
      * [glowBitmap] that belongs to that row, cropped out of the frame and
      * placed at its [rect] slot (a negative left margin is how kaiba's
      * 3px overhang renders outside the block, like the original). The
@@ -361,11 +361,11 @@ class TitleActivity : Activity() {
      * T15 placement math, shared by the main block and the duel
      * submenu: the block is anchored at its title.txt frame origin
      * ([Games.menuBlockOrigin]/[Games.duelBlockOrigin]) scaled per-axis
-     * onto the fullscreen-stretched background (its FIT_XY mapping —
+     * onto the fullscreen-stretched background (its FIT_XY mapping â€”
      * the title screen has no per-axis container transform), so it
      * sits exactly where the original painted it: lower half, below the
-     * logo. Size keeps the T12 rules — original 800-canvas width
-     * proportion (347/800, 400/800), native bitmap aspect — capped to
+     * logo. Size keeps the T12 rules â€” original 800-canvas width
+     * proportion (347/800, 400/800), native bitmap aspect â€” capped to
      * the height budget left from the anchor to the screen bottom so
      * the block never clips on 16:9 (the original 4:3 block is 40% of
      * the canvas height; on tall screens the anchor + cap restore that
@@ -531,9 +531,11 @@ class TitleActivity : Activity() {
             // (`title/op_s_*`) replaces the AlertDialog gap.
             is TitleTarget.Options -> OptionsActivity.start(this, target.game)
             is TitleTarget.ComingSoon ->
-                error("$target no sale del menú principal")
+                error("$target no sale del menÃº principal")
             is TitleTarget.OpenLanLobby ->
-                error("Duelo LAN sale del submenú de duelo, no del menú principal")
+                error("Duelo LAN sale del submenÃº de duelo, no del menÃº principal")
+            is TitleTarget.OpenReplay ->
+                error("Replay sale del submen\u00fa de duelo, no del men\u00fa principal")
             TitleTarget.Exit -> finish()
         }
     }
@@ -542,7 +544,7 @@ class TitleActivity : Activity() {
      * Duel-submenu row click (T14): Duelo Individual now opens the
      * pre-duel speech (T25/S12.3 - the original's bust-up scene) which
      * itself hands off to the unchanged RPS intent; the unbuilt modes
-     * show the honest "Próximamente" dialog naming the missing feature.
+     * show the honest "PrÃ³ximamente" dialog naming the missing feature.
      */
     private fun onDuelEntry(entry: DuelEntry) {
         val launch = options.launchFor(game)
@@ -550,8 +552,9 @@ class TitleActivity : Activity() {
             is TitleTarget.StartRps ->
                 StartActivity.start(this, target.game, launch.aiLevel, launch.fullDeck)
             is TitleTarget.OpenLanLobby -> LanLobbyActivity.start(this, target.game)
+            is TitleTarget.OpenReplay -> ReplayActivity.start(this, target.game)
             is TitleTarget.ComingSoon -> showComingSoonDialog(entry)
-            else -> error("$target no sale del submenú de duelo")
+            else -> error("$target no sale del submenÃº de duelo")
         }
     }
 
@@ -565,13 +568,13 @@ class TitleActivity : Activity() {
     }
 
     /**
-     * Honest "Próximamente" dialog (T14) for the modes that are engine
+     * Honest "PrÃ³ximamente" dialog (T14) for the modes that are engine
      * scope not yet built: the body names the exact missing feature
      * (see [TitlePresenter.soonMessage]) instead of dead navigation.
      */
     private fun showComingSoonDialog(entry: DuelEntry) {
         AlertDialog.Builder(this)
-            .setTitle("Próximamente")
+            .setTitle("PrÃ³ximamente")
             .setMessage(presenter.soonMessage(entry))
             .setPositiveButton("Cerrar", null)
             .show()

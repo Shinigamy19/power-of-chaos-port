@@ -133,6 +133,9 @@ class DuelController(
 
     override fun endTurn() = submit(KIND_END_TURN, 0, 0)
 
+    /** S22.1: serialised action log for replay capture. */
+    fun replayLog(): String = if (handle != 0L) engine.replayLog(handle) else ""
+
     /**
      * S21.2: the Polymerization special summon. It cannot ride [submit]
      * because the intent carries a variable-length material list, so it
