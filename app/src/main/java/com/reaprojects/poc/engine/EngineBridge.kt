@@ -37,9 +37,14 @@ abstract class EngineBridge {
      * deck path): the native side packs the ids into the synthetic .ydc
      * encoding its parser accepts and reuses the createDuel path. The AI
      * keeps its RAW .ydc bundle deck; 0 on failure.
+     *
+     * S19.7: [playerFusionIds] is the separate Fusion Deck (block 1). It
+     * never counts toward the 40..60 main-deck rule; an empty array means
+     * no Fusion Deck.
      */
     abstract fun createDuelFromIds(
         playerIds: IntArray,
+        playerFusionIds: IntArray,
         aiDeckYdc: ByteArray,
         aiLevel: Int,
         seed: Long,

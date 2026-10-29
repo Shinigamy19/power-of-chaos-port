@@ -8,7 +8,7 @@ package com.reaprojects.poc.engine
  * {
  *  "phase":"draw"|"standby"|"main1"|"battle"|"main2"|"end",
  *  "current":0|1, "over":bool, "winner":-1|0|1,
- *  "lp":[p0,p1], "deck":[n,n],
+ *  "lp":[p0,p1], "deck":[n,n], "fusion":[n,n],  // S19.7: Fusion Deck sizes
  *  "hand":[[ids...],[ids...]],
  *  "mon":[[{"id","pos":"atk"|"def","down":bool,"attacked":bool,"changed":bool,
  *          "special":bool}|null x5] x2],
@@ -81,6 +81,11 @@ data class DuelState(
     val gy: List<List<Int>>,
     val window: WindowInfo,
     val canAct: CanAct,
+    /**
+     * S19.7: Fusion Deck sizes `[mine, rival]`. Absent from pre-S19
+     * snapshots and fakes, so it defaults to empty rather than failing.
+     */
+    val fusion: List<Int> = emptyList(),
 ) {
     companion object {
 
@@ -131,6 +136,7 @@ data class DuelState(
                 mon = arr("mon").map { row -> monsterRow(row as List<*>) },
                 st = arr("st").map { row -> setRow(row as List<*>) },
                 gy = arr("gy").map { row -> idRow(row as List<*>) },
+                fusion = (root["fusion"] as? List<*>)?.map { int(it) } ?: emptyList(),
                 window = WindowInfo(
                     open = bool(window["open"]),
                     owner = int(window["owner"]),

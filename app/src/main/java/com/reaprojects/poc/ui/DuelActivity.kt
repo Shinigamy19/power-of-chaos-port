@@ -33,6 +33,7 @@ import com.reaprojects.poc.data.PackMissingException
 import com.reaprojects.poc.data.PackRepository
 import com.reaprojects.poc.deck.DeckStore
 import com.reaprojects.poc.deck.DeckValidator
+import com.reaprojects.poc.deck.PlayerDeckPlan
 import com.reaprojects.poc.duel.DemoEvent
 import com.reaprojects.poc.duel.DemoLog
 import com.reaprojects.poc.duel.DuelController
@@ -401,6 +402,10 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 engine = NativeEngine,
                 playerDeckYdc = playerDeck,
                 playerDeckIds = deckPlan.ids,
+                // S19.7: the Fusion Deck travels with the saved ids; an
+                // empty array for a legacy format-1 deck.
+                playerFusionIds = (deckPlan as? PlayerDeckPlan.UseIds)?.fusionIds
+                    ?: IntArray(0),
                 aiDeckYdc = aiDeck,
                 aiLevel = aiLevel,
                 seed = System.nanoTime(),

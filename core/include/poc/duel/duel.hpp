@@ -48,6 +48,11 @@ struct PlayerState {
     std::array<std::optional<CardInstance>, 5> monster_zones;
     std::array<std::optional<CardInstance>, 5> spell_trap_zones;
     bool normal_summoned_this_turn{false};
+    // S19.7: the Fusion Deck, kept apart from `deck` exactly as the game
+    // states it (dlg_textspa.bin #465: "las cartas de tu Fusion Deck no
+    // cuentan de cara al requisito minimo de 40 cartas de tu Deck").
+    // Never shuffled and never drawn by start(); S21.2 reads it.
+    std::vector<std::uint16_t> fusion_deck;
 };
 
 struct DuelConfig {
@@ -119,6 +124,11 @@ public:
 
     // Test/simulation hook; the UI will not need it.
     void set_life_points(int player, int life_points);
+
+    // S19.7: installs `player`'s Fusion Deck (card ids). It is NOT part of
+    // the main deck: start() neither shuffles nor draws it, and it is
+    // reported separately by the UI snapshot.
+    void set_fusion_deck(int player, std::vector<std::uint16_t> ids);
 
     ActionError end_turn();
     ActionError enter_battle();

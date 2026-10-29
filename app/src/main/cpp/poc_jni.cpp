@@ -11,7 +11,8 @@
 //  "phase":"draw"|"standby"|"main1"|"battle"|"main2"|"end",
 //  "current":0|1,                      // seat to act
 //  "over":bool, "winner":-1|0|1,       // -1 while the duel runs
-//  "lp":[p0,p1], "deck":[n,n],
+//  "lp":[p0,p1], "deck":[n,n], "fusion":[n,n],  // S19.7: Fusion Deck sizes,
+//                                              // never part of "deck"
 //  "hand":[[ids...],[ids...]],         // row 0 = human player
 //  "mon":[[{"id","pos":"atk"|"def","down":bool,"attacked":bool,
 //           "changed":bool,"special":bool}|null x5],  // null = empty zone;
@@ -80,13 +81,14 @@
 // | sub-type@18..19 | ATK/10@9..17 | DEF/10@0..8) pre-encoded in Kotlin
 // from catalog.json (PackRepository.encodePropWord).
 //
-// -------- createDuelFromIds(int[] ids, byte[] aiDeckYdc, ...) -> long ---
+// -------- createDuelFromIds(int[] ids, int[] fusionIds, byte[] aiDeckYdc, ...) -> long ---
 // Same duel creation as createDuel but with the PLAYER deck given as a
 // card-id list (the saved deck path): the ids are packed into the
 // synthetic .ydc encoding parse_ydc accepts (byte0=0x01 version + 7 zero
 // header bytes + exactly three length-prefixed u16-LE blocks: main =
-// player ids, fusion empty, extra empty) and run through the SAME
-// internal creation path. The AI deck stays a RAW .ydc image.
+// player ids, fusion = the player's Fusion Deck ids (S19.7), extra empty)
+// and run through the SAME internal creation path. The AI deck stays a
+// RAW .ydc image.
 //
 // Both createDuel* take a trailing `startingPlayer` (T11b/S11.6): the
 // rock-paper-scissors winner decides who opens the duel - 0 (default) =
@@ -362,6 +364,10 @@ jlong start_duel(const std::vector<std::uint8_t> &player_raw,
             deck_from_ids(catalog_copy, player_parsed.main_ids),
             deck_from_ids(catalog_copy, ai_parsed.main_ids),
             config, static_cast<std::uint32_t>(seed), handle->effects.get());
+        // S19.7: the Fusion Deck is separate from the main deck - it rides
+        // in the .ydc as block 1 and never counts toward 40..60.
+        handle->duel->set_fusion_deck(0, player_parsed.fusion_ids);
+        handle->duel->set_fusion_deck(1, ai_parsed.fusion_ids);
         AIConfig ai_config;
         ai_config.level = static_cast<int>(ai_level);
         ai_config.seed = static_cast<std::uint32_t>(seed) ^ 0x9E3779B9u;
@@ -453,6 +459,7 @@ Java_com_reaprojects_poc_engine_NativeEngine_createDuel(JNIEnv *env, jobject /* 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_reaprojects_poc_engine_NativeEngine_createDuelFromIds(JNIEnv *env, jobject /* this */,
                                                                jintArray player_ids,
+                                                               jintArray player_fusion_ids,
                                                                jbyteArray ai_deck,
                                                                jint ai_level, jlong seed,
                                                                jint starting_player) {
@@ -462,11 +469,21 @@ Java_com_reaprojects_poc_engine_NativeEngine_createDuelFromIds(JNIEnv *env, jobj
     std::vector<jint> ids(static_cast<std::size_t>(count));
     env->GetIntArrayRegion(player_ids, 0, count, ids.data());
 
+    // S19.7: the player's Fusion Deck (block 1). A null array means none.
+    std::vector<jint> fusion_ids;
+    if (player_fusion_ids != nullptr) {
+        const jsize fusion_count = env->GetArrayLength(player_fusion_ids);
+        if (fusion_count > 0) {
+            fusion_ids.resize(static_cast<std::size_t>(fusion_count));
+            env->GetIntArrayRegion(player_fusion_ids, 0, fusion_count, fusion_ids.data());
+        }
+    }
+
     // Synthetic .ydc the parser accepts (ydc.hpp / PackRepository.ydcBytes):
     // version byte 1, 7 unknown header bytes as zero, then exactly three
     // length-prefixed u16-LE blocks ending at EOF.
     std::vector<std::uint8_t> synthetic;
-    synthetic.reserve(14 + 2 * static_cast<std::size_t>(count));
+    synthetic.reserve(18 + 2 * (static_cast<std::size_t>(count) + fusion_ids.size()));
     synthetic.push_back(0x01);
     synthetic.resize(8, 0);
     append_u16_le(synthetic, static_cast<std::uint16_t>(count));  // main block
@@ -474,7 +491,11 @@ Java_com_reaprojects_poc_engine_NativeEngine_createDuelFromIds(JNIEnv *env, jobj
         if (id < 0 || id > 0xFFFF) return 0;
         append_u16_le(synthetic, static_cast<std::uint16_t>(id));
     }
-    append_u16_le(synthetic, 0);  // fusion block (empty)
+    append_u16_le(synthetic, static_cast<std::uint16_t>(fusion_ids.size()));  // fusion block
+    for (jint id : fusion_ids) {
+        if (id < 0 || id > 0xFFFF) return 0;
+        append_u16_le(synthetic, static_cast<std::uint16_t>(id));
+    }
     append_u16_le(synthetic, 0);  // extra block (empty)
     return start_duel(synthetic, to_bytes(env, ai_deck), ai_level, seed, starting_player);
 }
@@ -555,6 +576,10 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
             std::to_string(duel.player(other).life_points) + "]";
     json += ",\"deck\":[" + std::to_string(duel.player(viewer).deck.size()) + "," +
             std::to_string(duel.player(other).deck.size()) + "]";
+    // S19.7: Fusion Deck sizes (this side first), never part of "deck".
+    json += ",\"fusion\":[" +
+            std::to_string(duel.player(viewer).fusion_deck.size()) + "," +
+            std::to_string(duel.player(other).fusion_deck.size()) + "]";
 
     for (int p = 0; p < 2; ++p) {
         json += p == 0 ? ",\"hand\":[" : ",";

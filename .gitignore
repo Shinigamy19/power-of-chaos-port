@@ -6,6 +6,10 @@ build/
 .externalNativeBuild/
 local.properties
 
+# Host-toolchain CMake build of the C++ core (+ CTest), used for core/tests
+core/build*/
+build-vs/
+
 # Python tooling
 __pycache__/
 *.pyc

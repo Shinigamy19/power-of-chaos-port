@@ -496,3 +496,61 @@ TEST(duel_starting_player_values_other_than_seat_one_start_seat_zero) {
     CHECK_EQ(duel.player(0).hand.size(), 5u);
     CHECK_EQ(duel.player(1).hand.size(), 5u);
 }
+
+// --- S19.7: the Fusion Deck is a separate pile from the main deck. ---
+
+TEST(fusion_deck_stays_out_of_the_main_deck_and_survives_start) {
+    DuelConfig config;
+    config.shuffle_decks = true;  // the main deck must not carry it anyway
+    Duel duel(uniform_deck(1, 40, 1000, 1000),
+              uniform_deck(2, 40, 1000, 1000), config, 1234);
+    // Order matters: the Fusion Deck is installed before the duel starts, so
+    // start() is the risk being pinned here (it shuffles and draws).
+    duel.set_fusion_deck(0, {408, 409, 410});
+    duel.start();
+
+    // Nothing was drawn out of it and it was not shuffled into the deck:
+    // 40 main cards minus the opening hand of five.
+    CHECK_EQ(duel.player(0).deck.size(), 35u);
+    CHECK_EQ(duel.player(0).hand.size(), 5u);
+    CHECK_EQ(duel.player(0).fusion_deck.size(), 3u);
+    CHECK_EQ(duel.player(0).fusion_deck[0], static_cast<uint16_t>(408));
+    CHECK_EQ(duel.player(0).fusion_deck[1], static_cast<uint16_t>(409));
+    CHECK_EQ(duel.player(0).fusion_deck[2], static_cast<uint16_t>(410));
+
+    // Seat 1 keeps its own, empty by default (no starter seeds it here).
+    CHECK_EQ(duel.player(1).fusion_deck.size(), 0u);
+
+    // A full duel turn cycle never pulls from the Fusion Deck: after both
+    // seats play a turn the pile is byte-for-byte what was installed.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.player(0).fusion_deck.size(), 3u);
+    CHECK_EQ(duel.player(0).fusion_deck[0], static_cast<uint16_t>(408));
+}
+
+TEST(fusion_deck_is_installed_per_seat) {
+    DuelConfig config;
+    config.shuffle_decks = false;
+    Duel duel(uniform_deck(1, 40, 1000, 1000),
+              uniform_deck(2, 40, 1000, 1000), config, 1234);
+    duel.set_fusion_deck(0, {408});
+    duel.set_fusion_deck(1, {411, 412});
+    duel.start();
+    CHECK_EQ(duel.player(0).fusion_deck.size(), 1u);
+    CHECK_EQ(duel.player(1).fusion_deck.size(), 2u);
+    CHECK_EQ(duel.player(1).fusion_deck[0], static_cast<uint16_t>(411));
+}
+
+TEST(fusion_deck_rejects_an_out_of_range_seat) {
+    DuelConfig config;
+    config.shuffle_decks = false;
+    Duel duel(uniform_deck(1, 40, 1000, 1000),
+              uniform_deck(2, 40, 1000, 1000), config, 1234);
+    // A seat index outside 0..1 is ignored instead of writing out of bounds
+    // (the id comes from the JNI bridge).
+    duel.set_fusion_deck(-1, {408});
+    duel.set_fusion_deck(2, {409});
+    CHECK_EQ(duel.player(0).fusion_deck.size(), 0u);
+    CHECK_EQ(duel.player(1).fusion_deck.size(), 0u);
+}

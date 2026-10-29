@@ -46,6 +46,7 @@ class DuelControllerTest {
 
     private fun newController(
         playerDeckIds: IntArray? = null,
+        playerFusionIds: IntArray = IntArray(0),
         fullDeck: Boolean = false,
         aiLevel: Int = 5,
         startingPlayer: Int = 0,
@@ -55,6 +56,7 @@ class DuelControllerTest {
         engine = fake,
         playerDeckYdc = ByteArray(16) { 1 },
         playerDeckIds = playerDeckIds,
+        playerFusionIds = playerFusionIds,
         aiDeckYdc = ByteArray(16) { 2 },
         aiLevel = aiLevel,
         seed = 1234L,
@@ -309,6 +311,20 @@ class DuelControllerTest {
         assertEquals("the AI keeps the random bundle deck", 16, fake.lastAiDeck!!.size)
         assertEquals(5, fake.lastAiLevel)
         assertEquals(1234L, fake.lastSeed)
+    }
+
+    @Test
+    fun `the fusion deck travels with the saved deck ids`() {
+        // S19.7: the Fusion Deck is a separate block; it must reach the
+        // engine instead of the empty block the JNI used to pack.
+        fake.states.add(state())
+        newController(
+            playerDeckIds = intArrayOf(7, 9, 11),
+            playerFusionIds = intArrayOf(408),
+        ).start()
+
+        assertEquals(1, fake.createDuelFromIdsCalls)
+        assertArrayEquals(intArrayOf(408), fake.lastPlayerFusionIds)
     }
 
     @Test

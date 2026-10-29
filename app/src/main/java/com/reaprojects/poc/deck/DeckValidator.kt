@@ -31,7 +31,11 @@ sealed class PlayerDeckPlan {
     /** Non-null = the reason the saved deck was rejected; surface it. */
     abstract val notice: String?
 
-    data class UseIds(override val ids: IntArray) : PlayerDeckPlan() {
+    data class UseIds(
+        override val ids: IntArray,
+        /** Fusion Deck ids (S19.4); empty for a legacy format-1 deck. */
+        val fusionIds: IntArray = IntArray(0),
+    ) : PlayerDeckPlan() {
         override val notice: String? = null
     }
 
@@ -85,6 +89,63 @@ object DeckValidator {
         return if (errors.isEmpty()) ValidationResult.VALID else ValidationResult(false, errors)
     }
 
+    // ------------------------------------------------------- fusion deck (S19.5)
+
+    /** `sub_type` of a catalog record that belongs in the Fusion Deck. */
+    const val FUSION_SUB_TYPE = "Fusion"
+
+    /**
+     * Validates the Fusion Deck (S19.5) against the pool masks of the
+     * LOADING game plus the catalog's `sub_type`.
+     *
+     * Two rules, both from the game's own text:
+     * - only Fusion monsters (`dlg_textspa.bin` #465: "Tu Fusion Deck esta
+     *   compuesto unicamente por Cartas de Monstruo de Fusion");
+     * - it does NOT count toward the 40..60 main-deck requirement (#465:
+     *   "las cartas de tu Fusion Deck no cuentan de cara al requisito
+     *   minimo de 40 cartas de tu Deck"), so there is no size rule here.
+     *
+     * The 3-copy cap and the forward-only pool rule are the same ones the
+     * main deck uses.
+     */
+    fun validateFusion(
+        fusion: List<Int>,
+        subTypeById: Map<Int, String>,
+        poolMaskById: Map<Int, Int>,
+        gameBit: Int,
+    ): ValidationResult {
+        if (fusion.isEmpty()) return ValidationResult.VALID
+        val errors = mutableListOf<String>()
+
+        val counts = fusion.groupingBy { it }.eachCount()
+        for ((id, copies) in counts.toSortedMap()) {
+            if (copies > MAX_COPIES) {
+                errors += "La carta de fusión #$id tiene $copies copias (máximo $MAX_COPIES)."
+            }
+        }
+
+        val notFusion = fusion.distinct()
+            .filter { id -> subTypeById[id] != FUSION_SUB_TYPE }
+            .sorted()
+        if (notFusion.isNotEmpty()) {
+            errors += "Solo Monstruos de Fusión van en el mazo de fusión: #" +
+                notFusion.joinToString(", #") + "."
+        }
+
+        val illegal = fusion.distinct()
+            .filter { id ->
+                val mask = poolMaskById[id]
+                mask == null || (mask and gameBit) == 0
+            }
+            .sorted()
+        if (illegal.isNotEmpty()) {
+            errors += "Fuera del pool de este juego (mazo de fusión): #" +
+                illegal.joinToString(", #") + "."
+        }
+
+        return if (errors.isEmpty()) ValidationResult.VALID else ValidationResult(false, errors)
+    }
+
     /**
      * Deck status line for the game-select screen — the four observable
      * states: no deck, corrupt file, valid deck, rejected deck (with the
@@ -101,8 +162,10 @@ object DeckValidator {
         is LoadResult.Corrupt -> "Mazo inválido: archivo dañado o formato desconocido"
         is LoadResult.Loaded -> {
             val validation = validate(result.deck.cards, poolMaskById, gameBit)
+            val fusionSuffix =
+                if (result.deck.fusion.isEmpty()) "" else " · fusion: ${result.deck.fusion.size}"
             when {
-                validation.ok -> "Mazo: ${result.deck.cards.size} cartas ✓"
+                validation.ok -> "Mazo: ${result.deck.cards.size} cartas ✓$fusionSuffix"
                 result.deck.game != loadingGame ->
                     "Mazo inválido (guardado para ${result.deck.game}): ${validation.message}"
                 else -> "Mazo inválido: ${validation.message}"
@@ -129,7 +192,10 @@ object DeckValidator {
             PlayerDeckPlan.UseRandom(deckStatusText(result, loadingGame, poolMaskById, gameBit))
         is LoadResult.Loaded ->
             if (validate(result.deck.cards, poolMaskById, gameBit).ok) {
-                PlayerDeckPlan.UseIds(result.deck.cards.toIntArray())
+                PlayerDeckPlan.UseIds(
+                    result.deck.cards.toIntArray(),
+                    result.deck.fusion.toIntArray(),
+                )
             } else {
                 PlayerDeckPlan.UseRandom(
                     deckStatusText(result, loadingGame, poolMaskById, gameBit),

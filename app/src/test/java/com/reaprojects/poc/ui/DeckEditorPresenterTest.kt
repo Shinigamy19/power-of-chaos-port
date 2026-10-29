@@ -107,11 +107,22 @@ class DeckEditorPresenterTest {
     }
 
     @Test
-    fun `header reports invalid with the reason`() {
-        val header = DeckEditorPresenter.headerText(listOf(1, 1, 1), masks, yugiBit)
-        assertTrue("header: $header", header.startsWith("3/40-60 · inválido"))
-        assertTrue("header: $header", header.contains("3 cartas"))
+    fun `header stays compact and the reason moves to the deck list`() {
+        // S19.2: the header band is 296..620 at 10px, so a long validation
+        // message would be clipped. The reason is returned separately and
+        // rendered as the first deck-list row.
+        val cards = listOf(1, 1, 1)
+        val header = DeckEditorPresenter.headerText(cards, masks, yugiBit)
+        assertEquals("3/40-60 · inválido", header)
         assertFalse("an invalid deck must not end with the plain valid marker", header.endsWith("· válido"))
+        val detail = DeckEditorPresenter.statusDetail(cards, masks, yugiBit)
+        assertTrue("detail: $detail", detail!!.contains("3 cartas"))
+    }
+
+    @Test
+    fun `a valid deck has no status detail`() {
+        val cards = (1..13).flatMap { listOf(it, it, it) } + 14  // 40 cards
+        assertEquals(null, DeckEditorPresenter.statusDetail(cards, masks, yugiBit))
     }
 
     // ------------------------------------------------------- type sections (S11.4)
@@ -128,6 +139,29 @@ class DeckEditorPresenterTest {
         assertEquals(DeckSection.SPELL, DeckEditorPresenter.sectionOf("spell"))
         assertEquals(DeckSection.MONSTER, DeckEditorPresenter.sectionOf(null))
         assertEquals(DeckSection.MONSTER, DeckEditorPresenter.sectionOf("???"))
+    }
+
+    @Test
+    fun `sectionOf sends fusion monsters to their own section`() {
+        // S19.6: the 9 Fusion monsters of the yugi pool need their own tab
+        // even though their `type_code` is an ordinary monster type.
+        assertEquals(DeckSection.FUSION, DeckEditorPresenter.sectionOf("Dragon", "Fusion"))
+        assertEquals(DeckSection.FUSION, DeckEditorPresenter.sectionOf("Warrior", "fusion"))
+        assertEquals(DeckSection.MONSTER, DeckEditorPresenter.sectionOf("Dragon", "Normal"))
+        assertEquals(DeckSection.SPELL, DeckEditorPresenter.sectionOf("Spell", "Normal"))
+    }
+
+    @Test
+    fun `fusion section rows list only fusion monsters`() {
+        val fusionNames = mapOf(1 to "Alpha", 4 to "Metal Dragon")
+        val allIds = listOf(1, 2, 3, 4)
+        val subTypes = mapOf(4 to "Fusion")
+        val owned = mapOf(1 to 1, 2 to 1, 3 to 1, 4 to 1)
+        val rows = DeckEditorPresenter.sectionRows(
+            DeckSection.FUSION, allIds, typeById, fusionNames, owned, emptyMap(),
+            subTypeById = subTypes,
+        )
+        assertEquals(listOf(4), rows.map { it.id })
     }
 
     @Test
@@ -165,6 +199,17 @@ class DeckEditorPresenterTest {
         // A deck missing a section simply omits it (no empty groups).
         val noTraps = DeckEditorPresenter.sectionedDeckRows(names, linkedMapOf(1 to 1), typeById)
         assertEquals(listOf(DeckSection.MONSTER), noTraps.map { it.first })
+    }
+
+    @Test
+    fun `sectioned deck rows separate the fusion monsters`() {
+        val allNames = mapOf(1 to "Alpha", 4 to "Metal Dragon")
+        val grouped = DeckEditorPresenter.sectionedDeckRows(
+            allNames, linkedMapOf(4 to 1, 1 to 2), typeById,
+            subTypeById = mapOf(4 to "Fusion"),
+        )
+        assertEquals(listOf(DeckSection.MONSTER, DeckSection.FUSION), grouped.map { it.first })
+        assertEquals(listOf(DeckCountRow(4, "Metal Dragon", 1)), grouped[1].second)
     }
 
     // ------------------------------------------------------- paging (S11.4)

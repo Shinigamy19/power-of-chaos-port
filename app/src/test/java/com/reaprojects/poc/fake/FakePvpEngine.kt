@@ -74,6 +74,7 @@ class FakePvpEngine : EngineBridge() {
 
     override fun createDuelFromIds(
         playerIds: IntArray,
+        playerFusionIds: IntArray,
         aiDeckYdc: ByteArray,
         aiLevel: Int,
         seed: Long,

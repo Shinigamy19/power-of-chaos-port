@@ -38,6 +38,8 @@ class DuelController(
     private val engine: EngineBridge,
     playerDeckYdc: ByteArray,
     playerDeckIds: IntArray? = null,
+    /** S19.7: the Fusion Deck that travels with [playerDeckIds]. */
+    private val playerFusionIds: IntArray = IntArray(0),
     aiDeckYdc: ByteArray,
     private val aiLevel: Int,
     private val seed: Long,
@@ -74,7 +76,9 @@ class DuelController(
 
     override fun start() = executor.execute {
         handle = if (playerDeckIds != null) {
-            engine.createDuelFromIds(playerDeckIds, aiDeckYdc, aiLevel, seed, startingPlayer)
+            engine.createDuelFromIds(
+                playerDeckIds, playerFusionIds, aiDeckYdc, aiLevel, seed, startingPlayer,
+            )
         } else {
             engine.createDuel(playerDeckYdc, aiDeckYdc, aiLevel, seed, startingPlayer)
         }

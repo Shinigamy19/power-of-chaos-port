@@ -21,6 +21,7 @@ class DuelStateParseTest {
          "winner":-1,
          "lp":[7100,5300],
          "deck":[28,31],
+         "fusion":[9,0],
          "hand":[[1010,335],[336]],
          "mon":[
           [{"id":7,"pos":"atk","down":false,"attacked":true,"changed":false},null,null,
@@ -48,6 +49,7 @@ class DuelStateParseTest {
         assertEquals(-1, s.winner)
         assertEquals(listOf(7100, 5300), s.lp)
         assertEquals(listOf(28, 31), s.deck)
+        assertEquals(listOf(9, 0), s.fusion)
         assertEquals(listOf(listOf(1010, 335), listOf(336)), s.hand)
 
         val myMon = s.mon[0]
@@ -73,6 +75,14 @@ class DuelStateParseTest {
     }
 
     @Test
+    fun `a snapshot without a fusion block parses with an empty one`() {
+        // S19.7 added "fusion"; pre-S19 snapshots and Hand-built fakes
+        // must keep parsing unchanged.
+        val legacy = sample.replace("\"fusion\":[9,0],", "")
+        assertEquals(emptyList<Int>(), DuelState.parse(legacy).fusion)
+    }
+
+    @Test
     fun `closed window with no zones parses as closed`() {
         val s = DuelState.parse(
             """{"phase":"main1","current":1,"over":true,"winner":0,
@@ -89,6 +99,37 @@ class DuelStateParseTest {
         assertEquals(0, s.winner)
         assertFalse(s.window.open)
         assertEquals(emptyList<Int>(), s.window.zones)
+    }
+
+    @Test
+    fun `special summon flag is parsed and defaults to false`() {
+        fun oneMonster(monster: String) = DuelState.parse(
+            """
+            {"phase":"main1","current":0,"over":false,"winner":-1,
+             "lp":[8000,8000],"deck":[30,30],"hand":[[],[]],
+             "mon":[[$monster,null,null,null,null],[null,null,null,null,null]],
+             "st":[[null,null,null,null,null],[null,null,null,null,null]],
+             "gy":[[],[]],
+             "window":{"open":false,"owner":-1,"kind":"none","zones":[]},
+             "can_act":{"summon":false,"set_monster":false,"set_st":false,
+                        "activate_spell":false,"enter_battle":false,"attack":false,
+                        "change_pos":false,"end_turn":true}}
+            """.trimIndent(),
+        )
+
+        assertTrue(
+            oneMonster("""{"id":7,"pos":"atk","down":false,"attacked":false,"changed":false,"special":true}""")
+                .mon[0][0]!!.special,
+        )
+        assertFalse(
+            oneMonster("""{"id":7,"pos":"atk","down":false,"attacked":false,"changed":false,"special":false}""")
+                .mon[0][0]!!.special,
+        )
+        // Pre-T52 snapshots (and the fakes) omit the field: never assume true.
+        assertFalse(
+            oneMonster("""{"id":7,"pos":"atk","down":false,"attacked":false,"changed":false}""")
+                .mon[0][0]!!.special,
+        )
     }
 
     @Test

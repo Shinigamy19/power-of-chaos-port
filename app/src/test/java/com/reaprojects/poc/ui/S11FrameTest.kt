@@ -75,17 +75,36 @@ class S11FrameTest {
     // ----------------------------------------------------- deck editor (S11.4)
 
     @Test
-    fun `deck tiles fill the browser grid without crossing the wallpaper labels`() {
-        // 8x4 tiles at pitch 64x89 from (230,84): the last row ends at y=429,
-        // clearing the kabegami_c painted Deck/Side/Fusion labels at y 445..595
-        // after the full-bleed stretch (art 467x600 -> labels at x 625..788).
+    fun `deck tiles stay clear of the painted deck piles`() {
+        // S19.1: kabegami_c.bmp 467x600 stretched to the 800-wide frame puts
+        // the painted Deck / SideDeck / FusionDeck piles at x 617..788
+        // (360 * 800/467 = 617) and y 341..600. Tiles are 6x4 at pitch
+        // 64x89 from (230,84), so the last column ends at x=610.
         assertEquals(FrameRect(230f, 84f, 290f, 162f), DeckEditorFrame.tileRect(0, 0))
-        assertEquals(FrameRect(678f, 84f, 738f, 162f), DeckEditorFrame.tileRect(7, 0))
-        val last = DeckEditorFrame.tileRect(7, 3)
+        assertEquals(FrameRect(550f, 84f, 610f, 162f), DeckEditorFrame.tileRect(5, 0))
+        val last = DeckEditorFrame.tileRect(5, 3)
+        assertEquals(610f, last.right)
         assertEquals(429f, last.bottom)
-        assertTrue("grid must clear the painted labels", last.bottom < 445f)
-        assertTrue("grid must end before the right edge", last.right <= 790f)
+        assertTrue("grid must never enter the painted piles (x>=617)", last.right < 617f)
+        assertEquals(24, DeckEditorFrame.PAGE_SIZE)
         assertEquals(DeckEditorFrame.GRID_COLS * DeckEditorFrame.GRID_ROWS, DeckEditorFrame.PAGE_SIZE)
+    }
+
+    @Test
+    fun `deck header bands are disjoint and stay inside the frame`() {
+        // S19.2: the old status band was 418..1058 (640 wide on an 800
+        // frame) and its second line was clipped at the band edge.
+        val title = DeckEditorFrame.headerTitle
+        val status = DeckEditorFrame.headerStatus
+        val legend = DeckEditorFrame.headerLegend
+        assertTrue("title must end before the status band", title.right <= status.left)
+        assertTrue("status must end before the legend", status.right <= legend.left)
+        assertTrue("legend must stay inside the frame", legend.right <= 800f)
+        assertEquals("all three bands share the header strip", title.top, status.top)
+        assertEquals(title.top, legend.top)
+        assertEquals(title.bottom, status.bottom)
+        assertTrue("status band must fit a two-line message", status.width >= 320f)
+        assertTrue("bands must stay in the header", title.bottom <= DeckEditorFrame.GRID_Y0)
     }
 
     @Test

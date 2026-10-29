@@ -4,17 +4,41 @@ import com.reaprojects.poc.engine.MiniJson
 import java.io.File
 
 /**
- * One saved player deck (S6 deck editor, S10 cross-game rules):
- * `{"format":1,"game":"yugi","cards":[u16 ids...]}` persisted at
- * `<filesDir>/decks/<game>.json` — one deck per game.
+ * One saved player deck (S6 deck editor, S10 cross-game rules, S19):
+ * `{"format":2,"game":"yugi","cards":[u16 ids...],"fusion":[u16 ids...]}`
+ * persisted at `<filesDir>/decks/<game>.json` — one deck per game.
+ *
+ * Format 2 (S19.4) adds the separate Fusion Deck the original game keeps
+ * (`dlg_textspa.bin` #465 "las cartas de tu Fusion Deck no cuentan de cara
+ * al requisito minimo de 40 cartas de tu Deck"). Format 1 files stay
+ * readable and decode to an EMPTY fusion deck, so a deck saved before S19
+ * keeps working and is upgraded on its next save.
  */
-data class DeckModel(val format: Int, val game: String, val cards: List<Int>) {
+data class DeckModel(
+    val format: Int,
+    val game: String,
+    val cards: List<Int>,
+    val fusion: List<Int> = emptyList(),
+) {
 
-    fun encode(): String =
-        """{"format":$format,"game":"$game","cards":[${cards.joinToString(",")}]}"""
+    fun encode(): String = buildString {
+        append("""{"format":$format,"game":"$game","cards":""")
+        append(ids(cards))
+        if (format >= FORMAT) {
+            append(""","fusion":""")
+            append(ids(fusion))
+        }
+        append('}')
+    }
+
+    private fun ids(values: List<Int>): String = values.joinToString(",", "[", "]")
 
     companion object {
-        const val FORMAT = 1
+        /** Current format: main deck + Fusion Deck. */
+        const val FORMAT = 2
+
+        /** Legacy format: main deck only, implicitly an empty Fusion Deck. */
+        const val FORMAT_LEGACY = 1
 
         /** Parses the deck JSON; any malformed or unknown-format payload throws. */
         fun parse(text: String): DeckModel {
@@ -22,22 +46,32 @@ data class DeckModel(val format: Int, val game: String, val cards: List<Int>) {
                 ?: throw IllegalArgumentException("deck: root is not an object")
             val format = (obj["format"] as? Number)?.toInt()
                 ?: throw IllegalArgumentException("deck: missing numeric 'format'")
-            if (format != FORMAT) {
+            if (format != FORMAT && format != FORMAT_LEGACY) {
                 throw IllegalArgumentException("deck: unknown format $format")
             }
             val game = obj["game"] as? String
                 ?: throw IllegalArgumentException("deck: missing string 'game'")
-            val raw = obj["cards"] as? List<*>
-                ?: throw IllegalArgumentException("deck: missing 'cards' array")
-            val cards = raw.map { value ->
+            val cards = readIds(obj, "cards", required = true)
+            // Format 1 has no fusion block; an explicit empty one is fine too.
+            val fusion = readIds(obj, "fusion", required = false)
+            return DeckModel(format, game, cards, fusion)
+        }
+
+        private fun readIds(obj: Map<*, *>, key: String, required: Boolean): List<Int> {
+            val raw = when {
+                obj[key] != null -> obj[key] as? List<*>
+                    ?: throw IllegalArgumentException("deck: '$key' is not an array")
+                required -> throw IllegalArgumentException("deck: missing '$key' array")
+                else -> return emptyList()
+            }
+            return raw.map { value ->
                 val id = (value as? Number)?.toInt()
-                    ?: throw IllegalArgumentException("deck: non-numeric card id")
+                    ?: throw IllegalArgumentException("deck: non-numeric card id in '$key'")
                 if (id < 0 || id > 0xFFFF) {
                     throw IllegalArgumentException("deck: card id out of u16 range: $id")
                 }
                 id
             }
-            return DeckModel(format, game, cards)
         }
     }
 }
@@ -75,7 +109,8 @@ class DeckStore(private val dir: File) {
         fileFor(deck.game).writeText(deck.encode(), Charsets.UTF_8)
     }
 
-    fun save(game: String, cards: List<Int>) = save(DeckModel(DeckModel.FORMAT, game, cards))
+    fun save(game: String, cards: List<Int>, fusion: List<Int> = emptyList()) =
+        save(DeckModel(DeckModel.FORMAT, game, cards, fusion))
 
     companion object {
         /** The app-wide deck directory: `<filesDir>/decks`. */

@@ -2,6 +2,7 @@ package com.reaprojects.poc.deck
 
 import com.reaprojects.poc.fake.FakeEngine
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -72,12 +73,30 @@ class DeckBytesTest {
         assertNull(resolved)
     }
 
+    @Test
+    fun `decode returns both the main and the fusion deck`() {
+        // S19.3: the pack starter is the game's own Deck.ydc, which carries
+        // a Fusion Deck block (40 main ids + [408] for yugi).
+        val main = listOf(4, 8, 15, 16, 23, 42)
+        val fusion = listOf(408)
+        val decoded = DeckBytes.decode(engine, rawYdc(main, fusion))
+        assertArrayEquals(main.toIntArray(), decoded!!.first)
+        assertArrayEquals(fusion.toIntArray(), decoded.second)
+    }
+
+    @Test
+    fun `decode reports an empty fusion deck for a main-only image`() {
+        val decoded = DeckBytes.decode(engine, rawYdc(listOf(1, 2)))!!
+        assertArrayEquals(intArrayOf(1, 2), decoded.first)
+        assertEquals(0, decoded.second.size)
+    }
+
     /** Raw .ydc: version 1 + 7 header bytes + three length-prefixed u16 blocks. */
-    private fun rawYdc(main: List<Int>): ByteArray {
+    private fun rawYdc(main: List<Int>, fusion: List<Int> = emptyList()): ByteArray {
         val out = ArrayList<Byte>()
         out.add(1)
         repeat(7) { out.add(0) }
-        for (block in listOf(main, emptyList<Int>(), emptyList<Int>())) {
+        for (block in listOf(main, fusion, emptyList<Int>())) {
             out.add((block.size and 0xFF).toByte())
             out.add(((block.size shr 8) and 0xFF).toByte())
             for (id in block) {

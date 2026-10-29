@@ -39,6 +39,8 @@ class FakeEngine : EngineBridge() {
     var lastPlayerDeck: ByteArray? = null
     /** Ids received by createDuelFromIds (the saved-deck path). */
     var lastPlayerIds: IntArray? = null
+    /** Fusion Deck ids received by createDuelFromIds (S19.7). */
+    var lastPlayerFusionIds: IntArray? = null
     var lastAiDeck: ByteArray? = null
     var lastAiLevel = -1
     var lastSeed = -1L
@@ -78,9 +80,10 @@ class FakeEngine : EngineBridge() {
         return createDuelResult
     }
 
-    override fun createDuelFromIds(playerIds: IntArray, aiDeckYdc: ByteArray, aiLevel: Int, seed: Long, startingPlayer: Int): Long {
+    override fun createDuelFromIds(playerIds: IntArray, playerFusionIds: IntArray, aiDeckYdc: ByteArray, aiLevel: Int, seed: Long, startingPlayer: Int): Long {
         createDuelFromIdsCalls++
         lastPlayerIds = playerIds
+        lastPlayerFusionIds = playerFusionIds
         lastAiDeck = aiDeckYdc
         lastAiLevel = aiLevel
         lastSeed = seed

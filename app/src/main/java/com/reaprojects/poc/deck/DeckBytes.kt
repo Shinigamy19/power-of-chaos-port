@@ -18,14 +18,32 @@ object DeckBytes {
      * accept/reject rules the duel itself uses). Null when the image does
      * not parse.
      */
-    fun mainIds(engine: EngineBridge, raw: ByteArray): IntArray? {
+    fun mainIds(engine: EngineBridge, raw: ByteArray): IntArray? =
+        decode(engine, raw)?.first?.takeIf { it.isNotEmpty() }
+
+    /**
+     * Both decks of a raw .ydc image (S19.3): the main ids and the Fusion
+     * Deck ids, decoded from the packed `parseYdc` layout
+     * (`u16 main-count + main ids + u16 fusion-count + fusion ids`,
+     * poc_jni.cpp). Null when the image does not parse.
+     */
+    fun decode(engine: EngineBridge, raw: ByteArray): Pair<IntArray, IntArray>? {
         val packed = runCatching { engine.parseYdc(raw) }.getOrNull() ?: return null
         if (packed.size < 2) return null
-        val count = (packed[0].toInt() and 0xFF) or ((packed[1].toInt() and 0xFF) shl 8)
-        if (count <= 0 || packed.size < 2 + 2 * count) return null
+        var at = 0
+        val main = readBlock(packed, at) ?: return null
+        at += 2 + 2 * main.size
+        val fusion = readBlock(packed, at) ?: IntArray(0)
+        return main to fusion
+    }
+
+    private fun readBlock(packed: ByteArray, at: Int): IntArray? {
+        if (at + 2 > packed.size) return null
+        val count = (packed[at].toInt() and 0xFF) or ((packed[at + 1].toInt() and 0xFF) shl 8)
+        if (count < 0 || packed.size < at + 2 + 2 * count) return null
         return IntArray(count) { index ->
-            val at = 2 + 2 * index
-            (packed[at].toInt() and 0xFF) or ((packed[at + 1].toInt() and 0xFF) shl 8)
+            val pos = at + 2 + 2 * index
+            (packed[pos].toInt() and 0xFF) or ((packed[pos + 1].toInt() and 0xFF) shl 8)
         }
     }
 

@@ -22,13 +22,41 @@ class DeckStoreTest {
         val file = File(decksDir, "yugi.json")
         assertTrue("deck file must live at decks/<game>.json", file.isFile)
         assertEquals(
-            """{"format":1,"game":"yugi","cards":[1,2,3]}""",
+            """{"format":2,"game":"yugi","cards":[1,2,3],"fusion":[]}""",
             file.readText(Charsets.UTF_8),
         )
 
         val result = store.load("yugi")
         assertTrue("expected Loaded, got $result", result is LoadResult.Loaded)
         assertEquals(DeckModel(DeckModel.FORMAT, "yugi", listOf(1, 2, 3)), (result as LoadResult.Loaded).deck)
+    }
+
+    @Test
+    fun `format 2 keeps the fusion deck separate from the main deck`() {
+        // S19.4: the Fusion Deck never counts toward 40..60, so it round
+        // trips as its own block.
+        val store = DeckStore(decksDir)
+        store.save("yugi", listOf(1, 2, 3), listOf(408))
+
+        val text = File(decksDir, "yugi.json").readText(Charsets.UTF_8)
+        assertEquals("""{"format":2,"game":"yugi","cards":[1,2,3],"fusion":[408]}""", text)
+
+        val deck = (store.load("yugi") as LoadResult.Loaded).deck
+        assertEquals(listOf(1, 2, 3), deck.cards)
+        assertEquals(listOf(408), deck.fusion)
+    }
+
+    @Test
+    fun `a format 1 deck stays readable with an empty fusion deck`() {
+        // S19.4: decks saved before the Fusion Deck existed must not break.
+        decksDir.mkdirs()
+        File(decksDir, "yugi.json")
+            .writeText("""{"format":1,"game":"yugi","cards":[1,2,3]}""", Charsets.UTF_8)
+
+        val deck = (DeckStore(decksDir).load("yugi") as LoadResult.Loaded).deck
+        assertEquals(DeckModel.FORMAT_LEGACY, deck.format)
+        assertEquals(listOf(1, 2, 3), deck.cards)
+        assertEquals(emptyList<Int>(), deck.fusion)
     }
 
     @Test
@@ -68,7 +96,7 @@ class DeckStoreTest {
     fun `an unknown format version reports corrupt`() {
         decksDir.mkdirs()
         File(decksDir, "yugi.json")
-            .writeText("""{"format":2,"game":"yugi","cards":[1]}""", Charsets.UTF_8)
+            .writeText("""{"format":3,"game":"yugi","cards":[1]}""", Charsets.UTF_8)
         assertEquals(LoadResult.Corrupt, DeckStore(decksDir).load("yugi"))
     }
 }

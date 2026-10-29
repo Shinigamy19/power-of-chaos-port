@@ -1071,4 +1071,9 @@ void Duel::set_life_points(int player, int life_points) {
     check_life_points(player);
 }
 
+void Duel::set_fusion_deck(int player, std::vector<std::uint16_t> ids) {
+    if (player < 0 || player > 1) return;
+    players_[static_cast<std::size_t>(player)].fusion_deck = std::move(ids);
+}
+
 }  // namespace poc::duel

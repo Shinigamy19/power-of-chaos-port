@@ -143,9 +143,10 @@ object CollectionFrame {
  *   left and Back bottom left ON that column: yugi export 007059,
  *   import 112059, back 060553 (see [Games.deckButtons]).
  * - `kabegami_c.bmp` 467x600 is the parchment wallpaper, stretched
- *   full-bleed (L38 organic-background policy); its painted
- *   Deck/SideDeck/FusionDeck labels land at x 625..788, y 445..595
- *   after the stretch, so the tile grid must stop above y=445.
+ *   full-bleed (L38 organic-background policy). Measured pixel scan (S19.1):
+ *   its painted Deck / SideDeck / FusionDeck piles land at x 617..788
+ *   (360 * 800/467 = 617) and y 341..600 after the stretch, so the tile
+ *   grid must never cross x=617.
  * - Tiles use `waku_l_*.bmp` 56x78 (green chroma key) - the frame that
  *   fits the 50x72 mini card art natively - drawn into the 60x78 slot
  *   (4 frame px of horizontal stretch on the border only).
@@ -166,25 +167,31 @@ object DeckEditorFrame {
      */
     val listContent = FrameRect(4f, 95f, 185f, 548f)
 
-    val headerTitle = FrameRect(8f, 6f, 412f, 32f)
-    val headerStatus = FrameRect(418f, 6f, 640f, 32f)
-    val headerLegend = FrameRect(646f, 6f, 795f, 32f)
+    /**
+     * S19.2: three disjoint header bands. The old status band spanned
+     * 418..1058 (640 px on an 800 px frame) over the legend and its wrapped
+     * second line died at the band edge. Title 8..290, status 296..620
+     * (two 10 px lines inside 4..40), legend 626..796.
+     */
+    val headerTitle = FrameRect(8f, 4f, 290f, 40f)
+    val headerStatus = FrameRect(296f, 4f, 620f, 40f)
+    val headerLegend = FrameRect(626f, 4f, 796f, 40f)
 
-    /** Three type tabs (Monstruos / Hechizos / Trampas), each ~86 wide. */
-    val tabsRow = FrameRect(230f, 44f, 490f, 74f)
+    /** Four type tabs (Monstruos / Hechizos / Trampas / Fusión), 80 wide each. */
+    val tabsRow = FrameRect(230f, 44f, 550f, 74f)
 
     /** Filter strip (query + owned-only), hidden until Filtrar is toggled. */
-    val filterStrip = FrameRect(500f, 44f, 795f, 74f)
+    val filterStrip = FrameRect(560f, 44f, 795f, 74f)
 
     fun tabRect(index: Int): FrameRect {
-        val width = tabsRow.width / 3f
+        val width = tabsRow.width / DeckSection.entries.size
         val left = tabsRow.left + index * width
         return FrameRect(left, tabsRow.top, left + width, tabsRow.bottom)
     }
 
     const val GRID_X0 = 230f
     const val GRID_Y0 = 84f
-    const val GRID_COLS = 8
+    const val GRID_COLS = 6
     const val GRID_ROWS = 4
 
     /**

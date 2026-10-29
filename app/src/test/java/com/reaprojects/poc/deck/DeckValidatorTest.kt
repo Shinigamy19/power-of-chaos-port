@@ -172,4 +172,67 @@ class DeckValidatorTest {
         assertNotNull("the rejection must be surfaced, never silent", plan.notice)
         assertTrue("notice: ${plan.notice}", plan.notice!!.contains("#101"))
     }
+
+    // ------------------------------------------------------ fusion deck (S19.5)
+
+    private val subTypes: Map<Int, String> =
+        mapOf(20 to "Fusion", 21 to "Fusion", 22 to "Normal")
+
+    @Test
+    fun `an empty fusion deck is valid`() {
+        assertTrue(DeckValidator.validateFusion(emptyList(), subTypes, masks, yugiBit).ok)
+    }
+
+    @Test
+    fun `fusion monsters of the pool are valid regardless of the main deck size`() {
+        // The game's own text (dlg_textspa.bin #465): Fusion Deck cards do
+        // not count toward the 40-card main-deck minimum, so four fusion
+        // cards alone are legal here.
+        val result = DeckValidator.validateFusion(listOf(20, 21, 21, 21), subTypes, masks, yugiBit)
+        assertTrue("message: ${result.message}", result.ok)
+    }
+
+    @Test
+    fun `more than three copies of a fusion card are rejected`() {
+        val result = DeckValidator.validateFusion(listOf(20, 20, 20, 20), subTypes, masks, yugiBit)
+        assertFalse(result.ok)
+        assertTrue("message: ${result.message}", result.message.contains("#20"))
+        assertTrue("message: ${result.message}", result.message.contains("4"))
+    }
+
+    @Test
+    fun `a non-fusion card in the fusion deck is rejected by id`() {
+        val result = DeckValidator.validateFusion(listOf(20, 22), subTypes, masks, yugiBit)
+        assertFalse(result.ok)
+        assertTrue("message: ${result.message}", result.message.contains("#22"))
+        assertTrue("message: ${result.message}", result.message.contains("Fusión"))
+    }
+
+    @Test
+    fun `a fusion card outside the loading game pool is rejected`() {
+        val result = DeckValidator.validateFusion(listOf(101), mapOf(101 to "Fusion"), masks, yugiBit)
+        assertFalse(result.ok)
+        assertTrue("message: ${result.message}", result.message.contains("#101"))
+    }
+
+    @Test
+    fun `plan carries the fusion ids of a valid deck`() {
+        val result = LoadResult.Loaded(
+            DeckModel(DeckModel.FORMAT, "yugi", deck40(), listOf(20)),
+        )
+        val plan = DeckValidator.plan(result, "yugi", masks, yugiBit)
+        assertTrue("expected UseIds, got $plan", plan is PlayerDeckPlan.UseIds)
+        val useIds = plan as PlayerDeckPlan.UseIds
+        assertArrayEquals(deck40().toIntArray(), useIds.ids)
+        assertArrayEquals(intArrayOf(20), useIds.fusionIds)
+    }
+
+    @Test
+    fun `a legacy format 1 deck plans with an empty fusion deck`() {
+        val result = LoadResult.Loaded(
+            DeckModel(DeckModel.FORMAT_LEGACY, "yugi", deck40()),
+        )
+        val plan = DeckValidator.plan(result, "yugi", masks, yugiBit) as PlayerDeckPlan.UseIds
+        assertEquals(0, plan.fusionIds.size)
+    }
 }

@@ -30,9 +30,11 @@ import android.widget.Toast
 import com.reaprojects.poc.data.CollectionStore
 import com.reaprojects.poc.data.PackMissingException
 import com.reaprojects.poc.data.PackRepository
+import com.reaprojects.poc.deck.DeckBytes
 import com.reaprojects.poc.deck.DeckModel
 import com.reaprojects.poc.deck.DeckStore
 import com.reaprojects.poc.deck.DeckValidator
+import com.reaprojects.poc.deck.LoadResult
 import com.reaprojects.poc.engine.NativeEngine
 import java.io.File
 import java.util.concurrent.Executors
@@ -45,9 +47,14 @@ import java.util.concurrent.Executors
  * stretched edge to edge, the left column is the deck list on the original
  * `kaban.bmp` panel (189 wide + 31-wide `right.bmp` scrollbar, per
  * `kaban_list.txt`), and the middle-right holds the type-section browser:
- * Monstruos / Hechizos / Trampas tabs over a paged grid of `waku_l`-framed
- * mini cards with "poseidas - en mazo" counters (measurements in
- * [DeckEditorFrame]).
+ * Monstruos / Hechizos / Trampas / Fusión tabs over a paged grid of
+ * `waku_l`-framed mini cards with "poseídas · en mazo" counters
+ * (measurements in [DeckEditorFrame]).
+ *
+ * S19 composition: the wallpaper's painted Deck / SideDeck / FusionDeck
+ * piles live at x 617..788, so the 6x4 grid stops at x=610; the deck list
+ * carries the main deck grouped by type and its own "Mi Baraja de Fusión:"
+ * panel with the game's own label.
  *
  * Export/Import/Back sit at the exact `deck_c/btn_*.txt` coordinates with
  * the original EXPORTAR/IMPORTAR/ATRAS art (Spanish `_s` variants first,
@@ -76,11 +83,15 @@ class DeckEditorActivity : Activity() {
     private var poolIds: List<Int> = emptyList()
     private var names: Map<Int, String> = emptyMap()
     private var typeById: Map<Int, String> = emptyMap()
+    private var subTypeById: Map<Int, String> = emptyMap()
     private var owned: Map<Int, Int> = emptyMap()
     private var loadedDeck: DeckModel? = null
 
     /** Working deck as id -> copy count (insertion-ordered). */
     private var deckCounts: Map<Int, Int> = emptyMap()
+
+    /** Fusion Deck as id -> copy count (S19.4: never counted in the 40..60). */
+    private var fusionCounts: Map<Int, Int> = emptyMap()
     private var ownedOnlyOn = false
 
     /** Browser state (S11.4): current type section + page inside it. */
@@ -147,6 +158,7 @@ class DeckEditorActivity : Activity() {
         poolIds = maskById.keys.toList()
         names = pack.catalog.associate { it.id to it.name }
         typeById = pack.catalog.associate { it.id to it.typeCode }
+        subTypeById = pack.catalog.associate { it.id to it.subType }
         owned = collection.copiesById()
         loadWorkingDeck()
 
@@ -165,20 +177,75 @@ class DeckEditorActivity : Activity() {
 
     // ---------------------------------------------------------------- data
 
+    /**
+     * Loads the saved deck, or seeds the game's own starter when nothing is
+     * saved (S19.3).
+     *
+     * The starter is the pack's `player.ydc` — byte-identical to the
+     * installed `Deck.ydc` — so it carries both blocks: 40 main ids and the
+     * game's own Fusion Deck. Without this seeding a fresh install opened
+     * the editor on an empty deck while the launcher said "Sin mazo".
+     */
     private fun loadWorkingDeck() {
         val result = deckStore.load(game)
-        if (result is com.reaprojects.poc.deck.LoadResult.Loaded) {
+        if (result is LoadResult.Loaded) {
             loadedDeck = result.deck
             // Grouped by id (the duel shuffles decks — order is cosmetic).
             deckCounts = result.deck.cards.groupingBy { it }.eachCount()
-        } else {
-            loadedDeck = null
-            deckCounts = emptyMap()
+            fusionCounts = result.deck.fusion.groupingBy { it }.eachCount()
+            return
         }
+        loadedDeck = null
+        val starter = if (result is LoadResult.Missing) {
+            pack.playerDeck?.let { DeckBytes.decode(NativeEngine, it) }
+        } else {
+            null
+        }
+        if (starter == null) {
+            deckCounts = emptyMap()
+            fusionCounts = emptyMap()
+            return
+        }
+        deckCounts = starter.first.toList().groupingBy { it }.eachCount()
+        fusionCounts = starter.second.toList().groupingBy { it }.eachCount()
+        topUpCollectionWithStarter()
+    }
+
+    /**
+     * S19.3: the starter must be EDITABLE on a fresh install, and the shared
+     * collection may start empty (only duel rewards). Tops it up to at least
+     * the starter's own copy counts. Strictly additive: existing copies are
+     * never removed or reduced, and a second run writes nothing.
+     */
+    private fun topUpCollectionWithStarter() {
+        val wanted = LinkedHashMap<Int, Int>()
+        deckCounts.forEach { (id, count) -> wanted[id] = count }
+        fusionCounts.forEach { (id, count) ->
+            wanted[id] = maxOf(wanted[id] ?: 0, count)
+        }
+        if (wanted.isEmpty()) return
+        var changed = false
+        for ((id, count) in wanted) {
+            val have = owned[id] ?: 0
+            repeat((count - have).coerceAtLeast(0)) {
+                NativeEngine.collectionAdd(collection.handle, id)
+                changed = true
+            }
+        }
+        if (!changed) return
+        collection.persist()
+        owned = collection.copiesById()
     }
 
     private fun deckCards(): List<Int> =
         deckCounts.flatMap { (id, count) -> List(count) { id } }
+
+    private fun fusionCards(): List<Int> =
+        fusionCounts.flatMap { (id, count) -> List(count) { id } }
+
+    /** Counts the browser shows for the ACTIVE section (main vs fusion deck). */
+    private fun browserCounts(): Map<Int, Int> =
+        if (section == DeckSection.FUSION) fusionCounts else deckCounts
 
     /** S10: cross-game deck load surfaces the exact illegal ids. */
     private fun maybeShowCrossGameDialog() {
@@ -200,6 +267,7 @@ class DeckEditorActivity : Activity() {
             .setPositiveButton("Usar mazo", null)
             .setNegativeButton("Descartar mazo") { _, _ ->
                 deckCounts = emptyMap()
+                fusionCounts = emptyMap()
                 loadedDeck = null
                 renderAll()
             }
@@ -278,7 +346,10 @@ class DeckEditorActivity : Activity() {
         lockAspect(headerTitle)
         headerStatus = TextView(this).apply {
             setTextColor(0xFF6B1508.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
+            // S19.2: two 10 px lines fit the 4..40 band; the reason itself
+            // moved to the deck list so it is never clipped here.
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
+            maxLines = 2
             gravity = Gravity.CENTER_VERTICAL
         }
         frameContainer.addView(headerStatus, frameLayoutParams(DeckEditorFrame.headerStatus))
@@ -311,7 +382,7 @@ class DeckEditorActivity : Activity() {
             frameLayoutParams(btns.backX.toFloat(), btns.backY.toFloat(), 95f, 39f),
         )
 
-        // Type-section tabs: Monstruos / Hechizos / Trampas.
+        // Type-section tabs: Monstruos / Hechizos / Trampas / Fusión.
         DeckSection.entries.forEachIndexed { index, sec ->
             val tab = TextView(this).apply {
                 text = sec.label
@@ -506,8 +577,18 @@ class DeckEditorActivity : Activity() {
     private fun renderDeckList() {
         pruneLocks(deckListContent)
         deckListContent.removeAllViews()
-        val grouped = DeckEditorPresenter.sectionedDeckRows(names, deckCounts, typeById)
-        if (grouped.isEmpty()) {
+        // S19.2: the full validation reason lives HERE, never in the clipped
+        // header band. Main deck first, then the Fusion Deck.
+        DeckEditorPresenter.statusDetail(deckCards(), maskById, gameBit)?.let { detail ->
+            deckListContent.addView(rowText(detail, false, 9f))
+        }
+        val fusionValidation =
+            DeckValidator.validateFusion(fusionCards(), subTypeById, maskById, gameBit)
+        if (!fusionValidation.ok) {
+            deckListContent.addView(rowText(fusionValidation.message, false, 9f))
+        }
+        val grouped = DeckEditorPresenter.sectionedDeckRows(names, deckCounts, typeById, subTypeById)
+        if (grouped.isEmpty() && fusionCounts.isEmpty()) {
             deckListContent.addView(
                 rowText("Sin cartas: toca una carta del navegador para agregarla.", bold = false, 10f),
             )
@@ -521,6 +602,22 @@ class DeckEditorActivity : Activity() {
                     rowText("${row.name} ×${row.count}", bold = false, 11f).apply {
                         setOnClickListener {
                             deckCounts = DeckEditorPresenter.remove(deckCounts, row.id)
+                            renderAll()
+                        }
+                    },
+                )
+            }
+        }
+        // S19.6: the Fusion Deck is its own panel with the game's own label
+        // (dlg_textspa.bin #323 "Mi Baraja de Fusión:").
+        if (fusionCounts.isNotEmpty()) {
+            val total = fusionCounts.values.sum()
+            deckListContent.addView(rowText("Mi Baraja de Fusión: · $total", bold = true, 11f))
+            for ((id, count) in fusionCounts) {
+                deckListContent.addView(
+                    rowText("${names[id] ?: "Carta #$id"} ×$count", bold = false, 11f).apply {
+                        setOnClickListener {
+                            fusionCounts = DeckEditorPresenter.remove(fusionCounts, id)
                             renderAll()
                         }
                     },
@@ -549,9 +646,10 @@ class DeckEditorActivity : Activity() {
             typeById = typeById,
             names = names,
             owned = owned,
-            deckCounts = deckCounts,
+            deckCounts = browserCounts(),
             query = filterInput.text?.toString().orEmpty(),
             ownedOnly = ownedOnlyOn,
+            subTypeById = subTypeById,
         )
         val pages = DeckEditorPresenter.pageCount(rows.size, DeckEditorFrame.PAGE_SIZE)
         page = page.coerceIn(0, pages - 1)
@@ -568,7 +666,8 @@ class DeckEditorActivity : Activity() {
                 empty,
                 frameLayoutParams(
                     DeckEditorFrame.GRID_X0, DeckEditorFrame.GRID_Y0,
-                    560f, DeckEditorFrame.GRID_ROWS * DeckEditorFrame.TILE_PITCH_Y,
+                    DeckEditorFrame.GRID_COLS * DeckEditorFrame.TILE_PITCH_X,
+                    DeckEditorFrame.GRID_ROWS * DeckEditorFrame.TILE_PITCH_Y,
                 ),
             )
         }
@@ -651,9 +750,11 @@ class DeckEditorActivity : Activity() {
     }
 
     private fun onCardTapped(id: Int) {
-        when (val result = DeckEditorPresenter.add(deckCounts, owned, id)) {
+        val fusion = section == DeckSection.FUSION
+        val counts = browserCounts()
+        when (val result = DeckEditorPresenter.add(counts, owned, id)) {
             is AddResult.Added -> {
-                deckCounts = result.deckCounts
+                if (fusion) fusionCounts = result.deckCounts else deckCounts = result.deckCounts
                 renderAll()
             }
             is AddResult.Rejected -> Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show()
@@ -663,8 +764,9 @@ class DeckEditorActivity : Activity() {
     private fun changePage(delta: Int) {
         val rows = DeckEditorPresenter.sectionRows(
             section = section, poolIds = poolIds, typeById = typeById,
-            names = names, owned = owned, deckCounts = deckCounts,
+            names = names, owned = owned, deckCounts = browserCounts(),
             query = filterInput.text?.toString().orEmpty(), ownedOnly = ownedOnlyOn,
+            subTypeById = subTypeById,
         )
         val pages = DeckEditorPresenter.pageCount(rows.size, DeckEditorFrame.PAGE_SIZE)
         val next = (page + delta).coerceIn(0, pages - 1)
@@ -762,16 +864,21 @@ class DeckEditorActivity : Activity() {
 
     private fun saveDeck() {
         val cards = deckCards()
-        val validation = DeckValidator.validate(cards, maskById, gameBit)
-        if (validation.ok) {
-            persist(cards)
+        val fusion = fusionCards()
+        val main = DeckValidator.validate(cards, maskById, gameBit)
+        val fusionResult = DeckValidator.validateFusion(fusion, subTypeById, maskById, gameBit)
+        if (main.ok && fusionResult.ok) {
+            persist(cards, fusion)
             return
         }
+        val message = listOf(main, fusionResult)
+            .filter { !it.ok }
+            .joinToString("\n\n") { it.message }
         AlertDialog.Builder(this)
             .setTitle("Mazo inválido")
-            .setMessage(validation.message)
+            .setMessage(message)
             .setPositiveButton("Corregir", null)
-            .setNegativeButton("Guardar igual") { _, _ -> persist(cards) }
+            .setNegativeButton("Guardar igual") { _, _ -> persist(cards, fusion) }
             .show()
     }
 
@@ -786,9 +893,10 @@ class DeckEditorActivity : Activity() {
         Toast.makeText(this, "Mazo recargado del guardado.", Toast.LENGTH_SHORT).show()
     }
 
-    private fun persist(cards: List<Int>) {
-        deckStore.save(game, cards)
-        Toast.makeText(this, "Mazo guardado: ${cards.size} cartas", Toast.LENGTH_SHORT).show()
+    private fun persist(cards: List<Int>, fusion: List<Int>) {
+        deckStore.save(game, cards, fusion)
+        val suffix = if (fusion.isEmpty()) "" else " · fusión ${fusion.size}"
+        Toast.makeText(this, "Mazo guardado: ${cards.size} cartas$suffix", Toast.LENGTH_SHORT).show()
         // Back to GameSelectActivity, whose onResume refreshes the status line.
         finish()
     }

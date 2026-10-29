@@ -16,14 +16,17 @@ data class DeckEditorRow(
 data class DeckCountRow(val id: Int, val name: String, val count: Int)
 
 /**
- * S11.4 type sections: the original deck screen groups cards by type
- * ("grillas por tipo con contadores"). Three sections from the catalog's
- * `type_code` - Spell, Trap, and everything else (monsters).
+ * S11.4 type sections plus the S19.6 Fusion section: the original deck
+ * screen groups cards by type ("grillas por tipo con contadores") and
+ * keeps the Fusion Deck apart. Spell/Trap come from the catalog's
+ * `type_code`; Fusion from `sub_type` (a Fusion monster keeps its normal
+ * monster type code, so the type alone is not enough).
  */
 enum class DeckSection(val label: String) {
     MONSTER("Monstruos"),
     SPELL("Hechizos"),
     TRAP("Trampas"),
+    FUSION("Fusión"),
 }
 
 /** Outcome of tapping a card in the collection pane. */
@@ -103,11 +106,14 @@ object DeckEditorPresenter {
     // ------------------------------------------------------- type sections (S11.4)
 
     /**
-     * Catalog `type_code` -> section: "Spell"/"Trap" (exact, any case)
-     * select those sections; every other type code (Dragon, Spellcaster,
-     * ...) is a monster, so unknown/null types fall back to monsters.
+     * Catalog `type_code`/`sub_type` -> section. A `sub_type` of "Fusion"
+     * wins over the type code (S19.6), because a Fusion monster carries an
+     * ordinary monster type; "Spell"/"Trap" (exact, any case) select those
+     * sections; every other type code (Dragon, Spellcaster, ...) is a
+     * monster, so unknown/null types fall back to monsters.
      */
-    fun sectionOf(typeCode: String?): DeckSection = when {
+    fun sectionOf(typeCode: String?, subType: String? = null): DeckSection = when {
+        subType.equals(DeckValidator.FUSION_SUB_TYPE, ignoreCase = true) -> DeckSection.FUSION
         typeCode.equals("Spell", ignoreCase = true) -> DeckSection.SPELL
         typeCode.equals("Trap", ignoreCase = true) -> DeckSection.TRAP
         else -> DeckSection.MONSTER
@@ -127,20 +133,26 @@ object DeckEditorPresenter {
         deckCounts: Map<Int, Int>,
         query: String = "",
         ownedOnly: Boolean = false,
+        subTypeById: Map<Int, String> = emptyMap(),
     ): List<DeckEditorRow> = rows(
         poolIds = poolIds, names = names, owned = owned, deckCounts = deckCounts,
         query = query, ownedOnly = ownedOnly,
-    ).filter { sectionOf(typeById[it.id]) == section }
+    ).filter { sectionOf(typeById[it.id], subTypeById[it.id]) == section }
 
     /** Deck rows grouped by section in section order (empty sections omitted). */
     fun sectionedDeckRows(
         names: Map<Int, String>,
         deckCounts: Map<Int, Int>,
         typeById: Map<Int, String>,
+        subTypeById: Map<Int, String> = emptyMap(),
     ): List<Pair<DeckSection, List<DeckCountRow>>> {
         val rows = deckRows(names, deckCounts)
         return DeckSection.entries
-            .map { section -> section to rows.filter { sectionOf(typeById[it.id]) == section } }
+            .map { section ->
+                section to rows.filter {
+                    sectionOf(typeById[it.id], subTypeById[it.id]) == section
+                }
+            }
             .filter { it.second.isNotEmpty() }
     }
 
@@ -157,10 +169,24 @@ object DeckEditorPresenter {
         return items.subList(start, minOf(start + size, items.size))
     }
 
-    /** Header "NN/40-60 · válido" / "NN/40-60 · inválido: <motivo>". */
+    /**
+     * Header count/validity line: `NN/40-60 · válido` or
+     * `NN/40-60 · inválido`.
+     *
+     * S19.2: the header band is 296..620 at 10 px, so a long validation
+     * message used to wrap into a clipped second line and leave the frame.
+     * The reason now travels separately through [statusDetail] and is
+     * rendered as the first deck-list row, never in the header.
+     */
     fun headerText(cards: List<Int>, poolMaskById: Map<Int, Int>, gameBit: Int): String {
         val validation = DeckValidator.validate(cards, poolMaskById, gameBit)
-        val state = if (validation.ok) "válido" else "inválido: ${validation.message}"
+        val state = if (validation.ok) "válido" else "inválido"
         return "${cards.size}/${DeckValidator.MIN_CARDS}-${DeckValidator.MAX_CARDS} · $state"
+    }
+
+    /** Full validation message for the deck list, or null when the deck is legal. */
+    fun statusDetail(cards: List<Int>, poolMaskById: Map<Int, Int>, gameBit: Int): String? {
+        val validation = DeckValidator.validate(cards, poolMaskById, gameBit)
+        return if (validation.ok) null else validation.message
     }
 }
