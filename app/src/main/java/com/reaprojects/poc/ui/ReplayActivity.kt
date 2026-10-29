@@ -33,6 +33,8 @@ class ReplayActivity : Activity() {
     private lateinit var game: String
     private lateinit var list: ListView
     private lateinit var detail: TextView
+    private var selectedFile: File? = null
+    private var files: List<File> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,6 +58,18 @@ class ReplayActivity : Activity() {
         val scroll = ScrollView(this).apply { addView(detail) }
         root.addView(scroll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        val playBtn = android.widget.Button(this).apply {
+            text = "Reproducir"
+            setOnClickListener {
+                val f = selectedFile ?: return@setOnClickListener
+                val i = Intent(this@ReplayActivity, DuelActivity::class.java)
+                i.putExtra(DuelActivity.EXTRA_GAME, game)
+                i.putExtra(DuelActivity.EXTRA_REPLAY_FILE, f.absolutePath)
+                i.putExtra(DuelActivity.EXTRA_AI_LEVEL, 1)
+                startActivity(i)
+            }
+        }
+        root.addView(playBtn)
         setContentView(root)
 
         refresh()
@@ -68,13 +82,13 @@ class ReplayActivity : Activity() {
 
     private fun refresh() {
         val dir = replayDir()
-        val files = dir.listFiles { f -> f.name.startsWith("replay_") && f.name.endsWith(".txt") }
+        files = dir.listFiles { f -> f.name.startsWith("replay_") && f.name.endsWith(".txt") }
             ?.sortedByDescending { it.lastModified() } ?: emptyList()
         list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1,
             files.map { it.name })
         list.setOnItemClickListener { _, _, pos, _ ->
-            val f = files[pos]
-            detail.text = try { f.readText(Charsets.UTF_8) } catch (e: Exception) { e.message }
+            selectedFile = files[pos]
+            detail.text = try { files[pos].readText(Charsets.UTF_8) } catch (e: Exception) { e.message }
         }
     }
 }

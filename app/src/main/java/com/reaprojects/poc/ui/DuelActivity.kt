@@ -183,6 +183,11 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private var victoryWinner = -1
     private var duelSeed: Long = 0L
     private var startingPlayerSaved: Int = 0
+    // S22.1 replay playback
+    private var replayMode: Boolean = false
+    private var replayActions: List<String> = emptyList()
+    private var replayIndex: Int = 0
+    private val replayTick = Runnable { replayStep() }
     private var victoryAwaitingDialog = false
     private var victoryEndDialogShown = false
     private var letteringReady = false
@@ -324,6 +329,11 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         val startingPlayer = intent.getIntExtra(EXTRA_STARTING_PLAYER, 0)
         startingPlayerSaved = startingPlayer
         demoMode = intent.getBooleanExtra(EXTRA_DEMO, false)
+        val replayFile = intent.getStringExtra(EXTRA_REPLAY_FILE)
+        replayMode = replayFile != null
+        if (replayMode && replayFile != null) {
+            parseReplayFile(replayFile)
+        }
 
         // L35 ANR rule: the window goes up FIRST. buildUi performs no
         // file I/O, no bitmap decode and no catalog work, so the first
@@ -477,7 +487,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 poolsHandle = poolsHandle,
                 gameOrdinal = Games.ordinal(game),
                 fullDeck = fullDeck,
-                startingPlayer = startingPlayer,
+                startingPlayer = if (replayMode) startingPlayerSaved else startingPlayer,
                 shuffleDeck = !intent.getBooleanExtra(EXTRA_NO_SHUFFLE, false),
                 collectionHandle = collection.handle,
                 onPersistCollection = { collection.persist() },
@@ -1856,7 +1866,11 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 startFusionFx(zone, pendingFusion)
             }
         }
-        if (!demoMode && state.window.open && state.window.owner == 0 && state.window.zones.isNotEmpty()) {
+        if (replayMode) {
+            // Auto-play: do not show the interactive window popup; the
+            // recorded action (resolve_window / activate_trap) drives it.
+            if (!state.window.open || state.window.owner != 0) dismissPopup()
+        } else if (!demoMode && state.window.open && state.window.owner == 0 && state.window.zones.isNotEmpty()) {
             showWindowPopup(state)
         } else if (!state.window.open || state.window.owner != 0) {
             dismissPopup()
@@ -1905,6 +1919,12 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 { startVictorySequence() },
                 VICTORY_START_DELAY_MS,
             )
+        }
+        // S22.1 replay playback: auto-feed recorded actions when it is the
+        // player's turn, with a small delay so the duel is watchable.
+        if (replayMode && !state.over && state.current == 0 && replayIndex < replayActions.size) {
+            mainHandler.removeCallbacks(replayTick)
+            mainHandler.postDelayed(replayTick, 600L)
         }
     }
 
@@ -1977,6 +1997,73 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             saveReplayFile()
         }
         victoryFx.answer(save)
+    }
+
+    private fun parseReplayFile(path: String) {
+        try {
+            val lines = File(path).readLines(Charsets.UTF_8)
+            var inActions = false
+            val acts = mutableListOf<String>()
+            for (line in lines) {
+                val t = line.trim()
+                if (t == "actions=") { inActions = true; continue }
+                if (inActions) {
+                    if (t.isNotEmpty()) acts.add(t)
+                } else {
+                    when {
+                        t.startsWith("seed=") -> duelSeed = t.substringAfter("=").toLongOrNull() ?: duelSeed
+                        t.startsWith("starting_player=") -> startingPlayerSaved = t.substringAfter("=").toIntOrNull() ?: startingPlayerSaved
+                    }
+                }
+            }
+            replayActions = acts
+        } catch (e: Exception) {
+            replayActions = emptyList()
+        }
+    }
+
+    private fun replayStep() {
+        if (!replayMode || replayIndex >= replayActions.size) return
+        val entry = replayActions[replayIndex]
+        replayIndex++
+        val parts = entry.split(" ")
+        val kind = parts.getOrElse(0) { "" }
+        val a = parts.getOrElse(1) { "0" }.toIntOrNull() ?: 0
+        val b = parts.getOrElse(2) { "0" }.toIntOrNull() ?: 0
+        when (kind) {
+            "summon" -> {
+                val trib = mutableListOf<Int>()
+                for (z in 0..4) if ((b shr z) and 1 == 1) trib.add(z)
+                controller.summonHand(a, trib.toIntArray())
+            }
+            "set_monster" -> {
+                val trib = mutableListOf<Int>()
+                for (z in 0..4) if ((b shr z) and 1 == 1) trib.add(z)
+                controller.setMonster(a, trib.toIntArray())
+            }
+            "set_st" -> controller.setSpellTrap(a)
+            "activate_spell" -> controller.activateSpell(a)
+            "enter_battle" -> controller.enterBattle()
+            "enter_main2" -> controller.enterMain2()
+            "attack" -> controller.attack(a, b)
+            "change_pos" -> controller.changePos(a)
+            "activate_trap" -> controller.activateTrap(a)
+            "resolve_window" -> controller.resolveWindow()
+            "end_turn" -> controller.endTurn()
+            "fusion_summon" -> {
+                // parts: fusion_summon result 0:idx 1:idx ...
+                val result = a
+                val refs = mutableListOf<Int>()
+                for (i in 3 until parts.size) {
+                    val seg = parts[i]
+                    val fromField = if (seg.startsWith("1:")) 1 else 0
+                    val idx = seg.substringAfter(":").toIntOrNull() ?: 0
+                    refs.add(fromField)
+                    refs.add(idx)
+                }
+                controller.fusionSummon(result, refs.toIntArray())
+            }
+        }
     }
 
     private fun saveReplayFile() {
@@ -2979,6 +3066,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
          * deterministically. Default false: real duels always shuffle.
          */
         const val EXTRA_NO_SHUFFLE = "no_shuffle"
+        const val EXTRA_REPLAY_FILE = "replay_file"
 
         /** S21.6: confirm/cancel the manual fusion material step. */
         const val FUSION_EXEC = "fusion_exec"
