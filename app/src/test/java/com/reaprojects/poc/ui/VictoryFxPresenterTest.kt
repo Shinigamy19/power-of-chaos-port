@@ -7,15 +7,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * S22 (T71-T75): the human duel end-of-duel flow measured from
+ * S22: the human duel end-of-duel flow measured from
  * `2026-10-29_04-22-09.mp4` (30 fps content):
  *
  * - LETTERING over the dimmed field (~4.67 s)
  * - REPLAY prompt (waits for the answer)
  * - BURST (~1.37 s)
- * - PRIZE caption + card flip + NUEVO (~4.5 s)
- * - WIPE slat wipe (~0.6 s)
- * - VICTORY screen (terminal, stays until Continuar)
+ * - PRIZE caption + card flip + NUEVO (~5.60 s)
+ * - WIPE slat wipe (~0.47 s)
+ * - VICTORY screen (~6.90 s, talking mouth)
+ * - VANISH fade to black (~0.50 s), then DONE (back to the main menu)
  *
  * Clock injected; assertions read the presenter's own constants.
  */
@@ -56,6 +57,49 @@ class VictoryFxPresenterTest {
         advance(VictoryFxPresenter.WIPE_MS + 5)
         val v = fx.tick()!!
         assertEquals(VictoryFxPresenter.Phase.VICTORY, v.phase)
+    }
+
+    @Test
+    fun `victory screen holds then fades to black and ends`() {
+        fx.start()
+        fx.answer(false)
+        advance(
+            VictoryFxPresenter.BURST_MS + VictoryFxPresenter.PRIZE_MS +
+                VictoryFxPresenter.WIPE_MS + VictoryFxPresenter.VICTORY_MS - 1,
+        )
+        assertEquals(VictoryFxPresenter.Phase.VICTORY, fx.tick()!!.phase)
+
+        advance(2)
+        assertEquals(VictoryFxPresenter.Phase.VANISH, fx.tick()!!.phase)
+
+        advance(VictoryFxPresenter.VANISH_MS + 2)
+        assertEquals(VictoryFxPresenter.Phase.DONE, fx.tick()!!.phase)
+        assertTrue("the sequence reports completion", fx.isDone())
+    }
+
+    @Test
+    fun `measured mouth cycle is bare then m0 then m1 then m0`() {
+        val step = VictoryFxPresenter.MOUTH_STEP_MS
+        assertEquals(0, VictoryFxPresenter.mouthState(0))
+        assertEquals(0, VictoryFxPresenter.mouthState(VictoryFxPresenter.TALK_DELAY_MS - 1))
+        assertEquals(0, VictoryFxPresenter.mouthState(VictoryFxPresenter.TALK_DELAY_MS))
+        assertEquals(1, VictoryFxPresenter.mouthState(VictoryFxPresenter.TALK_DELAY_MS + step))
+        assertEquals(2, VictoryFxPresenter.mouthState(VictoryFxPresenter.TALK_DELAY_MS + 2 * step))
+        assertEquals(1, VictoryFxPresenter.mouthState(VictoryFxPresenter.TALK_DELAY_MS + 3 * step))
+        assertEquals(0, VictoryFxPresenter.mouthState(VictoryFxPresenter.TALK_DELAY_MS + 4 * step))
+        // The talk stops after the measured window and the mouth stays shut.
+        val talkEnd = VictoryFxPresenter.TALK_DELAY_MS + VictoryFxPresenter.TALK_MS
+        assertEquals(0, VictoryFxPresenter.mouthState(talkEnd))
+        assertEquals(0, VictoryFxPresenter.mouthState(talkEnd + 5 * step))
+    }
+
+    @Test
+    fun `measured phase lengths match the capture`() {
+        assertEquals(5600L, VictoryFxPresenter.PRIZE_MS)
+        assertEquals(470L, VictoryFxPresenter.WIPE_MS)
+        assertEquals(6900L, VictoryFxPresenter.VICTORY_MS)
+        assertEquals(500L, VictoryFxPresenter.VANISH_MS)
+        assertEquals(67L, VictoryFxPresenter.MOUTH_STEP_MS)
     }
 
     @Test

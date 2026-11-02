@@ -1,16 +1,20 @@
 ﻿package com.reaprojects.poc.ui
 
 /**
- * S22 (T71-T75): the human duel end-of-duel flow, reproduced from the
- * original capture `2026-10-29_04-22-09.mp4` (30 fps content).
+ * S22: the human duel end-of-duel flow, reproduced from the original
+ * capture `2026-10-29_04-22-09.mp4` (30 fps content).
  *
  * Phases (relative to sequence start):
- *  - LETTERING: dimmed field + "HAS GANADO" lettering, ~4.6 s.
+ *  - LETTERING: dimmed field + "HAS GANADO" lettering, 4.67 s.
  *  - REPLAY: replay-save prompt (waits for the user's answer).
- *  - BURST: particle burst, ~1.4 s.
- *  - PRIZE: caption + card back -> flip -> "NUEVO", ~4.5 s.
- *  - WIPE: slat wipe, ~0.6 s.
- *  - VICTORY: victory screen, stays until the user taps Continuar.
+ *  - BURST: particle burst, 1.37 s.
+ *  - PRIZE: caption + card back -> flip -> "NUEVO", 5.60 s
+ *    (measured 17.23 -> 22.83 in the capture).
+ *  - WIPE: slat wipe, 0.47 s (measured 22.83 -> 23.30).
+ *  - VICTORY: victory screen, 6.90 s (measured 23.50 -> 30.20).
+ *  - VANISH: fade to black, 0.50 s (measured 30.20 -> 30.70).
+ *  - DONE: the caller leaves the screen (the original returns to the
+ *    main menu at 30.80 - no prompt, no dialog).
  *
  * The REPLAY phase is the only one that waits for input; [answer] advances it.
  */
@@ -21,7 +25,7 @@ class VictoryFxPresenter(
     data class VictoryFx(val phase: Phase, val progress: Float)
 
     enum class Phase {
-        LETTERING, REPLAY, BURST, PRIZE, WIPE, VICTORY,
+        LETTERING, REPLAY, BURST, PRIZE, WIPE, VICTORY, VANISH, DONE,
     }
 
     private var startAt = 0L
@@ -51,7 +55,7 @@ class VictoryFxPresenter(
         val now = clock()
         val elapsed = now - startAt
 
-        // LETTERING: ~4.6 s (until the replay prompt opens).
+        // LETTERING: 4.67 s (until the replay prompt opens).
         if (!replayAnswered) {
             if (elapsed < LETTERING_MS) {
                 return VictoryFx(Phase.LETTERING, elapsed.toFloat() / LETTERING_MS)
@@ -60,21 +64,24 @@ class VictoryFxPresenter(
         }
 
         val sinceReplay = now - replayAt
-        val burstStart = 0L
-        val burstEnd = BURST_MS
-        val prizeStart = burstEnd
+        val prizeStart = BURST_MS
         val prizeEnd = prizeStart + PRIZE_MS
-        val wipeStart = prizeEnd
-        val wipeEnd = wipeStart + WIPE_MS
+        val wipeEnd = prizeEnd + WIPE_MS
+        val victoryEnd = wipeEnd + VICTORY_MS
+        val vanishEnd = victoryEnd + VANISH_MS
 
         return when {
-            sinceReplay < burstEnd ->
+            sinceReplay < prizeStart ->
                 VictoryFx(Phase.BURST, sinceReplay.toFloat() / BURST_MS)
             sinceReplay < prizeEnd ->
                 VictoryFx(Phase.PRIZE, (sinceReplay - prizeStart).toFloat() / PRIZE_MS)
             sinceReplay < wipeEnd ->
-                VictoryFx(Phase.WIPE, (sinceReplay - wipeStart).toFloat() / WIPE_MS)
-            else -> VictoryFx(Phase.VICTORY, 1f)
+                VictoryFx(Phase.WIPE, (sinceReplay - prizeEnd).toFloat() / WIPE_MS)
+            sinceReplay < victoryEnd ->
+                VictoryFx(Phase.VICTORY, (sinceReplay - wipeEnd).toFloat() / VICTORY_MS)
+            sinceReplay < vanishEnd ->
+                VictoryFx(Phase.VANISH, (sinceReplay - victoryEnd).toFloat() / VANISH_MS)
+            else -> VictoryFx(Phase.DONE, 1f)
         }
     }
 
@@ -84,7 +91,13 @@ class VictoryFxPresenter(
         return f.phase == Phase.VICTORY
     }
 
-    /** Ms until the next timer-driven phase boundary; null when idle/done/waiting. */
+    /** True once the sequence has played out and the caller must leave. */
+    fun isDone(): Boolean {
+        val f = tick() ?: return false
+        return f.phase == Phase.DONE
+    }
+
+    /** Ms until the next timer-driven phase boundary; null when idle/waiting. */
     fun dueInMs(): Long? {
         if (!active) return null
         val now = clock()
@@ -94,15 +107,45 @@ class VictoryFxPresenter(
             return null // waiting for the replay answer
         }
         val sinceReplay = now - replayAt
-        val boundaries = listOf(BURST_MS, BURST_MS + PRIZE_MS, BURST_MS + PRIZE_MS + WIPE_MS)
+        val boundaries = listOf(
+            BURST_MS,
+            BURST_MS + PRIZE_MS,
+            BURST_MS + PRIZE_MS + WIPE_MS,
+            BURST_MS + PRIZE_MS + WIPE_MS + VICTORY_MS,
+            BURST_MS + PRIZE_MS + WIPE_MS + VICTORY_MS + VANISH_MS,
+        )
         return boundaries.firstOrNull { it > sinceReplay }?.let { it - sinceReplay }?.coerceAtLeast(1L)
     }
 
     companion object {
         const val LETTERING_MS = 4670L
         const val BURST_MS = 1370L
-        const val PRIZE_MS = 4500L
-        const val WIPE_MS = 600L
+        const val PRIZE_MS = 5600L
+        const val WIPE_MS = 470L
+        const val VICTORY_MS = 6900L
+        const val VANISH_MS = 500L
+
+        /**
+         * Bust face animation, measured on the capture (T-new): the bubble
+         * appears 0.60 s into the victory screen and the mouth cycles
+         * `bare -> m_0 -> m_1 -> m_0`, 2 frames (67 ms) per state, 267 ms
+         * period, for 4.94 s (24.13 .. 29.07 in the capture).
+         */
+        const val TALK_DELAY_MS = 600L
+        const val TALK_MS = 4940L
+        const val MOUTH_STEP_MS = 67L
+
+        /** 0 = bare bust, 1 = `win_m_0`, 2 = `win_m_1`. */
+        fun mouthState(elapsedMs: Long): Int {
+            val t = elapsedMs - TALK_DELAY_MS
+            if (t < 0 || t >= TALK_MS) return 0
+            return when ((t / MOUTH_STEP_MS).toInt() % 4) {
+                1 -> 1
+                2 -> 2
+                3 -> 1
+                else -> 0
+            }
+        }
 
         const val SLAT_PITCH = 16
         const val SLAT_STAGGER = 0.5f

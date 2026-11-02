@@ -175,10 +175,16 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private lateinit var prizeNuevo: ImageView
     // S22 replay prompt dialog views
     private lateinit var replayDialog: ImageView
-    private lateinit var replayYes: ImageView
-    private lateinit var replayNo: ImageView
-    // S22 victory screen bubble
+    private lateinit var replayYes: View
+    private lateinit var replayNo: View
+    // S22 victory screen layers (scene script bust_up/win.txt)
     private lateinit var victoryBubble: ImageView
+    private lateinit var victoryBust: ImageView
+    private lateinit var victoryEyes: ImageView
+    private lateinit var victoryLetter: ImageView
+    private lateinit var victoryMouth: ImageView
+    // index 1 = win_m_0, 2 = win_m_1 (0 = bare bust, no overlay)
+    private var victoryMouthArt: Array<Bitmap?> = arrayOfNulls(3)
     private val victoryTick = Runnable { runVictoryTick() }
     private var victoryWinner = -1
     private var duelSeed: Long = 0L
@@ -188,8 +194,6 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
     private var replayActions: List<String> = emptyList()
     private var replayIndex: Int = 0
     private val replayTick = Runnable { replayStep() }
-    private var victoryAwaitingDialog = false
-    private var victoryEndDialogShown = false
     private var letteringReady = false
 
     /** Armed human attack awaiting engine resolution (-1 = none). */
@@ -499,6 +503,27 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             )
         }
         controller.start()
+        // Verification hook for the S22 end-of-duel flow: exercising it
+        // normally needs a full won duel, so `--ez victory_demo true`
+        // jumps straight to the victory screen with the first collection
+        // card as the revealed prize. No effect on a normal duel.
+        if (intent.getBooleanExtra(EXTRA_VICTORY_DEMO, false)) {
+            mainHandler.postDelayed(
+                {
+                    victoryWinner = 0
+                    val ids = collection.copiesById().keys
+                    pendingReward = intArrayOf(if (ids.isEmpty()) 0 else ids.first())
+                    startVictorySequence()
+                    // The prompt blocks the sequence on a real tap; the hook
+                    // answers "NO" so the run is deterministic.
+                    mainHandler.postDelayed(
+                        { if (victoryFx.replayPending) onReplayAnswer(false) },
+                        VictoryFxPresenter.LETTERING_MS + 400L,
+                    )
+                },
+                VICTORY_START_DELAY_MS,
+            )
+        }
     }
 
     override fun onDestroy() {
@@ -930,6 +955,28 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             victoryBg,
             frameLayout(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
         )
+        // S22 victory screen: the scene script `bust_up/win.txt` lists the
+        // layers in draw order with their frame rects - background, bust,
+        // eyes, lettering, speech bubble, mouth - so they are added here in
+        // that same order, above the wipe and the wall.
+        victoryBust = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY; visibility = View.GONE
+            isClickable = false; isFocusable = false
+        }
+        frameContainer.addView(victoryBust, frameLayout(0f, 0f, 504f, 600f))
+        victoryEyes = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY; visibility = View.GONE
+            isClickable = false; isFocusable = false
+        }
+        frameContainer.addView(victoryEyes, frameLayout(220f, 180f, 108f, 40f))
+        victoryLetter = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY; visibility = View.GONE
+            isClickable = false; isFocusable = false
+        }
+        frameContainer.addView(
+            victoryLetter,
+            frameLayout(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
+        )
 
         // S22 prize reveal views (hidden until the PRIZE phase).
         prizeCaption = ImageView(this).apply {
@@ -952,30 +999,34 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             isClickable = false; isFocusable = false
         }
         frameContainer.addView(prizeNuevo, frameLayout(329f, 379f, 139f, 45f))
-        // S22 replay prompt dialog (hidden until the REPLAY phase).
+        // S22 replay prompt dialog: ONE bitmap ships the whole window with
+        // its Spanish question and both framed labels
+        // (`deck_c/replay_s/w_replay_q.bmp`, 386x88, magenta outline matte).
+        // Template match against the capture at 15.20 s: MAE 10.33 at
+        // design (207,384); the label boxes sit at (314,440) 75x19 and
+        // (409,440) 77x19 (asset columns 107 and 202, row 56).
         replayDialog = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_XY; visibility = View.GONE
             isClickable = false; isFocusable = false
         }
-        frameContainer.addView(replayDialog, frameLayout(210f, 382f, 363f, 208f))
-        replayYes = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER; visibility = View.GONE
-            isClickable = true; isFocusable = true
-            setOnClickListener { onReplayAnswer(true) }
-        }
-        frameContainer.addView(replayYes, frameLayout(315f, 432f, 70f, 26f))
-        replayNo = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER; visibility = View.GONE
-            isClickable = true; isFocusable = true
-            setOnClickListener { onReplayAnswer(false) }
-        }
-        frameContainer.addView(replayNo, frameLayout(420f, 432f, 70f, 26f))
-        // S22 victory bubble overlay.
+        frameContainer.addView(replayDialog, frameLayout(207f, 384f, 386f, 88f))
+        replayYes = replayChoiceArea { onReplayAnswer(true) }
+        frameContainer.addView(replayYes, frameLayout(314f, 440f, 75f, 19f))
+        replayNo = replayChoiceArea { onReplayAnswer(false) }
+        frameContainer.addView(replayNo, frameLayout(409f, 440f, 77f, 19f))
+        // S22 victory bubble overlay: last in the 800x600 layer order, above
+        // the bust. Frame rect (346,35) from `bust_up/win.txt` (`346035`).
         victoryBubble = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER; visibility = View.GONE
             isClickable = false; isFocusable = false
         }
-        frameContainer.addView(victoryBubble, frameLayout(345f, 38f, 417f, 224f))
+        frameContainer.addView(victoryBubble, frameLayout(346f, 35f, 417f, 224f))
+        // The talking mouth sits on top of everything (24x24 at 256,232).
+        victoryMouth = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY; visibility = View.GONE
+            isClickable = false; isFocusable = false
+        }
+        frameContainer.addView(victoryMouth, frameLayout(256f, 232f, 24f, 24f))
 
         setContentView(root)
         // Full-bleed per-axis scale (L38), applied ONCE per laid-out size
@@ -1907,14 +1958,11 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             }
         } else if (state.over && !dialogShown) {
             // T37 (S13.6): the human duel plays the measured end
-            // sequence first (lettering -> slat wipe -> hieroglyph
-            // wall, k315..k322) and the same dialogs fire at its end
-            // (the win cut-in bust plays during the start delay:
-            // WIN_MS 1600 + its fade). pendingReward is captured the
-            // moment the state lands, so deferring is safe.
+            // sequence first (lettering -> replay prompt -> burst ->
+            // prize -> slat wipe -> victory screen -> main menu).
+            // pendingReward is captured the moment the state lands.
             dialogShown = true
             victoryWinner = state.winner
-            victoryAwaitingDialog = true
             mainHandler.postDelayed(
                 { startVictorySequence() },
                 VICTORY_START_DELAY_MS,
@@ -1971,22 +2019,30 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         )
         letteringReady = art != null
         if (art != null) victoryLettering.setImageBitmap(art)
-        // S22 victory screen layers.
+        // S22 victory screen layers, in `bust_up/win.txt` order.
         victoryBg.setImageBitmap(chromeArt.loadColorKey("bust_up/win/win04#"))
-        victoryBubble.setImageBitmap(chromeArt.loadColorKey("bust_up/win/win_f00#s"))
+        victoryBust.setImageBitmap(chromeArt.loadColorKey("bust_up/win/win00#"))
+        victoryEyes.setImageBitmap(chromeArt.loadColorKey("bust_up/win/win_e_1"))
+        // win03s is an RGBA overlay (alpha <= 105): it must keep its alpha.
+        victoryLetter.setImageBitmap(chromeArt.load("bust_up/win/win03s"))
+        // The bubble measured on the capture: `lose_f02#s` at (346,35).
+        victoryBubble.setImageBitmap(chromeArt.loadColorKey("bust_up/win/lose_f02#s"))
+        victoryMouthArt[1] = chromeArt.loadColorKey("bust_up/win/win_m_0")
+        victoryMouthArt[2] = chromeArt.loadColorKey("bust_up/win/win_m_1")
         // Prize assets.
         prizeCaption.setImageBitmap(chromeArt.load("duel/get/you_get_s1"))
         prizeNuevo.setImageBitmap(chromeArt.load("duel/get/card_new_s"))
-        replayDialog.setImageBitmap(chromeArt.load("duel/dialog/back"))
-        replayYes.setImageBitmap(chromeArt.load("duel/dialog/yes_s_n"))
-        replayNo.setImageBitmap(chromeArt.load("duel/dialog/no_s_n"))
+        // The whole replay-prompt window (question + framed labels) is one
+        // bitmap; its magenta outline matte is keyed out.
+        replayDialog.setImageBitmap(
+            chromeArt.loadKeyed("deck_c/replay_s/w_replay_q", REPLAY_MATTE),
+        )
         // The reward card is the revealed prize card.
         val rewardId = (pendingReward ?: intArrayOf()).firstOrNull()
         if (rewardId != null) {
             prizeCard.setImageBitmap(fullArt(rewardId))
             prizeName.text = catalogById[rewardId]?.name ?: "Carta #$rewardId"
         }
-        victoryEndDialogShown = false
         victoryFx.start()
         mainHandler.removeCallbacks(victoryTick)
         mainHandler.post(victoryTick)
@@ -2099,7 +2155,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 victoryDim.visibility = View.VISIBLE
                 victoryWipe.visibility = View.GONE
                 victoryBg.visibility = View.GONE
-                victoryBubble.visibility = View.GONE
+                hideVictoryScreen()
                 hidePrize(); hideReplayDialog()
             }
             VictoryFxPresenter.Phase.REPLAY -> {
@@ -2107,7 +2163,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 victoryDim.visibility = View.VISIBLE
                 victoryWipe.visibility = View.GONE
                 victoryBg.visibility = View.GONE
-                victoryBubble.visibility = View.GONE
+                hideVictoryScreen()
                 hidePrize()
                 replayDialog.visibility = View.VISIBLE
                 replayYes.visibility = View.VISIBLE
@@ -2118,7 +2174,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 victoryDim.visibility = View.GONE
                 victoryWipe.visibility = View.GONE
                 victoryBg.visibility = View.GONE
-                victoryBubble.visibility = View.GONE
+                hideVictoryScreen()
                 hideReplayDialog(); hidePrize()
                 // Burst is approximated with the star particles already in
                 // the field view; nothing extra to draw here.
@@ -2128,7 +2184,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 victoryDim.visibility = View.GONE
                 victoryWipe.visibility = View.GONE
                 victoryBg.visibility = View.GONE
-                victoryBubble.visibility = View.GONE
+                hideVictoryScreen()
                 hideReplayDialog()
                 showPrize(frame.progress)
             }
@@ -2139,7 +2195,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 victoryWipe.wipeProgress = frame.progress
                 victoryWipe.invalidate()
                 victoryBg.visibility = View.GONE
-                victoryBubble.visibility = View.GONE
+                hideVictoryScreen()
                 hideReplayDialog(); hidePrize()
             }
             VictoryFxPresenter.Phase.VICTORY -> {
@@ -2148,20 +2204,58 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 victoryWipe.visibility = View.VISIBLE
                 victoryWipe.wipeProgress = 1f
                 victoryWipe.invalidate()
+                // The original shows no prompt here: the screen holds for
+                // 6.90 s and then fades to the main menu by itself.
+                setVictoryScreenAlpha(1f)
                 victoryBg.visibility = View.VISIBLE
-                victoryBg.alpha = 1f
+                victoryBust.visibility = View.VISIBLE
+                victoryEyes.visibility = View.VISIBLE
+                victoryLetter.visibility = View.VISIBLE
                 victoryBubble.visibility = View.VISIBLE
-                hideReplayDialog(); hidePrize()
-                if (!victoryEndDialogShown && victoryAwaitingDialog) {
-                    victoryEndDialogShown = true
-                    victoryAwaitingDialog = false
-                    showEndDialog("Continuar", "")
+                // Measured talking mouth: bare -> m_0 -> m_1 -> m_0.
+                val elapsed = (frame.progress * VictoryFxPresenter.VICTORY_MS).toLong()
+                val mouth = VictoryFxPresenter.mouthState(elapsed)
+                val art = if (mouth == 0) null else victoryMouthArt[mouth]
+                if (art != null) {
+                    victoryMouth.setImageBitmap(art)
+                    victoryMouth.visibility = View.VISIBLE
+                } else {
+                    victoryMouth.visibility = View.GONE
                 }
+                hideReplayDialog(); hidePrize()
+            }
+            VictoryFxPresenter.Phase.VANISH -> {
+                // 0.50 s fade to black before leaving for the main menu.
+                setVictoryScreenAlpha(1f - frame.progress)
+            }
+            VictoryFxPresenter.Phase.DONE -> {
+                mainHandler.removeCallbacks(victoryTick)
+                finish()
+                return
             }
         }
-        if (frame.phase == VictoryFxPresenter.Phase.VICTORY) return
+        if (frame.phase == VictoryFxPresenter.Phase.DONE) return
         val due = victoryFx.dueInMs()
         mainHandler.postDelayed(victoryTick, if (due != null) due.coerceAtMost(16L) else 16L)
+    }
+
+    /** Hides every S22 victory-screen layer and restores its alpha. */
+    private fun hideVictoryScreen() {
+        setVictoryScreenAlpha(1f)
+        victoryBust.visibility = View.GONE
+        victoryEyes.visibility = View.GONE
+        victoryLetter.visibility = View.GONE
+        victoryBubble.visibility = View.GONE
+        victoryMouth.visibility = View.GONE
+    }
+
+    private fun setVictoryScreenAlpha(alpha: Float) {
+        victoryBg.alpha = alpha
+        victoryBust.alpha = alpha
+        victoryEyes.alpha = alpha
+        victoryLetter.alpha = alpha
+        victoryBubble.alpha = alpha
+        victoryMouth.alpha = alpha
     }
 
     private fun showPrize(progress: Float) {
@@ -2190,6 +2284,19 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         replayDialog.visibility = View.GONE
         replayYes.visibility = View.GONE
         replayNo.visibility = View.GONE
+    }
+
+    /**
+     * S22: the replay-prompt hit area. The window bitmap already bakes the
+     * framed "SÍ"/"NO" labels, so the views are invisible targets over the
+     * measured boxes: (314,440) 75x19 and (409,440) 77x19.
+     */
+    private fun replayChoiceArea(onClick: () -> Unit): View = View(this).apply {
+        setBackgroundColor(Color.TRANSPARENT)
+        visibility = View.GONE
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { onClick() }
     }
 
     /**
@@ -3050,6 +3157,13 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
         /** T37: delay before the end sequence (WIN_MS 1600 + cut-in fade). */
         private const val VICTORY_START_DELAY_MS = 1800L
+
+    /**
+     * S22 replay prompt: the matte of `deck_c/replay_s/w_replay_q.bmp`,
+     * sampled from its four corners (181,65,255) - not one of the two
+     * canonical keys, so it is passed explicitly.
+     */
+    private const val REPLAY_MATTE = 0xFFB541FF.toInt()
         const val EXTRA_AI_LEVEL = "ai_level"
         const val EXTRA_FULL_DECK = "full_deck"
 
@@ -3067,6 +3181,9 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
          */
         const val EXTRA_NO_SHUFFLE = "no_shuffle"
         const val EXTRA_REPLAY_FILE = "replay_file"
+
+        /** Verification hook: jumps straight to the S22 victory screen. */
+        const val EXTRA_VICTORY_DEMO = "victory_demo"
 
         /** S21.6: confirm/cancel the manual fusion material step. */
         const val FUSION_EXEC = "fusion_exec"
