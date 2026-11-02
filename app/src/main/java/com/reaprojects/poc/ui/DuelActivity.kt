@@ -3158,12 +3158,13 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         /** T37: delay before the end sequence (WIN_MS 1600 + cut-in fade). */
         private const val VICTORY_START_DELAY_MS = 1800L
 
-    /**
-     * S22 replay prompt: the matte of `deck_c/replay_s/w_replay_q.bmp`,
-     * sampled from its four corners (181,65,255) - not one of the two
-     * canonical keys, so it is passed explicitly.
-     */
-    private const val REPLAY_MATTE = 0xFFB541FF.toInt()
+        /**
+         * S22 replay prompt: the matte of `deck_c/replay_s/w_replay_q.bmp`,
+         * sampled from its four corners (181,65,255) - not one of the two
+         * canonical keys, so it is passed explicitly.
+         */
+        private const val REPLAY_MATTE = 0xFFB541FF.toInt()
+
         const val EXTRA_AI_LEVEL = "ai_level"
         const val EXTRA_FULL_DECK = "full_deck"
 
