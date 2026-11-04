@@ -3,6 +3,7 @@ package com.reaprojects.poc.deck
 import com.reaprojects.poc.fake.FakeEngine
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -92,6 +93,18 @@ class DeckBytesTest {
     }
 
     /** Raw .ydc: version 1 + 7 header bytes + three length-prefixed u16 blocks. */
+
+    @Test
+    fun `encode round trips through decode`() {
+        val main = listOf(1, 2, 3)
+        val fusion = listOf(408)
+        val bytes = DeckBytes.encode(main.toIntArray(), fusion.toIntArray())
+        val decoded = DeckBytes.decode(engine, bytes)
+        assertNotNull(decoded)
+        assertArrayEquals(main.toIntArray(), decoded!!.first)
+        assertArrayEquals(fusion.toIntArray(), decoded.second)
+    }
+
     private fun rawYdc(main: List<Int>, fusion: List<Int> = emptyList()): ByteArray {
         val out = ArrayList<Byte>()
         out.add(1)

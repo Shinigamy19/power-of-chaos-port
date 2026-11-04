@@ -14,6 +14,26 @@ import com.reaprojects.poc.engine.EngineBridge
 object DeckBytes {
 
     /**
+     * Encodes [mainIds] and [fusionIds] into the packed .ydc layout the
+     * engine's parseYdc reads (`u16 main-count + main ids + u16 fusion-count
+     * + fusion ids`). Used by the deck editor's Export action.
+     */
+    fun encode(mainIds: IntArray, fusionIds: IntArray): ByteArray {
+        val out = ArrayList<Byte>()
+        out.add(1)
+        repeat(7) { out.add(0) }
+        for (block in listOf(mainIds.toList(), fusionIds.toList(), emptyList())) {
+            out.add((block.size and 0xFF).toByte())
+            out.add(((block.size shr 8) and 0xFF).toByte())
+            for (id in block) {
+                out.add((id and 0xFF).toByte())
+                out.add(((id shr 8) and 0xFF).toByte())
+            }
+        }
+        return out.toByteArray()
+    }
+
+    /**
      * Main-deck ids of a raw .ydc, read through the engine parser (the same
      * accept/reject rules the duel itself uses). Null when the image does
      * not parse.

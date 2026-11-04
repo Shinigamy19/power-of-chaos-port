@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
@@ -394,12 +395,12 @@ class DeckEditorActivity : Activity() {
         // Export / Import / Back at their btn_*.txt coordinates; styled
         // text until the original art loads (text fallback, S11 spec).
         val btns = Games.deckButtons(game)
-        exportBtn = navButton("Exportar", 95, 28) { saveDeck() }
+        exportBtn = navButton("Exportar", 95, 28) { launchExport() }
         frameContainer.addView(
             exportBtn,
             frameLayoutParams(btns.exportX.toFloat(), btns.exportY.toFloat(), 95f, 28f),
         )
-        importBtn = navButton("Importar", 95, 28) { reloadDeck() }
+        importBtn = navButton("Importar", 95, 28) { launchImport() }
         frameContainer.addView(
             importBtn,
             frameLayoutParams(btns.importX.toFloat(), btns.importY.toFloat(), 95f, 28f),
@@ -949,6 +950,62 @@ class DeckEditorActivity : Activity() {
         Toast.makeText(this, "Mazo recargado del guardado.", Toast.LENGTH_SHORT).show()
     }
 
+    private fun launchExport() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_TITLE, "$game.ydc")
+        }
+        startActivityForResult(intent, REQUEST_EXPORT)
+    }
+
+    private fun exportToFile(uri: Uri) {
+        try {
+            val bytes = DeckBytes.encode(deckCards().toIntArray(), fusionCards().toIntArray())
+            contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+            Toast.makeText(this, "Mazo exportado (${bytes.size} bytes).", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "No se pudo exportar: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun launchImport() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        startActivityForResult(intent, REQUEST_IMPORT)
+    }
+
+    private fun importFromFile(uri: Uri) {
+        try {
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return
+            val decoded = DeckBytes.decode(NativeEngine, bytes)
+            if (decoded == null) {
+                Toast.makeText(this, "Archivo no válido: no se pudo leer el mazo.", Toast.LENGTH_SHORT).show()
+                return
+            }
+            deckCounts = decoded.first.toList().groupingBy { it }.eachCount()
+            fusionCounts = decoded.second.toList().groupingBy { it }.eachCount()
+            sideCounts = emptyMap()
+            loadedDeck = null
+            renderAll()
+            Toast.makeText(this, "Mazo importado: ${decoded.first.size} cartas.", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "No se pudo importar: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        when (requestCode) {
+            REQUEST_EXPORT -> exportToFile(uri)
+            REQUEST_IMPORT -> importFromFile(uri)
+        }
+    }
+
     private fun persist(cards: List<Int>, fusion: List<Int>, side: List<Int> = emptyList()) {
         deckStore.save(game, cards, fusion, side)
         val suffix = buildString {
@@ -962,6 +1019,8 @@ class DeckEditorActivity : Activity() {
 
     companion object {
         const val EXTRA_GAME = "game"
+        const val REQUEST_EXPORT = 9001
+        const val REQUEST_IMPORT = 9002
 
         fun start(context: android.content.Context, game: String) {
             context.startActivity(
