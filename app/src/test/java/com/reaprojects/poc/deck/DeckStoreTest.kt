@@ -22,7 +22,7 @@ class DeckStoreTest {
         val file = File(decksDir, "yugi.json")
         assertTrue("deck file must live at decks/<game>.json", file.isFile)
         assertEquals(
-            """{"format":2,"game":"yugi","cards":[1,2,3],"fusion":[]}""",
+            """{"format":2,"game":"yugi","cards":[1,2,3],"fusion":[],"side":[]}""",
             file.readText(Charsets.UTF_8),
         )
 
@@ -39,7 +39,7 @@ class DeckStoreTest {
         store.save("yugi", listOf(1, 2, 3), listOf(408))
 
         val text = File(decksDir, "yugi.json").readText(Charsets.UTF_8)
-        assertEquals("""{"format":2,"game":"yugi","cards":[1,2,3],"fusion":[408]}""", text)
+        assertEquals("""{"format":2,"game":"yugi","cards":[1,2,3],"fusion":[408],"side":[]}""", text)
 
         val deck = (store.load("yugi") as LoadResult.Loaded).deck
         assertEquals(listOf(1, 2, 3), deck.cards)
@@ -99,4 +99,17 @@ class DeckStoreTest {
             .writeText("""{"format":3,"game":"yugi","cards":[1]}""", Charsets.UTF_8)
         assertEquals(LoadResult.Corrupt, DeckStore(decksDir).load("yugi"))
     }
+
+    @Test
+    fun `side deck round trips as its own block`() {
+        val store = DeckStore(decksDir)
+        store.save("yugi", listOf(1, 2, 3), listOf(408), listOf(5, 6))
+
+        val text = File(decksDir, "yugi.json").readText(Charsets.UTF_8)
+        assertEquals("""{"format":2,"game":"yugi","cards":[1,2,3],"fusion":[408],"side":[5,6]}""", text)
+
+        val deck = (store.load("yugi") as LoadResult.Loaded).deck
+        assertEquals(listOf(5, 6), deck.side)
+    }
+
 }

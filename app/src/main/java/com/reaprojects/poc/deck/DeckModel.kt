@@ -19,6 +19,8 @@ data class DeckModel(
     val game: String,
     val cards: List<Int>,
     val fusion: List<Int> = emptyList(),
+    /** Side Deck (S11.4): 0..15 cards, any type, swap between duels. */
+    val side: List<Int> = emptyList(),
 ) {
 
     fun encode(): String = buildString {
@@ -27,6 +29,8 @@ data class DeckModel(
         if (format >= FORMAT) {
             append(""","fusion":""")
             append(ids(fusion))
+            append(""","side":""")
+            append(ids(side))
         }
         append('}')
     }
@@ -54,7 +58,8 @@ data class DeckModel(
             val cards = readIds(obj, "cards", required = true)
             // Format 1 has no fusion block; an explicit empty one is fine too.
             val fusion = readIds(obj, "fusion", required = false)
-            return DeckModel(format, game, cards, fusion)
+            val side = readIds(obj, "side", required = false)
+            return DeckModel(format, game, cards, fusion, side)
         }
 
         private fun readIds(obj: Map<*, *>, key: String, required: Boolean): List<Int> {
@@ -109,8 +114,8 @@ class DeckStore(private val dir: File) {
         fileFor(deck.game).writeText(deck.encode(), Charsets.UTF_8)
     }
 
-    fun save(game: String, cards: List<Int>, fusion: List<Int> = emptyList()) =
-        save(DeckModel(DeckModel.FORMAT, game, cards, fusion))
+    fun save(game: String, cards: List<Int>, fusion: List<Int> = emptyList(), side: List<Int> = emptyList()) =
+        save(DeckModel(DeckModel.FORMAT, game, cards, fusion, side))
 
     companion object {
         /** The app-wide deck directory: `<filesDir>/decks`. */

@@ -146,9 +146,42 @@ object DeckValidator {
         return if (errors.isEmpty()) ValidationResult.VALID else ValidationResult(false, errors)
     }
 
+    const val MAX_SIDE_CARDS = 15
+
+    /**
+     * Validates the Side Deck (S11.4): 0..15 cards, max 3 copies, forward-only
+     * pool. Any card type is allowed (the Side Deck is unrestricted by type).
+     */
+    fun validateSide(
+        side: List<Int>,
+        poolMaskById: Map<Int, Int>,
+        gameBit: Int,
+    ): ValidationResult {
+        if (side.isEmpty()) return ValidationResult.VALID
+        val errors = mutableListOf<String>()
+        if (side.size > MAX_SIDE_CARDS) {
+            errors += "El mazo lateral tiene ${side.size} cartas; máximo $MAX_SIDE_CARDS."
+        }
+        val counts = side.groupingBy { it }.eachCount()
+        for ((id, copies) in counts.toSortedMap()) {
+            if (copies > MAX_COPIES) {
+                errors += "La carta #$id tiene $copies copias en el mazo lateral (máximo $MAX_COPIES)."
+            }
+        }
+        val illegal = side.distinct()
+            .filter { id ->
+                val mask = poolMaskById[id]
+                mask == null || (mask and gameBit) == 0
+            }
+            .sorted()
+        if (illegal.isNotEmpty()) {
+            errors += "Fuera del pool de este juego (mazo lateral): #" +
+                illegal.joinToString(", #") + "."
+        }
+        return if (errors.isEmpty()) ValidationResult.VALID else ValidationResult(false, errors)
+    }
     /**
      * Deck status line for the game-select screen — the four observable
-     * states: no deck, corrupt file, valid deck, rejected deck (with the
      * origin game and the specific illegal ids when it came from another
      * game's file).
      */

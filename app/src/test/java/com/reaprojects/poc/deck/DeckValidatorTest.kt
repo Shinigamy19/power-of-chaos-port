@@ -235,4 +235,36 @@ class DeckValidatorTest {
         val plan = DeckValidator.plan(result, "yugi", masks, yugiBit) as PlayerDeckPlan.UseIds
         assertEquals(0, plan.fusionIds.size)
     }
+
+    // --------------------------------------------------------------- validateSide
+
+    @Test
+    fun `side deck empty is valid`() {
+        assertEquals(ValidationResult.VALID, DeckValidator.validateSide(emptyList(), masks, yugiBit))
+    }
+
+    @Test
+    fun `side deck up to 15 cards is valid`() {
+        val side = (1..15).toList()
+        assertTrue(DeckValidator.validateSide(side, masks, yugiBit).ok)
+    }
+
+    @Test
+    fun `side deck over 15 cards is invalid`() {
+        val side = (1..16).toList()
+        assertFalse(DeckValidator.validateSide(side, masks, yugiBit).ok)
+    }
+
+    @Test
+    fun `side deck enforces the 3-copy cap`() {
+        val side = listOf(1, 1, 1, 1)
+        assertFalse(DeckValidator.validateSide(side, masks, yugiBit).ok)
+    }
+
+    @Test
+    fun `side deck rejects cards outside the pool`() {
+        val side = listOf(201) // joey-only
+        assertFalse(DeckValidator.validateSide(side, masks, yugiBit).ok)
+    }
+
 }

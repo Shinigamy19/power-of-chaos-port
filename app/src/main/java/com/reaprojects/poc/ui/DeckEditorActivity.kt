@@ -92,6 +92,9 @@ class DeckEditorActivity : Activity() {
 
     /** Fusion Deck as id -> copy count (S19.4: never counted in the 40..60). */
     private var fusionCounts: Map<Int, Int> = emptyMap()
+
+    /** Side Deck as id -> copy count (S11.4: 0..15, swap between duels). */
+    private var sideCounts: Map<Int, Int> = emptyMap()
     private var ownedOnlyOn = false
 
     /** Browser state (S11.4): current type section + page inside it. */
@@ -193,6 +196,7 @@ class DeckEditorActivity : Activity() {
             // Grouped by id (the duel shuffles decks — order is cosmetic).
             deckCounts = result.deck.cards.groupingBy { it }.eachCount()
             fusionCounts = result.deck.fusion.groupingBy { it }.eachCount()
+            sideCounts = result.deck.side.groupingBy { it }.eachCount()
             return
         }
         loadedDeck = null
@@ -204,10 +208,12 @@ class DeckEditorActivity : Activity() {
         if (starter == null) {
             deckCounts = emptyMap()
             fusionCounts = emptyMap()
+            sideCounts = emptyMap()
             return
         }
         deckCounts = starter.first.toList().groupingBy { it }.eachCount()
         fusionCounts = starter.second.toList().groupingBy { it }.eachCount()
+        sideCounts = emptyMap()
         topUpCollectionWithStarter()
     }
 
@@ -221,6 +227,9 @@ class DeckEditorActivity : Activity() {
         val wanted = LinkedHashMap<Int, Int>()
         deckCounts.forEach { (id, count) -> wanted[id] = count }
         fusionCounts.forEach { (id, count) ->
+            wanted[id] = maxOf(wanted[id] ?: 0, count)
+        }
+        sideCounts.forEach { (id, count) ->
             wanted[id] = maxOf(wanted[id] ?: 0, count)
         }
         if (wanted.isEmpty()) return
@@ -243,9 +252,16 @@ class DeckEditorActivity : Activity() {
     private fun fusionCards(): List<Int> =
         fusionCounts.flatMap { (id, count) -> List(count) { id } }
 
-    /** Counts the browser shows for the ACTIVE section (main vs fusion deck). */
+    private fun sideCards(): List<Int> =
+        sideCounts.flatMap { (id, count) -> List(count) { id } }
+
+    /** Counts the browser shows for the ACTIVE section (main vs fusion vs side deck). */
     private fun browserCounts(): Map<Int, Int> =
-        if (section == DeckSection.FUSION) fusionCounts else deckCounts
+        when (section) {
+            DeckSection.FUSION -> fusionCounts
+            DeckSection.SIDE -> sideCounts
+            else -> deckCounts
+        }
 
     /** S10: cross-game deck load surfaces the exact illegal ids. */
     private fun maybeShowCrossGameDialog() {
@@ -268,6 +284,7 @@ class DeckEditorActivity : Activity() {
             .setNegativeButton("Descartar mazo") { _, _ ->
                 deckCounts = emptyMap()
                 fusionCounts = emptyMap()
+                sideCounts = emptyMap()
                 loadedDeck = null
                 renderAll()
             }
@@ -602,7 +619,7 @@ class DeckEditorActivity : Activity() {
             deckListContent.addView(rowText(fusionValidation.message, false, 9f))
         }
         val grouped = DeckEditorPresenter.sectionedDeckRows(names, deckCounts, typeById, subTypeById)
-        if (grouped.isEmpty() && fusionCounts.isEmpty()) {
+        if (grouped.isEmpty() && fusionCounts.isEmpty() && sideCounts.isEmpty()) {
             deckListContent.addView(
                 rowText("Sin cartas: toca una carta del navegador para agregarla.", bold = false, 10f),
             )
@@ -632,6 +649,22 @@ class DeckEditorActivity : Activity() {
                     rowText("${names[id] ?: "Carta #$id"} ×$count", bold = false, 11f).apply {
                         setOnClickListener {
                             fusionCounts = DeckEditorPresenter.remove(fusionCounts, id)
+                            renderAll()
+                        }
+                    },
+                )
+            }
+        }
+        // Side Deck panel (S11.4): 0..15 cards, any type, swappable between
+        // duels. Shown only when it has cards; removal on tap.
+        if (sideCounts.isNotEmpty()) {
+            val total = sideCounts.values.sum()
+            deckListContent.addView(rowText("Mi Baraja Lateral: · $total", bold = true, 11f))
+            for ((id, count) in sideCounts) {
+                deckListContent.addView(
+                    rowText("${names[id] ?: "Carta #$id"} ×$count", bold = false, 11f).apply {
+                        setOnClickListener {
+                            sideCounts = DeckEditorPresenter.remove(sideCounts, id)
                             renderAll()
                         }
                     },
@@ -765,10 +798,15 @@ class DeckEditorActivity : Activity() {
 
     private fun onCardTapped(id: Int) {
         val fusion = section == DeckSection.FUSION
+        val side = section == DeckSection.SIDE
         val counts = browserCounts()
         when (val result = DeckEditorPresenter.add(counts, owned, id)) {
             is AddResult.Added -> {
-                if (fusion) fusionCounts = result.deckCounts else deckCounts = result.deckCounts
+                when {
+                    fusion -> fusionCounts = result.deckCounts
+                    side -> sideCounts = result.deckCounts
+                    else -> deckCounts = result.deckCounts
+                }
                 renderAll()
             }
             is AddResult.Rejected -> Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show()
@@ -879,20 +917,22 @@ class DeckEditorActivity : Activity() {
     private fun saveDeck() {
         val cards = deckCards()
         val fusion = fusionCards()
+        val side = sideCards()
         val main = DeckValidator.validate(cards, maskById, gameBit)
         val fusionResult = DeckValidator.validateFusion(fusion, subTypeById, maskById, gameBit)
-        if (main.ok && fusionResult.ok) {
-            persist(cards, fusion)
+        val sideResult = DeckValidator.validateSide(side, maskById, gameBit)
+        if (main.ok && fusionResult.ok && sideResult.ok) {
+            persist(cards, fusion, side)
             return
         }
-        val message = listOf(main, fusionResult)
+        val message = listOf(main, fusionResult, sideResult)
             .filter { !it.ok }
             .joinToString("\n\n") { it.message }
         AlertDialog.Builder(this)
             .setTitle("Mazo inválido")
             .setMessage(message)
             .setPositiveButton("Corregir", null)
-            .setNegativeButton("Guardar igual") { _, _ -> persist(cards, fusion) }
+            .setNegativeButton("Guardar igual") { _, _ -> persist(cards, fusion, side) }
             .show()
     }
 
@@ -907,9 +947,12 @@ class DeckEditorActivity : Activity() {
         Toast.makeText(this, "Mazo recargado del guardado.", Toast.LENGTH_SHORT).show()
     }
 
-    private fun persist(cards: List<Int>, fusion: List<Int>) {
-        deckStore.save(game, cards, fusion)
-        val suffix = if (fusion.isEmpty()) "" else " · fusión ${fusion.size}"
+    private fun persist(cards: List<Int>, fusion: List<Int>, side: List<Int> = emptyList()) {
+        deckStore.save(game, cards, fusion, side)
+        val suffix = buildString {
+            if (fusion.isNotEmpty()) append(" · fusión ${fusion.size}")
+            if (side.isNotEmpty()) append(" · lateral ${side.size}")
+        }
         Toast.makeText(this, "Mazo guardado: ${cards.size} cartas$suffix", Toast.LENGTH_SHORT).show()
         // Back to GameSelectActivity, whose onResume refreshes the status line.
         finish()

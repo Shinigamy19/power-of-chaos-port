@@ -27,6 +27,7 @@ enum class DeckSection(val label: String) {
     SPELL("Hechizos"),
     TRAP("Trampas"),
     FUSION("Fusión"),
+    SIDE("Lateral"),
 }
 
 /** Outcome of tapping a card in the collection pane. */
@@ -134,10 +135,14 @@ object DeckEditorPresenter {
         query: String = "",
         ownedOnly: Boolean = false,
         subTypeById: Map<Int, String> = emptyMap(),
-    ): List<DeckEditorRow> = rows(
-        poolIds = poolIds, names = names, owned = owned, deckCounts = deckCounts,
-        query = query, ownedOnly = ownedOnly,
-    ).filter { sectionOf(typeById[it.id], subTypeById[it.id]) == section }
+    ): List<DeckEditorRow> {
+        val base = rows(
+            poolIds = poolIds, names = names, owned = owned, deckCounts = deckCounts,
+            query = query, ownedOnly = ownedOnly,
+        )
+        return if (section == DeckSection.SIDE) base
+        else base.filter { sectionOf(typeById[it.id], subTypeById[it.id]) == section }
+    }
 
     /** Deck rows grouped by section in section order (empty sections omitted). */
     fun sectionedDeckRows(
