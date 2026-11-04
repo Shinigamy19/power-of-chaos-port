@@ -268,13 +268,15 @@ class DeckEditorActivity : Activity() {
         val deck = loadedDeck ?: return
         if (deck.game == game) return
         val validation = DeckValidator.validate(deck.cards, maskById, gameBit)
+        val sideValidation = DeckValidator.validateSide(deck.side, maskById, gameBit)
         val message = buildString {
             append("Este mazo está guardado para ${Games.label(deck.game)}.")
-            if (validation.ok) {
+            if (validation.ok && sideValidation.ok) {
                 append("\n\nTodas sus cartas son legales en ${Games.label(game)}, así que se cargó tal cual.")
             } else {
                 append("\n\nEs ilegal en ${Games.label(game)}:")
-                append("\n\n${validation.message}")
+                if (!validation.ok) append("\n\n${validation.message}")
+                if (!sideValidation.ok) append("\n\n${sideValidation.message}")
             }
         }
         AlertDialog.Builder(this)
