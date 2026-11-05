@@ -30,6 +30,22 @@ enum class DeckSection(val label: String) {
     SIDE("Lateral"),
 }
 
+/**
+ * S19.10 the original deck screen's seven kbtn category buttons over the
+ * single card pool (`kbtn_all/nor/eff/fus/mag/trp/rit` -> All, Normal,
+ * Effect, Fusion, Magic, Trap, Ritual). These filter the BROWSE list;
+ * deck piles remain [DeckSection] via [sectionOf] for add routing.
+ */
+enum class DeckCategory(val label: String) {
+    TODAS("Todas"),
+    NORMAL("Normal"),
+    EFECTO("Efecto"),
+    FUSION("Fusión"),
+    MAGIA("Magia"),
+    TRAMPA("Trampa"),
+    RITUAL("Ritual"),
+}
+
 /** Outcome of tapping a card in the collection pane. */
 sealed class AddResult {
     data class Added(val deckCounts: Map<Int, Int>) : AddResult()
@@ -121,12 +137,28 @@ object DeckEditorPresenter {
     }
 
     /**
-     * One type section's browse rows. Delegates to [rows] first so the
-     * query / owned-only filter rules stay single-sourced, then keeps the
-     * section's ids (pool order preserved).
+     * Catalog `type_code`/`sub_type` -> kbtn category (S19.10). Ritual and
+     * Fusion come from `sub_type` first (a Ritual/Fusion monster keeps a
+     * normal monster type code); "Spell"/"Trap" type codes select Magic
+     * and Trap ("Magic" is the original's label for spells); an "Effect"
+     * sub_type is its own button; every other card is a Normal monster.
      */
-    fun sectionRows(
-        section: DeckSection,
+    fun categoryOf(typeCode: String?, subType: String? = null): DeckCategory = when {
+        subType.equals(DeckValidator.FUSION_SUB_TYPE, ignoreCase = true) -> DeckCategory.FUSION
+        subType.equals("Ritual", ignoreCase = true) -> DeckCategory.RITUAL
+        typeCode.equals("Spell", ignoreCase = true) -> DeckCategory.MAGIA
+        typeCode.equals("Trap", ignoreCase = true) -> DeckCategory.TRAMPA
+        subType.equals("Effect", ignoreCase = true) -> DeckCategory.EFECTO
+        else -> DeckCategory.NORMAL
+    }
+
+    /**
+     * One kbtn category's browse rows (S19.10). Delegates to [rows] first so
+     * the query / owned-only filter rules stay single-sourced, then keeps the
+     * category's ids (pool order preserved). TODAS keeps everything.
+     */
+    fun categoryRows(
+        category: DeckCategory,
         poolIds: List<Int>,
         typeById: Map<Int, String>,
         names: Map<Int, String>,
@@ -140,8 +172,8 @@ object DeckEditorPresenter {
             poolIds = poolIds, names = names, owned = owned, deckCounts = deckCounts,
             query = query, ownedOnly = ownedOnly,
         )
-        return if (section == DeckSection.SIDE) base
-        else base.filter { sectionOf(typeById[it.id], subTypeById[it.id]) == section }
+        if (category == DeckCategory.TODAS) return base
+        return base.filter { categoryOf(typeById[it.id], subTypeById[it.id]) == category }
     }
 
     /** Deck rows grouped by section in section order (empty sections omitted). */

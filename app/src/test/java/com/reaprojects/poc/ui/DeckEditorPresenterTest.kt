@@ -152,37 +152,66 @@ class DeckEditorPresenterTest {
     }
 
     @Test
-    fun `fusion section rows list only fusion monsters`() {
+    fun `fusion category rows list only fusion monsters`() {
         val fusionNames = mapOf(1 to "Alpha", 4 to "Metal Dragon")
         val allIds = listOf(1, 2, 3, 4)
         val subTypes = mapOf(4 to "Fusion")
         val owned = mapOf(1 to 1, 2 to 1, 3 to 1, 4 to 1)
-        val rows = DeckEditorPresenter.sectionRows(
-            DeckSection.FUSION, allIds, typeById, fusionNames, owned, emptyMap(),
+        val rows = DeckEditorPresenter.categoryRows(
+            DeckCategory.FUSION, allIds, typeById, fusionNames, owned, emptyMap(),
             subTypeById = subTypes,
         )
         assertEquals(listOf(4), rows.map { it.id })
     }
 
     @Test
-    fun `section rows keep only that section while preserving filter semantics`() {
-        val owned = mapOf(1 to 2, 2 to 1, 3 to 1)
-        val monsters = DeckEditorPresenter.sectionRows(
-            DeckSection.MONSTER, poolIds, typeById, names, owned, emptyMap(),
+    fun `categoryOf maps the original kbtn categories`() {
+        // One button per kbtn: f_all/f_nor/f_eff/f_fus/f_mag/f_tra/f_rit.
+        assertEquals(DeckCategory.NORMAL, DeckEditorPresenter.categoryOf("Dragon", "Normal"))
+        assertEquals(DeckCategory.EFECTO, DeckEditorPresenter.categoryOf("Dragon", "Effect"))
+        assertEquals(DeckCategory.FUSION, DeckEditorPresenter.categoryOf("Dragon", "Fusion"))
+        assertEquals(DeckCategory.RITUAL, DeckEditorPresenter.categoryOf("Dragon", "Ritual"))
+        assertEquals(DeckCategory.MAGIA, DeckEditorPresenter.categoryOf("Spell"))
+        assertEquals(DeckCategory.TRAMPA, DeckEditorPresenter.categoryOf("Trap"))
+        // Unknown/null types fall back to Normal monsters.
+        assertEquals(DeckCategory.NORMAL, DeckEditorPresenter.categoryOf(null, null))
+        assertEquals(DeckCategory.NORMAL, DeckEditorPresenter.categoryOf("???"))
+    }
+
+    @Test
+    fun `category rows keep their category while preserving filter semantics`() {
+        // id 5: effect monster; id 6: ritual monster (typeCode still a monster type).
+        val types = typeById + mapOf(5 to "Warrior", 6 to "Dragon")
+        val subs = mapOf(5 to "Effect", 6 to "Ritual")
+        val owned = mapOf(1 to 2, 2 to 1, 3 to 1, 5 to 1, 6 to 1)
+        val all = DeckEditorPresenter.categoryRows(
+            DeckCategory.TODAS, poolIds + listOf(5, 6), types, names, owned, emptyMap(), subTypeById = subs,
         )
-        assertEquals(listOf(1), monsters.map { it.id })
-        val spells = DeckEditorPresenter.sectionRows(
-            DeckSection.SPELL, poolIds, typeById, names, owned, emptyMap(),
+        assertEquals(listOf(1, 2, 3, 5, 6), all.map { it.id })
+        val normal = DeckEditorPresenter.categoryRows(
+            DeckCategory.NORMAL, poolIds + listOf(5, 6), types, names, owned, emptyMap(), subTypeById = subs,
         )
-        assertEquals(listOf(2), spells.map { it.id })
+        assertEquals("effect monsters are excluded from Normal", listOf(1), normal.map { it.id })
+        val efecto = DeckEditorPresenter.categoryRows(
+            DeckCategory.EFECTO, poolIds + listOf(5, 6), types, names, owned, emptyMap(), subTypeById = subs,
+        )
+        assertEquals(listOf(5), efecto.map { it.id })
+        val magia = DeckEditorPresenter.categoryRows(
+            DeckCategory.MAGIA, poolIds + listOf(5, 6), types, names, owned, emptyMap(), subTypeById = subs,
+        )
+        assertEquals(listOf(2), magia.map { it.id })
+        val rit = DeckEditorPresenter.categoryRows(
+            DeckCategory.RITUAL, poolIds + listOf(5, 6), types, names, owned, emptyMap(), subTypeById = subs,
+        )
+        assertEquals(listOf(6), rit.map { it.id })
         // The existing query and owned-only filters flow through unchanged.
-        val filtered = DeckEditorPresenter.sectionRows(
-            DeckSection.SPELL, poolIds, typeById, names, owned = emptyMap(), deckCounts = emptyMap(),
+        val filtered = DeckEditorPresenter.categoryRows(
+            DeckCategory.TODAS, poolIds, types, names, owned = emptyMap(), deckCounts = emptyMap(),
             query = "bet", ownedOnly = false,
         )
         assertEquals("unowned rows stay visible when not owned-only", listOf(2), filtered.map { it.id })
-        val ownedOnly = DeckEditorPresenter.sectionRows(
-            DeckSection.SPELL, poolIds, typeById, names, owned = emptyMap(), deckCounts = emptyMap(),
+        val ownedOnly = DeckEditorPresenter.categoryRows(
+            DeckCategory.TODAS, poolIds, types, names, owned = emptyMap(), deckCounts = emptyMap(),
             ownedOnly = true,
         )
         assertTrue("owned-only hides the unowned spell", ownedOnly.isEmpty())

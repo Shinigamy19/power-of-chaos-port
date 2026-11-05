@@ -207,8 +207,11 @@ object DeckEditorFrame {
     /** Filter strip (query + owned-only), hidden until Filtrar is toggled. */
     val filterStrip = FrameRect(560f, 44f, 795f, 74f)
 
+    /** S19.10: seven kbtn categories + the side-deck yajirusi toggle. */
+    const val KBTN_COUNT = 8
+
     fun tabRect(index: Int): FrameRect {
-        val width = tabsRow.width / DeckSection.entries.size
+        val width = tabsRow.width / KBTN_COUNT
         val left = tabsRow.left + index * width
         return FrameRect(left, tabsRow.top, left + width, tabsRow.bottom)
     }

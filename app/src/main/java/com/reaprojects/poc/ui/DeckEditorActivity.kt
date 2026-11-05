@@ -47,8 +47,9 @@ import java.util.concurrent.Executors
  * pivot-centered aspect lock). The parchment wallpaper `kabegami_c` is
  * stretched edge to edge, the left column is the deck list on the original
  * `kaban.bmp` panel (189 wide + 31-wide `right.bmp` scrollbar, per
- * `kaban_list.txt`), and the middle-right holds the type-section browser:
- * Monstruos / Hechizos / Trampas / Fusión tabs over a paged grid of
+ * `kaban_list.txt`), and the middle-right holds the kbtn browser:
+ * Todas / Normal / Efecto / Fusión / Magia / Trampa / Ritual + the yajirusi
+ * arrow button (side-deck toggle) over a paged grid of
  * `waku_l`-framed mini cards with "poseídas · en mazo" counters
  * (measurements in [DeckEditorFrame]).
  *
@@ -98,8 +99,12 @@ class DeckEditorActivity : Activity() {
     private var sideCounts: Map<Int, Int> = emptyMap()
     private var ownedOnlyOn = false
 
-    /** Browser state (S11.4): current type section + page inside it. */
-    private var section = DeckSection.MONSTER
+    /**
+     * Browser state (S19.10): current kbtn category + page inside it; the
+     * yajirusi-equivalent switch flips Main-deck <-> Side-deck editing.
+     */
+    private var category = DeckCategory.TODAS
+    private var sideMode = false
     private var page = 0
     private var filterVisible = false
 
@@ -256,11 +261,11 @@ class DeckEditorActivity : Activity() {
     private fun sideCards(): List<Int> =
         sideCounts.flatMap { (id, count) -> List(count) { id } }
 
-    /** Counts the browser shows for the ACTIVE section (main vs fusion vs side deck). */
+    /** Counts the browser shows / adds against (main vs fusion vs side deck). */
     private fun browserCounts(): Map<Int, Int> =
-        when (section) {
-            DeckSection.FUSION -> fusionCounts
-            DeckSection.SIDE -> sideCounts
+        when {
+            sideMode -> sideCounts
+            category == DeckCategory.FUSION -> fusionCounts
             else -> deckCounts
         }
 
@@ -411,24 +416,54 @@ class DeckEditorActivity : Activity() {
             frameLayoutParams(btns.backX.toFloat(), btns.backY.toFloat(), 95f, 39f),
         )
 
-        // Type-section tabs: Monstruos / Hechizos / Trampas / Fusión.
-        DeckSection.entries.forEachIndexed { index, sec ->
+        // kbtn category row (S19.10): the original's seven pool filters
+        // (kbtn_all/nor/eff/fus/mag/trp/rit -> Todas/Normal/Efecto/Fusión/
+        // Magia/Trampa/Ritual) plus the eighth kbtn (yajirusi arrow) as the
+        // Lateral (side-deck editing) toggle.
+        sectionTabs.clear()
+        DeckCategory.entries.forEach { cat ->
             val tab = TextView(this).apply {
-                text = sec.label
+                text = cat.label
                 setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
                 setTextColor(0xFF4A120A.toInt())
                 setOnClickListener {
-                    if (section != sec) {
-                        section = sec
+                    if (category != cat || sideMode) {
+                        category = cat
+                        sideMode = false
                         page = 0
                         renderBrowser()
                     }
                 }
             }
             sectionTabs += tab
-            frameContainer.addView(tab, frameLayoutParams(DeckEditorFrame.tabRect(index)))
+            frameContainer.addView(
+                tab,
+                frameLayoutParams(DeckEditorFrame.tabRect(DeckCategory.entries.indexOf(cat))),
+            )
+            lockAspect(tab)
+        }
+        run {
+            val tab = TextView(this).apply {
+                text = "Lateral" // placeholder label for the yajirusi arrow art
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setTextColor(0xFF4A120A.toInt())
+                setOnClickListener {
+                    if (!sideMode) {
+                        sideMode = true
+                        page = 0
+                        renderBrowser()
+                    }
+                }
+            }
+            sectionTabs += tab
+            frameContainer.addView(
+                tab,
+                frameLayoutParams(DeckEditorFrame.tabRect(DeckCategory.entries.size)),
+            )
             lockAspect(tab)
         }
 
@@ -690,17 +725,29 @@ class DeckEditorActivity : Activity() {
     private fun renderBrowser() {
         pruneLocks(browserHost)
         browserHost.removeAllViews()
-        val rows = DeckEditorPresenter.sectionRows(
-            section = section,
-            poolIds = poolIds,
-            typeById = typeById,
-            names = names,
-            owned = owned,
-            deckCounts = browserCounts(),
-            query = filterInput.text?.toString().orEmpty(),
-            ownedOnly = ownedOnlyOn,
-            subTypeById = subTypeById,
-        )
+        val rows = if (sideMode) {
+            // Side editing lists the whole pool (keeps the S19.8 semantics).
+            DeckEditorPresenter.rows(
+                poolIds = poolIds,
+                names = names,
+                owned = owned,
+                deckCounts = browserCounts(),
+                query = filterInput.text?.toString().orEmpty(),
+                ownedOnly = ownedOnlyOn,
+            )
+        } else {
+            DeckEditorPresenter.categoryRows(
+                category = category,
+                poolIds = poolIds,
+                typeById = typeById,
+                names = names,
+                owned = owned,
+                deckCounts = browserCounts(),
+                query = filterInput.text?.toString().orEmpty(),
+                ownedOnly = ownedOnlyOn,
+                subTypeById = subTypeById,
+            )
+        }
         val pages = DeckEditorPresenter.pageCount(rows.size, DeckEditorFrame.PAGE_SIZE)
         page = page.coerceIn(0, pages - 1)
         pageLabel.text = "Página ${page + 1} / $pages"
@@ -728,9 +775,12 @@ class DeckEditorActivity : Activity() {
             browserHost.addView(tileView(row, col, rowIdx))
         }
         // Tab selection styling.
-        DeckSection.entries.forEachIndexed { i, sec ->
-            val tab = sectionTabs[i]
-            val active = sec == section
+        sectionTabs.forEachIndexed { i, tab ->
+            val active = if (i < DeckCategory.entries.size) {
+                !sideMode && DeckCategory.entries[i] == category
+            } else {
+                sideMode
+            }
             tab.background = GradientDrawable().apply {
                 setColor(if (active) 0xF0B87830.toInt() else 0xB0E0C896.toInt())
                 setStroke(1, 0xFF6B3A12.toInt())
@@ -800,14 +850,16 @@ class DeckEditorActivity : Activity() {
     }
 
     private fun onCardTapped(id: Int) {
-        val fusion = section == DeckSection.FUSION
-        val side = section == DeckSection.SIDE
         val counts = browserCounts()
         when (val result = DeckEditorPresenter.add(counts, owned, id)) {
             is AddResult.Added -> {
                 when {
-                    fusion -> fusionCounts = result.deckCounts
-                    side -> sideCounts = result.deckCounts
+                    sideMode -> sideCounts = result.deckCounts
+                    // A tap routes by the card's own pile wherever it was
+                    // browsed (Todas shows the whole pool, so a Fusion
+                    // monster tapped there still lands in the fusion deck).
+                    DeckEditorPresenter.sectionOf(typeById[id], subTypeById[id]) ==
+                        DeckSection.FUSION -> fusionCounts = result.deckCounts
                     else -> deckCounts = result.deckCounts
                 }
                 renderAll()
@@ -817,12 +869,20 @@ class DeckEditorActivity : Activity() {
     }
 
     private fun changePage(delta: Int) {
-        val rows = DeckEditorPresenter.sectionRows(
-            section = section, poolIds = poolIds, typeById = typeById,
-            names = names, owned = owned, deckCounts = browserCounts(),
-            query = filterInput.text?.toString().orEmpty(), ownedOnly = ownedOnlyOn,
-            subTypeById = subTypeById,
-        )
+        val rows = if (sideMode) {
+            DeckEditorPresenter.rows(
+                poolIds = poolIds, names = names, owned = owned,
+                deckCounts = browserCounts(),
+                query = filterInput.text?.toString().orEmpty(), ownedOnly = ownedOnlyOn,
+            )
+        } else {
+            DeckEditorPresenter.categoryRows(
+                category = category, poolIds = poolIds, typeById = typeById,
+                names = names, owned = owned, deckCounts = browserCounts(),
+                query = filterInput.text?.toString().orEmpty(), ownedOnly = ownedOnlyOn,
+                subTypeById = subTypeById,
+            )
+        }
         val pages = DeckEditorPresenter.pageCount(rows.size, DeckEditorFrame.PAGE_SIZE)
         val next = (page + delta).coerceIn(0, pages - 1)
         if (next != page) {
