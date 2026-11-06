@@ -117,6 +117,8 @@ class DeckEditorActivity : Activity() {
      */
     private var category = DeckCategory.TODAS
     private var sideMode = false
+    /** S19.27 detail column mode: false = expanded (mini+name+stats+icons, like the original), true = arrows closed (mini+numbers). */
+    private var detailCollapsed = false
     private var page = 0
     private var filterVisible = false
     /** S19.13 filter_small sort (pool grid order; NONE = original pool order). */
@@ -575,14 +577,13 @@ class DeckEditorActivity : Activity() {
         // below). Tapping a row filters the grid; the total row shows all.
         buildCounterStrip()
 
-        // Top-right toggles: side-deck editing (original kaban_swap arrows
-        // position) + Filtrar (shows the search strip under the grid).
+        // Top-right swap arrows: like the original, they open/close the
+        // detail column (expanded mini+name+stats+icons <-> collapsed
+        // mini+numbers). Side-deck editing is entered from the Side
+        // counter (painted capsule, tap).
         lateralBtn = styledButton("Lateral", DeckEditorFrame.lateralToggle) {
-            if (!sideMode) {
-                sideMode = true
-                page = 0
-                renderAll()
-            }
+            detailCollapsed = !detailCollapsed
+            renderDetails()
         }
         filterBtn = styledButton("Filtrar", DeckEditorFrame.filterToggle) { toggleFilter() }
 
@@ -676,6 +677,14 @@ class DeckEditorActivity : Activity() {
             setTextColor(0xFF3A1004.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
             typeface = Typeface.DEFAULT_BOLD
+            setOnClickListener {
+                if (!sideMode) {
+                    sideMode = true
+                    page = 0
+                    renderAll()
+                }
+            }
+            contentDescription = "Editar mazo lateral"
         }
         frameContainer.addView(sideCountView, frameLayoutParams(DeckEditorFrame.sideCount))
         lockAspect(sideCountView)
@@ -1190,57 +1199,98 @@ class DeckEditorActivity : Activity() {
             }
             contentDescription = "Quitar una copia de ${row.name}"
         }
-        // S19.25: the original's detail rows have NO mini - they show
-        // the card NAME + ATK/DEF stacked under it (monsters) + the
-        // copies badge, over the parchment ovals.
-        host.addView(
-            TextView(this).apply {
-                text = row.name
-                gravity = Gravity.CENTER_VERTICAL
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, 9f)
-                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
-                setTextColor(0xFF6B0F0F.toInt())
-                maxLines = 1
-                setSingleLine(true)
-                layoutParams = frameLayoutParams(2f, 6f, 90f, 20f)
-            },
-        )
-        if (row.atk > 0 || row.def > 0) {
+        if (detailCollapsed) {
+            // S19.27 arrows closed: mini + big numbers only (like the
+            // original's collapsed column).
+            val mini = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                layoutParams = frameLayoutParams(2f, 2f, 38f, 50f)
+                setImageBitmap(cardArt.mini(row.id))
+                alpha = 0.85f
+            }
+            host.addView(mini)
+            if (row.atk > 0 || row.def > 0) {
+                host.addView(
+                    TextView(this).apply {
+                        text = row.atk.toString()
+                        gravity = Gravity.CENTER
+                        setTextSize(TypedValue.COMPLEX_UNIT_PX, 18f)
+                        typeface = Typeface.DEFAULT_BOLD
+                        setTextColor(0xFF6B0F0F.toInt())
+                        layoutParams = frameLayoutParams(42f, 3f, 50f, 24f)
+                    },
+                )
+                host.addView(
+                    TextView(this).apply {
+                        text = row.def.toString()
+                        gravity = Gravity.CENTER
+                        setTextSize(TypedValue.COMPLEX_UNIT_PX, 18f)
+                        typeface = Typeface.DEFAULT_BOLD
+                        setTextColor(0xFF6B0F0F.toInt())
+                        layoutParams = frameLayoutParams(42f, 27f, 50f, 24f)
+                    },
+                )
+            }
+        } else {
+            // S19.27 expanded (like the original): faded mini on the
+            // left + NAME + ATK/DEF stacked under it + attribute icon +
+            // copies badge over the parchment ovals.
+            val mini = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                layoutParams = frameLayoutParams(2f, 4f, 34f, 46f)
+                setImageBitmap(cardArt.mini(row.id))
+                alpha = 0.5f
+            }
+            host.addView(mini)
             host.addView(
                 TextView(this).apply {
-                    text = "${row.atk}\n${row.def}"
-                    gravity = Gravity.START
-                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
-                    typeface = Typeface.DEFAULT_BOLD
+                    text = row.name
+                    gravity = Gravity.CENTER_VERTICAL
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
+                    typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
                     setTextColor(0xFF6B0F0F.toInt())
-                    layoutParams = frameLayoutParams(4f, 26f, 52f, 26f)
+                    maxLines = 1
+                    setSingleLine(true)
+                    layoutParams = frameLayoutParams(38f, 6f, 54f, 18f)
                 },
             )
-        }
-        // S19.25: attribute/type icon (zokusei strip) like the original.
-        zokuseiIcon(row.iconX)?.let { icon ->
-            host.addView(
-                ImageView(this).apply {
-                    scaleType = ImageView.ScaleType.FIT_XY
-                    setImageBitmap(icon)
-                    layoutParams = frameLayoutParams(58f, 32f, 16f, 16f)
-                },
-            )
-        }
-        // S19.19: copies are NOT duplicated as rows - the row shows one
-        // card with the count badge (like the original's "3"/"5").
-        if (row.count > 1) {
-            host.addView(
-                TextView(this).apply {
-                    text = row.count.toString()
-                    gravity = Gravity.CENTER
-                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(0xFFFFFFFF.toInt())
-                    setShadowLayer(3f, 1f, 1f, 0xFF000000.toInt())
-                    layoutParams = frameLayoutParams(76f, 30f, 14f, 16f)
-                },
-            )
+            if (row.atk > 0 || row.def > 0) {
+                host.addView(
+                    TextView(this).apply {
+                        text = "${row.atk}\n${row.def}"
+                        gravity = Gravity.START
+                        setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
+                        typeface = Typeface.DEFAULT_BOLD
+                        setTextColor(0xFF6B0F0F.toInt())
+                        layoutParams = frameLayoutParams(38f, 24f, 30f, 26f)
+                    },
+                )
+            }
+            // S19.25: attribute/type icon (zokusei strip) like the original.
+            zokuseiIcon(row.iconX)?.let { icon ->
+                host.addView(
+                    ImageView(this).apply {
+                        scaleType = ImageView.ScaleType.FIT_XY
+                        setImageBitmap(icon)
+                        layoutParams = frameLayoutParams(70f, 32f, 16f, 16f)
+                    },
+                )
+            }
+            // S19.19: copies are NOT duplicated as rows - the row shows one
+            // card with the count badge (like the original's "3"/"5").
+            if (row.count > 1) {
+                host.addView(
+                    TextView(this).apply {
+                        text = row.count.toString()
+                        gravity = Gravity.CENTER
+                        setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
+                        typeface = Typeface.DEFAULT_BOLD
+                        setTextColor(0xFFFFFFFF.toInt())
+                        setShadowLayer(3f, 1f, 1f, 0xFF000000.toInt())
+                        layoutParams = frameLayoutParams(84f, 30f, 9f, 16f)
+                    },
+                )
+            }
         }
         lockAspect(host)
         return host
