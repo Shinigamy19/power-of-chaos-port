@@ -1132,6 +1132,21 @@ class DeckEditorActivity : Activity() {
             alpha = 0.5f
         }
         host.addView(mini)
+        // S19.19: copies are NOT duplicated as rows - the row shows one
+        // card with the count badge (like the original's "2").
+        if (row.count > 1) {
+            host.addView(
+                TextView(this).apply {
+                    text = row.count.toString()
+                    gravity = Gravity.CENTER
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(0xFFFFFFFF.toInt())
+                    setShadowLayer(3f, 1f, 1f, 0xFF000000.toInt())
+                    layoutParams = frameLayoutParams(26f, 36f, 14f, 16f)
+                },
+            )
+        }
         if (row.atk > 0 || row.def > 0) {
             host.addView(
                 TextView(this).apply {
@@ -1278,6 +1293,21 @@ class DeckEditorActivity : Activity() {
             setImageBitmap(cardArt.full(row.id) ?: cardArt.mini(row.id))
         }
         host.addView(mini)
+        // S19.19: a card available for deck building shows once with the
+        // in-deck count badge (like the original's "2"), never duplicated.
+        if (row.inDeck > 0) {
+            host.addView(
+                TextView(this).apply {
+                    text = row.inDeck.toString()
+                    gravity = Gravity.CENTER
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(0xFFFFFFFF.toInt())
+                    setShadowLayer(3f, 1f, 1f, 0xFF000000.toInt())
+                    layoutParams = frameLayoutParams(DeckEditorFrame.TILE_W - 15f, DeckEditorFrame.TILE_H - 16f, 15f, 16f)
+                },
+            )
+        }
         if (row.enabled) {
             host.setOnClickListener { onCardTapped(row.id) }
             // S19.15: long-press opens the card detail in the left panel

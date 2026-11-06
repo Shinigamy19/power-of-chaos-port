@@ -272,17 +272,19 @@ object DeckEditorPresenter {
     }
 
     /**
-     * One right-column detail row (S19.12): a single card INSTANCE of the
-     * main deck (the original's right list shows one row per card, ATK/DEF
-     * for monsters and nothing for spells/traps). Order = the left deck
-     * list's [sectionedDeckRows] order (copies adjacent), main sections
-     * only (Fusion/Side live in their own panels).
+     * One right-column detail row (S19.12): ONE row per unique card of
+     * the main deck (copies are NOT duplicated as rows - the row carries
+     * [count] and the view draws the badge, like the original). ATK/DEF
+     * for monsters and nothing for spells/traps. Order = the left deck
+     * list's [sectionedDeckRows] order, main sections only (Fusion/Side
+     * live in their own panels).
      */
     data class DetailRow(
         val id: Int,
         val name: String,
         val atk: Int,
         val def: Int,
+        val count: Int = 1,
     )
 
     fun detailRows(
@@ -296,7 +298,7 @@ object DeckEditorPresenter {
         sectionedDeckRows(names, deckCounts, typeById, subTypeById)
             .filter { it.first in setOf(DeckSection.MONSTER, DeckSection.SPELL, DeckSection.TRAP) }
             .flatMap { (_, rows) ->
-                rows.flatMap { row -> List(row.count) { DetailRow(row.id, row.name, atkById[row.id] ?: 0, defById[row.id] ?: 0) } }
+                rows.map { DetailRow(it.id, it.name, atkById[it.id] ?: 0, defById[it.id] ?: 0, it.count) }
             }
 
     /**

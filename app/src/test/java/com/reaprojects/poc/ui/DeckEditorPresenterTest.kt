@@ -264,9 +264,10 @@ class DeckEditorPresenterTest {
 
     @Test
     fun `detail rows expand copies in section order with stats, main deck only`() {
-        // S19.12: the right detail column = one row per card instance of the
-        // main deck (monster/spell/trap sections, in section order), carrying
-        // ATK/DEF; Fusion/Side panels are excluded (they live on the left).
+        // S19.19: the right detail column = ONE row per unique card of the
+        // main deck (copies are NOT duplicated; the row carries the count
+        // for the badge), in section order, with ATK/DEF; Fusion/Side
+        // panels are excluded (they live on the left).
         val allNames = mapOf(1 to "Alpha", 2 to "Beta", 3 to "Gamma", 4 to "Metal Dragon")
         val allTypes = mapOf(1 to "Dragon", 2 to "Dragon", 3 to "Trap", 4 to "Dragon")
         val rows = DeckEditorPresenter.detailRows(
@@ -275,10 +276,10 @@ class DeckEditorPresenterTest {
             atkById = mapOf(1 to 2500, 3 to 0),
             defById = mapOf(1 to 2000, 3 to 0),
         )
-        // 3 copies of Alpha (monster) + 2 of Gamma (trap) = 5 rows, no Metal Dragon.
-        assertEquals(listOf(1, 1, 1, 3, 3), rows.map { it.id })
-        assertEquals(DeckEditorPresenter.DetailRow(1, "Alpha", 2500, 2000), rows[0])
-        assertEquals(DeckEditorPresenter.DetailRow(3, "Gamma", 0, 0), rows[3])
+        // 3 copies of Alpha (monster) + 2 of Gamma (trap) = 2 rows, no Metal Dragon.
+        assertEquals(listOf(1, 3), rows.map { it.id })
+        assertEquals(DeckEditorPresenter.DetailRow(1, "Alpha", 2500, 2000, 3), rows[0])
+        assertEquals(DeckEditorPresenter.DetailRow(3, "Gamma", 0, 0, 2), rows[1])
         assertTrue(DeckEditorPresenter.detailRows(allNames, emptyMap(), allTypes, emptyMap(), emptyMap(), emptyMap()).isEmpty())
     }
 
