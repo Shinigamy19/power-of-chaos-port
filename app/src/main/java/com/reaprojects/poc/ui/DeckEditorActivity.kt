@@ -1458,6 +1458,11 @@ class DeckEditorActivity : Activity() {
         val slotBm = kabanRaw?.let {
             if (it.height >= 92) Bitmap.createBitmap(it, 29, 35, 94, 57) else it
         }
+        // S19.24: the pink swap double-arrows (kaban.bmp top-left crop)
+        // ARE the original's side-deck toggle atop the detail column.
+        val swapArrowBm = kabanRaw?.let {
+            if (it.width >= 68 && it.height >= 30) Bitmap.createBitmap(it, 2, 0, 66, 30) else null
+        }
         // S19.17: left scrollbar = gold kaban track (tiled), right strip
         // = blue right.bmp at the far edge.
         val scrollbarBm = chromeArt.load("deck_c/kabegami/kaban_bar_long")
@@ -1515,6 +1520,7 @@ class DeckEditorActivity : Activity() {
             // Rows built before the slot loaded keep the flat fill:
             // rebuild them so the oval texture shows.
             renderDetails()
+            swapArrowBm?.let { applyButtonArt(lateralBtn, it, null) }
             scrollbarBm?.let { scrollbarArt.setImageBitmap(tiledVertical(it, scrollbarArt.height)) }
             rightScrollbarBm?.let { rightScrollbarView.setImageBitmap(it) }
             vortexBm?.let { vortexView.setImageBitmap(it) }

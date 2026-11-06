@@ -237,11 +237,15 @@ object DeckEditorFrame {
     /** Side-deck toggle: above the pager on the right edge (original kaban_swap arrows position, shifted right of the grid). */
     val lateralToggle = FrameRect(712f, 10f, 776f, 34f)
 
-    /** Filtrar toggle: shows the search strip under the grid. */
-    val filterToggle = FrameRect(712f, 38f, 776f, 62f)
+    /**
+     * Filtrar toggle: shows the search strip under the grid. Next to
+     * the pager (the original has no such button atop the detail
+     * column - only the pink swap arrows).
+     */
+    val filterToggle = FrameRect(454f, 406f, 514f, 434f)
 
     /** Search strip (query + owned-only), hidden until Filtrar toggles it. */
-    val filterStrip = FrameRect(266f, 420f, 657f, 448f)
+    val filterStrip = FrameRect(266f, 438f, 657f, 466f)
 
     // ------------------------------------------- right detail stat column
     // S19.12: the original's right column (assets `kaban_detail.txt` +
