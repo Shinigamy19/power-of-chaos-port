@@ -89,6 +89,8 @@ class DeckEditorActivity : Activity() {
     private var names: Map<Int, String> = emptyMap()
     private var typeById: Map<Int, String> = emptyMap()
     private var subTypeById: Map<Int, String> = emptyMap()
+    private var atkById: Map<Int, Int> = emptyMap()
+    private var defById: Map<Int, Int> = emptyMap()
     private var owned: Map<Int, Int> = emptyMap()
     private var loadedDeck: DeckModel? = null
 
@@ -141,6 +143,13 @@ class DeckEditorActivity : Activity() {
     private lateinit var fusionCountView: TextView
     private lateinit var fusionMiniView: ImageView
 
+    /** S19.12 right detail stat column: scrollable deck rows + bar scrollbar. */
+    private lateinit var detailScroll: ScrollView
+    private lateinit var detailContent: LinearLayout
+    private lateinit var detailTrackView: ImageView
+    private lateinit var detailScrollUpBtn: TextView
+    private lateinit var detailScrollDownBtn: TextView
+
     /** One-shot frame transform state (L35 ANR rule: bounded, never a loop). */
     private var transformedForWidth = -1
     private var transformedForHeight = -1
@@ -182,6 +191,8 @@ class DeckEditorActivity : Activity() {
         names = pack.catalog.associate { it.id to it.name }
         typeById = pack.catalog.associate { it.id to it.typeCode }
         subTypeById = pack.catalog.associate { it.id to it.subType }
+        atkById = pack.catalog.associate { it.id to it.atk }
+        defById = pack.catalog.associate { it.id to it.def }
         owned = collection.copiesById()
         loadWorkingDeck()
 
@@ -498,6 +509,33 @@ class DeckEditorActivity : Activity() {
         }
         frameContainer.addView(fusionMiniView, frameLayoutParams(DeckEditorFrame.fusionMini))
 
+        // S19.12 right detail stat column: scrollable deck rows (one per card
+        // instance, mini + ATK/DEF) with the original's bar scrollbar. The
+        // ScrollView fills the panel; rows use the left 62px (the right 16px
+        // is the bar strip: up arrow, track art, down arrow, on top).
+        detailScroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        detailContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        detailScroll.addView(
+            detailContent,
+            FrameLayout.LayoutParams(
+                (DeckEditorFrame.detailPanel.width - 16f).toInt(),
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        frameContainer.addView(detailScroll, frameLayoutParams(DeckEditorFrame.detailPanel))
+        detailTrackView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+        }
+        frameContainer.addView(detailTrackView, frameLayoutParams(DeckEditorFrame.detailTrack))
+        detailScrollUpBtn = styledButton("▲", DeckEditorFrame.detailScrollUp) {
+            detailScroll.scrollBy(0, -(DeckEditorFrame.DETAIL_ROW_PITCH.toInt()))
+        }
+        detailScrollDownBtn = styledButton("▼", DeckEditorFrame.detailScrollDown) {
+            detailScroll.scrollBy(0, DeckEditorFrame.DETAIL_ROW_PITCH.toInt())
+        }
+
         root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             if (v === root) applyFrameTransform(root)
         }
@@ -609,6 +647,7 @@ class DeckEditorActivity : Activity() {
         renderDeckList()
         renderBrowser()
         renderCounters()
+        renderDetails()
     }
 
     private fun renderDeckList() {
@@ -804,6 +843,84 @@ class DeckEditorActivity : Activity() {
         DeckCategory.RITUAL -> 0xFF2E4A8A
         DeckCategory.FUSION, DeckCategory.TODAS -> 0xFF3A1004
     }.toInt()
+
+    /**
+     * S19.12: the right detail stat column — one row per card instance of
+     * the main deck (mini + ATK/DEF stacked, blank for spells/traps, like
+     * the original's kaban_detail rows). Tap removes one copy, synced with
+     * the left deck list (both call renderAll).
+     */
+    private fun renderDetails() {
+        pruneLocks(detailContent)
+        detailContent.removeAllViews()
+        val rows = DeckEditorPresenter.detailRows(names, deckCounts, typeById, subTypeById, atkById, defById)
+        if (rows.isEmpty()) {
+            detailContent.addView(
+                rowText("Sin cartas", bold = false, 9f).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, DeckEditorFrame.DETAIL_ROW_H.toInt(),
+                    )
+                },
+            )
+            return
+        }
+        for (row in rows) {
+            detailContent.addView(detailRowView(row))
+            detailContent.addView(
+                View(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, 1,
+                    )
+                    setBackgroundColor(0xFF8A6234.toInt())
+                },
+            )
+        }
+    }
+
+    private fun detailRowView(row: DeckEditorPresenter.DetailRow): View {
+        val host = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, DeckEditorFrame.DETAIL_ROW_H.toInt(),
+            )
+            isClickable = true
+            setOnClickListener {
+                deckCounts = DeckEditorPresenter.remove(deckCounts, row.id)
+                renderAll()
+            }
+            contentDescription = "Quitar una copia de ${row.name}"
+        }
+        val mini = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(0xFF16100A.toInt())
+            layoutParams = frameLayoutParams(2f, 1f, 32f, 44f)
+            setImageBitmap(cardArt.mini(row.id))
+        }
+        host.addView(mini)
+        if (row.atk > 0 || row.def > 0) {
+            host.addView(
+                TextView(this).apply {
+                    text = row.atk.toString()
+                    gravity = Gravity.CENTER
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 8.5f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(0xFF6B1508.toInt())
+                    layoutParams = frameLayoutParams(36f, 6f, 26f, 16f)
+                },
+            )
+            host.addView(
+                TextView(this).apply {
+                    text = row.def.toString()
+                    gravity = Gravity.CENTER
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 8.5f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(0xFF6B1508.toInt())
+                    layoutParams = frameLayoutParams(36f, 22f, 26f, 16f)
+                },
+            )
+        }
+        lockAspect(host)
+        return host
+    }
 
     private fun renderBrowser() {
         pruneLocks(browserHost)
@@ -1013,6 +1130,12 @@ class DeckEditorActivity : Activity() {
         val fIcons = listOf("f_nor_1", "f_eff_1", "f_mag_1", "f_tra_1", "f_rit_1")
             .map { chromeArt.load("deck_c/kabegami/$it") }
         val fAll = chromeArt.load("deck_c/kabegami/f_all_1")
+        // S19.12: the detail scrollbar art (bar_up/bar_down 16x14 arrows +
+        // bar_long track, green chroma keyed like the waku frames). The long
+        // variant tiles with ~4 seams instead of bar's ~8.
+        val barUp = chromeArt.loadColorKey("deck_c/kabegami/bar_up")
+        val barDown = chromeArt.loadColorKey("deck_c/kabegami/bar_down")
+        val barTrack = chromeArt.loadColorKey("deck_c/kabegami/bar_long")
         mainHandler.post {
             if (isFinishing || isDestroyed) return@post
             wallpaperBm?.let { wallpaper.setImageBitmap(it) }
@@ -1023,9 +1146,26 @@ class DeckEditorActivity : Activity() {
             backIdle?.let { applyButtonArt(backBtn, it, backPush) }
             fIcons.forEachIndexed { i, bm -> bm?.let { counterIcons.getOrNull(i)?.setImageBitmap(it) } }
             fAll?.let { counterTotalIcon.setImageBitmap(it) }
+            barUp?.let { applyButtonArt(detailScrollUpBtn, it, null) }
+            barDown?.let { applyButtonArt(detailScrollDownBtn, it, null) }
+            barTrack?.let { detailTrackView.setImageBitmap(tiledVertical(it, detailTrackView.height)) }
             // Re-render so the tiles pick up the waku_l frame.
             renderBrowser()
         }
+    }
+
+    /** Tiles a thin strip texture vertically to [height] (no vertical stretch). */
+    private fun tiledVertical(src: Bitmap, height: Int): Bitmap {
+        if (src.height <= 0 || height <= 0) return src
+        val out = Bitmap.createBitmap(src.width, height, src.config ?: Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(out)
+        var y = 0
+        while (y < height) {
+            c.drawBitmap(src, 0f, y.toFloat(), null)
+            y += src.height
+        }
+        src.recycle()
+        return out
     }
 
     /**

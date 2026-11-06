@@ -134,12 +134,34 @@ class S11FrameTest {
         // GUARDAR stacks above Atrás on the left panel, below the list clip.
         assertTrue("GUARDAR clears the list clip", save.top >= DeckEditorFrame.listContent.bottom)
         assertTrue("GUARDAR stays on the kaban column", save.left >= 0f && save.right <= 189f)
-        // Pager sits on the right edge, clear of the grid's tiles vertically.
+        // Pager runs horizontally under the grid (the right edge is the
+        // detail stat column, S19.12); it must start below the tiles.
         val gridBottom = DeckEditorFrame.GRID_Y0 + DeckEditorFrame.GRID_ROWS * DeckEditorFrame.TILE_PITCH_Y
-        assertTrue("pager stays clear of the tiles", DeckEditorFrame.pagePrev.left >= 709f || DeckEditorFrame.pagePrev.bottom <= gridBottom)
+        assertTrue("pager stays clear of the tiles", DeckEditorFrame.pagePrev.top >= gridBottom)
+        assertTrue("pager inside the frame", DeckEditorFrame.pageNext.right <= 800f && DeckEditorFrame.pageNext.bottom <= 600f)
         assertTrue("toggles stay inside the frame", DeckEditorFrame.lateralToggle.right <= 800f && DeckEditorFrame.filterToggle.bottom <= 600f)
         // Filter strip hangs under the grid, not over it.
         assertTrue("filter strip under the grid", DeckEditorFrame.filterStrip.top >= gridBottom)
+    }
+
+    @Test
+    fun `detail stat column sits right of the grid with its scrollbar strip`() {
+        // S19.12: the original's right column (kaban_detail + detail_bar).
+        val panel = DeckEditorFrame.detailPanel
+        assertEquals(FrameRect(714f, 70f, 796f, 600f), panel)
+        assertTrue("panel inside frame", panel.right <= 800f && panel.bottom <= 600f)
+        // The grid ends at caption x = GRID_X0 + 9*45 + 42 = 709; the column
+        // starts right of it (5px gutter, no overlap with tiles).
+        val gridRight = DeckEditorFrame.GRID_X0 + 9 * DeckEditorFrame.TILE_PITCH_X + DeckEditorFrame.TILE_W
+        assertTrue("panel clears the grid", panel.left >= gridRight)
+        // Scrollbar arrows are the native 16x14 bar_up/bar_down art size.
+        assertEquals(16f, DeckEditorFrame.detailScrollUp.width, 0.01f)
+        assertEquals(14f, DeckEditorFrame.detailScrollUp.height, 0.01f)
+        assertTrue("arrows inside panel", DeckEditorFrame.detailScrollUp.left >= panel.left && DeckEditorFrame.detailScrollDown.bottom <= panel.bottom)
+        assertTrue("track between arrows", DeckEditorFrame.detailTrack.top >= DeckEditorFrame.detailScrollUp.bottom && DeckEditorFrame.detailTrack.bottom <= DeckEditorFrame.detailScrollDown.top)
+        // Panel shows ~11 rows like the original (~11 of 40 with bar_long 135px).
+        val visibleRows = (panel.height - 0f) / DeckEditorFrame.DETAIL_ROW_PITCH
+        assertTrue("panel shows 11 rows (original look)", visibleRows >= 11f && visibleRows < 12f)
     }
 
     // ----------------------------------------------------- L38 aspect lock math

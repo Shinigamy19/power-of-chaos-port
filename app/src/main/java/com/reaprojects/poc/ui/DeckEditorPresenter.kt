@@ -215,6 +215,34 @@ object DeckEditorPresenter {
             .filter { it.second.isNotEmpty() }
     }
 
+    /**
+     * One right-column detail row (S19.12): a single card INSTANCE of the
+     * main deck (the original's right list shows one row per card, ATK/DEF
+     * for monsters and nothing for spells/traps). Order = the left deck
+     * list's [sectionedDeckRows] order (copies adjacent), main sections
+     * only (Fusion/Side live in their own panels).
+     */
+    data class DetailRow(
+        val id: Int,
+        val name: String,
+        val atk: Int,
+        val def: Int,
+    )
+
+    fun detailRows(
+        names: Map<Int, String>,
+        deckCounts: Map<Int, Int>,
+        typeById: Map<Int, String>,
+        subTypeById: Map<Int, String>,
+        atkById: Map<Int, Int>,
+        defById: Map<Int, Int>,
+    ): List<DetailRow> =
+        sectionedDeckRows(names, deckCounts, typeById, subTypeById)
+            .filter { it.first in setOf(DeckSection.MONSTER, DeckSection.SPELL, DeckSection.TRAP) }
+            .flatMap { (_, rows) ->
+                rows.flatMap { row -> List(row.count) { DetailRow(row.id, row.name, atkById[row.id] ?: 0, defById[row.id] ?: 0) } }
+            }
+
     // ------------------------------------------------------------ paging (S11.4)
 
     /** Pages needed for [total] items at [pageSize] per page (1 for empty/degenerate). */

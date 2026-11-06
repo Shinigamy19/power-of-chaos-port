@@ -210,6 +210,29 @@ object DeckEditorFrame {
     /** Search strip (query + owned-only), hidden until Filtrar toggles it. */
     val filterStrip = FrameRect(262f, 312f, 709f, 340f)
 
+    // ------------------------------------------- right detail stat column
+    // S19.12: the original's right column (assets `kaban_detail.txt` +
+    // `detail_bar.txt`): a scrollable list of the DECK as rows
+    // (card mini + ATK/DEF, blank for spells/traps), with the `bar*` art
+    // scrollbar (bar_up/bar_down 16x14 arrows + bar/bar_long track/thumb).
+    // Deck evidence: all five stat rows visible in y_deck2.png are deck
+    // cards (Trap Master 500/1100, Ansatsu 1700/1200, Mammoth/Silver Fang
+    // 1200/800, Summoned Skull 2500/1200) and bar_long (135px) is the thumb
+    // for a ~40-row list (11 visible / 0.265 ~= 41), not the 155-row trunk.
+    // In the port the grid is the pool (accepted S19.4 model), so the
+    // column shows the deck as its stat view, synced with the left list.
+    /** Detail panel: rows area (scrollbar strip is its right 16px). */
+    val detailPanel = FrameRect(714f, 70f, 796f, 600f)
+
+    /** One detail row: mini (32x44) + ATK/DEF stacked at its right. */
+    const val DETAIL_ROW_H = 46f
+    const val DETAIL_ROW_PITCH = 48f
+    /** Scrollbar arrows: `bar_up`/`bar_down` 16x14 at native size. */
+    val detailScrollUp = FrameRect(778f, 74f, 794f, 88f)
+    val detailScrollDown = FrameRect(778f, 582f, 794f, 596f)
+    /** Scrollbar track art between the arrows (`bar`/`bar_long`, FIT_XY). */
+    val detailTrack = FrameRect(778f, 90f, 794f, 580f)
+
     const val GRID_X0 = 262f
     const val GRID_Y0 = 20f
     const val GRID_COLS = 10
@@ -237,10 +260,10 @@ object DeckEditorFrame {
         return FrameRect(left, top, left + TILE_W, top + TILE_H)
     }
 
-    /** Pager arrows on the right edge (vertical, like the original scrollbar). */
-    val pagePrev = FrameRect(716f, 110f, 744f, 140f)
-    val pageLabel = FrameRect(704f, 145f, 756f, 170f)
-    val pageNext = FrameRect(716f, 250f, 744f, 280f)
+    /** Pager under the grid (horizontal; the right edge belongs to the detail column). */
+    val pagePrev = FrameRect(262f, 348f, 300f, 378f)
+    val pageLabel = FrameRect(304f, 348f, 404f, 378f)
+    val pageNext = FrameRect(408f, 348f, 446f, 378f)
 
     /** GUARDAR stacks above Atrás on the left panel (95x39 like the back art). */
     val buttonSave = FrameRect(60f, 506f, 155f, 545f)
