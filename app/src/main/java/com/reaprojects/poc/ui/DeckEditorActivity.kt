@@ -378,14 +378,22 @@ class DeckEditorActivity : Activity() {
             frameLayoutParams(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
         )
 
-        // Parchment wallpaper (placeholder until loadChromeArt decodes it).
+        // Full-frame parchment underlay (the native wallpaper covers
+        // 224-691; the gaps are cloth like the original).
+        frameContainer.addView(
+            View(this).apply { setBackgroundColor(0xFFEAD5A8.toInt()) },
+            frameLayoutParams(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
+        )
+
+        // Parchment wallpaper at native size (224,0)-(691,600) like the
+        // original: it ends where SideDeck/FusionDeck end.
         wallpaper = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_XY
             setBackgroundColor(0xFFEAD5A8.toInt())
         }
         frameContainer.addView(
             wallpaper,
-            frameLayoutParams(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
+            frameLayoutParams(DeckEditorFrame.wallpaperRect),
         )
 
         // Left panel gold frame (the original's inner area is gold, not
@@ -710,8 +718,6 @@ class DeckEditorActivity : Activity() {
         // by scroll ratio; buttons go after so they draw on top.
         detailThumbView = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_XY
-            // A brown multiply tint makes the same-wood thumb read as a grip.
-            setColorFilter(0xFF9A6A3A.toInt(), android.graphics.PorterDuff.Mode.MULTIPLY)
         }
         frameContainer.addView(
             detailThumbView,
@@ -1042,11 +1048,10 @@ class DeckEditorActivity : Activity() {
         }
     }
 
-    private fun counterChip(active: Boolean) = GradientDrawable().apply {
-        // Original capsules: dark blue interior, gold border.
-        setColor(if (active) 0xFF2A2A5A.toInt() else 0xFF141428.toInt())
-        setStroke(2, 0xFFC8A040.toInt())
-        cornerRadius = 8f
+    private fun counterChip(active: Boolean): GradientDrawable? {
+        // S19.18: the capsules are PAINTED in kabegami_c at native size
+        // (224,0)-(691,600) - the port only draws icon + number over them.
+        return null
     }
 
     /** Styled-button background, optionally in the active (pushed) shade. */
@@ -1122,7 +1127,9 @@ class DeckEditorActivity : Activity() {
             scaleType = ImageView.ScaleType.FIT_CENTER
             layoutParams = frameLayoutParams(2f, 2f, 38f, 50f)
             setImageBitmap(cardArt.mini(row.id))
-            alpha = 0.85f
+            // Original detail minis are faded (watermark-like over the
+            // parchment ovals), not bright full cards.
+            alpha = 0.5f
         }
         host.addView(mini)
         if (row.atk > 0 || row.def > 0) {
@@ -1130,20 +1137,20 @@ class DeckEditorActivity : Activity() {
                 TextView(this).apply {
                     text = row.atk.toString()
                     gravity = Gravity.CENTER
-                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 14f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 18f)
                     typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(0xFF7A1E0A.toInt())
-                    layoutParams = frameLayoutParams(42f, 4f, 36f, 22f)
+                    setTextColor(0xFF6B0F0F.toInt())
+                    layoutParams = frameLayoutParams(40f, 3f, 52f, 24f)
                 },
             )
             host.addView(
                 TextView(this).apply {
                     text = row.def.toString()
                     gravity = Gravity.CENTER
-                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 14f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 18f)
                     typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(0xFF7A1E0A.toInt())
-                    layoutParams = frameLayoutParams(42f, 26f, 36f, 22f)
+                    setTextColor(0xFF6B0F0F.toInt())
+                    layoutParams = frameLayoutParams(40f, 27f, 52f, 24f)
                 },
             )
         }
@@ -1162,8 +1169,8 @@ class DeckEditorActivity : Activity() {
         val viewportH = detailScroll.height
         val maxScroll = (contentH - viewportH).coerceAtLeast(1)
         val ratio = (scrollY.toFloat() / maxScroll).coerceIn(0f, 1f)
-        // Proportional thumb like the original, thin track width (8px).
-        val thumbH = (track.height.toFloat() * viewportH / contentH.coerceAtLeast(1)).coerceIn(20f, track.height.toFloat())
+        // S19.18: fixed gold-oval thumb (kaban_bar native 18x68).
+        val thumbH = 68f
         val y = track.top + ratio * (track.height - thumbH)
         detailThumbView.layoutParams = frameLayoutParams(track.left, y, track.width, thumbH)
     }
@@ -1408,9 +1415,9 @@ class DeckEditorActivity : Activity() {
         val barUp = chromeArt.loadColorKey("deck_c/kabegami/bar_up")
         val barDown = chromeArt.loadColorKey("deck_c/kabegami/bar_down")
         val barTrack = chromeArt.loadColorKey("deck_c/kabegami/bar_long")
-        // S19.13: the moving thumb uses bar (62x16, whose darker band reads
-        // as the thumb grip over the uniform bar_long track).
-        val barThumb = chromeArt.loadColorKey("deck_c/kabegami/bar")
+        // S19.18: the detail scrollbar thumb in the original is the gold
+        // oval with the blue gem (`kaban_bar` 18x68), not the brown bar.
+        val barThumb = chromeArt.load("deck_c/kabegami/kaban_bar")
         // S19.14: art dialog windows + OK buttons (Spanish _s variants first).
         // Plain load (no chroma key): the windows are full-bleed paintings.
         val successWin = chromePlain("deck_c/export/w_success_{l}")

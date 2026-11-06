@@ -178,6 +178,15 @@ object DeckEditorFrame {
     val rightScrollbar = FrameRect(774f, 0f, 805f, 600f)
 
     /**
+     * Wallpaper (`kabegami_c.bmp` 467x600) at NATIVE size in
+     * (224,0)-(691,600) like the original: it ends where SideDeck /
+     * FusionDeck end, before the detail column (690+). Not stretched
+     * to 800 wide - the stretch pushed the labels under the detail
+     * panel and cut the words.
+     */
+    val wallpaperRect = FrameRect(224f, 0f, 691f, 600f)
+
+    /**
      * Left panel idle composition (measured on the original capture):
      * vortex card back (18,98)-(202,378), brown detail panel
      * (18,386)-(202,540) with the gold scrollbar at its right edge, and
