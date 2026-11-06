@@ -1184,12 +1184,12 @@ class DeckEditorActivity : Activity() {
             TextView(this).apply {
                 text = row.name
                 gravity = Gravity.CENTER_VERTICAL
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, 9f)
                 typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
                 setTextColor(0xFF6B0F0F.toInt())
                 maxLines = 1
                 setSingleLine(true)
-                layoutParams = frameLayoutParams(4f, 6f, 88f, 20f)
+                layoutParams = frameLayoutParams(2f, 6f, 90f, 20f)
             },
         )
         if (row.atk > 0 || row.def > 0) {
