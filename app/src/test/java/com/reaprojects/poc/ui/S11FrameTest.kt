@@ -76,95 +76,70 @@ class S11FrameTest {
 
     @Test
     fun `deck tiles stay clear of the painted deck piles`() {
-        // S19.1: kabegami_c.bmp 467x600 stretched to the 800-wide frame puts
-        // the painted Deck / SideDeck / FusionDeck piles at x 617..788
-        // (360 * 800/467 = 617) and y 341..600. Tiles are 6x4 at pitch
-        // 64x89 from (230,84), so the last column ends at x=610.
-        assertEquals(FrameRect(230f, 84f, 290f, 162f), DeckEditorFrame.tileRect(0, 0))
-        assertEquals(FrameRect(550f, 84f, 610f, 162f), DeckEditorFrame.tileRect(5, 0))
-        val last = DeckEditorFrame.tileRect(5, 3)
-        assertEquals(610f, last.right)
-        assertEquals(429f, last.bottom)
-        assertTrue("grid must never enter the painted piles (x>=617)", last.right < 617f)
-        assertEquals(24, DeckEditorFrame.PAGE_SIZE)
+        // S19.11: the original grid is 10 small minis across (x 262..709),
+        // 4 rows. The wallpaper's painted Side/Fusion piles start at y~341
+        // after the stretch, so the invariant is vertical: the grid bottom
+        // (~301) stays above the piles; the right edge may cross x=617.
+        assertEquals(FrameRect(262f, 20f, 304f, 82f), DeckEditorFrame.tileRect(0, 0))
+        assertEquals(FrameRect(667f, 20f, 709f, 82f), DeckEditorFrame.tileRect(9, 0))
+        val last = DeckEditorFrame.tileRect(9, 3)
+        assertEquals(709f, last.right)
+        assertEquals(301f, last.bottom)
+        assertTrue("grid must never enter the painted piles (y>=341)", last.bottom < 341f)
+        assertEquals(40, DeckEditorFrame.PAGE_SIZE)
         assertEquals(DeckEditorFrame.GRID_COLS * DeckEditorFrame.GRID_ROWS, DeckEditorFrame.PAGE_SIZE)
     }
 
     @Test
-    fun `deck header bands fit their text and clear the deck list panel`() {
-        // S19.2: the bands are aspect-locked (scaleX = sy/sx = 0.6, centered
-        // pivot), so the ON-SCREEN box is `3*left + 0.6*W .. 3*left + 2.4*W`
-        // at 2400x1080 - narrower than the layout box and shifted right. The
-        // text shrinks by the same 0.6, so the band width is still a LOCAL
-        // budget that must exceed the text width.
-        //
-        // Text widths measured with the emulator's own font (sans-serif maps
-        // to the Roboto variable file; weight 700 via its wght axis) at each
-        // band's size. Corroborated on device: the old 206 px title band cut
-        // after "…Yugi the" (prefix 201 px <= 206, full string 251 px > 206).
-        val titleText = 251f   // "Construcción de Deck · Yugi the Destiny" @13 bold
-        val statusText = 78f   // "40/40-60 · válido" @10
-        val legendText = 81f   // "poseídas · en mazo" @9
+    fun `deck title sits top-left over the kaban panel`() {
+        // y_deck2.png: "Construcción de Deck" bar top-left (x 5..220),
+        // x-disjoint from the grid (x>=262).
         val title = DeckEditorFrame.headerTitle
-        val status = DeckEditorFrame.headerStatus
-        val legend = DeckEditorFrame.headerLegend
+        assertEquals(FrameRect(6f, 5f, 220f, 42f), title)
+        assertTrue("title must stay over the left panel", title.right <= 220f)
+        assertTrue("title must clear the grid", title.right <= DeckEditorFrame.GRID_X0)
+        assertTrue("title inside frame", title.bottom <= 600f)
+    }
 
-        // Layout budget: every band fits its own text.
-        assertTrue("title band ${title.width} >= $titleText", title.width >= titleText)
-        assertTrue("status band ${status.width} >= $statusText", status.width >= statusText)
-        assertTrue("legend band ${legend.width} >= $legendText", legend.width >= legendText)
-
-        // Layout boxes are disjoint, in order, and inside the header strip.
-        assertTrue("title must end before the status band", title.right <= status.left)
-        assertTrue("status must end before the legend", status.right <= legend.left)
-        assertTrue("legend must stay inside the frame", legend.right <= 800f)
-        assertEquals("all three bands share the header strip", title.top, status.top)
-        assertEquals(title.top, legend.top)
-        assertEquals(title.bottom, status.bottom)
-        assertTrue("bands must stay in the header", title.bottom <= DeckEditorFrame.GRID_Y0)
-
-        // NET VISUAL boxes at the reference 2400x1080 screen: that is what the
-        // player actually sees, and what the scrollbar was cutting.
-        val w = 2400
-        val h = 1080
-        val visTitle = DuelLayout.aspectLockedRect(w, h, title)
-        val visStatus = DuelLayout.aspectLockedRect(w, h, status)
-        val visLegend = DuelLayout.aspectLockedRect(w, h, legend)
-        // The scrollbar is NOT aspect-locked: it draws its layout box *sx.
-        val scrollbarVisualRight = DeckEditorFrame.listScrollbar.right * (w / 800f)
-        assertTrue(
-            "title must clear the scrollbar visually (${visTitle.left} > $scrollbarVisualRight)",
-            visTitle.left > scrollbarVisualRight,
-        )
-        assertTrue("visual title must end before status", visTitle.right <= visStatus.left)
-        assertTrue("visual status must end before legend", visStatus.right <= visLegend.left)
-        // The aspect lock shrinks the box to 1.8x the layout width, and the
-        // title text shrinks with it, so the text still fits on screen.
-        assertTrue("visual title box must fit the text", visTitle.width >= titleText * 1.5f)
+    @Test
+    fun `counter strip sits between the scrollbar and the grid`() {
+        // Original: f_* icons + counts at x 224..258, total below.
+        assertEquals(FrameRect(224f, 62f, 258f, 90f), DeckEditorFrame.counterRow(0))
+        val last = DeckEditorFrame.counterRow(DeckEditorFrame.COUNTER_ROWS - 1)
+        assertTrue("strip ends before the total row", last.bottom <= DeckEditorFrame.counterTotal.top)
+        assertTrue("strip clears the scrollbar visually", DeckEditorFrame.COUNTER_X0 >= 220f)
+        assertTrue("strip clears the grid", DeckEditorFrame.COUNTER_X1 <= DeckEditorFrame.GRID_X0)
+        assertTrue("total inside frame", DeckEditorFrame.counterTotal.bottom <= 600f)
     }
 
     @Test
     fun `deck list panel keeps its measured kaban dimensions`() {
         // kaban.bmp is 189x600 (kaban_list.txt first entry); right.bmp 31x600
-        // is its scrollbar, placed right of the panel -> browser starts x=230.
+        // is its scrollbar, placed right of the panel -> counter strip x=224.
         assertEquals(FrameRect(0f, 0f, 189f, 600f), DeckEditorFrame.deckListPanel)
         assertEquals(FrameRect(189f, 0f, 220f, 600f), DeckEditorFrame.listScrollbar)
         assertTrue("browser must start right of the scrollbar", DeckEditorFrame.GRID_X0 >= 220f)
         // Content clip: below the Export/Import buttons (btn coords y<=87),
-        // above the Back button (btn_back y=553).
+        // above GUARDAR (y=506).
         val clip = DeckEditorFrame.listContent
         assertTrue("clip starts under the buttons", clip.top >= 88f)
-        assertTrue("clip ends above Back", clip.bottom <= 553f)
+        assertTrue("clip ends above GUARDAR", clip.bottom <= DeckEditorFrame.buttonSave.top)
     }
 
     @Test
     fun `browser control rects stay in frame and do not overlap the tiles`() {
-        val tabs = DeckEditorFrame.tabRect(0)
-        val pager = DeckEditorFrame.pagePrev
-        assertTrue(tabs.bottom <= DeckEditorFrame.GRID_Y0)
-        assertTrue(pager.top >= DeckEditorFrame.GRID_Y0 + DeckEditorFrame.GRID_ROWS * DeckEditorFrame.TILE_PITCH_Y)
-        assertTrue("buttons stay inside the 800x600 frame", DeckEditorFrame.buttonSave.right <= 800f)
-        assertTrue(DeckEditorFrame.buttonSave.bottom <= 600f)
+        val save = DeckEditorFrame.buttonSave
+        assertTrue("GUARDAR stays inside the 800x600 frame", save.right <= 800f)
+        assertTrue(save.bottom <= 600f)
+        // GUARDAR stacks above Atrás on the left panel, below the list clip.
+        assertTrue("GUARDAR clears the list clip", save.top >= DeckEditorFrame.listContent.bottom)
+        assertTrue("GUARDAR stays on the kaban column", save.left >= 0f && save.right <= 189f)
+        // Pager sits on the right edge, clear of the grid's tiles vertically.
+        val gridBottom = DeckEditorFrame.GRID_Y0 + DeckEditorFrame.GRID_ROWS * DeckEditorFrame.TILE_PITCH_Y
+        assertTrue("pager stays clear of the tiles", DeckEditorFrame.pagePrev.left >= 709f || DeckEditorFrame.pagePrev.bottom <= gridBottom)
+        assertTrue("toggles stay inside the frame", DeckEditorFrame.lateralToggle.right <= 800f && DeckEditorFrame.filterToggle.bottom <= 600f)
+        // Filter strip hangs under the grid, not over it.
+        assertTrue("filter strip under the grid", DeckEditorFrame.filterStrip.top >= gridBottom)
     }
 
     // ----------------------------------------------------- L38 aspect lock math

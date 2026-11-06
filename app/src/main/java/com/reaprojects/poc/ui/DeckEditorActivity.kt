@@ -47,26 +47,29 @@ import java.util.concurrent.Executors
  * pivot-centered aspect lock). The parchment wallpaper `kabegami_c` is
  * stretched edge to edge, the left column is the deck list on the original
  * `kaban.bmp` panel (189 wide + 31-wide `right.bmp` scrollbar, per
- * `kaban_list.txt`), and the middle-right holds the kbtn browser:
- * Todas / Normal / Efecto / Fusión / Magia / Trampa / Ritual + the yajirusi
- * arrow button (side-deck toggle) over a paged grid of
- * `waku_l`-framed mini cards with "poseídas · en mazo" counters
- * (measurements in [DeckEditorFrame]).
+ * `kaban_list.txt`), and the middle-right holds the pool browser: the
+ * original's 10x4 small-mini grid (S19.11, measured on `y_deck2.png`)
+ * with "poseídas · en mazo" counters under each tile.
  *
- * S19 composition: the wallpaper's painted Deck / SideDeck / FusionDeck
- * piles live at x 617..788, so the 6x4 grid stops at x=610; the deck list
- * carries the main deck grouped by type and its own "Mi Baraja de Fusión:"
- * panel with the game's own label.
+ * S19.11 composition (measured against the original capture): the title
+ * sits top-left; the LEFT counter strip carries the category filters
+ * (`kabegami/f_*_1.bmp` icons + per-type counts, total below — tapping a
+ * row filters the grid); the swap toggle sits top-right (side-deck
+ * editing); GUARDAR stacks above Atrás on the left panel (the original
+ * has no bottom Filtrar/GUARDAR/CANCELAR row — Atrás IS the cancel);
+ * paging uses swipe plus the right-edge arrows; side/fusion counts sit
+ * over the wallpaper's painted SideDeck/FusionDeck labels.
  *
  * Export/Import/Back sit at the exact `deck_c/btn_*.txt` coordinates with
  * the original EXPORTAR/IMPORTAR/ATRAS art (Spanish `_s` variants first,
- * text fallback until art loads); Filtrar / GUARDAR / CANCELAR are styled
- * buttons (no original art carries those labels).
+ * text fallback until art loads). Filtrar toggles the search strip under
+ * the grid (opaque fallback; the original's filter_small row is a later
+ * T11d phase).
  *
  * All list/tap/paging logic lives in [DeckEditorPresenter] (JVM-tested);
  * this class only wires Views. Functionality is unchanged: filter +
  * owned-only toggle, add/remove with the 3-copy cap and Spanish toasts,
- * cross-game deck rejection, GUARDAR/CANCELAR semantics, DeckStore JSON.
+ * cross-game deck rejection, GUARDAR/Atras semantics, DeckStore JSON.
  */
 class DeckEditorActivity : Activity() {
 
@@ -114,18 +117,29 @@ class DeckEditorActivity : Activity() {
     private lateinit var kabanArt: ImageView
     private lateinit var scrollbarArt: ImageView
     private lateinit var headerTitle: TextView
-    private lateinit var headerStatus: TextView
     private lateinit var deckListScroll: ScrollView
     private lateinit var deckListContent: LinearLayout
     private lateinit var browserHost: SwipeHost
     private lateinit var filterStrip: LinearLayout
     private lateinit var filterInput: EditText
     private lateinit var ownedToggle: CheckBox
-    private val sectionTabs = mutableListOf<TextView>()
     private lateinit var pageLabel: TextView
     private lateinit var exportBtn: TextView
     private lateinit var importBtn: TextView
     private lateinit var backBtn: TextView
+
+    /** S19.11 left counter strip: one row per category + total (tap = filter). */
+    private val counterHosts = mutableListOf<FrameLayout>()
+    private val counterIcons = mutableListOf<ImageView>()
+    private val counterCounts = mutableListOf<TextView>()
+    private lateinit var counterTotalHost: FrameLayout
+    private lateinit var counterTotalIcon: ImageView
+    private lateinit var counterTotalView: TextView
+    private lateinit var lateralBtn: TextView
+    private lateinit var filterBtn: TextView
+    private lateinit var sideCountView: TextView
+    private lateinit var fusionCountView: TextView
+    private lateinit var fusionMiniView: ImageView
 
     /** One-shot frame transform state (L35 ANR rule: bounded, never a loop). */
     private var transformedForWidth = -1
@@ -358,44 +372,18 @@ class DeckEditorActivity : Activity() {
         )
         frameContainer.addView(clip, frameLayoutParams(DeckEditorFrame.listContent))
 
-        // Header strip: title + deck counter/validator status + legend.
+        // Title bar top-left (the original's "Construcción de Deck" position).
         headerTitle = TextView(this).apply {
-            text = "Construcción de Deck · ${Games.label(game)}"
+            text = "Construcción de Deck"
             setTextColor(0xFF6B1508.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER_VERTICAL
-            // S19.2: the band carries the MEASURED 251 px of text (see
-            // DeckEditorFrame.headerTitle); a wrap would die on the 36 px
-            // band edge, so keep it on one line.
             maxLines = 1
             setShadowLayer(1.5f, 1f, 1f, 0xFFEAD5A8.toInt())
         }
         frameContainer.addView(headerTitle, frameLayoutParams(DeckEditorFrame.headerTitle))
         lockAspect(headerTitle)
-        headerStatus = TextView(this).apply {
-            setTextColor(0xFF6B1508.toInt())
-            // S19.2: two 10 px lines fit the 4..40 band; the reason itself
-            // moved to the deck list so it is never clipped here.
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
-            maxLines = 2
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        frameContainer.addView(headerStatus, frameLayoutParams(DeckEditorFrame.headerStatus))
-        lockAspect(headerStatus)
-        val legend = TextView(this).apply {
-            text = "poseídas · en mazo"
-            // S19.2: the mid-brown legend ink measured 2.90:1 over this wood
-            // (median background luminance 0.30), below the 4.5:1 a 9 px label
-            // needs. #4A0E04 is the darkest ink that still reads as the same
-            // maroon family: ~4.6:1, plus a tight halo for the darker grain.
-            setTextColor(0xFF4A0E04.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 9f)
-            gravity = Gravity.CENTER_VERTICAL
-            setShadowLayer(3f, 0f, 0f, 0xFFEAD5A8.toInt())
-        }
-        frameContainer.addView(legend, frameLayoutParams(DeckEditorFrame.headerLegend))
-        lockAspect(legend)
 
         // Export / Import / Back at their btn_*.txt coordinates; styled
         // text until the original art loads (text fallback, S11 spec).
@@ -416,56 +404,21 @@ class DeckEditorActivity : Activity() {
             frameLayoutParams(btns.backX.toFloat(), btns.backY.toFloat(), 95f, 39f),
         )
 
-        // kbtn category row (S19.10): the original's seven pool filters
-        // (kbtn_all/nor/eff/fus/mag/trp/rit -> Todas/Normal/Efecto/Fusión/
-        // Magia/Trampa/Ritual) plus the eighth kbtn (yajirusi arrow) as the
-        // Lateral (side-deck editing) toggle.
-        sectionTabs.clear()
-        DeckCategory.entries.forEach { cat ->
-            val tab = TextView(this).apply {
-                text = cat.label
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                setTextColor(0xFF4A120A.toInt())
-                setOnClickListener {
-                    if (category != cat || sideMode) {
-                        category = cat
-                        sideMode = false
-                        page = 0
-                        renderBrowser()
-                    }
-                }
+        // S19.11 left counter strip: the original's category filters are
+        // these counters (`kabegami/f_*_1.bmp` icons + per-type counts, total
+        // below). Tapping a row filters the grid; the total row shows all.
+        buildCounterStrip()
+
+        // Top-right toggles: side-deck editing (original kaban_swap arrows
+        // position) + Filtrar (shows the search strip under the grid).
+        lateralBtn = styledButton("Lateral", DeckEditorFrame.lateralToggle) {
+            if (!sideMode) {
+                sideMode = true
+                page = 0
+                renderAll()
             }
-            sectionTabs += tab
-            frameContainer.addView(
-                tab,
-                frameLayoutParams(DeckEditorFrame.tabRect(DeckCategory.entries.indexOf(cat))),
-            )
-            lockAspect(tab)
         }
-        run {
-            val tab = TextView(this).apply {
-                text = "Lateral" // placeholder label for the yajirusi arrow art
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                setTextColor(0xFF4A120A.toInt())
-                setOnClickListener {
-                    if (!sideMode) {
-                        sideMode = true
-                        page = 0
-                        renderBrowser()
-                    }
-                }
-            }
-            sectionTabs += tab
-            frameContainer.addView(
-                tab,
-                frameLayoutParams(DeckEditorFrame.tabRect(DeckCategory.entries.size)),
-            )
-            lockAspect(tab)
-        }
+        filterBtn = styledButton("Filtrar", DeckEditorFrame.filterToggle) { toggleFilter() }
 
         // Filter strip (Filtrar toggles it): same EditText + owned-only
         // CheckBox semantics as the previous two-pane screen.
@@ -502,29 +455,48 @@ class DeckEditorActivity : Activity() {
         frameContainer.addView(filterStrip, frameLayoutParams(DeckEditorFrame.filterStrip))
         lockAspect(filterStrip)
 
-        // Pager + styled action row (Filtrar / GUARDAR / CANCELAR).
-        val prev = pagerButton("‹") { changePage(-1) }
+        // Pager on the right edge (vertical, like the original scrollbar)
+        // plus GUARDAR stacked above Atrás on the left panel, and the
+        // side/fusion counts over the wallpaper's painted labels.
+        val prev = pagerButton("▲") { changePage(-1) }
         frameContainer.addView(prev, frameLayoutParams(DeckEditorFrame.pagePrev))
         lockAspect(prev)
         pageLabel = TextView(this).apply {
             gravity = Gravity.CENTER
-            // S19.2: the flanks are parchment chips (`buttonDrawable`), but the
-            // label went naked over the DARK wood: ink vs wood measured 1.85:1.
-            // Same chip as its siblings fixes it at the source, contrast ~6:1.
             setTextColor(0xFF3A1004.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
             typeface = Typeface.DEFAULT_BOLD
             background = buttonDrawable()
         }
         frameContainer.addView(pageLabel, frameLayoutParams(DeckEditorFrame.pageLabel))
         lockAspect(pageLabel)
-        val next = pagerButton("›") { changePage(1) }
+        val next = pagerButton("▼") { changePage(1) }
         frameContainer.addView(next, frameLayoutParams(DeckEditorFrame.pageNext))
         lockAspect(next)
 
-        styledButton("Filtrar", DeckEditorFrame.buttonFilter) { toggleFilter() }
         styledButton("GUARDAR", DeckEditorFrame.buttonSave) { saveDeck() }
-        styledButton("CANCELAR", DeckEditorFrame.buttonCancel) { finish() }
+
+        sideCountView = TextView(this).apply {
+            gravity = Gravity.CENTER
+            setTextColor(0xFF3A1004.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        frameContainer.addView(sideCountView, frameLayoutParams(DeckEditorFrame.sideCount))
+        lockAspect(sideCountView)
+        fusionCountView = TextView(this).apply {
+            gravity = Gravity.CENTER
+            setTextColor(0xFFFFFFFF.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        frameContainer.addView(fusionCountView, frameLayoutParams(DeckEditorFrame.fusionCount))
+        lockAspect(fusionCountView)
+        fusionMiniView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            visibility = View.GONE
+        }
+        frameContainer.addView(fusionMiniView, frameLayoutParams(DeckEditorFrame.fusionMini))
 
         root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             if (v === root) applyFrameTransform(root)
@@ -634,20 +606,17 @@ class DeckEditorActivity : Activity() {
     // ------------------------------------------------------------- rendering
 
     private fun renderAll() {
-        renderHeader()
         renderDeckList()
         renderBrowser()
-    }
-
-    private fun renderHeader() {
-        headerStatus.text = DeckEditorPresenter.headerText(deckCards(), maskById, gameBit)
+        renderCounters()
     }
 
     private fun renderDeckList() {
         pruneLocks(deckListContent)
         deckListContent.removeAllViews()
-        // S19.2: the full validation reason lives HERE, never in the clipped
-        // header band. Main deck first, then the Fusion Deck.
+        // S19.11: the validity line leads the list (the original has no header
+        // status band); the full invalid reason follows when the deck is illegal.
+        deckListContent.addView(rowText(DeckEditorPresenter.headerText(deckCards(), maskById, gameBit), bold = true, 10f))
         DeckEditorPresenter.statusDetail(deckCards(), maskById, gameBit)?.let { detail ->
             deckListContent.addView(rowText(detail, false, 9f))
         }
@@ -722,6 +691,120 @@ class DeckEditorActivity : Activity() {
             lockAspect(this)
         }
 
+    /**
+     * S19.11: the original's category filters are the left counter strip
+     * (`kabegami/f_*_1.bmp` icons + per-type counts, total below). Tapping
+     * a row filters the grid to that category; the total row shows all.
+     */
+    private fun buildCounterStrip() {
+        counterHosts.clear()
+        counterIcons.clear()
+        counterCounts.clear()
+        val cats = listOf(
+            DeckCategory.NORMAL, DeckCategory.EFECTO, DeckCategory.MAGIA,
+            DeckCategory.TRAMPA, DeckCategory.RITUAL,
+        )
+        cats.forEachIndexed { i, cat ->
+            val host = FrameLayout(this)
+            val icon = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+            host.addView(icon, frameLayoutParams(4f, 3f, 26f, 12f))
+            val count = TextView(this).apply {
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(counterInk(cat))
+            }
+            host.addView(
+                count,
+                frameLayoutParams(0f, 15f, DeckEditorFrame.COUNTER_X1 - DeckEditorFrame.COUNTER_X0, 13f),
+            )
+            host.setOnClickListener {
+                if (category != cat || sideMode) {
+                    category = cat
+                    sideMode = false
+                    page = 0
+                    renderAll()
+                }
+            }
+            frameContainer.addView(host, frameLayoutParams(DeckEditorFrame.counterRow(i)))
+            lockAspect(host)
+            counterHosts += host
+            counterIcons += icon
+            counterCounts += count
+        }
+        counterTotalHost = FrameLayout(this)
+        counterTotalIcon = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+        counterTotalHost.addView(counterTotalIcon, frameLayoutParams(4f, 3f, 26f, 12f))
+        counterTotalView = TextView(this).apply {
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFF3A1004.toInt())
+        }
+        counterTotalHost.addView(
+            counterTotalView,
+            frameLayoutParams(0f, 15f, DeckEditorFrame.COUNTER_X1 - DeckEditorFrame.COUNTER_X0, 13f),
+        )
+        counterTotalHost.setOnClickListener {
+            if (category != DeckCategory.TODAS || sideMode) {
+                category = DeckCategory.TODAS
+                sideMode = false
+                page = 0
+                renderAll()
+            }
+        }
+        frameContainer.addView(counterTotalHost, frameLayoutParams(DeckEditorFrame.counterTotal))
+        lockAspect(counterTotalHost)
+    }
+
+    /** S19.11: refresh the counter strip counts and the side/fusion counts. */
+    private fun renderCounters() {
+        val counts = DeckEditorPresenter.categoryCounts(deckCounts, typeById, subTypeById)
+        val cats = listOf(
+            DeckCategory.NORMAL, DeckCategory.EFECTO, DeckCategory.MAGIA,
+            DeckCategory.TRAMPA, DeckCategory.RITUAL,
+        )
+        cats.forEachIndexed { i, cat ->
+            counterCounts[i].text = (counts[cat] ?: 0).toString()
+            counterHosts[i].background = counterChip(active = !sideMode && category == cat)
+        }
+        counterTotalView.text = (counts[DeckCategory.TODAS] ?: 0).toString()
+        counterTotalHost.background = counterChip(active = !sideMode && category == DeckCategory.TODAS)
+        lateralBtn.background = chipBackground(active = sideMode)
+        filterBtn.background = chipBackground(active = filterVisible)
+        sideCountView.text = sideCounts.values.sum().toString()
+        fusionCountView.text = fusionCounts.values.sum().toString()
+        val firstFusion = fusionCounts.keys.firstOrNull()
+        if (firstFusion != null) {
+            fusionMiniView.setImageBitmap(cardArt.mini(firstFusion))
+            fusionMiniView.visibility = View.VISIBLE
+        } else {
+            fusionMiniView.visibility = View.GONE
+        }
+    }
+
+    private fun counterChip(active: Boolean) = GradientDrawable().apply {
+        setColor(if (active) 0xF0B87830.toInt() else 0x00000000)
+        setStroke(1, 0xFF6B3A12.toInt())
+        cornerRadius = 4f
+    }
+
+    /** Styled-button background, optionally in the active (pushed) shade. */
+    private fun chipBackground(active: Boolean) = GradientDrawable().apply {
+        setColor(if (active) 0xF0B87830.toInt() else 0xE8C89A5C.toInt())
+        setStroke(2, 0xFF6B3A12.toInt())
+        cornerRadius = 6f
+    }
+
+    private fun counterInk(cat: DeckCategory) = when (cat) {
+        DeckCategory.NORMAL -> 0xFF8A4A12
+        DeckCategory.EFECTO -> 0xFFA02020
+        DeckCategory.MAGIA -> 0xFF2E6B2E
+        DeckCategory.TRAMPA -> 0xFF6B2E8A
+        DeckCategory.RITUAL -> 0xFF2E4A8A
+        DeckCategory.FUSION, DeckCategory.TODAS -> 0xFF3A1004
+    }.toInt()
+
     private fun renderBrowser() {
         pruneLocks(browserHost)
         browserHost.removeAllViews()
@@ -750,7 +833,7 @@ class DeckEditorActivity : Activity() {
         }
         val pages = DeckEditorPresenter.pageCount(rows.size, DeckEditorFrame.PAGE_SIZE)
         page = page.coerceIn(0, pages - 1)
-        pageLabel.text = "Página ${page + 1} / $pages"
+        pageLabel.text = "${page + 1} / $pages"
         if (rows.isEmpty()) {
             val empty = TextView(this).apply {
                 text = "Ninguna carta coincide con el filtro."
@@ -774,19 +857,6 @@ class DeckEditorActivity : Activity() {
             val rowIdx = index / DeckEditorFrame.GRID_COLS
             browserHost.addView(tileView(row, col, rowIdx))
         }
-        // Tab selection styling.
-        sectionTabs.forEachIndexed { i, tab ->
-            val active = if (i < DeckCategory.entries.size) {
-                !sideMode && DeckCategory.entries[i] == category
-            } else {
-                sideMode
-            }
-            tab.background = GradientDrawable().apply {
-                setColor(if (active) 0xF0B87830.toInt() else 0xB0E0C896.toInt())
-                setStroke(1, 0xFF6B3A12.toInt())
-                cornerRadius = 5f
-            }
-        }
     }
 
     /**
@@ -799,9 +869,10 @@ class DeckEditorActivity : Activity() {
      * is communicated by the counters and the disabled tap instead — full
      * vivid matches the original's look (documented choice). (2) the
      * host had no background, so parchment bled through the letterbox
-     * gaps of the 50x72 mini FIT_CENTERed in the 60x78 tile; a solid
+     * gaps of the mini FIT_CENTERed in the tile; a solid
      * dark backing keeps the tile opaque to its edges. Frame stays last
-     * (drawn over the art).
+     * (drawn over the art). S19.11: the mini is measured at 42x62 on the
+     * original's 10x4 grid (y_deck2.png), not the old 60x78 slot.
      */
     private fun tileView(row: DeckEditorRow, col: Int, rowIdx: Int): View {
         val rect = DeckEditorFrame.tileRect(col, rowIdx)
@@ -894,6 +965,7 @@ class DeckEditorActivity : Activity() {
     private fun toggleFilter() {
         filterVisible = !filterVisible
         filterStrip.visibility = if (filterVisible) View.VISIBLE else View.GONE
+        filterBtn.background = chipBackground(active = filterVisible)
     }
 
     // ---------------------------------------------------------------- chrome
@@ -936,6 +1008,11 @@ class DeckEditorActivity : Activity() {
         val importPush = chromeAny("deck_c/kabegami/import_2_{l}")
         val backIdle = chromeAny("deck_c/kabegami/back_1_{l}")
         val backPush = chromeAny("deck_c/kabegami/back_2_{l}")
+        // S19.11: the left counter strip's f_* icons (20x11, stretched into
+        // the 26x12 slots). Missing art leaves the count text as the label.
+        val fIcons = listOf("f_nor_1", "f_eff_1", "f_mag_1", "f_tra_1", "f_rit_1")
+            .map { chromeArt.load("deck_c/kabegami/$it") }
+        val fAll = chromeArt.load("deck_c/kabegami/f_all_1")
         mainHandler.post {
             if (isFinishing || isDestroyed) return@post
             wallpaperBm?.let { wallpaper.setImageBitmap(it) }
@@ -944,6 +1021,8 @@ class DeckEditorActivity : Activity() {
             exportIdle?.let { applyButtonArt(exportBtn, it, exportPush) }
             importIdle?.let { applyButtonArt(importBtn, it, importPush) }
             backIdle?.let { applyButtonArt(backBtn, it, backPush) }
+            fIcons.forEachIndexed { i, bm -> bm?.let { counterIcons.getOrNull(i)?.setImageBitmap(it) } }
+            fAll?.let { counterTotalIcon.setImageBitmap(it) }
             // Re-render so the tiles pick up the waku_l frame.
             renderBrowser()
         }

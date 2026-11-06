@@ -176,6 +176,28 @@ object DeckEditorPresenter {
         return base.filter { categoryOf(typeById[it.id], subTypeById[it.id]) == category }
     }
 
+    /**
+     * Per-category card counts in [deckCounts] (S19.11, for the original's
+     * left counter strip: its icons ARE the category filters).
+     *
+     * Every [DeckCategory] key is present (0 when a category is empty);
+     * TODAS sums every card. Fusion/Ritual come from `sub_type` via
+     * [categoryOf], so they never leak into Normal.
+     */
+    fun categoryCounts(
+        deckCounts: Map<Int, Int>,
+        typeById: Map<Int, String>,
+        subTypeById: Map<Int, String> = emptyMap(),
+    ): Map<DeckCategory, Int> {
+        val counts = DeckCategory.entries.associateWith { 0 }.toMutableMap()
+        for ((id, count) in deckCounts) {
+            val category = categoryOf(typeById[id], subTypeById[id])
+            counts[category] = (counts[category] ?: 0) + count
+            counts[DeckCategory.TODAS] = (counts[DeckCategory.TODAS] ?: 0) + count
+        }
+        return counts
+    }
+
     /** Deck rows grouped by section in section order (empty sections omitted). */
     fun sectionedDeckRows(
         names: Map<Int, String>,
@@ -207,13 +229,10 @@ object DeckEditorPresenter {
     }
 
     /**
-     * Header count/validity line: `NN/40-60 · válido` or
-     * `NN/40-60 · inválido`.
-     *
-     * S19.2: the header band is 296..620 at 10 px, so a long validation
-     * message used to wrap into a clipped second line and leave the frame.
-     * The reason now travels separately through [statusDetail] and is
-     * rendered as the first deck-list row, never in the header.
+     * Deck validity line rendered at the top of the deck list (S19.11: the
+     * original has no header status band): `NN/40-60 · válido` or
+     * `NN/40-60 · inválido`. The full reason travels separately through
+     * [statusDetail] as the next list row when the deck is illegal.
      */
     fun headerText(cards: List<Int>, poolMaskById: Map<Int, Int>, gameBit: Int): String {
         val validation = DeckValidator.validate(cards, poolMaskById, gameBit)

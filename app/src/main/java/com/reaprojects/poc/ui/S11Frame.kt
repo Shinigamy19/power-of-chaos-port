@@ -137,19 +137,28 @@ object CollectionFrame {
  * - `kaban.bmp` (the list panel) is 189x600 and `right.bmp` (its
  *   scrollbar) 31x600 - `kaban_list.txt` lists them in that order, so
  *   the deck list takes the left column 0..189 and the scrollbar sits
- *   at 189..220; the browser therefore starts at x=230, the same x the
- *   list screen's painted grid starts at.
+ *   at 189..220; the browser therefore starts at x=262, right of the
+ *   type-counter strip at 224..258.
  * - The `btn_*.txt` configs (6-digit XXXYYY) place Export/Import top
  *   left and Back bottom left ON that column: yugi export 007059,
  *   import 112059, back 060553 (see [Games.deckButtons]).
  * - `kabegami_c.bmp` 467x600 is the parchment wallpaper, stretched
- *   full-bleed (L38 organic-background policy). Measured pixel scan (S19.1):
- *   its painted Deck / SideDeck / FusionDeck piles land at x 617..788
- *   (360 * 800/467 = 617) and y 341..600 after the stretch, so the tile
- *   grid must never cross x=617.
+ *   full-bleed (L38 organic-background policy). Its painted SideDeck /
+ *   FusionDeck labels sit bottom-right; the painted piles never share
+ *   the grid area (grid bottom ~301, piles from y~341).
+ * - Screen evidence (`y_deck2.png`, 800x600): the pool grid is 10 small
+ *   minis across x 262..709, 4 rows (40 cards/page); the LEFT counter
+ *   strip carries the category filters (`kabegami/f_*_1.bmp` icons,
+ *   e.g. Normal/Efecto/Magia/Trampa/Ritual counts with a total below);
+ *   the swap arrows sit top-right (side-deck toggle); Side/Fusion
+ *   counts sit bottom-left over the labels. No top pill row and no
+ *   bottom Filtrar/GUARDAR/CANCELAR row exist in the original: GUARDAR
+ *   stacks above Atrás on the left panel, Filtrar toggles the search
+ *   strip under the grid.
  * - Tiles use `waku_l_*.bmp` 56x78 (green chroma key) - the frame that
- *   fits the 50x72 mini card art natively - drawn into the 60x78 slot
- *   (4 frame px of horizontal stretch on the border only).
+ *   fits the 50x72 mini card art natively - drawn into the 42x62 slot
+ *   (measured mini size on the screen, S19.11; the frame's screen size
+ *   at 800x600 is its native size).
  */
 object DeckEditorFrame {
 
@@ -161,82 +170,66 @@ object DeckEditorFrame {
 
     /**
      * Deck-list content clip: below the Export/Import buttons (btn_*.txt
-     * y + art height <= 88 for every game) and above Back (y=548 min).
+     * y + art height <= 88 for every game) and above GUARDAR (y=506).
      * The kaban art behind is covered by an opaque parchment fill so the
      * painted slot outlines never double up under the scrolling rows.
      */
-    val listContent = FrameRect(4f, 95f, 185f, 548f)
+    val listContent = FrameRect(4f, 95f, 185f, 498f)
 
-    /**
-     * S19.2: three disjoint header bands, ALL starting right of the deck
-     * list panel (`kaban.bmp` 189 wide + its `right.bmp` scrollbar at
-     * 189..220, drawn OVER the header strip).
-     *
-     * The header TextViews are ASPECT-LOCKED (`lockAspect`: scaleX =
-     * aspectCounter = sy/sx = 0.6 with a CENTERED pivot), so a band's
-     * ON-SCREEN box is NOT its layout box: for `sx=3.0, sy=1.8` the net
-     * visual box is `3*left + 0.6*W .. 3*left + 2.4*W` in device px - i.e.
-     * the visual box is 1.8*W wide and shifted right by 0.6*W, while the
-     * TEXT inside it shrinks by the same 0.6 and therefore still needs
-     * `textWidth` LAYOUT px to fit. The band width is a LOCAL budget:
-     *
-     *     title  250 px = "Construcción de Deck · Yugi the Destiny"
-     *     status  78 px = "40/40-60 · válido"          (10 px)
-     *     legend  81 px = "poseídas · en mazo"         (9 px)
-     *
-     * Text widths measured with the emulator's OWN font (the image maps
-     * sans-serif to the Roboto VARIABLE file, so weight 700 comes from its
-     * `wght` axis) at the band's text size, and corroborated on device: the
-     * old 206 px title band clipped after "…Yugi the", whose prefix
-     * measures 201 px (<= 206) while the full string measures 251 (> 206) -
-     * exactly the truncation the screenshot shows (S19 evidence, L94).
-     *
-     * Bands: title 224..480 (256 for the 251 px title, 5 px slack), status
-     * 486..636 (150 for 78), legend 644..796 (152 for 81). Disjoint in
-     * layout space AND in net visual space (the visual boxes are
-     * 825.6..1286.4 / 1548..1818 / 2023.2..2296.8 device px at 2400x1080,
-     * all clear of the scrollbar's visual right edge at 660).
-     */
-    val headerTitle = FrameRect(224f, 4f, 480f, 40f)
-    val headerStatus = FrameRect(486f, 4f, 636f, 40f)
-    val headerLegend = FrameRect(644f, 4f, 796f, 40f)
+    /** Title bar top-left (original's "Construcción de Deck" position). */
+    val headerTitle = FrameRect(6f, 5f, 220f, 42f)
 
-    /** Four type tabs (Monstruos / Hechizos / Trampas / Fusión), 80 wide each. */
-    val tabsRow = FrameRect(230f, 44f, 550f, 74f)
+    // ----------------------------------------- left type-counter strip
+    // The original's category filters ARE these counters: `kabegami/f_*_1.bmp`
+    // icons (f_nor/f_eff/f_mag/f_tra/f_rit 20x11, f_all 22x23) with the
+    // deck's per-type counts and the total below the chain. Tapping a row
+    // filters the browse grid to that category; the total row shows all.
+    const val COUNTER_X0 = 224f
+    const val COUNTER_X1 = 258f
+    const val COUNTER_Y0 = 62f
+    const val COUNTER_H = 28f
+    const val COUNTER_PITCH = 35f
+    const val COUNTER_ROWS = 5
 
-    /** Filter strip (query + owned-only), hidden until Filtrar is toggled. */
-    val filterStrip = FrameRect(560f, 44f, 795f, 74f)
-
-    /** S19.10: seven kbtn categories + the side-deck yajirusi toggle. */
-    const val KBTN_COUNT = 8
-
-    fun tabRect(index: Int): FrameRect {
-        val width = tabsRow.width / KBTN_COUNT
-        val left = tabsRow.left + index * width
-        return FrameRect(left, tabsRow.top, left + width, tabsRow.bottom)
+    /** Normal/Efecto/Magia/Trampa/Ritual rows (index 0..4). */
+    fun counterRow(index: Int): FrameRect {
+        val top = COUNTER_Y0 + index * COUNTER_PITCH
+        return FrameRect(COUNTER_X0, top, COUNTER_X1, top + COUNTER_H)
     }
 
-    const val GRID_X0 = 230f
-    const val GRID_Y0 = 84f
-    const val GRID_COLS = 6
+    /** Total row under the five type rows (the "40" with the gold chain). */
+    val counterTotal = FrameRect(COUNTER_X0, COUNTER_Y0 + COUNTER_ROWS * COUNTER_PITCH, COUNTER_X1, COUNTER_Y0 + COUNTER_ROWS * COUNTER_PITCH + COUNTER_H)
+
+    // ------------------------------------------------- right-edge toggles
+    /** Side-deck toggle: above the pager on the right edge (original kaban_swap arrows position, shifted right of the grid). */
+    val lateralToggle = FrameRect(712f, 10f, 776f, 34f)
+
+    /** Filtrar toggle: shows the search strip under the grid. */
+    val filterToggle = FrameRect(712f, 38f, 776f, 62f)
+
+    /** Search strip (query + owned-only), hidden until Filtrar toggles it. */
+    val filterStrip = FrameRect(262f, 312f, 709f, 340f)
+
+    const val GRID_X0 = 262f
+    const val GRID_Y0 = 20f
+    const val GRID_COLS = 10
     const val GRID_ROWS = 4
 
     /**
-     * Tile pitch is tight on X on purpose: the aspect lock makes tiles
-     * render at `W*sy` while the pitch stretches at `sx`, so a wide frame
-     * gap becomes an even wider screen gap (60px at pitch 70 / sx=3.0 vs
-     * sy=1.8). Pitch 64 leaves 4 frame px -> 12 screen px beside a
-     * 108-px-wide tile (~11%), visually a normal grid.
+     * Original pool cards are small minis (~42x62 at pitch 45x73, 10 across
+     * x 4 rows = 40/page) — y_deck2.png shows 10 columns filling x 262..709
+     * with 4 rows (measured per-region, S19.11). The old 6x4 large-tile
+     * grid (60x78 at pitch 64x89) read as a different screen at a glance.
      */
-    const val TILE_W = 60f
-    const val TILE_H = 78f
-    const val TILE_PITCH_X = 64f
-    const val TILE_PITCH_Y = 89f
+    const val TILE_W = 42f
+    const val TILE_H = 62f
+    const val TILE_PITCH_X = 45f
+    const val TILE_PITCH_Y = 73f
 
-    /** Count strip under each tile ("poseidas - en mazo", legend in the header). */
+    /** Count strip under each tile ("poseidas - en mazo"). */
     const val TILE_COUNT_H = TILE_PITCH_Y - TILE_H   // 11 frame px
 
-    const val PAGE_SIZE = GRID_COLS * GRID_ROWS     // 32
+    const val PAGE_SIZE = GRID_COLS * GRID_ROWS     // 40
 
     fun tileRect(col: Int, row: Int): FrameRect {
         val left = GRID_X0 + col * TILE_PITCH_X
@@ -244,13 +237,19 @@ object DeckEditorFrame {
         return FrameRect(left, top, left + TILE_W, top + TILE_H)
     }
 
-    /** Page controls under the grid, left of the wallpaper labels (x>=625). */
-    val pagePrev = FrameRect(230f, 444f, 262f, 474f)
-    val pageLabel = FrameRect(266f, 444f, 400f, 474f)
-    val pageNext = FrameRect(404f, 444f, 436f, 474f)
+    /** Pager arrows on the right edge (vertical, like the original scrollbar). */
+    val pagePrev = FrameRect(716f, 110f, 744f, 140f)
+    val pageLabel = FrameRect(704f, 145f, 756f, 170f)
+    val pageNext = FrameRect(716f, 250f, 744f, 280f)
 
-    /** Styled button row: Filtrar / GUARDAR / CANCELAR (no original art for these labels). */
-    val buttonFilter = FrameRect(230f, 484f, 350f, 516f)
-    val buttonSave = FrameRect(356f, 484f, 476f, 516f)
-    val buttonCancel = FrameRect(482f, 484f, 602f, 516f)
+    /** GUARDAR stacks above Atrás on the left panel (95x39 like the back art). */
+    val buttonSave = FrameRect(60f, 506f, 155f, 545f)
+
+    /** Side-deck count drop (original's gold "0" over the SideDeck label). */
+    val sideCount = FrameRect(228f, 432f, 260f, 455f)
+
+    /** Fusion-deck count drop (original's black "1" over the FusionDeck label). */
+    val fusionCount = FrameRect(228f, 548f, 260f, 571f)
+    /** First fusion card mini shown beside its count. */
+    val fusionMini = FrameRect(264f, 543f, 306f, 600f)
 }

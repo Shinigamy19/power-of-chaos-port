@@ -241,6 +241,27 @@ class DeckEditorPresenterTest {
         assertEquals(listOf(DeckCountRow(4, "Metal Dragon", 1)), grouped[1].second)
     }
 
+    @Test
+    fun `category counts split the deck by kbtn category with todas as the total`() {
+        // S19.11: the left counter strip counts per category; TODAS is the sum.
+        // Deck: 3 Normal monsters + 2 Effect + 1 Fusion + 1 Magic + 1 Trap + 1 Ritual.
+        val allTypes = mapOf(1 to "Dragon", 2 to "Dragon", 3 to "Trap", 4 to "Dragon", 5 to "Dragon", 6 to "Spell", 7 to "Dragon")
+        val allSub = mapOf(2 to "Effect", 4 to "Fusion", 7 to "Ritual")
+        val counts = DeckEditorPresenter.categoryCounts(
+            mapOf(1 to 3, 2 to 2, 3 to 1, 4 to 1, 6 to 1, 7 to 1),
+            allTypes, allSub,
+        )
+        assertEquals(3, counts[DeckCategory.NORMAL])   // only id 1 (Effect's sub_type wins)
+        assertEquals(2, counts[DeckCategory.EFECTO])
+        assertEquals(1, counts[DeckCategory.FUSION])
+        assertEquals(1, counts[DeckCategory.MAGIA])
+        assertEquals(1, counts[DeckCategory.TRAMPA])
+        assertEquals(1, counts[DeckCategory.RITUAL])
+        assertEquals(9, counts[DeckCategory.TODAS])
+        assertEquals(DeckCategory.entries.size, counts.size)  // every key present
+        assertTrue(DeckEditorPresenter.categoryCounts(emptyMap(), allTypes, allSub).values.all { it == 0 })
+    }
+
     // ------------------------------------------------------- paging (S11.4)
 
     @Test
