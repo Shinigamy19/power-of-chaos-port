@@ -282,6 +282,33 @@ class DeckEditorPresenterTest {
         assertTrue(DeckEditorPresenter.detailRows(allNames, emptyMap(), allTypes, emptyMap(), emptyMap(), emptyMap()).isEmpty())
     }
 
+    @Test
+    fun `sort rows orders by the filter_small key with stable ties`() {
+        // S19.13: ATK/DEF/level descend (strongest first), name/attr/type
+        // ascend; NONE keeps the pool order.
+        val allNames = mapOf(1 to "Beta", 2 to "Alpha", 3 to "Gamma", 4 to "Delta")
+        val base = listOf(
+            DeckEditorRow(1, "Beta", owned = 1, inDeck = 0, enabled = true),
+            DeckEditorRow(2, "Alpha", owned = 1, inDeck = 0, enabled = true),
+            DeckEditorRow(3, "Gamma", owned = 1, inDeck = 0, enabled = true),
+            DeckEditorRow(4, "Delta", owned = 1, inDeck = 0, enabled = true),
+        )
+        val atk = mapOf(1 to 1000, 2 to 2500, 3 to 2500, 4 to 500)
+        val def = mapOf(1 to 2000, 2 to 1000, 3 to 500, 4 to 3000)
+        val level = mapOf(1 to 4, 2 to 7, 3 to 7, 4 to 3)
+        val attr = mapOf(1 to "EARTH", 2 to "DARK", 3 to "WATER", 4 to "DARK")
+        val type = mapOf(1 to "Warrior", 2 to "Dragon", 3 to "Beast", 4 to "Dragon")
+        fun sort(sort: PoolSort) = DeckEditorPresenter.sortRows(base, sort, atk, def, level, attr, type, allNames).map { it.id }
+        assertEquals(listOf(1, 2, 3, 4), sort(PoolSort.NONE))                     // pool order
+        assertEquals(listOf(2, 3, 1, 4), sort(PoolSort.ATK))                      // 2500 tie keeps pool order
+        assertEquals(listOf(4, 1, 2, 3), sort(PoolSort.DEF))                      // strongest def first
+        assertEquals(listOf(2, 3, 1, 4), sort(PoolSort.LEVEL))                    // 7 tie keeps pool order
+        assertEquals(listOf(2, 1, 4, 3), sort(PoolSort.NAME))                     // Alpha, Beta, Delta, Gamma
+        assertEquals(listOf(2, 4, 1, 3), sort(PoolSort.ATTRIBUTE))                // DARK tie keeps pool order
+        assertEquals(listOf(3, 2, 4, 1), sort(PoolSort.TYPE))                     // Beast, Dragon tie, Warrior
+        assertEquals(listOf(1, 2, 3, 4), base.map { it.id })                      // input list untouched
+    }
+
     // ------------------------------------------------------- paging (S11.4)
 
     @Test

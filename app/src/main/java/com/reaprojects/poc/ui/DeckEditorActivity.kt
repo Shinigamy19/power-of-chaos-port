@@ -91,6 +91,8 @@ class DeckEditorActivity : Activity() {
     private var subTypeById: Map<Int, String> = emptyMap()
     private var atkById: Map<Int, Int> = emptyMap()
     private var defById: Map<Int, Int> = emptyMap()
+    private var levelById: Map<Int, Int> = emptyMap()
+    private var attrById: Map<Int, String> = emptyMap()
     private var owned: Map<Int, Int> = emptyMap()
     private var loadedDeck: DeckModel? = null
 
@@ -112,6 +114,9 @@ class DeckEditorActivity : Activity() {
     private var sideMode = false
     private var page = 0
     private var filterVisible = false
+    /** S19.13 filter_small sort (pool grid order; NONE = original pool order). */
+    private var sortBy = PoolSort.NONE
+    private val sortBtns = mutableListOf<TextView>()
 
     // ------------------------------------------------------------- frame views
     private lateinit var frameContainer: FrameLayout
@@ -147,8 +152,16 @@ class DeckEditorActivity : Activity() {
     private lateinit var detailScroll: ScrollView
     private lateinit var detailContent: LinearLayout
     private lateinit var detailTrackView: ImageView
+    private lateinit var detailThumbView: ImageView
     private lateinit var detailScrollUpBtn: TextView
     private lateinit var detailScrollDownBtn: TextView
+
+    /** S19.14 art dialog bitmaps (loaded off the UI thread; null = fallback). */
+    private var successWindowBm: Bitmap? = null
+    private var warningWindowBm: Bitmap? = null
+    private var dlgOkIdle: Bitmap? = null
+    private var dlgOkPush: Bitmap? = null
+    private var dlgShowing = false
 
     /** One-shot frame transform state (L35 ANR rule: bounded, never a loop). */
     private var transformedForWidth = -1
@@ -193,6 +206,8 @@ class DeckEditorActivity : Activity() {
         subTypeById = pack.catalog.associate { it.id to it.subType }
         atkById = pack.catalog.associate { it.id to it.atk }
         defById = pack.catalog.associate { it.id to it.def }
+        levelById = pack.catalog.associate { it.id to it.level }
+        attrById = pack.catalog.associate { it.id to it.attribute }
         owned = collection.copiesById()
         loadWorkingDeck()
 
@@ -463,6 +478,35 @@ class DeckEditorActivity : Activity() {
         }
         filterStrip.addView(filterInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         filterStrip.addView(ownedToggle)
+        // S19.13: filter_small sort buttons (original atk/def/lev/nam/atr/typ
+        // = ATQ/DEF/NIV/NOM/ATR/TIPO). Tap an active one again to clear sort.
+        sortBtns.clear()
+        val sortDefs = listOf(
+            PoolSort.ATK to "ATQ",
+            PoolSort.DEF to "DEF",
+            PoolSort.LEVEL to "NIV",
+            PoolSort.NAME to "NOM",
+            PoolSort.ATTRIBUTE to "ATR",
+            PoolSort.TYPE to "TIPO",
+        )
+        for ((sort, label) in sortDefs) {
+            val btn = TextView(this).apply {
+                text = label
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, 8.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(0xFF4A120A.toInt())
+                background = chipBackground(active = false)
+                contentDescription = "Ordenar por $label"
+                setOnClickListener {
+                    sortBy = if (sortBy == sort) PoolSort.NONE else sort
+                    page = 0
+                    renderBrowser()
+                }
+            }
+            sortBtns += btn
+            filterStrip.addView(btn, LinearLayout.LayoutParams(34, LinearLayout.LayoutParams.MATCH_PARENT))
+        }
         frameContainer.addView(filterStrip, frameLayoutParams(DeckEditorFrame.filterStrip))
         lockAspect(filterStrip)
 
@@ -529,6 +573,18 @@ class DeckEditorActivity : Activity() {
             scaleType = ImageView.ScaleType.FIT_XY
         }
         frameContainer.addView(detailTrackView, frameLayoutParams(DeckEditorFrame.detailTrack))
+        // S19.13: the moving thumb (bar_long 16x135) in the track, positioned
+        // by scroll ratio; buttons go after so they draw on top.
+        detailThumbView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            // A brown multiply tint makes the same-wood thumb read as a grip.
+            setColorFilter(0xFF9A6A3A.toInt(), android.graphics.PorterDuff.Mode.MULTIPLY)
+        }
+        frameContainer.addView(
+            detailThumbView,
+            frameLayoutParams(DeckEditorFrame.detailTrack.left, DeckEditorFrame.detailTrack.top, 16f, 62f),
+        )
+        detailScroll.setOnScrollChangeListener { _, _, scrollY, _, _ -> updateDetailThumb(scrollY) }
         detailScrollUpBtn = styledButton("▲", DeckEditorFrame.detailScrollUp) {
             detailScroll.scrollBy(0, -(DeckEditorFrame.DETAIL_ROW_PITCH.toInt()))
         }
@@ -875,6 +931,7 @@ class DeckEditorActivity : Activity() {
                 },
             )
         }
+        updateDetailThumb()
     }
 
     private fun detailRowView(row: DeckEditorPresenter.DetailRow): View {
@@ -922,6 +979,22 @@ class DeckEditorActivity : Activity() {
         return host
     }
 
+    /**
+     * S19.13: position the bar_long thumb in the detail track by scroll
+     * ratio (the original's moving thumb; bar_long is 16x135 native).
+     */
+    private fun updateDetailThumb(scrollY: Int = detailScroll.scrollY) {
+        if (!::detailThumbView.isInitialized) return
+        val track = DeckEditorFrame.detailTrack
+        val contentH = detailContent.height
+        val viewportH = detailScroll.height
+        val maxScroll = (contentH - viewportH).coerceAtLeast(1)
+        val ratio = (scrollY.toFloat() / maxScroll).coerceIn(0f, 1f)
+        val thumbH = 62f
+        val y = track.top + ratio * (track.height - thumbH)
+        detailThumbView.layoutParams = frameLayoutParams(track.left, y, track.width, thumbH)
+    }
+
     private fun renderBrowser() {
         pruneLocks(browserHost)
         browserHost.removeAllViews()
@@ -948,10 +1021,13 @@ class DeckEditorActivity : Activity() {
                 subTypeById = subTypeById,
             )
         }
-        val pages = DeckEditorPresenter.pageCount(rows.size, DeckEditorFrame.PAGE_SIZE)
+        // S19.13: the filter_small sort (pool grid order).
+        val sorted = DeckEditorPresenter.sortRows(rows, sortBy, atkById, defById, levelById, attrById, typeById, names)
+        val pages = DeckEditorPresenter.pageCount(sorted.size, DeckEditorFrame.PAGE_SIZE)
         page = page.coerceIn(0, pages - 1)
         pageLabel.text = "${page + 1} / $pages"
-        if (rows.isEmpty()) {
+        refreshSortButtons()
+        if (sorted.isEmpty()) {
             val empty = TextView(this).apply {
                 text = "Ninguna carta coincide con el filtro."
                 setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
@@ -968,7 +1044,7 @@ class DeckEditorActivity : Activity() {
                 ),
             )
         }
-        val pageRows = DeckEditorPresenter.pageSlice(rows, page, DeckEditorFrame.PAGE_SIZE)
+        val pageRows = DeckEditorPresenter.pageSlice(sorted, page, DeckEditorFrame.PAGE_SIZE)
         for ((index, row) in pageRows.withIndex()) {
             val col = index % DeckEditorFrame.GRID_COLS
             val rowIdx = index / DeckEditorFrame.GRID_COLS
@@ -1085,6 +1161,14 @@ class DeckEditorActivity : Activity() {
         filterBtn.background = chipBackground(active = filterVisible)
     }
 
+    /** S19.13: highlight the active filter_small sort button (if any). */
+    private fun refreshSortButtons() {
+        val order = listOf(PoolSort.ATK, PoolSort.DEF, PoolSort.LEVEL, PoolSort.NAME, PoolSort.ATTRIBUTE, PoolSort.TYPE)
+        sortBtns.forEachIndexed { i, btn ->
+            btn.background = chipBackground(active = order.getOrNull(i) == sortBy)
+        }
+    }
+
     // ---------------------------------------------------------------- chrome
 
     /** waku_l_1 (56x78, green chroma) cached after the first load. */
@@ -1104,6 +1188,16 @@ class DeckEditorActivity : Activity() {
      *  `{l}_back1` -> `s_back1` (joey names the language as a prefix). */
     private fun localized(base: String): List<String> =
         listOf(base.replace("{l}", "s"), base.replace("{l}", ""), base.replace("{l}", "e"))
+
+    /** Localized art WITHOUT chroma keying (opaque windows/buttons).
+     *  The `w_*` windows are full-bleed paintings (the key color lives
+     *  inside the art); auto-keying punched halo pixels into their edges. */
+    private fun chromePlain(base: String): Bitmap? {
+        for (candidate in localized(base)) {
+            chromeArt.load(candidate)?.let { return it }
+        }
+        return null
+    }
 
     private fun chromeAny(vararg paths: String): Bitmap? {
         for (path in paths) for (candidate in localized(path)) {
@@ -1136,7 +1230,21 @@ class DeckEditorActivity : Activity() {
         val barUp = chromeArt.loadColorKey("deck_c/kabegami/bar_up")
         val barDown = chromeArt.loadColorKey("deck_c/kabegami/bar_down")
         val barTrack = chromeArt.loadColorKey("deck_c/kabegami/bar_long")
+        // S19.13: the moving thumb uses bar (62x16, whose darker band reads
+        // as the thumb grip over the uniform bar_long track).
+        val barThumb = chromeArt.loadColorKey("deck_c/kabegami/bar")
+        // S19.14: art dialog windows + OK buttons (Spanish _s variants first).
+        // Plain load (no chroma key): the windows are full-bleed paintings.
+        val successWin = chromePlain("deck_c/export/w_success_{l}")
+        val warningWin = chromePlain("deck_c/warning/w_warning_{l}")
+        val okIdle = chromeArt.load("deck_c/export/success_o_1")
+        val okPush = chromeArt.load("deck_c/export/success_o_2")
         mainHandler.post {
+            if (isFinishing || isDestroyed) return@post
+            successWin?.let { successWindowBm = cropMatte(it) }
+            warningWin?.let { warningWindowBm = cropMatte(it) }
+            dlgOkIdle = okIdle
+            dlgOkPush = okPush
             if (isFinishing || isDestroyed) return@post
             wallpaperBm?.let { wallpaper.setImageBitmap(it) }
             kabanBm?.let { kabanArt.setImageBitmap(it) }
@@ -1149,9 +1257,17 @@ class DeckEditorActivity : Activity() {
             barUp?.let { applyButtonArt(detailScrollUpBtn, it, null) }
             barDown?.let { applyButtonArt(detailScrollDownBtn, it, null) }
             barTrack?.let { detailTrackView.setImageBitmap(tiledVertical(it, detailTrackView.height)) }
+            barThumb?.let { detailThumbView.setImageBitmap(it) }
             // Re-render so the tiles pick up the waku_l frame.
             renderBrowser()
         }
+    }
+
+    /** Crops the magenta key matte from the dialog window art sides
+     *  (the `w_*` BMPs carry a 1px key frame left/right). */
+    private fun cropMatte(bm: Bitmap): Bitmap {
+        if (bm.width <= 4) return bm
+        return Bitmap.createBitmap(bm, 2, 0, bm.width - 4, bm.height)
     }
 
     /** Tiles a thin strip texture vertically to [height] (no vertical stretch). */
@@ -1166,6 +1282,216 @@ class DeckEditorActivity : Activity() {
         }
         src.recycle()
         return out
+    }
+
+    // ------------------------------------------------------- art dialogs (S19.14)
+
+    /**
+     * Shows the original's success window (`w_success_s` 386x88 + OK art),
+     * centered like the original centers dialogs; the OK runs [after].
+     * Falls back to the plain Toast when the art is missing.
+     */
+    private fun showSuccessDialog(after: () -> Unit) {
+        val window = successWindowBm ?: return legacySuccess(after)
+        if (dlgShowing) return
+        dlgShowing = true
+        val dlg = android.app.Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dlg.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        dlg.setCancelable(false)
+        dlg.setCanceledOnTouchOutside(false)
+        val root = FrameLayout(this)
+        val (sx, sy) = dialogScales()
+        dlg.setContentView(
+            root,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        val win = DeckDialogFrame.successWindow
+        val winView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            setImageBitmap(window)
+        }
+        root.addView(
+            winView,
+            FrameLayout.LayoutParams((win.width * sx).toInt(), (win.height * sy).toInt()).apply {
+                leftMargin = (win.left * sx).toInt()
+                topMargin = (win.top * sy).toInt()
+            },
+        )
+        val ok = DeckDialogFrame.successOk
+        val okView = artDialogButton(dlgOkIdle, dlgOkPush) {
+            dlg.dismiss()
+            dlgShowing = false
+            after()
+        }
+        root.addView(
+            okView,
+            FrameLayout.LayoutParams((ok.width * sx).toInt(), (ok.height * sy).toInt()).apply {
+                leftMargin = (ok.left * sx).toInt()
+                topMargin = (ok.top * sy).toInt()
+            },
+        )
+        dlg.setOnDismissListener {
+            dlgShowing = false
+        }
+        dlg.show()
+    }
+
+    /**
+     * Shows the original's warning window (`w_warning_s` 344x192 at
+     * (53,45) + OK art) with [message] in its text area. The OK dismisses
+     * (Corregir). When [withForceSave], a second styled button offers
+     * [onForce] (Guardar igual) - the port-only force-save choice.
+     * Falls back to the plain AlertDialog when the art is missing.
+     */
+    private fun showWarningDialog(message: String, withForceSave: Boolean, onForce: () -> Unit = {}) {
+        val window = warningWindowBm ?: return legacyWarning(message, withForceSave, onForce)
+        if (dlgShowing) return
+        dlgShowing = true
+        val dlg = android.app.Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dlg.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        dlg.setCancelable(false)
+        dlg.setCanceledOnTouchOutside(false)
+        val root = FrameLayout(this)
+        val (sx, sy) = dialogScales()
+        dlg.setContentView(
+            root,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        val win = DeckDialogFrame.warningWindow
+        val winView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            setImageBitmap(window)
+        }
+        root.addView(
+            winView,
+            FrameLayout.LayoutParams((win.width * sx).toInt(), (win.height * sy).toInt()).apply {
+                leftMargin = (win.left * sx).toInt()
+                topMargin = (win.top * sy).toInt()
+            },
+        )
+        // Message in the window's text area (scrollable, like the original's
+        // bar_w scrollbar slot; touch scrolling serves it).
+        val msgRect = DeckDialogFrame.warningMessage
+        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        val msg = TextView(this).apply {
+            text = message
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
+            setTextColor(0xFFFFFFFF.toInt())
+            setPadding((4 * sx).toInt(), (4 * sy).toInt(), (4 * sx).toInt(), (4 * sy).toInt())
+        }
+        scroll.addView(
+            msg,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT),
+        )
+        root.addView(
+            scroll,
+            FrameLayout.LayoutParams((msgRect.width * sx).toInt(), (msgRect.height * sy).toInt()).apply {
+                leftMargin = (msgRect.left * sx).toInt()
+                topMargin = (msgRect.top * sy).toInt()
+            },
+        )
+        val ok = DeckDialogFrame.warningOk
+        val okView = artDialogButton(dlgOkIdle, dlgOkPush) {
+            dlg.dismiss()
+            dlgShowing = false
+        }
+        root.addView(
+            okView,
+            FrameLayout.LayoutParams((ok.width * sx).toInt(), (ok.height * sy).toInt()).apply {
+                leftMargin = (ok.left * sx).toInt()
+                topMargin = (ok.top * sy).toInt()
+            },
+        )
+        if (withForceSave) {
+            val force = DeckDialogFrame.warningForce
+            val forceBtn = TextView(this).apply {
+                text = "Guardar igual"
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(0xFF3A1004.toInt())
+                background = buttonDrawable()
+                setOnClickListener {
+                    dlg.dismiss()
+                    dlgShowing = false
+                    onForce()
+                }
+            }
+            root.addView(
+                forceBtn,
+                FrameLayout.LayoutParams((force.width * sx).toInt(), (force.height * sy).toInt()).apply {
+                    leftMargin = (force.left * sx).toInt()
+                    topMargin = (force.top * sy).toInt()
+                },
+            )
+        }
+        dlg.setOnDismissListener {
+            dlgShowing = false
+        }
+        dlg.show()
+    }
+
+    /** Dialog scales: the frame's own per-axis mapping (sx = w/800, sy = h/600),
+     *  so windows/buttons land exactly where the frame coords say. */
+    private fun dialogScales(): Pair<Float, Float> {
+        val t = FrameMapper.compute(
+            resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels,
+        )
+        return t.sx to t.sy
+    }
+
+    /** OK button: original art (idle/push) or a styled text fallback. */
+    private fun artDialogButton(idle: Bitmap?, pressed: Bitmap?, action: () -> Unit): View {
+        if (idle != null) {
+            return ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_XY
+                setImageBitmap(idle)
+                isClickable = true
+                setOnTouchListener { v, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> pressed?.let { setImageBitmap(it) }
+                        MotionEvent.ACTION_UP -> {
+                            setImageBitmap(idle)
+                            performClick()
+                        }
+                        MotionEvent.ACTION_CANCEL -> setImageBitmap(idle)
+                    }
+                    true
+                }
+                setOnClickListener { action() }
+            }
+        }
+        return TextView(this).apply {
+            text = "OK"
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFF3A1004.toInt())
+            background = buttonDrawable()
+            setOnClickListener { action() }
+        }
+    }
+
+    private fun legacySuccess(after: () -> Unit) {
+        Toast.makeText(this, "Mazo guardado.", Toast.LENGTH_SHORT).show()
+        after()
+    }
+
+    private fun legacyWarning(message: String, withForceSave: Boolean, onForce: () -> Unit) {
+        val builder = AlertDialog.Builder(this)
+            .setTitle("Mazo inválido")
+            .setMessage(message)
+        if (withForceSave) {
+            builder.setNegativeButton("Guardar igual") { _, _ -> onForce() }
+        }
+        builder.setPositiveButton("Corregir", null)
+        builder.show()
     }
 
     /**
@@ -1210,23 +1536,9 @@ class DeckEditorActivity : Activity() {
         val message = listOf(main, fusionResult, sideResult)
             .filter { !it.ok }
             .joinToString("\n\n") { it.message }
-        AlertDialog.Builder(this)
-            .setTitle("Mazo inválido")
-            .setMessage(message)
-            .setPositiveButton("Corregir", null)
-            .setNegativeButton("Guardar igual") { _, _ -> persist(cards, fusion, side) }
-            .show()
-    }
-
-    /**
-     * Import button action: reload the saved deck from [DeckStore] (the
-     * original's Import = load). Composed of the existing load/render
-     * functions - no new persistence path.
-     */
-    private fun reloadDeck() {
-        loadWorkingDeck()
-        renderAll()
-        Toast.makeText(this, "Mazo recargado del guardado.", Toast.LENGTH_SHORT).show()
+        // S19.14: the original's warning window (OK = corregir, second
+        // port-only button = guardar igual); AlertDialog fallback.
+        showWarningDialog(message, withForceSave = true) { persist(cards, fusion, side) }
     }
 
     private fun launchExport() {
@@ -1242,7 +1554,8 @@ class DeckEditorActivity : Activity() {
         try {
             val bytes = DeckBytes.encode(deckCards().toIntArray(), fusionCards().toIntArray())
             contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-            Toast.makeText(this, "Mazo exportado (${bytes.size} bytes).", Toast.LENGTH_SHORT).show()
+            // S19.14: original's success window replaces the Toast.
+            showSuccessDialog {}
         } catch (e: Exception) {
             Toast.makeText(this, "No se pudo exportar: ${e.message}", Toast.LENGTH_SHORT).show()
         }
@@ -1261,7 +1574,8 @@ class DeckEditorActivity : Activity() {
             val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return
             val decoded = DeckBytes.decode(NativeEngine, bytes)
             if (decoded == null) {
-                Toast.makeText(this, "Archivo no válido: no se pudo leer el mazo.", Toast.LENGTH_SHORT).show()
+                // S19.14: warning window (single OK); Toast fallback inside.
+                showWarningDialog("Archivo no válido: no se pudo leer el mazo.", withForceSave = false)
                 return
             }
             deckCounts = decoded.first.toList().groupingBy { it }.eachCount()
@@ -1269,7 +1583,7 @@ class DeckEditorActivity : Activity() {
             sideCounts = emptyMap()
             loadedDeck = null
             renderAll()
-            Toast.makeText(this, "Mazo importado: ${decoded.first.size} cartas.", Toast.LENGTH_SHORT).show()
+            showSuccessDialog {}
         } catch (e: Exception) {
             Toast.makeText(this, "No se pudo importar: ${e.message}", Toast.LENGTH_SHORT).show()
         }
@@ -1287,13 +1601,9 @@ class DeckEditorActivity : Activity() {
 
     private fun persist(cards: List<Int>, fusion: List<Int>, side: List<Int> = emptyList()) {
         deckStore.save(game, cards, fusion, side)
-        val suffix = buildString {
-            if (fusion.isNotEmpty()) append(" · fusión ${fusion.size}")
-            if (side.isNotEmpty()) append(" · lateral ${side.size}")
-        }
-        Toast.makeText(this, "Mazo guardado: ${cards.size} cartas$suffix", Toast.LENGTH_SHORT).show()
-        // Back to GameSelectActivity, whose onResume refreshes the status line.
-        finish()
+        // S19.14: original's success window; OK returns to the launcher like
+        // the old Toast+finish. Toast fallback inside when art is missing.
+        showSuccessDialog { finish() }
     }
 
     companion object {

@@ -276,3 +276,35 @@ object DeckEditorFrame {
     /** First fusion card mini shown beside its count. */
     val fusionMini = FrameRect(264f, 543f, 306f, 600f)
 }
+
+/**
+ * S19.14 deck-editor dialogs (original `deck_c` art): the success window
+ * (`export/w_success_s.bmp` 386x88) after saving/exporting/importing, and
+ * the warning window (`warning/w_warning_s.bmp` 344x192, placed at
+ * (53,45) by `warning.txt`) for invalid decks / bad files. The original's
+ * file-browser dialogs (w_export/w_import lists) are NOT ported: the
+ * Android SAF picker covers browsing (S19.9) - these two windows are the
+ * outcomes the original shows as windows. Button coords are
+ * window-relative (parsed from the dlg_*.txt 6-digit XXXYYY configs); the
+ * dialog builder scales them by the display.
+ */
+object DeckDialogFrame {
+
+    /** `w_success_s.bmp` 386x88, centered (the original centers dialogs). */
+    val successWindow = FrameRect(207f, 256f, 593f, 344f)
+
+    /** `success_o_1.bmp` 75x20 at `dlg_ok_ok_export.txt` 155056. */
+    val successOk = FrameRect(207f + 155f, 256f + 56f, 207f + 155f + 75f, 256f + 56f + 20f)
+
+    /** `w_warning_s.bmp` 344x192 at `warning.txt` 053045. */
+    val warningWindow = FrameRect(53f, 45f, 53f + 344f, 45f + 192f)
+
+    /** Warning message area (measured on the window art: the dark panel). */
+    val warningMessage = FrameRect(53f + 25f, 45f + 55f, 53f + 300f, 45f + 150f)
+
+    /** `success_o_1.bmp` at `dlg_text_ok.txt` 135158 (dismiss). */
+    val warningOk = FrameRect(53f + 135f, 45f + 158f, 53f + 135f + 75f, 45f + 158f + 20f)
+
+    /** Port-only second button (Guardar igual), no original art. */
+    val warningForce = FrameRect(53f + 225f, 45f + 158f, 53f + 225f + 75f, 45f + 158f + 20f)
+}

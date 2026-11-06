@@ -46,6 +46,14 @@ enum class DeckCategory(val label: String) {
     RITUAL("Ritual"),
 }
 
+/**
+ * Pool browse sort keys (the original's `filter_small` button row:
+ * atk/def/lev/nam/atr/typ). Stats sort descending, text ascending.
+ */
+enum class PoolSort {
+    NONE, ATK, DEF, LEVEL, NAME, ATTRIBUTE, TYPE,
+}
+
 /** Outcome of tapping a card in the collection pane. */
 sealed class AddResult {
     data class Added(val deckCounts: Map<Int, Int>) : AddResult()
@@ -242,6 +250,31 @@ object DeckEditorPresenter {
             .flatMap { (_, rows) ->
                 rows.flatMap { row -> List(row.count) { DetailRow(row.id, row.name, atkById[row.id] ?: 0, defById[row.id] ?: 0) } }
             }
+
+    /**
+     * Sorts browse rows by the selected filter_small key (S19.13). Stats
+     * (ATK/DEF/level) sort descending (strongest first); name/attribute/
+     * type ascending. Kotlin's sortedBy is stable, so ties keep the pool's
+     * original order. NONE keeps pool order.
+     */
+    fun sortRows(
+        rows: List<DeckEditorRow>,
+        sort: PoolSort,
+        atkById: Map<Int, Int>,
+        defById: Map<Int, Int>,
+        levelById: Map<Int, Int>,
+        attrById: Map<Int, String>,
+        typeById: Map<Int, String>,
+        names: Map<Int, String>,
+    ): List<DeckEditorRow> = when (sort) {
+        PoolSort.NONE -> rows
+        PoolSort.ATK -> rows.sortedByDescending { atkById[it.id] ?: 0 }
+        PoolSort.DEF -> rows.sortedByDescending { defById[it.id] ?: 0 }
+        PoolSort.LEVEL -> rows.sortedByDescending { levelById[it.id] ?: 0 }
+        PoolSort.NAME -> rows.sortedBy { names[it.id] ?: "" }
+        PoolSort.ATTRIBUTE -> rows.sortedBy { attrById[it.id] ?: "" }
+        PoolSort.TYPE -> rows.sortedBy { typeById[it.id] ?: "" }
+    }
 
     // ------------------------------------------------------------ paging (S11.4)
 

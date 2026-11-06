@@ -164,6 +164,31 @@ class S11FrameTest {
         assertTrue("panel shows 11 rows (original look)", visibleRows >= 11f && visibleRows < 12f)
     }
 
+    @Test
+    fun `art dialogs sit in frame with their buttons inside the windows`() {
+        // S19.14: success window centered 386x88, warning at (53,45) per
+        // warning.txt. Button coords are window-relative (parsed dlg configs).
+        val success = DeckDialogFrame.successWindow
+        assertEquals(386f, success.width, 0.01f)
+        assertEquals(88f, success.height, 0.01f)
+        assertEquals(207f, success.left, 0.01f)   // centered in 800x600
+        assertEquals(256f, success.top, 0.01f)
+        val ok = DeckDialogFrame.successOk
+        assertTrue("OK inside success window", ok.left >= success.left && ok.right <= success.right && ok.top >= success.top && ok.bottom <= success.bottom)
+        assertEquals(75f, ok.width, 0.01f)        // native 75x20 button art
+        assertEquals(20f, ok.height, 0.01f)
+
+        val warning = DeckDialogFrame.warningWindow
+        assertEquals(FrameRect(53f, 45f, 397f, 237f), warning)
+        val msg = DeckDialogFrame.warningMessage
+        assertTrue("message inside warning window", msg.left >= warning.left && msg.right <= warning.right && msg.top >= warning.top && msg.bottom <= warning.bottom)
+        val wok = DeckDialogFrame.warningOk
+        assertTrue("warning OK inside window", wok.left >= warning.left && wok.right <= warning.right && wok.bottom <= warning.bottom)
+        val force = DeckDialogFrame.warningForce
+        assertTrue("Guardar igual inside window", force.left >= warning.left && force.right <= warning.right && force.bottom <= warning.bottom)
+        assertTrue("windows inside the 800x600 frame", success.right <= 800f && warning.bottom <= 600f)
+    }
+
     // ----------------------------------------------------- L38 aspect lock math
 
     @Test
