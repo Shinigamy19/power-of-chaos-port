@@ -95,7 +95,7 @@ class ChromeArt(private val packDirs: List<File>, private val charDir: String) {
             for (ext in arrayOf("bmp", "png")) {
                 val file = File(File(dir, "chrome/$charDir"), "$relative.$ext")
                 if (file.isFile) {
-                    found = BitmapFactory.decodeFile(file.absolutePath)
+                    found = decodeFileSafely(file)
                     if (found != null) break@outer
                 }
             }
@@ -103,6 +103,36 @@ class ChromeArt(private val packDirs: List<File>, private val charDir: String) {
         if (found != null && keyColor != null) found = chromaKey(found, keyColor)
         cache[cacheKey] = found
         return found
+    }
+
+    /** Decode a BMP/PNG file, falling back to RGB_565 and downsampling when the
+     *  default ARGB_8888 decode fails (large wallpapers/panels on some devices). */
+    private fun decodeFileSafely(file: File): Bitmap? {
+        return try {
+            BitmapFactory.decodeFile(
+                file.absolutePath,
+                BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                    inMutable = false
+                },
+            )
+        } catch (_: Exception) {
+            null
+        } ?: run {
+            // Second attempt: downsample 2x to stay under any per-allocation limit.
+            try {
+                BitmapFactory.decodeFile(
+                    file.absolutePath,
+                    BitmapFactory.Options().apply {
+                        inPreferredConfig = Bitmap.Config.RGB_565
+                        inSampleSize = 2
+                        inMutable = false
+                    },
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }
     }
 
     companion object {

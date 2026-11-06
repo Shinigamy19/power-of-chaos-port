@@ -222,16 +222,16 @@ object DeckEditorFrame {
     // In the port the grid is the pool (accepted S19.4 model), so the
     // column shows the deck as its stat view, synced with the left list.
     /** Detail panel: rows area (scrollbar strip is its right 16px). */
-    val detailPanel = FrameRect(714f, 70f, 796f, 600f)
+    val detailPanel = FrameRect(712f, 64f, 800f, 600f)
 
-    /** One detail row: mini (32x44) + ATK/DEF stacked at its right. */
-    const val DETAIL_ROW_H = 46f
-    const val DETAIL_ROW_PITCH = 48f
+    /** One detail row: mini (38x50) + ATK/DEF stacked at its right. */
+    const val DETAIL_ROW_H = 54f
+    const val DETAIL_ROW_PITCH = 56f
     /** Scrollbar arrows: `bar_up`/`bar_down` 16x14 at native size. */
-    val detailScrollUp = FrameRect(778f, 74f, 794f, 88f)
-    val detailScrollDown = FrameRect(778f, 582f, 794f, 596f)
+    val detailScrollUp = FrameRect(784f, 64f, 800f, 78f)
+    val detailScrollDown = FrameRect(784f, 586f, 800f, 600f)
     /** Scrollbar track art between the arrows (`bar`/`bar_long`, FIT_XY). */
-    val detailTrack = FrameRect(778f, 90f, 794f, 580f)
+    val detailTrack = FrameRect(784f, 78f, 800f, 586f)
 
     const val GRID_X0 = 262f
     const val GRID_Y0 = 20f

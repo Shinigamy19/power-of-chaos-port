@@ -639,11 +639,23 @@ class DeckEditorActivity : Activity() {
 
         // S19.12 right detail stat column: scrollable deck rows (one per card
         // instance, mini + ATK/DEF) with the original's bar scrollbar. The
-        // ScrollView fills the panel; rows use the left 62px (the right 16px
-        // is the bar strip: up arrow, track art, down arrow, on top).
-        detailScroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        // ScrollView fills the panel; rows use panel width minus the right
+        // 16px bar strip: up arrow, track art, down arrow, on top (no overlap).
+        // Parchment background matches the original's kaban_detail column.
+        val detailBg = View(this).apply {
+            background = GradientDrawable().apply {
+                setColor(0xFFE8D0A0.toInt())
+                setStroke(1, 0xFF8A6234.toInt())
+            }
+        }
+        frameContainer.addView(detailBg, frameLayoutParams(DeckEditorFrame.detailPanel))
+        detailScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            setBackgroundColor(0xFFE8D0A0.toInt())
+        }
         detailContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFFE8D0A0.toInt())
         }
         detailScroll.addView(
             detailContent,
@@ -1049,6 +1061,7 @@ class DeckEditorActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, DeckEditorFrame.DETAIL_ROW_H.toInt(),
             )
+            setBackgroundColor(0xFFE8D0A0.toInt())
             isClickable = true
             setOnClickListener {
                 deckCounts = DeckEditorPresenter.remove(deckCounts, row.id)
@@ -1064,8 +1077,7 @@ class DeckEditorActivity : Activity() {
         }
         val mini = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
-            setBackgroundColor(0xFF16100A.toInt())
-            layoutParams = frameLayoutParams(2f, 1f, 32f, 44f)
+            layoutParams = frameLayoutParams(2f, 2f, 38f, 50f)
             setImageBitmap(cardArt.mini(row.id))
         }
         host.addView(mini)
@@ -1074,20 +1086,20 @@ class DeckEditorActivity : Activity() {
                 TextView(this).apply {
                     text = row.atk.toString()
                     gravity = Gravity.CENTER
-                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 8.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
                     typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(0xFF6B1508.toInt())
-                    layoutParams = frameLayoutParams(36f, 6f, 26f, 16f)
+                    setTextColor(0xFF3A1004.toInt())
+                    layoutParams = frameLayoutParams(42f, 8f, 30f, 18f)
                 },
             )
             host.addView(
                 TextView(this).apply {
                     text = row.def.toString()
                     gravity = Gravity.CENTER
-                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 8.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
                     typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(0xFF6B1508.toInt())
-                    layoutParams = frameLayoutParams(36f, 22f, 26f, 16f)
+                    setTextColor(0xFF3A1004.toInt())
+                    layoutParams = frameLayoutParams(42f, 28f, 30f, 18f)
                 },
             )
         }

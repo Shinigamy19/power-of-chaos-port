@@ -148,7 +148,7 @@ class S11FrameTest {
     fun `detail stat column sits right of the grid with its scrollbar strip`() {
         // S19.12: the original's right column (kaban_detail + detail_bar).
         val panel = DeckEditorFrame.detailPanel
-        assertEquals(FrameRect(714f, 70f, 796f, 600f), panel)
+        assertEquals(FrameRect(712f, 64f, 800f, 600f), panel)
         assertTrue("panel inside frame", panel.right <= 800f && panel.bottom <= 600f)
         // The grid ends at caption x = GRID_X0 + 9*45 + 42 = 709; the column
         // starts right of it (5px gutter, no overlap with tiles).
@@ -159,9 +159,9 @@ class S11FrameTest {
         assertEquals(14f, DeckEditorFrame.detailScrollUp.height, 0.01f)
         assertTrue("arrows inside panel", DeckEditorFrame.detailScrollUp.left >= panel.left && DeckEditorFrame.detailScrollDown.bottom <= panel.bottom)
         assertTrue("track between arrows", DeckEditorFrame.detailTrack.top >= DeckEditorFrame.detailScrollUp.bottom && DeckEditorFrame.detailTrack.bottom <= DeckEditorFrame.detailScrollDown.top)
-        // Panel shows ~11 rows like the original (~11 of 40 with bar_long 135px).
+        // Panel shows ~9-10 rows like the original (pitch measured 56px).
         val visibleRows = (panel.height - 0f) / DeckEditorFrame.DETAIL_ROW_PITCH
-        assertTrue("panel shows 11 rows (original look)", visibleRows >= 11f && visibleRows < 12f)
+        assertTrue("panel shows 9-10 rows (original look)", visibleRows >= 9f && visibleRows < 11f)
     }
 
     @Test
