@@ -278,8 +278,8 @@ class DeckEditorPresenterTest {
         )
         // 3 copies of Alpha (monster) + 2 of Gamma (trap) = 2 rows, no Metal Dragon.
         assertEquals(listOf(1, 3), rows.map { it.id })
-        assertEquals(DeckEditorPresenter.DetailRow(1, "Alpha", 2500, 2000, 3), rows[0])
-        assertEquals(DeckEditorPresenter.DetailRow(3, "Gamma", 0, 0, 2), rows[1])
+        assertEquals(DeckEditorPresenter.DetailRow(1, "Alpha", 2500, 2000, 3, -1), rows[0])
+        assertEquals(DeckEditorPresenter.DetailRow(3, "Gamma", 0, 0, 2, 128), rows[1])
         assertTrue(DeckEditorPresenter.detailRows(allNames, emptyMap(), allTypes, emptyMap(), emptyMap(), emptyMap()).isEmpty())
     }
 

@@ -183,6 +183,19 @@ class DeckEditorActivity : Activity() {
     /** S19.25 drawn oval outline (bold orange, over the numbers). */
     private var ovalOverlayBm: Bitmap? = null
 
+    /** S19.25 attribute icon strip + cropped/keyed per-icon cache. */
+    private var zokuseiStrip: Bitmap? = null
+    private val zokuseiCache = HashMap<Int, Bitmap>()
+
+    private fun zokuseiIcon(x: Int): Bitmap? {
+        val strip = zokuseiStrip ?: return null
+        if (zokuseiCache.containsKey(x)) return zokuseiCache[x]
+        if (x < 0 || x + 16 > strip.width || strip.height < 16) return null
+        val crop = ChromeArt.chromaGreen(Bitmap.createBitmap(strip, x, 0, 16, 16))
+        zokuseiCache[x] = crop
+        return crop
+    }
+
     /** S19.14 art dialog bitmaps (loaded off the UI thread; null = fallback). */
     private var successWindowBm: Bitmap? = null
     private var warningWindowBm: Bitmap? = null
@@ -1091,7 +1104,7 @@ class DeckEditorActivity : Activity() {
     private fun renderDetails() {
         pruneLocks(detailContent)
         detailContent.removeAllViews()
-        val rows = DeckEditorPresenter.detailRows(names, deckCounts, typeById, subTypeById, atkById, defById)
+        val rows = DeckEditorPresenter.detailRows(names, deckCounts, typeById, subTypeById, atkById, defById, attrById)
         if (rows.isEmpty()) {
             detailContent.addView(
                 rowText("Sin cartas", bold = false, 9f).apply {
@@ -1204,6 +1217,16 @@ class DeckEditorActivity : Activity() {
                 },
             )
         }
+        // S19.25: attribute/type icon (zokusei strip) like the original.
+        zokuseiIcon(row.iconX)?.let { icon ->
+            host.addView(
+                ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.FIT_XY
+                    setImageBitmap(icon)
+                    layoutParams = frameLayoutParams(58f, 32f, 16f, 16f)
+                },
+            )
+        }
         // S19.19: copies are NOT duplicated as rows - the row shows one
         // card with the count badge (like the original's "3"/"5").
         if (row.count > 1) {
@@ -1215,7 +1238,7 @@ class DeckEditorActivity : Activity() {
                     typeface = Typeface.DEFAULT_BOLD
                     setTextColor(0xFFFFFFFF.toInt())
                     setShadowLayer(3f, 1f, 1f, 0xFF000000.toInt())
-                    layoutParams = frameLayoutParams(78f, 30f, 14f, 16f)
+                    layoutParams = frameLayoutParams(76f, 30f, 14f, 16f)
                 },
             )
         }
@@ -1489,6 +1512,8 @@ class DeckEditorActivity : Activity() {
         val swapArrowBm = kabanRaw?.let {
             if (it.width >= 68 && it.height >= 30) Bitmap.createBitmap(it, 2, 0, 66, 30) else null
         }
+        // S19.25: attribute icon strip for the detail rows.
+        val zokuseiBm = chromeArt.load("deck_c/icon/icon_zokusei")
         // S19.17: left scrollbar = gold kaban track (tiled), right strip
         // = blue right.bmp at the far edge.
         val scrollbarBm = chromeArt.load("deck_c/kabegami/kaban_bar_long")
@@ -1543,6 +1568,7 @@ class DeckEditorActivity : Activity() {
                 brownPanel.visibility = View.GONE
             }
             slotBm?.let { detailSlotBm = it }
+            zokuseiBm?.let { zokuseiStrip = it }
             // Rows built before the slot loaded keep the flat fill:
             // rebuild them so the oval texture shows.
             renderDetails()

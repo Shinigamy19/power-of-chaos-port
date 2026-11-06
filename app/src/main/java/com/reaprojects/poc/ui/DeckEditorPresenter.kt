@@ -285,7 +285,29 @@ object DeckEditorPresenter {
         val atk: Int,
         val def: Int,
         val count: Int = 1,
+        /** X offset in `icon_zokusei` 16x16 strip (-1 = none). */
+        val iconX: Int = -1,
     )
+
+    /**
+     * S19.25: `icon_zokusei.bmp` (160x16) is six 16px attribute icons at
+     * x0,16,32,48,64,80 (Light/Dark/Water/Earth/Fire/Wind) + a green gap
+     * + Spell/Trap/Divine at x112,128,144.
+     */
+    fun detailIconX(attr: String, type: String): Int = when (attr) {
+        "Light" -> 0
+        "Dark" -> 16
+        "Water" -> 32
+        "Earth" -> 48
+        "Fire" -> 64
+        "Wind" -> 80
+        "Divine" -> 144
+        else -> when (type) {
+            "Spell" -> 112
+            "Trap" -> 128
+            else -> -1
+        }
+    }
 
     fun detailRows(
         names: Map<Int, String>,
@@ -294,11 +316,17 @@ object DeckEditorPresenter {
         subTypeById: Map<Int, String>,
         atkById: Map<Int, Int>,
         defById: Map<Int, Int>,
+        attrById: Map<Int, String> = emptyMap(),
     ): List<DetailRow> =
         sectionedDeckRows(names, deckCounts, typeById, subTypeById)
             .filter { it.first in setOf(DeckSection.MONSTER, DeckSection.SPELL, DeckSection.TRAP) }
             .flatMap { (_, rows) ->
-                rows.map { DetailRow(it.id, it.name, atkById[it.id] ?: 0, defById[it.id] ?: 0, it.count) }
+                rows.map {
+                    DetailRow(
+                        it.id, it.name, atkById[it.id] ?: 0, defById[it.id] ?: 0, it.count,
+                        detailIconX(attrById[it.id] ?: "", typeById[it.id] ?: ""),
+                    )
+                }
             }
 
     /**
