@@ -712,6 +712,11 @@ class DeckEditorActivity : Activity() {
         // added before, so bring them forward.
         detailTrackView = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_XY
+            // S19.20: the track is the striped centre of right.bmp itself
+            // (dark muted stripes like the original), not the bright
+            // bar_long wood. This view stays hidden; rightScrollbarView
+            // provides the track.
+            visibility = View.GONE
         }
         frameContainer.addView(detailTrackView, frameLayoutParams(DeckEditorFrame.detailTrack))
         // S19.13: the moving thumb (bar_long 16x135) in the track, positioned
@@ -1447,7 +1452,8 @@ class DeckEditorActivity : Activity() {
         val barTrack = chromeArt.loadColorKey("deck_c/kabegami/bar_long")
         // S19.18: the detail scrollbar thumb in the original is the gold
         // oval with the blue gem (`kaban_bar` 18x68), not the brown bar.
-        val barThumb = chromeArt.load("deck_c/kabegami/kaban_bar")
+        // Green chroma keyed (the art ships on a green matte).
+        val barThumb = chromeArt.loadColorKey("deck_c/kabegami/kaban_bar")
         // S19.14: art dialog windows + OK buttons (Spanish _s variants first).
         // Plain load (no chroma key): the windows are full-bleed paintings.
         val successWin = chromePlain("deck_c/export/w_success_{l}")
@@ -1480,7 +1486,8 @@ class DeckEditorActivity : Activity() {
             fAll?.let { counterTotalIcon.setImageBitmap(it) }
             barUp?.let { applyButtonArt(detailScrollUpBtn, it, null) }
             barDown?.let { applyButtonArt(detailScrollDownBtn, it, null) }
-            barTrack?.let { detailTrackView.setImageBitmap(tiledVertical(it, detailTrackView.height)) }
+            // barTrack intentionally not drawn (see detailTrackView). The
+            // right.bmp centre stripes are the original's track.
             barThumb?.let { detailThumbView.setImageBitmap(it) }
             // Re-render so the tiles pick up the waku_l frame.
             renderBrowser()

@@ -174,8 +174,11 @@ object DeckEditorFrame {
      */
     val listScrollbar = FrameRect(203f, 386f, 221f, 540f)
 
-    /** `right.bmp` 31x600 blue scrollbar at the far right edge (x776-802). */
-    val rightScrollbar = FrameRect(774f, 0f, 805f, 600f)
+    /**
+     * `right.bmp` 31x600 blue scrollbar near the right edge with a
+     * small gap to the screen edge (not stuck to it).
+     */
+    val rightScrollbar = FrameRect(764f, 0f, 795f, 600f)
 
     /**
      * Wallpaper (`kabegami_c.bmp` 467x600) at NATIVE size in
@@ -250,10 +253,10 @@ object DeckEditorFrame {
     const val DETAIL_ROW_H = 54f
     const val DETAIL_ROW_PITCH = 56f
     /** Scrollbar arrows: `bar_up`/`bar_down` 16x14 at native size. */
-    val detailScrollUp = FrameRect(784f, 64f, 800f, 78f)
-    val detailScrollDown = FrameRect(784f, 586f, 800f, 600f)
+    val detailScrollUp = FrameRect(780f, 64f, 796f, 78f)
+    val detailScrollDown = FrameRect(780f, 586f, 796f, 600f)
     /** Scrollbar track art between the arrows (`bar`/`bar_long`, FIT_XY). */
-    val detailTrack = FrameRect(784f, 78f, 800f, 586f)
+    val detailTrack = FrameRect(780f, 78f, 796f, 586f)
 
     const val GRID_X0 = 266f
     const val GRID_Y0 = 26f
