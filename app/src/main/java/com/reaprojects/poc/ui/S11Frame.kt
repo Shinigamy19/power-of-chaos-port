@@ -167,6 +167,13 @@ object DeckEditorFrame {
     val deckListPanel = FrameRect(0f, 0f, 189f, 600f)
 
     /**
+     * Left panel art (`kabegami_l_?.bmp` 217x600, Spanish `_s` first):
+     * banner, EXPORTAR/IMPORTAR, stone texture, brown panel + its
+     * scrollbar and ATRAS with eyes, all painted like the original.
+     */
+    val leftPanelArt = FrameRect(0f, 0f, 217f, 600f)
+
+    /**
      * Left scrollbar: the gold `kaban_bar*` strip (18 wide) beside the
      * brown detail panel (measured gold bar x203-216, y386-540 in the
      * original capture). NOT `right.bmp` - that blue strip lives at the
@@ -252,11 +259,15 @@ object DeckEditorFrame {
     /** One detail row: mini (38x50) + ATK/DEF stacked at its right. */
     const val DETAIL_ROW_H = 54f
     const val DETAIL_ROW_PITCH = 56f
-    /** Scrollbar arrows: `bar_up`/`bar_down` 16x14 at native size. */
-    val detailScrollUp = FrameRect(780f, 64f, 796f, 78f)
-    val detailScrollDown = FrameRect(780f, 586f, 796f, 600f)
+    /**
+     * Scrollbar arrows: `bar_up`/`bar_down` 16x14 at native size,
+     * coinciding with the red arrows painted in `right.bmp`
+     * (bands y50-62 and y569-581).
+     */
+    val detailScrollUp = FrameRect(772f, 49f, 788f, 63f)
+    val detailScrollDown = FrameRect(772f, 568f, 788f, 582f)
     /** Scrollbar track art between the arrows (`bar`/`bar_long`, FIT_XY). */
-    val detailTrack = FrameRect(780f, 78f, 796f, 586f)
+    val detailTrack = FrameRect(772f, 63f, 788f, 568f)
 
     const val GRID_X0 = 266f
     const val GRID_Y0 = 26f

@@ -177,6 +177,9 @@ class DeckEditorActivity : Activity() {
     /** S19.16 left panel: dark brown panel below the items region. */
     private lateinit var brownPanel: View
 
+    /** S19.21 detail row slot bitmap (kaban.bmp oval slot crop). */
+    private var detailSlotBm: Bitmap? = null
+
     /** S19.14 art dialog bitmaps (loaded off the UI thread; null = fallback). */
     private var successWindowBm: Bitmap? = null
     private var warningWindowBm: Bitmap? = null
@@ -396,13 +399,14 @@ class DeckEditorActivity : Activity() {
             frameLayoutParams(DeckEditorFrame.wallpaperRect),
         )
 
-        // Left panel gold frame (the original's inner area is gold, not
-        // parchment slots; kaban.bmp is not drawn here).
+        // Left panel: the original's painted art (kabegami_l, banner/
+        // buttons/brown/scrollbar/ATRAS) at native size; gold fill is the
+        // fallback until it loads.
         kabanArt = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_XY
             setBackgroundColor(0xFFD8A858.toInt())
         }
-        frameContainer.addView(kabanArt, frameLayoutParams(DeckEditorFrame.deckListPanel))
+        frameContainer.addView(kabanArt, frameLayoutParams(DeckEditorFrame.leftPanelArt))
         scrollbarArt = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_XY
             setBackgroundColor(0xFF8A6A3A.toInt())
@@ -1114,7 +1118,13 @@ class DeckEditorActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, DeckEditorFrame.DETAIL_ROW_H.toInt(),
             )
-            setBackgroundColor(0xFFE8D0A0.toInt())
+            // S19.21: the original's oval slot background (kaban.bmp slot
+            // crop) instead of a flat parchment fill.
+            if (detailSlotBm != null) {
+                background = BitmapDrawable(resources, detailSlotBm)
+            } else {
+                setBackgroundColor(0xFFE8D0A0.toInt())
+            }
             isClickable = true
             setOnClickListener {
                 deckCounts = DeckEditorPresenter.remove(deckCounts, row.id)
@@ -1428,7 +1438,13 @@ class DeckEditorActivity : Activity() {
     /** Decoded off the UI thread (L35), applied on the main thread. */
     private fun loadChromeArt() {
         val wallpaperBm = chromeArt.load(Games.deckWallpaper(game))
-        val kabanBm = null as Bitmap?
+        // S19.21: left panel painted art (kabegami_l, Spanish first).
+        val kabanBm = chromePlain("deck_c/kabegami/kabegami_l_{l}")
+        // S19.21: detail row slot (one kaban.bmp oval slot) for the row
+        // background, cropped at (0,35,189,92).
+        val slotBm = chromeArt.load("deck_c/kabegami/kaban")?.let {
+            if (it.height >= 92) Bitmap.createBitmap(it, 0, 35, it.width, 57) else it
+        }
         // S19.17: left scrollbar = gold kaban track (tiled), right strip
         // = blue right.bmp at the far edge.
         val scrollbarBm = chromeArt.load("deck_c/kabegami/kaban_bar_long")
@@ -1475,13 +1491,32 @@ class DeckEditorActivity : Activity() {
             dlgOkPush = okPush
             if (isFinishing || isDestroyed) return@post
             wallpaperBm?.let { wallpaper.setImageBitmap(it) }
-            kabanBm?.let { kabanArt.setImageBitmap(it) }
+            if (kabanBm != null) {
+                kabanArt.setImageBitmap(kabanBm)
+                // The banner and brown panel are painted in the art:
+                // hide the port approximations so they don't double.
+                headerTitle.visibility = View.GONE
+                brownPanel.visibility = View.GONE
+            }
+            slotBm?.let { detailSlotBm = it }
             scrollbarBm?.let { scrollbarArt.setImageBitmap(tiledVertical(it, scrollbarArt.height)) }
             rightScrollbarBm?.let { rightScrollbarView.setImageBitmap(it) }
             vortexBm?.let { vortexView.setImageBitmap(it) }
             exportIdle?.let { applyButtonArt(exportBtn, it, exportPush) }
             importIdle?.let { applyButtonArt(importBtn, it, importPush) }
             backIdle?.let { applyButtonArt(backBtn, it, backPush) }
+            // S19.21: the buttons are painted in kabegami_l at exact
+            // positions - keep the port views as transparent hit targets
+            // so the art doesn't double (ghosting from a few px offset).
+            if (kabanBm != null) {
+                listOf(exportBtn, importBtn, backBtn).forEach {
+                    it.background = null
+                    it.setOnTouchListener(null)
+                }
+                exportBtn.setOnClickListener { launchExport() }
+                importBtn.setOnClickListener { launchImport() }
+                backBtn.setOnClickListener { finish() }
+            }
             fIcons.forEachIndexed { i, bm -> bm?.let { counterIcons.getOrNull(i)?.setImageBitmap(it) } }
             fAll?.let { counterTotalIcon.setImageBitmap(it) }
             barUp?.let { applyButtonArt(detailScrollUpBtn, it, null) }
