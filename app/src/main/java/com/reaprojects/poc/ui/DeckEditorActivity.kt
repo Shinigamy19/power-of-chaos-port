@@ -93,7 +93,11 @@ class DeckEditorActivity : Activity() {
     private var defById: Map<Int, Int> = emptyMap()
     private var levelById: Map<Int, Int> = emptyMap()
     private var attrById: Map<Int, String> = emptyMap()
+    private var descById: Map<Int, String> = emptyMap()
     private var owned: Map<Int, Int> = emptyMap()
+
+    /** S19.15 left-panel detail: non-null = show that card's detail instead of the list. */
+    private var detailCardId: Int? = null
     private var loadedDeck: DeckModel? = null
 
     /** Working deck as id -> copy count (insertion-ordered). */
@@ -147,6 +151,15 @@ class DeckEditorActivity : Activity() {
     private lateinit var sideCountView: TextView
     private lateinit var fusionCountView: TextView
     private lateinit var fusionMiniView: ImageView
+
+    /** S19.15 left-panel selected-card detail (replaces the list while open). */
+    private lateinit var detailPanel: LinearLayout
+    private lateinit var detailNameView: TextView
+    private lateinit var detailArtView: ImageView
+    private lateinit var detailTypeView: TextView
+    private lateinit var detailDescScroll: ScrollView
+    private lateinit var detailDescView: TextView
+    private lateinit var detailStatsView: TextView
 
     /** S19.12 right detail stat column: scrollable deck rows + bar scrollbar. */
     private lateinit var detailScroll: ScrollView
@@ -208,6 +221,7 @@ class DeckEditorActivity : Activity() {
         defById = pack.catalog.associate { it.id to it.def }
         levelById = pack.catalog.associate { it.id to it.level }
         attrById = pack.catalog.associate { it.id to it.attribute }
+        descById = pack.catalog.associate { it.id to it.description }
         owned = collection.copiesById()
         loadWorkingDeck()
 
@@ -389,6 +403,76 @@ class DeckEditorActivity : Activity() {
             FrameLayout.LayoutParams(DeckEditorFrame.listContent.width.toInt(), FrameLayout.LayoutParams.WRAP_CONTENT),
         )
         clip.addView(deckListScroll, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        // S19.15 left-panel selected-card detail (replaces the list while
+        // open; original shows card-back idle + detail here).
+        detailPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(6, 4, 6, 4)
+        }
+        val detailHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val detailTitle = TextView(this).apply {
+            text = "Detalle"
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFF6B1508.toInt())
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val detailClose = TextView(this).apply {
+            text = "✕"
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
+            setTextColor(0xFF6B1508.toInt())
+            setPadding(6, 2, 6, 2)
+            setOnClickListener {
+                detailCardId = null
+                renderAll()
+            }
+            contentDescription = "Cerrar detalle"
+        }
+        detailHeader.addView(detailTitle)
+        detailHeader.addView(detailClose)
+        detailPanel.addView(detailHeader)
+        detailNameView = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFF6B1508.toInt())
+            maxLines = 1
+        }
+        detailPanel.addView(detailNameView)
+        detailArtView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f,
+            )
+            setBackgroundColor(0xFF16100A.toInt())
+        }
+        detailPanel.addView(detailArtView)
+        detailTypeView = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 9f)
+            setTextColor(0xFF6B1508.toInt())
+        }
+        detailPanel.addView(detailTypeView)
+        detailDescScroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        detailDescView = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
+            setTextColor(0xFF3A1004.toInt())
+        }
+        detailDescScroll.addView(detailDescView)
+        detailPanel.addView(
+            detailDescScroll,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 70),
+        )
+        detailStatsView = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(0xFF6B1508.toInt())
+        }
+        detailPanel.addView(detailStatsView)
+        clip.addView(detailPanel, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         // Browser host BELOW the deck clip and the chrome controls: tiles
         // receive taps/swipes, while tabs/buttons/fields stay on top.
         browserHost = SwipeHost(this) { delta -> changePage(delta) }
@@ -708,6 +792,16 @@ class DeckEditorActivity : Activity() {
 
     private fun renderDeckList() {
         pruneLocks(deckListContent)
+        // S19.15: while a card detail is open, the list hides (the detail
+        // panel sits in the same clip, like the original's kaban detail).
+        if (detailCardId != null) {
+            deckListScroll.visibility = View.GONE
+            detailPanel.visibility = View.VISIBLE
+            renderCardDetail()
+            return
+        }
+        deckListScroll.visibility = View.VISIBLE
+        detailPanel.visibility = View.GONE
         deckListContent.removeAllViews()
         // S19.11: the validity line leads the list (the original has no header
         // status band); the full invalid reason follows when the deck is illegal.
@@ -737,6 +831,12 @@ class DeckEditorActivity : Activity() {
                             deckCounts = DeckEditorPresenter.remove(deckCounts, row.id)
                             renderAll()
                         }
+                        // S19.15: long-press opens the card detail.
+                        setOnLongClickListener {
+                            detailCardId = row.id
+                            renderAll()
+                            true
+                        }
                     },
                 )
             }
@@ -753,6 +853,11 @@ class DeckEditorActivity : Activity() {
                             fusionCounts = DeckEditorPresenter.remove(fusionCounts, id)
                             renderAll()
                         }
+                        setOnLongClickListener {
+                            detailCardId = id
+                            renderAll()
+                            true
+                        }
                     },
                 )
             }
@@ -768,6 +873,11 @@ class DeckEditorActivity : Activity() {
                         setOnClickListener {
                             sideCounts = DeckEditorPresenter.remove(sideCounts, id)
                             renderAll()
+                        }
+                        setOnLongClickListener {
+                            detailCardId = id
+                            renderAll()
+                            true
                         }
                     },
                 )
@@ -944,6 +1054,12 @@ class DeckEditorActivity : Activity() {
                 deckCounts = DeckEditorPresenter.remove(deckCounts, row.id)
                 renderAll()
             }
+            // S19.15: long-press opens the card detail (tap removes).
+            setOnLongClickListener {
+                detailCardId = row.id
+                renderAll()
+                true
+            }
             contentDescription = "Quitar una copia de ${row.name}"
         }
         val mini = ImageView(this).apply {
@@ -993,6 +1109,33 @@ class DeckEditorActivity : Activity() {
         val thumbH = 62f
         val y = track.top + ratio * (track.height - thumbH)
         detailThumbView.layoutParams = frameLayoutParams(track.left, y, track.width, thumbH)
+    }
+
+    /**
+     * S19.15: fills the left-panel detail (name, big art, type, description,
+     * ATK/DEF) for the long-pressed card, like the original's kaban detail.
+     */
+    private fun renderCardDetail() {
+        val info = detailCardId?.let {
+            DeckEditorPresenter.detailInfo(it, names, typeById, subTypeById, atkById, defById, levelById, descById)
+        } ?: return
+        detailNameView.text = info.name.uppercase()
+        detailArtView.setImageBitmap(cardArt.full(info.id))
+        detailTypeView.text = if (info.level > 0) {
+            "${info.typeLabel} · Nivel ${info.level}"
+        } else {
+            info.typeLabel
+        }
+        detailDescView.text = info.description
+        detailStatsView.text = if (info.atk > 0 || info.def > 0) {
+            "ATK/ ${info.atk}   DEF/ ${info.def}"
+        } else {
+            ""
+        }
+        detailDescScroll.scrollTo(0, 0)
+        listOf(detailNameView, detailTypeView, detailDescView, detailStatsView)
+            .forEach { lockAspect(it) }
+        lockAspect(detailArtView)
     }
 
     private fun renderBrowser() {
@@ -1105,6 +1248,13 @@ class DeckEditorActivity : Activity() {
         )
         if (row.enabled) {
             host.setOnClickListener { onCardTapped(row.id) }
+            // S19.15: long-press opens the card detail in the left panel
+            // (original's click-to-select); tap still adds.
+            host.setOnLongClickListener {
+                detailCardId = row.id
+                renderAll()
+                true
+            }
         } else {
             // Visible but locked: the S10 progression display.
             host.contentDescription = "No posees ${row.name}"

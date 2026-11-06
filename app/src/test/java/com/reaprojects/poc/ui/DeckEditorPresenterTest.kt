@@ -309,6 +309,41 @@ class DeckEditorPresenterTest {
         assertEquals(listOf(1, 2, 3, 4), base.map { it.id })                      // input list untouched
     }
 
+    @Test
+    fun `detail info formats the type label and stats for the left panel`() {
+        // S19.15: the kaban detail = [TYPE/SUBTYPE] uppercased + level,
+        // description from the catalog, ATK/DEF line for monsters.
+        val allNames = mapOf(1 to "Alpha", 2 to "Gamma", 3 to "Delta")
+        val allTypes = mapOf(1 to "Beast", 2 to "Trap", 3 to "Dragon")
+        val allSub = mapOf(1 to "Effect", 2 to "Trap", 3 to "Normal")
+        val desc = mapOf(1 to "Volteo: algo.", 2 to "Trampa!", 3 to "Dragon desc.")
+        val info = DeckEditorPresenter.detailInfo(
+            1, allNames, allTypes, allSub,
+            atkById = mapOf(1 to 450), defById = mapOf(1 to 500),
+            levelById = mapOf(1 to 4), descById = desc,
+        )
+        assertEquals("Alpha", info.name)
+        assertEquals("[BEAST/EFFECT]", info.typeLabel)
+        assertEquals(450, info.atk)
+        assertEquals(500, info.def)
+        assertEquals(4, info.level)
+        assertEquals("Volteo: algo.", info.description)
+        // Spell/trap: no subtype duplication in the label.
+        val trap = DeckEditorPresenter.detailInfo(
+            2, allNames, allTypes, allSub,
+            atkById = mapOf(2 to 0), defById = mapOf(2 to 0),
+            levelById = mapOf(2 to 0), descById = desc,
+        )
+        assertEquals("[TRAP]", trap.typeLabel)
+        // Same-type subtype (Normal) collapses to one label.
+        val normal = DeckEditorPresenter.detailInfo(
+            3, allNames, allTypes, allSub,
+            atkById = mapOf(3 to 1200), defById = mapOf(3 to 800),
+            levelById = mapOf(3 to 3), descById = desc,
+        )
+        assertEquals("[DRAGON]", normal.typeLabel)
+    }
+
     // ------------------------------------------------------- paging (S11.4)
 
     @Test

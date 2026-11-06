@@ -224,6 +224,54 @@ object DeckEditorPresenter {
     }
 
     /**
+     * Left-panel card detail (S19.15): the original shows the selected
+     * card's name/art/type/description/ATK-DEF in the kaban panel (idle =
+     * card-back art). One row per... one card per view.
+     */
+    data class DetailInfo(
+        val id: Int,
+        val name: String,
+        /** `[TYPE/SUBTYPE]` for monsters, `[TYPE]` otherwise (uppercased). */
+        val typeLabel: String,
+        val description: String,
+        val atk: Int,
+        val def: Int,
+        val level: Int,
+    )
+
+    fun detailInfo(
+        id: Int,
+        names: Map<Int, String>,
+        typeById: Map<Int, String>,
+        subTypeById: Map<Int, String>,
+        atkById: Map<Int, Int>,
+        defById: Map<Int, Int>,
+        levelById: Map<Int, Int>,
+        descById: Map<Int, String>,
+    ): DetailInfo {
+        val typeCode = typeById[id] ?: ""
+        val subType = subTypeById[id] ?: ""
+        val isSpellTrap = typeCode.equals("Spell", ignoreCase = true) || typeCode.equals("Trap", ignoreCase = true)
+        // Vanilla monsters carry subType "Normal" (redundant in a label).
+        val redundantSub = subType.isEmpty() || subType.equals("Normal", ignoreCase = true) ||
+            subType.equals(typeCode, ignoreCase = true)
+        val typeLabel = if (!isSpellTrap && !redundantSub) {
+            "[$typeCode/$subType]".uppercase()
+        } else {
+            "[$typeCode]".uppercase()
+        }
+        return DetailInfo(
+            id = id,
+            name = names[id] ?: "Carta #$id",
+            typeLabel = typeLabel,
+            description = descById[id] ?: "",
+            atk = atkById[id] ?: 0,
+            def = defById[id] ?: 0,
+            level = levelById[id] ?: 0,
+        )
+    }
+
+    /**
      * One right-column detail row (S19.12): a single card INSTANCE of the
      * main deck (the original's right list shows one row per card, ATK/DEF
      * for monsters and nothing for spells/traps). Order = the left deck
