@@ -137,7 +137,8 @@ object CollectionFrame {
  * - `kaban.bmp` (the list panel) is 189x600 and `right.bmp` (its
  *   scrollbar) 31x600 - `kaban_list.txt` lists them in that order, so
  *   the deck list takes the left column 0..189 and the scrollbar sits
- *   at 189..220; the browser therefore starts at x=262, right of the
+ *   at 209..224 (~15px); a gap separates the panel (189) from the
+ *   scrollbar; the browser therefore starts at x=262, right of the
  *   type-counter strip at 224..258.
  * - The `btn_*.txt` configs (6-digit XXXYYY) place Export/Import top
  *   left and Back bottom left ON that column: yugi export 007059,
@@ -165,19 +166,31 @@ object DeckEditorFrame {
     /** `kaban.bmp` 189x600 deck-list panel (kaban_list.txt first entry). */
     val deckListPanel = FrameRect(0f, 0f, 189f, 600f)
 
-    /** `right.bmp` 31x600 scrollbar right of the panel, over the items region only. */
-    val listScrollbar = FrameRect(189f, 95f, 220f, 498f)
+    /**
+     * Left scrollbar: the gold `kaban_bar*` strip (18 wide) beside the
+     * brown detail panel (measured gold bar x203-216, y386-540 in the
+     * original capture). NOT `right.bmp` - that blue strip lives at the
+     * far right edge (see [rightScrollbar]).
+     */
+    val listScrollbar = FrameRect(203f, 386f, 221f, 540f)
+
+    /** `right.bmp` 31x600 blue scrollbar at the far right edge (x776-802). */
+    val rightScrollbar = FrameRect(774f, 0f, 805f, 600f)
 
     /**
-     * Deck-list content clip: below the Export/Import buttons (btn_*.txt
-     * y + art height <= 88 for every game) and above GUARDAR (y=506).
-     * The kaban art behind is covered by an opaque parchment fill so the
-     * painted slot outlines never double up under the scrolling rows.
+     * Left panel idle composition (measured on the original capture):
+     * vortex card back (18,98)-(202,378), brown detail panel
+     * (18,386)-(202,540) with the gold scrollbar at its right edge, and
+     * the Atrás banner below (y545+). The text list is hidden in idle
+     * (the original shows the empty brown panel); [listContent] is the
+     * clip for the selected-card detail when open.
      */
-    val listContent = FrameRect(4f, 95f, 185f, 498f)
+    val vortexRect = FrameRect(18f, 98f, 202f, 378f)
+    val brownRect = FrameRect(18f, 386f, 202f, 540f)
+    val listContent = FrameRect(18f, 98f, 202f, 540f)
 
-    /** Title bar top-left (original's "Construcción de Deck" position). */
-    val headerTitle = FrameRect(6f, 5f, 220f, 42f)
+    /** Title banner top-left: dark plaque with gold border (18,8)-(219,54). */
+    val headerTitle = FrameRect(18f, 8f, 219f, 54f)
 
     // ----------------------------------------- left type-counter strip
     // The original's category filters ARE these counters: `kabegami/f_*_1.bmp`
@@ -186,9 +199,9 @@ object DeckEditorFrame {
     // filters the browse grid to that category; the total row shows all.
     const val COUNTER_X0 = 224f
     const val COUNTER_X1 = 258f
-    const val COUNTER_Y0 = 62f
-    const val COUNTER_H = 28f
-    const val COUNTER_PITCH = 35f
+    const val COUNTER_Y0 = 55f
+    const val COUNTER_H = 50f
+    const val COUNTER_PITCH = 60f
     const val COUNTER_ROWS = 5
 
     /** Normal/Efecto/Magia/Trampa/Ritual rows (index 0..4). */
@@ -208,7 +221,7 @@ object DeckEditorFrame {
     val filterToggle = FrameRect(712f, 38f, 776f, 62f)
 
     /** Search strip (query + owned-only), hidden until Filtrar toggles it. */
-    val filterStrip = FrameRect(262f, 312f, 709f, 340f)
+    val filterStrip = FrameRect(266f, 420f, 657f, 448f)
 
     // ------------------------------------------- right detail stat column
     // S19.12: the original's right column (assets `kaban_detail.txt` +
@@ -222,7 +235,7 @@ object DeckEditorFrame {
     // In the port the grid is the pool (accepted S19.4 model), so the
     // column shows the deck as its stat view, synced with the left list.
     /** Detail panel: rows area (scrollbar strip is its right 16px). */
-    val detailPanel = FrameRect(712f, 64f, 800f, 600f)
+    val detailPanel = FrameRect(690f, 64f, 800f, 600f)
 
     /** One detail row: mini (38x50) + ATK/DEF stacked at its right. */
     const val DETAIL_ROW_H = 54f
@@ -230,27 +243,29 @@ object DeckEditorFrame {
     /** Scrollbar arrows: `bar_up`/`bar_down` 16x14 at native size. */
     val detailScrollUp = FrameRect(784f, 64f, 800f, 78f)
     val detailScrollDown = FrameRect(784f, 586f, 800f, 600f)
-    /** Scrollbar track art between the arrows (`bar`/`bar_long`, FIT_XY). Thin strip like the original. */
-    val detailTrack = FrameRect(790f, 78f, 798f, 586f)
+    /** Scrollbar track art between the arrows (`bar`/`bar_long`, FIT_XY). */
+    val detailTrack = FrameRect(784f, 78f, 800f, 586f)
 
-    const val GRID_X0 = 262f
-    const val GRID_Y0 = 20f
+    const val GRID_X0 = 266f
+    const val GRID_Y0 = 26f
     const val GRID_COLS = 10
     const val GRID_ROWS = 4
 
     /**
-     * Original pool cards are small minis (~42x62 at pitch 45x73, 10 across
-     * x 4 rows = 40/page) — y_deck2.png shows 10 columns filling x 262..709
-     * with 4 rows (measured per-region, S19.11). The old 6x4 large-tile
-     * grid (60x78 at pitch 64x89) read as a different screen at a glance.
+     * Original pool cards are FULL cards (name + art + text box), not
+     * mini thumbnails: measured on the original capture (border-color
+     * scan): left edges 267,306,345,...618 (pitch 39, width 39 touching),
+     * row tops 26,121,216,311 (pitch 95), bottom 93 (height 68). Span
+     * x266-656, y26-379. The old 42x62 mini + waku frame + count strip
+     * read as a different screen.
      */
-    const val TILE_W = 42f
-    const val TILE_H = 62f
-    const val TILE_PITCH_X = 45f
-    const val TILE_PITCH_Y = 73f
+    const val TILE_W = 39f
+    const val TILE_H = 68f
+    const val TILE_PITCH_X = 39f
+    const val TILE_PITCH_Y = 95f
 
     /** Count strip under each tile ("poseidas - en mazo"). */
-    const val TILE_COUNT_H = TILE_PITCH_Y - TILE_H   // 11 frame px
+    const val TILE_COUNT_H = TILE_PITCH_Y - TILE_H   // 27 frame px
 
     const val PAGE_SIZE = GRID_COLS * GRID_ROWS     // 40
 
@@ -261,9 +276,9 @@ object DeckEditorFrame {
     }
 
     /** Pager under the grid (horizontal; the right edge belongs to the detail column). */
-    val pagePrev = FrameRect(262f, 348f, 300f, 378f)
-    val pageLabel = FrameRect(304f, 348f, 404f, 378f)
-    val pageNext = FrameRect(408f, 348f, 446f, 378f)
+    val pagePrev = FrameRect(266f, 406f, 304f, 434f)
+    val pageLabel = FrameRect(308f, 406f, 408f, 434f)
+    val pageNext = FrameRect(412f, 406f, 450f, 434f)
 
     /** GUARDAR stacks above Atrás on the left panel (95x39 like the back art). */
     val buttonSave = FrameRect(60f, 506f, 155f, 545f)

@@ -128,6 +128,8 @@ class DeckEditorActivity : Activity() {
     private lateinit var wallpaper: ImageView
     private lateinit var kabanArt: ImageView
     private lateinit var scrollbarArt: ImageView
+    /** S19.17 blue `right.bmp` strip at the far right edge. */
+    private lateinit var rightScrollbarView: ImageView
     private lateinit var headerTitle: TextView
     private lateinit var deckListScroll: ScrollView
     private lateinit var deckListContent: LinearLayout
@@ -386,29 +388,28 @@ class DeckEditorActivity : Activity() {
             frameLayoutParams(0f, 0f, FrameMapper.FRAME_WIDTH.toFloat(), FrameMapper.FRAME_HEIGHT.toFloat()),
         )
 
-        // Deck list: kaban panel art + scrollbar behind an opaque cover
-        // (the painted slot outlines never double up under scrolling rows).
+        // Left panel gold frame (the original's inner area is gold, not
+        // parchment slots; kaban.bmp is not drawn here).
         kabanArt = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_XY
-            setBackgroundColor(0xFFF1D49B.toInt())
+            setBackgroundColor(0xFFD8A858.toInt())
         }
         frameContainer.addView(kabanArt, frameLayoutParams(DeckEditorFrame.deckListPanel))
         scrollbarArt = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_XY
             setBackgroundColor(0xFF8A6A3A.toInt())
         }
-        // S19.16: thin scrollbar strip over the items region only (matches the
-        // original's fine bar instead of a full-height 31px block).
+        // S19.17: gold kaban scrollbar beside the brown panel
+        // (203,386)-(221,540), art `kaban_bar_long` tiled.
         frameContainer.addView(scrollbarArt, frameLayoutParams(DeckEditorFrame.listScrollbar))
 
-        // S19.16: vortex (card back) as the left panel's background image,
-        // cut to the height of the card items (the scrollable list region).
+        // S19.17: vortex card back at its measured rect (18,98)-(202,378),
+        // cut at the bottom of the card items; brown panel below it
+        // (18,386)-(202,540), empty in idle like the original.
         vortexView = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
-        frameContainer.addView(vortexView, frameLayoutParams(0f, 95f, 189f, 498f))
-        // S19.16: dark brown panel below the items region (original's footer,
-        // holds GUARDAR + Atrás).
+        frameContainer.addView(vortexView, frameLayoutParams(DeckEditorFrame.vortexRect))
         brownPanel = View(this).apply { setBackgroundColor(0xFF5C3A1E.toInt()) }
-        frameContainer.addView(brownPanel, frameLayoutParams(0f, 498f, 189f, 102f))
+        frameContainer.addView(brownPanel, frameLayoutParams(DeckEditorFrame.brownRect))
 
         // Transparent clip so the vortex/kaban art shows through as the list's
         // background; the scrolling rows draw on top of it.
@@ -503,15 +504,21 @@ class DeckEditorActivity : Activity() {
         )
         frameContainer.addView(clip, frameLayoutParams(DeckEditorFrame.listContent))
 
-        // Title bar top-left (the original's "Construcción de Deck" position).
+        // Title banner top-left: dark plaque with gold border and gold
+        // serif text (measured (18,8)-(219,54) on the original).
         headerTitle = TextView(this).apply {
             text = "Construcción de Deck"
-            setTextColor(0xFF6B1508.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(0xFFEDD988.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 17f)
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            gravity = Gravity.CENTER
             maxLines = 1
-            setShadowLayer(1.5f, 1f, 1f, 0xFFEAD5A8.toInt())
+            background = GradientDrawable().apply {
+                setColor(0xFF3A3400.toInt())
+                setStroke(2, 0xFFC8A040.toInt())
+                cornerRadius = 4f
+            }
+            setPadding(4, 2, 4, 2)
         }
         frameContainer.addView(headerTitle, frameLayoutParams(DeckEditorFrame.headerTitle))
         lockAspect(headerTitle)
@@ -686,6 +693,15 @@ class DeckEditorActivity : Activity() {
             ),
         )
         frameContainer.addView(detailScroll, frameLayoutParams(DeckEditorFrame.detailPanel))
+        // S19.17: blue `right.bmp` strip at the far right edge, behind the
+        // detail track/thumb/arrows.
+        rightScrollbarView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            setBackgroundColor(0xFF2850A0.toInt())
+        }
+        frameContainer.addView(rightScrollbarView, frameLayoutParams(DeckEditorFrame.rightScrollbar))
+        // Re-add track/thumb/arrows on top of the blue strip: they were
+        // added before, so bring them forward.
         detailTrackView = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_XY
         }
@@ -834,8 +850,12 @@ class DeckEditorActivity : Activity() {
             renderCardDetail()
             return
         }
-        deckListScroll.visibility = View.VISIBLE
+        // S19.17 idle parity: the original shows the vortex card back +
+        // empty brown panel, not a text list over the vortex. The deck
+        // list remains available in the right detail column (tap removes).
+        deckListScroll.visibility = View.GONE
         detailPanel.visibility = View.GONE
+        deckListContent.removeAllViews()
         deckListContent.removeAllViews()
         // S19.11: the validity line leads the list (the original has no header
         // status band); the full invalid reason follows when the deck is illegal.
@@ -946,16 +966,16 @@ class DeckEditorActivity : Activity() {
         cats.forEachIndexed { i, cat ->
             val host = FrameLayout(this)
             val icon = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-            host.addView(icon, frameLayoutParams(4f, 3f, 26f, 12f))
+            host.addView(icon, frameLayoutParams(4f, 3f, 26f, 18f))
             val count = TextView(this).apply {
                 gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, 16f)
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(counterInk(cat))
+                setTextColor(0xFFFFFFFF.toInt())
             }
             host.addView(
                 count,
-                frameLayoutParams(0f, 15f, DeckEditorFrame.COUNTER_X1 - DeckEditorFrame.COUNTER_X0, 13f),
+                frameLayoutParams(0f, 21f, DeckEditorFrame.COUNTER_X1 - DeckEditorFrame.COUNTER_X0, 29f),
             )
             host.setOnClickListener {
                 if (category != cat || sideMode) {
@@ -973,16 +993,16 @@ class DeckEditorActivity : Activity() {
         }
         counterTotalHost = FrameLayout(this)
         counterTotalIcon = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-        counterTotalHost.addView(counterTotalIcon, frameLayoutParams(4f, 3f, 26f, 12f))
+        counterTotalHost.addView(counterTotalIcon, frameLayoutParams(4f, 3f, 26f, 18f))
         counterTotalView = TextView(this).apply {
             gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 18f)
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(0xFF3A1004.toInt())
+            setTextColor(0xFFFFFFFF.toInt())
         }
         counterTotalHost.addView(
             counterTotalView,
-            frameLayoutParams(0f, 15f, DeckEditorFrame.COUNTER_X1 - DeckEditorFrame.COUNTER_X0, 13f),
+            frameLayoutParams(0f, 21f, DeckEditorFrame.COUNTER_X1 - DeckEditorFrame.COUNTER_X0, 29f),
         )
         counterTotalHost.setOnClickListener {
             if (category != DeckCategory.TODAS || sideMode) {
@@ -1023,9 +1043,10 @@ class DeckEditorActivity : Activity() {
     }
 
     private fun counterChip(active: Boolean) = GradientDrawable().apply {
-        setColor(if (active) 0xF0B87830.toInt() else 0x00000000)
-        setStroke(1, 0xFF6B3A12.toInt())
-        cornerRadius = 4f
+        // Original capsules: dark blue interior, gold border.
+        setColor(if (active) 0xFF2A2A5A.toInt() else 0xFF141428.toInt())
+        setStroke(2, 0xFFC8A040.toInt())
+        cornerRadius = 8f
     }
 
     /** Styled-button background, optionally in the active (pushed) shade. */
@@ -1101,6 +1122,7 @@ class DeckEditorActivity : Activity() {
             scaleType = ImageView.ScaleType.FIT_CENTER
             layoutParams = frameLayoutParams(2f, 2f, 38f, 50f)
             setImageBitmap(cardArt.mini(row.id))
+            alpha = 0.85f
         }
         host.addView(mini)
         if (row.atk > 0 || row.def > 0) {
@@ -1108,20 +1130,20 @@ class DeckEditorActivity : Activity() {
                 TextView(this).apply {
                     text = row.atk.toString()
                     gravity = Gravity.CENTER
-                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 14f)
                     typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(0xFF3A1004.toInt())
-                    layoutParams = frameLayoutParams(42f, 8f, 30f, 18f)
+                    setTextColor(0xFF7A1E0A.toInt())
+                    layoutParams = frameLayoutParams(42f, 4f, 36f, 22f)
                 },
             )
             host.addView(
                 TextView(this).apply {
                     text = row.def.toString()
                     gravity = Gravity.CENTER
-                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 14f)
                     typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(0xFF3A1004.toInt())
-                    layoutParams = frameLayoutParams(42f, 28f, 30f, 18f)
+                    setTextColor(0xFF7A1E0A.toInt())
+                    layoutParams = frameLayoutParams(42f, 26f, 36f, 22f)
                 },
             )
         }
@@ -1231,56 +1253,24 @@ class DeckEditorActivity : Activity() {
     }
 
     /**
-     * One browse tile: mini art FULLY VIVID on an OPAQUE dark backing,
-     * waku_l frame on top, "poseidas - en mazo" counters below.
-     *
-     * T11e pale-ghost fix (two causes): (1) unowned tiles used to render
-     * at `alpha = 0.4`, washing art + frame + counters into the parchment
-     * wallpaper behind (a fresh collection dims the WHOLE grid); ownership
-     * is communicated by the counters and the disabled tap instead — full
-     * vivid matches the original's look (documented choice). (2) the
-     * host had no background, so parchment bled through the letterbox
-     * gaps of the mini FIT_CENTERed in the tile; a solid
-     * dark backing keeps the tile opaque to its edges. Frame stays last
-     * (drawn over the art). S19.11: the mini is measured at 42x62 on the
-     * original's 10x4 grid (y_deck2.png), not the old 60x78 slot.
+     * One browse tile: the FULL card (name + art + text box), no frame
+     * overlay and no count strip — measured on the original capture
+     * (S19.17): full cards 39x68 at pitch 39x95, touching horizontally.
      */
     private fun tileView(row: DeckEditorRow, col: Int, rowIdx: Int): View {
         val rect = DeckEditorFrame.tileRect(col, rowIdx)
         val host = FrameLayout(this).apply {
-            layoutParams = frameLayoutParams(rect.left, rect.top, DeckEditorFrame.TILE_W, DeckEditorFrame.TILE_PITCH_Y)
+            layoutParams = frameLayoutParams(rect.left, rect.top, DeckEditorFrame.TILE_W, DeckEditorFrame.TILE_H)
             isClickable = row.enabled
             isEnabled = row.enabled
         }
         val mini = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            // Opaque backing: no parchment through the fit-center gaps.
+            scaleType = ImageView.ScaleType.FIT_XY
             setBackgroundColor(0xFF16100A.toInt())
             layoutParams = frameLayoutParams(0f, 0f, DeckEditorFrame.TILE_W, DeckEditorFrame.TILE_H)
-            setImageBitmap(cardArt.mini(row.id))
+            setImageBitmap(cardArt.full(row.id) ?: cardArt.mini(row.id))
         }
         host.addView(mini)
-        chromeArtFrame()?.let { frame ->
-            val overlay = ImageView(this).apply {
-                scaleType = ImageView.ScaleType.FIT_XY
-                layoutParams = frameLayoutParams(0f, 0f, DeckEditorFrame.TILE_W, DeckEditorFrame.TILE_H)
-                setImageBitmap(frame)
-                isClickable = false
-            }
-            host.addView(overlay)
-        }
-        host.addView(
-            TextView(this).apply {
-                text = "${row.owned}·${row.inDeck}"
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, 9f)
-                setTextColor(0xFF6B1508.toInt())
-                layoutParams = frameLayoutParams(
-                    0f, DeckEditorFrame.TILE_H,
-                    DeckEditorFrame.TILE_W, DeckEditorFrame.TILE_COUNT_H,
-                )
-            },
-        )
         if (row.enabled) {
             host.setOnClickListener { onCardTapped(row.id) }
             // S19.15: long-press opens the card detail in the left panel
@@ -1396,8 +1386,11 @@ class DeckEditorActivity : Activity() {
     /** Decoded off the UI thread (L35), applied on the main thread. */
     private fun loadChromeArt() {
         val wallpaperBm = chromeArt.load(Games.deckWallpaper(game))
-        val kabanBm = chromeArt.load("deck_c/kabegami/kaban")
-        val scrollbarBm = chromeArt.load("deck_c/kabegami/right")
+        val kabanBm = null as Bitmap?
+        // S19.17: left scrollbar = gold kaban track (tiled), right strip
+        // = blue right.bmp at the far edge.
+        val scrollbarBm = chromeArt.load("deck_c/kabegami/kaban_bar_long")
+        val rightScrollbarBm = chromeArt.load("deck_c/kabegami/right")
         val exportIdle = chromeAny("deck_c/kabegami/export_1_{l}")
         val exportPush = chromeAny("deck_c/kabegami/export_2_{l}")
         val importIdle = chromeAny("deck_c/kabegami/import_1_{l}")
@@ -1440,7 +1433,8 @@ class DeckEditorActivity : Activity() {
             if (isFinishing || isDestroyed) return@post
             wallpaperBm?.let { wallpaper.setImageBitmap(it) }
             kabanBm?.let { kabanArt.setImageBitmap(it) }
-            scrollbarBm?.let { scrollbarArt.setImageBitmap(it) }
+            scrollbarBm?.let { scrollbarArt.setImageBitmap(tiledVertical(it, scrollbarArt.height)) }
+            rightScrollbarBm?.let { rightScrollbarView.setImageBitmap(it) }
             vortexBm?.let { vortexView.setImageBitmap(it) }
             exportIdle?.let { applyButtonArt(exportBtn, it, exportPush) }
             importIdle?.let { applyButtonArt(importBtn, it, importPush) }

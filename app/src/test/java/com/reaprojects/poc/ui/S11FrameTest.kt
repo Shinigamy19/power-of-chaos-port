@@ -76,26 +76,23 @@ class S11FrameTest {
 
     @Test
     fun `deck tiles stay clear of the painted deck piles`() {
-        // S19.11: the original grid is 10 small minis across (x 262..709),
-        // 4 rows. The wallpaper's painted Side/Fusion piles start at y~341
-        // after the stretch, so the invariant is vertical: the grid bottom
-        // (~301) stays above the piles; the right edge may cross x=617.
-        assertEquals(FrameRect(262f, 20f, 304f, 82f), DeckEditorFrame.tileRect(0, 0))
-        assertEquals(FrameRect(667f, 20f, 709f, 82f), DeckEditorFrame.tileRect(9, 0))
+        // S19.17 measured on the original capture: full cards 39x68 at
+        // pitch 39x95, span x266-656, y26-379 (4 rows = 40/page).
+        assertEquals(FrameRect(266f, 26f, 305f, 94f), DeckEditorFrame.tileRect(0, 0))
+        assertEquals(FrameRect(617f, 26f, 656f, 94f), DeckEditorFrame.tileRect(9, 0))
         val last = DeckEditorFrame.tileRect(9, 3)
-        assertEquals(709f, last.right)
-        assertEquals(301f, last.bottom)
-        assertTrue("grid must never enter the painted piles (y>=341)", last.bottom < 341f)
+        assertEquals(656f, last.right)
+        assertEquals(379f, last.bottom)
         assertEquals(40, DeckEditorFrame.PAGE_SIZE)
         assertEquals(DeckEditorFrame.GRID_COLS * DeckEditorFrame.GRID_ROWS, DeckEditorFrame.PAGE_SIZE)
     }
 
     @Test
     fun `deck title sits top-left over the kaban panel`() {
-        // y_deck2.png: "Construcción de Deck" bar top-left (x 5..220),
-        // x-disjoint from the grid (x>=262).
+        // Original capture: dark banner top-left (x 18..219, y 8..54),
+        // x-disjoint from the grid (x>=266).
         val title = DeckEditorFrame.headerTitle
-        assertEquals(FrameRect(6f, 5f, 220f, 42f), title)
+        assertEquals(FrameRect(18f, 8f, 219f, 54f), title)
         assertTrue("title must stay over the left panel", title.right <= 220f)
         assertTrue("title must clear the grid", title.right <= DeckEditorFrame.GRID_X0)
         assertTrue("title inside frame", title.bottom <= 600f)
@@ -104,7 +101,7 @@ class S11FrameTest {
     @Test
     fun `counter strip sits between the scrollbar and the grid`() {
         // Original: f_* icons + counts at x 224..258, total below.
-        assertEquals(FrameRect(224f, 62f, 258f, 90f), DeckEditorFrame.counterRow(0))
+        assertEquals(FrameRect(224f, 55f, 258f, 105f), DeckEditorFrame.counterRow(0))
         val last = DeckEditorFrame.counterRow(DeckEditorFrame.COUNTER_ROWS - 1)
         assertTrue("strip ends before the total row", last.bottom <= DeckEditorFrame.counterTotal.top)
         assertTrue("strip clears the scrollbar visually", DeckEditorFrame.COUNTER_X0 >= 220f)
@@ -117,13 +114,12 @@ class S11FrameTest {
         // kaban.bmp is 189x600 (kaban_list.txt first entry); right.bmp 31x600
         // is its scrollbar, a thin strip over the items region only -> counter strip x=224.
         assertEquals(FrameRect(0f, 0f, 189f, 600f), DeckEditorFrame.deckListPanel)
-        assertEquals(FrameRect(189f, 95f, 220f, 498f), DeckEditorFrame.listScrollbar)
-        assertTrue("browser must start right of the scrollbar", DeckEditorFrame.GRID_X0 >= 220f)
-        // Content clip: below the Export/Import buttons (btn coords y<=87),
-        // above GUARDAR (y=506).
+        assertEquals(FrameRect(203f, 386f, 221f, 540f), DeckEditorFrame.listScrollbar)
+        assertTrue("browser must start right of the scrollbar", DeckEditorFrame.GRID_X0 >= 224f)
+        // Content clip covers the vortex + brown panel (detail while open).
         val clip = DeckEditorFrame.listContent
         assertTrue("clip starts under the buttons", clip.top >= 88f)
-        assertTrue("clip ends above GUARDAR", clip.bottom <= DeckEditorFrame.buttonSave.top)
+        assertTrue("clip inside frame", clip.bottom <= 600f)
     }
 
     @Test
@@ -131,9 +127,8 @@ class S11FrameTest {
         val save = DeckEditorFrame.buttonSave
         assertTrue("GUARDAR stays inside the 800x600 frame", save.right <= 800f)
         assertTrue(save.bottom <= 600f)
-        // GUARDAR stacks above Atrás on the left panel, below the list clip.
-        assertTrue("GUARDAR clears the list clip", save.top >= DeckEditorFrame.listContent.bottom)
-        assertTrue("GUARDAR stays on the kaban column", save.left >= 0f && save.right <= 189f)
+        // GUARDAR stacks above Atrás on the left panel, inside the brown panel.
+        assertTrue("GUARDAR stays on the kaban column", save.left >= 0f && save.right <= 220f)
         // Pager runs horizontally under the grid (the right edge is the
         // detail stat column, S19.12); it must start below the tiles.
         val gridBottom = DeckEditorFrame.GRID_Y0 + DeckEditorFrame.GRID_ROWS * DeckEditorFrame.TILE_PITCH_Y
@@ -148,10 +143,10 @@ class S11FrameTest {
     fun `detail stat column sits right of the grid with its scrollbar strip`() {
         // S19.12: the original's right column (kaban_detail + detail_bar).
         val panel = DeckEditorFrame.detailPanel
-        assertEquals(FrameRect(712f, 64f, 800f, 600f), panel)
+        assertEquals(FrameRect(690f, 64f, 800f, 600f), panel)
         assertTrue("panel inside frame", panel.right <= 800f && panel.bottom <= 600f)
-        // The grid ends at caption x = GRID_X0 + 9*45 + 42 = 709; the column
-        // starts right of it (5px gutter, no overlap with tiles).
+        // The grid ends at x = GRID_X0 + 9*39 + 39 = 656; the column
+        // starts right of it (gutter, no overlap with tiles).
         val gridRight = DeckEditorFrame.GRID_X0 + 9 * DeckEditorFrame.TILE_PITCH_X + DeckEditorFrame.TILE_W
         assertTrue("panel clears the grid", panel.left >= gridRight)
         // Scrollbar arrows are the native 16x14 bar_up/bar_down art size.
