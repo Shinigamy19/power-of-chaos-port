@@ -180,6 +180,9 @@ class DeckEditorActivity : Activity() {
     /** S19.21 detail row slot bitmap (kaban.bmp oval slot crop). */
     private var detailSlotBm: Bitmap? = null
 
+    /** S19.25 drawn oval outline (bold orange, over the numbers). */
+    private var ovalOverlayBm: Bitmap? = null
+
     /** S19.14 art dialog bitmaps (loaded off the UI thread; null = fallback). */
     private var successWindowBm: Bitmap? = null
     private var warningWindowBm: Bitmap? = null
@@ -1113,6 +1116,20 @@ class DeckEditorActivity : Activity() {
         updateDetailThumb()
     }
 
+    /** S19.25: bold orange oval outline bitmap (94x54) over the numbers. */
+    private fun createOvalOutline(): Bitmap {
+        val oval = Bitmap.createBitmap(94, 54, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(oval)
+        val paint = android.graphics.Paint().apply {
+            isAntiAlias = true
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 1.5f
+            color = 0xFFC87020.toInt()
+        }
+        canvas.drawOval(android.graphics.RectF(34f, 3f, 96f, 51f), paint)
+        return oval
+    }
+
     private fun detailRowView(row: DeckEditorPresenter.DetailRow): View {
         val host = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -1131,7 +1148,20 @@ class DeckEditorActivity : Activity() {
                     // row - stretched 94x90 at top -18.
                     frameLayoutParams(0f, -18f, 94f, 90f),
                 )
-            } else {
+            }
+            // S19.25: bold orange oval outline over the numbers like the
+            // original (the slot art alone renders it too faint).
+            if (ovalOverlayBm == null) {
+                ovalOverlayBm = createOvalOutline()
+            }
+            addView(
+                ImageView(this@DeckEditorActivity).apply {
+                    scaleType = ImageView.ScaleType.FIT_XY
+                    setImageBitmap(ovalOverlayBm)
+                },
+                frameLayoutParams(0f, 0f, 94f, 54f),
+            )
+            if (detailSlotBm == null) {
                 setBackgroundColor(0xFFE8D0A0.toInt())
             }
             isClickable = true
@@ -1147,17 +1177,35 @@ class DeckEditorActivity : Activity() {
             }
             contentDescription = "Quitar una copia de ${row.name}"
         }
-        val mini = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            layoutParams = frameLayoutParams(2f, 2f, 38f, 50f)
-            setImageBitmap(cardArt.mini(row.id))
-            // Original detail minis are faded (watermark-like over the
-            // parchment ovals), not bright full cards.
-            alpha = 0.5f
+        // S19.25: the original's detail rows have NO mini - they show
+        // the card NAME + ATK/DEF stacked under it (monsters) + the
+        // copies badge, over the parchment ovals.
+        host.addView(
+            TextView(this).apply {
+                text = row.name
+                gravity = Gravity.CENTER_VERTICAL
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+                setTextColor(0xFF6B0F0F.toInt())
+                maxLines = 1
+                setSingleLine(true)
+                layoutParams = frameLayoutParams(4f, 6f, 88f, 20f)
+            },
+        )
+        if (row.atk > 0 || row.def > 0) {
+            host.addView(
+                TextView(this).apply {
+                    text = "${row.atk}\n${row.def}"
+                    gravity = Gravity.START
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(0xFF6B0F0F.toInt())
+                    layoutParams = frameLayoutParams(4f, 26f, 52f, 26f)
+                },
+            )
         }
-        host.addView(mini)
         // S19.19: copies are NOT duplicated as rows - the row shows one
-        // card with the count badge (like the original's "2").
+        // card with the count badge (like the original's "3"/"5").
         if (row.count > 1) {
             host.addView(
                 TextView(this).apply {
@@ -1167,29 +1215,7 @@ class DeckEditorActivity : Activity() {
                     typeface = Typeface.DEFAULT_BOLD
                     setTextColor(0xFFFFFFFF.toInt())
                     setShadowLayer(3f, 1f, 1f, 0xFF000000.toInt())
-                    layoutParams = frameLayoutParams(26f, 36f, 14f, 16f)
-                },
-            )
-        }
-        if (row.atk > 0 || row.def > 0) {
-            host.addView(
-                TextView(this).apply {
-                    text = row.atk.toString()
-                    gravity = Gravity.CENTER
-                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 18f)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(0xFF6B0F0F.toInt())
-                    layoutParams = frameLayoutParams(40f, 3f, 52f, 24f)
-                },
-            )
-            host.addView(
-                TextView(this).apply {
-                    text = row.def.toString()
-                    gravity = Gravity.CENTER
-                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 18f)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(0xFF6B0F0F.toInt())
-                    layoutParams = frameLayoutParams(40f, 27f, 52f, 24f)
+                    layoutParams = frameLayoutParams(78f, 30f, 14f, 16f)
                 },
             )
         }
