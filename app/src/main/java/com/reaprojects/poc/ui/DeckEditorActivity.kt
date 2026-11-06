@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
@@ -168,6 +169,11 @@ class DeckEditorActivity : Activity() {
     private lateinit var detailThumbView: ImageView
     private lateinit var detailScrollUpBtn: TextView
     private lateinit var detailScrollDownBtn: TextView
+
+    /** S19.16 left panel: vortex (card back) as the background image over the items region. */
+    private lateinit var vortexView: ImageView
+    /** S19.16 left panel: dark brown panel below the items region. */
+    private lateinit var brownPanel: View
 
     /** S19.14 art dialog bitmaps (loaded off the UI thread; null = fallback). */
     private var successWindowBm: Bitmap? = null
@@ -391,9 +397,22 @@ class DeckEditorActivity : Activity() {
             scaleType = ImageView.ScaleType.FIT_XY
             setBackgroundColor(0xFF8A6A3A.toInt())
         }
+        // S19.16: thin scrollbar strip over the items region only (matches the
+        // original's fine bar instead of a full-height 31px block).
         frameContainer.addView(scrollbarArt, frameLayoutParams(DeckEditorFrame.listScrollbar))
 
-        val clip = FrameLayout(this).apply { setBackgroundColor(0xFFF1D49B.toInt()) }
+        // S19.16: vortex (card back) as the left panel's background image,
+        // cut to the height of the card items (the scrollable list region).
+        vortexView = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
+        frameContainer.addView(vortexView, frameLayoutParams(0f, 95f, 189f, 498f))
+        // S19.16: dark brown panel below the items region (original's footer,
+        // holds GUARDAR + Atrás).
+        brownPanel = View(this).apply { setBackgroundColor(0xFF5C3A1E.toInt()) }
+        frameContainer.addView(brownPanel, frameLayoutParams(0f, 498f, 189f, 102f))
+
+        // Transparent clip so the vortex/kaban art shows through as the list's
+        // background; the scrolling rows draw on top of it.
+        val clip = FrameLayout(this)
         deckListScroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
         deckListContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -404,11 +423,13 @@ class DeckEditorActivity : Activity() {
         )
         clip.addView(deckListScroll, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         // S19.15 left-panel selected-card detail (replaces the list while
-        // open; original shows card-back idle + detail here).
+        // open; original shows card-back idle + detail here). Opaque parchment
+        // so it covers the vortex when opened.
         detailPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             setPadding(6, 4, 6, 4)
+            setBackgroundColor(0xFFF1D49B.toInt())
         }
         val detailHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -678,7 +699,8 @@ class DeckEditorActivity : Activity() {
         }
         frameContainer.addView(
             detailThumbView,
-            frameLayoutParams(DeckEditorFrame.detailTrack.left, DeckEditorFrame.detailTrack.top, 16f, 62f),
+            frameLayoutParams(DeckEditorFrame.detailTrack.left, DeckEditorFrame.detailTrack.top,
+                DeckEditorFrame.detailTrack.width, 40f),
         )
         detailScroll.setOnScrollChangeListener { _, _, scrollY, _, _ -> updateDetailThumb(scrollY) }
         detailScrollUpBtn = styledButton("▲", DeckEditorFrame.detailScrollUp) {
@@ -1118,7 +1140,8 @@ class DeckEditorActivity : Activity() {
         val viewportH = detailScroll.height
         val maxScroll = (contentH - viewportH).coerceAtLeast(1)
         val ratio = (scrollY.toFloat() / maxScroll).coerceIn(0f, 1f)
-        val thumbH = 62f
+        // Proportional thumb like the original, thin track width (8px).
+        val thumbH = (track.height.toFloat() * viewportH / contentH.coerceAtLeast(1)).coerceIn(20f, track.height.toFloat())
         val y = track.top + ratio * (track.height - thumbH)
         detailThumbView.layoutParams = frameLayoutParams(track.left, y, track.width, thumbH)
     }
@@ -1401,6 +1424,13 @@ class DeckEditorActivity : Activity() {
         val warningWin = chromePlain("deck_c/warning/w_warning_{l}")
         val okIdle = chromeArt.load("deck_c/export/success_o_1")
         val okPush = chromeArt.load("deck_c/export/success_o_2")
+        // S19.16: vortex = card back, the left panel's background image.
+        val vortexFile = File(repo.packDir(game), "cards/back.bmp")
+        var vortexBm: Bitmap? = null
+        if (vortexFile.isFile) {
+            vortexBm = BitmapFactory.decodeFile(vortexFile.absolutePath,
+                BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565; inMutable = false })
+        }
         mainHandler.post {
             if (isFinishing || isDestroyed) return@post
             successWin?.let { successWindowBm = cropMatte(it) }
@@ -1411,6 +1441,7 @@ class DeckEditorActivity : Activity() {
             wallpaperBm?.let { wallpaper.setImageBitmap(it) }
             kabanBm?.let { kabanArt.setImageBitmap(it) }
             scrollbarBm?.let { scrollbarArt.setImageBitmap(it) }
+            vortexBm?.let { vortexView.setImageBitmap(it) }
             exportIdle?.let { applyButtonArt(exportBtn, it, exportPush) }
             importIdle?.let { applyButtonArt(importBtn, it, importPush) }
             backIdle?.let { applyButtonArt(backBtn, it, backPush) }

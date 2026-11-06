@@ -165,8 +165,8 @@ object DeckEditorFrame {
     /** `kaban.bmp` 189x600 deck-list panel (kaban_list.txt first entry). */
     val deckListPanel = FrameRect(0f, 0f, 189f, 600f)
 
-    /** `right.bmp` 31x600 scrollbar right of the panel. */
-    val listScrollbar = FrameRect(189f, 0f, 220f, 600f)
+    /** `right.bmp` 31x600 scrollbar right of the panel, over the items region only. */
+    val listScrollbar = FrameRect(189f, 95f, 220f, 498f)
 
     /**
      * Deck-list content clip: below the Export/Import buttons (btn_*.txt
@@ -230,8 +230,8 @@ object DeckEditorFrame {
     /** Scrollbar arrows: `bar_up`/`bar_down` 16x14 at native size. */
     val detailScrollUp = FrameRect(784f, 64f, 800f, 78f)
     val detailScrollDown = FrameRect(784f, 586f, 800f, 600f)
-    /** Scrollbar track art between the arrows (`bar`/`bar_long`, FIT_XY). */
-    val detailTrack = FrameRect(784f, 78f, 800f, 586f)
+    /** Scrollbar track art between the arrows (`bar`/`bar_long`, FIT_XY). Thin strip like the original. */
+    val detailTrack = FrameRect(790f, 78f, 798f, 586f)
 
     const val GRID_X0 = 262f
     const val GRID_Y0 = 20f

@@ -115,9 +115,9 @@ class S11FrameTest {
     @Test
     fun `deck list panel keeps its measured kaban dimensions`() {
         // kaban.bmp is 189x600 (kaban_list.txt first entry); right.bmp 31x600
-        // is its scrollbar, placed right of the panel -> counter strip x=224.
+        // is its scrollbar, a thin strip over the items region only -> counter strip x=224.
         assertEquals(FrameRect(0f, 0f, 189f, 600f), DeckEditorFrame.deckListPanel)
-        assertEquals(FrameRect(189f, 0f, 220f, 600f), DeckEditorFrame.listScrollbar)
+        assertEquals(FrameRect(189f, 95f, 220f, 498f), DeckEditorFrame.listScrollbar)
         assertTrue("browser must start right of the scrollbar", DeckEditorFrame.GRID_X0 >= 220f)
         // Content clip: below the Export/Import buttons (btn coords y<=87),
         // above GUARDAR (y=506).
