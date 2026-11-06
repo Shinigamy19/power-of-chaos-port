@@ -1119,9 +1119,18 @@ class DeckEditorActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT, DeckEditorFrame.DETAIL_ROW_H.toInt(),
             )
             // S19.21: the original's oval slot background (kaban.bmp slot
-            // crop) instead of a flat parchment fill.
+            // crop) as an image behind the row instead of a flat fill.
             if (detailSlotBm != null) {
-                background = BitmapDrawable(resources, detailSlotBm)
+                addView(
+                    ImageView(this@DeckEditorActivity).apply {
+                        scaleType = ImageView.ScaleType.FIT_XY
+                        setImageBitmap(detailSlotBm)
+                    },
+                    // S19.23: the original's ovals are taller than the
+                    // row (they overlap the neighbours), centred on the
+                    // row - stretched 94x90 at top -18.
+                    frameLayoutParams(0f, -18f, 94f, 90f),
+                )
             } else {
                 setBackgroundColor(0xFFE8D0A0.toInt())
             }
@@ -1442,8 +1451,12 @@ class DeckEditorActivity : Activity() {
         val kabanBm = chromePlain("deck_c/kabegami/kabegami_l_{l}")
         // S19.21: detail row slot (one kaban.bmp oval slot) for the row
         // background, cropped at (0,35,189,92).
-        val slotBm = chromeArt.load("deck_c/kabegami/kaban")?.let {
-            if (it.height >= 92) Bitmap.createBitmap(it, 0, 35, it.width, 57) else it
+        val kabanRaw = chromeArt.load("deck_c/kabegami/kaban")
+        // S19.23: 94px-native crop centred on the slot oval (oval centre
+        // at row-local x66, over the numbers) at 1:1 scale so the fine
+        // parchment texture keeps its native contrast.
+        val slotBm = kabanRaw?.let {
+            if (it.height >= 92) Bitmap.createBitmap(it, 29, 35, 94, 57) else it
         }
         // S19.17: left scrollbar = gold kaban track (tiled), right strip
         // = blue right.bmp at the far edge.
@@ -1499,6 +1512,9 @@ class DeckEditorActivity : Activity() {
                 brownPanel.visibility = View.GONE
             }
             slotBm?.let { detailSlotBm = it }
+            // Rows built before the slot loaded keep the flat fill:
+            // rebuild them so the oval texture shows.
+            renderDetails()
             scrollbarBm?.let { scrollbarArt.setImageBitmap(tiledVertical(it, scrollbarArt.height)) }
             rightScrollbarBm?.let { rightScrollbarView.setImageBitmap(it) }
             vortexBm?.let { vortexView.setImageBitmap(it) }
