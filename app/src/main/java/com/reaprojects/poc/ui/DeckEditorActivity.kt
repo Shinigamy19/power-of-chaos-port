@@ -117,8 +117,8 @@ class DeckEditorActivity : Activity() {
      */
     private var category = DeckCategory.TODAS
     private var sideMode = false
-    /** S19.27 detail column mode: false = expanded (mini+name+stats+icons, like the original), true = arrows closed (mini+numbers). */
-    private var detailCollapsed = false
+    /** S19.27 detail column mode: true = arrows closed (mini+numbers, the original DEFAULT), false = expanded (mini+name+stats+icons). */
+    private var detailCollapsed = true
     private var page = 0
     private var filterVisible = false
     /** S19.13 filter_small sort (pool grid order; NONE = original pool order). */
@@ -1206,7 +1206,8 @@ class DeckEditorActivity : Activity() {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 layoutParams = frameLayoutParams(2f, 2f, 38f, 50f)
                 setImageBitmap(cardArt.mini(row.id))
-                alpha = 0.85f
+                // Original collapsed minis are faded (watermark-like).
+                alpha = 0.5f
             }
             host.addView(mini)
             if (row.atk > 0 || row.def > 0) {
