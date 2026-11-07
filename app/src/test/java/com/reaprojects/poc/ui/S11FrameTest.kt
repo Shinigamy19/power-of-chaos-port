@@ -135,8 +135,22 @@ class S11FrameTest {
         assertTrue("pager stays clear of the tiles", DeckEditorFrame.pagePrev.top >= gridBottom)
         assertTrue("pager inside the frame", DeckEditorFrame.pageNext.right <= 800f && DeckEditorFrame.pageNext.bottom <= 600f)
         assertTrue("toggles stay inside the frame", DeckEditorFrame.lateralToggle.right <= 800f && DeckEditorFrame.filterToggle.bottom <= 600f)
-        // Filter strip hangs under the grid, not over it.
-        assertTrue("filter strip under the grid", DeckEditorFrame.filterStrip.top >= gridBottom)
+        // S19.29: the filter UI is the original's centred 385x121 modal.
+        val panel = DeckEditorFrame.filterPanel
+        assertEquals(385f, panel.width)
+        assertEquals(121f, panel.height)
+        assertTrue(
+            "filter modal inside the frame",
+            panel.left >= 0f && panel.top >= 0f && panel.right <= 800f && panel.bottom <= 600f,
+        )
+        for (index in 0 until 6) {
+            val slot = DeckEditorFrame.filterSlotRect(index)
+            assertTrue(
+                "filter slot $index stays inside the modal",
+                slot.left >= panel.left && slot.right <= panel.right &&
+                    slot.top >= panel.top && slot.bottom <= panel.bottom,
+            )
+        }
     }
 
     @Test

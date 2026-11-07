@@ -234,8 +234,16 @@ object DeckEditorFrame {
     val counterTotal = FrameRect(COUNTER_X0, COUNTER_Y0 + COUNTER_ROWS * COUNTER_PITCH, COUNTER_X1, COUNTER_Y0 + COUNTER_ROWS * COUNTER_PITCH + COUNTER_H)
 
     // ------------------------------------------------- right-edge toggles
-    /** Side-deck toggle: above the pager on the right edge (original kaban_swap arrows position, shifted right of the grid). */
-    val lateralToggle = FrameRect(712f, 10f, 776f, 34f)
+    /**
+     * S19.29: the original's pink swap double-arrows are the `kaban.bmp`
+     * top-left art (pink span x7..35, y7..29 in the 189x600 sheet).
+     *
+     * The capture shows magenta only (691,7)-(718,30) on 805x598, i.e.
+     * 28x24 px == the 29x23 native span at 1:1 — so the sprite is NOT
+     * stretched. Crop (4,4,34,28) lands at 1:1 starting on the detail
+     * column's cream interior (the port's column border is at x=690).
+     */
+    val lateralToggle = FrameRect(688f, 4f, 722f, 32f)
 
     /**
      * Filtrar toggle: shows the search strip under the grid. Next to
@@ -244,8 +252,38 @@ object DeckEditorFrame {
      */
     val filterToggle = FrameRect(454f, 406f, 514f, 434f)
 
-    /** Search strip (query + owned-only), hidden until Filtrar toggles it. */
-    val filterStrip = FrameRect(266f, 438f, 657f, 466f)
+    /**
+     * S19.29: the original's filter modal, asset `deck_c/filter_small_?/
+     * w_filter_small.bmp` (385x121), centred on the 800x600 frame the way
+     * `FUN_00455380` places it (x = centreX - 385/2, y = centreY - 121/2).
+     */
+    val filterPanel = FrameRect(207f, 239f, 592f, 360f)
+
+    /**
+     * The six green plaques painted in [filterPanel], panel-relative
+     * (x, y, w, h), template-matched against `w_filter_small.bmp`:
+     * left column Nombre/ATK/DEF, right column Tipo/Atributo/Nivel.
+     * These are the `filters_btn_*` hit targets (99x27, 92x27, 124x27).
+     */
+    private val FILTER_SLOTS = arrayOf(
+        floatArrayOf(71f, 13f, 99f, 27f),
+        floatArrayOf(71f, 46f, 99f, 27f),
+        floatArrayOf(71f, 81f, 99f, 27f),
+        floatArrayOf(224f, 13f, 92f, 27f),
+        floatArrayOf(208f, 46f, 124f, 27f),
+        floatArrayOf(224f, 81f, 92f, 27f),
+    )
+
+    /** Absolute frame rect of filter plaque [index] (0..5). */
+    fun filterSlotRect(index: Int): FrameRect {
+        val slot = FILTER_SLOTS[index]
+        return FrameRect(
+            filterPanel.left + slot[0],
+            filterPanel.top + slot[1],
+            filterPanel.left + slot[0] + slot[2],
+            filterPanel.top + slot[1] + slot[3],
+        )
+    }
 
     // ------------------------------------------- right detail stat column
     // S19.12: the original's right column (assets `kaban_detail.txt` +

@@ -109,7 +109,6 @@ class DeckEditorActivity : Activity() {
 
     /** Side Deck as id -> copy count (S11.4: 0..15, swap between duels). */
     private var sideCounts: Map<Int, Int> = emptyMap()
-    private var ownedOnlyOn = false
 
     /**
      * Browser state (S19.10): current kbtn category + page inside it; the
@@ -123,7 +122,10 @@ class DeckEditorActivity : Activity() {
     private var filterVisible = false
     /** S19.13 filter_small sort (pool grid order; NONE = original pool order). */
     private var sortBy = PoolSort.NONE
-    private val sortBtns = mutableListOf<TextView>()
+    /** S19.29: the six plaques of the original filter modal (tap = sort). */
+    private val filterSlots = mutableListOf<ImageView>()
+    private val filterSlotAssets = mutableListOf<String>()
+    private val filterSlotPush = mutableListOf<Bitmap?>()
 
     // ------------------------------------------------------------- frame views
     private lateinit var frameContainer: FrameLayout
@@ -136,9 +138,11 @@ class DeckEditorActivity : Activity() {
     private lateinit var deckListScroll: ScrollView
     private lateinit var deckListContent: LinearLayout
     private lateinit var browserHost: SwipeHost
-    private lateinit var filterStrip: LinearLayout
-    private lateinit var filterInput: EditText
-    private lateinit var ownedToggle: CheckBox
+    /** S19.29 original filter modal art (`w_filter_small.bmp`). */
+    private lateinit var filterPanelArt: ImageView
+    /** S19.29 pink swap double-arrows (`kaban.bmp` top-left crop). */
+    private lateinit var swapArrowView: ImageView
+    private var swapArrowBm: Bitmap? = null
     private lateinit var pageLabel: TextView
     private lateinit var exportBtn: TextView
     private lateinit var importBtn: TextView
@@ -581,75 +585,58 @@ class DeckEditorActivity : Activity() {
         // detail column (expanded mini+name+stats+icons <-> collapsed
         // mini+numbers). Side-deck editing is entered from the Side
         // counter (painted capsule, tap).
+        // S19.29: the arrows are the `kaban.bmp` top-left art drawn at the
+        // capture's position; the TextView is only the transparent hit
+        // target (it used to be a "Lateral" chip, and `renderCounters`
+        // repainted a blank chip over the arrow art).
+        swapArrowView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            visibility = View.GONE
+        }
+        frameContainer.addView(swapArrowView, frameLayoutParams(DeckEditorFrame.lateralToggle))
         lateralBtn = styledButton("Lateral", DeckEditorFrame.lateralToggle) {
             detailCollapsed = !detailCollapsed
             renderDetails()
         }
         filterBtn = styledButton("Filtrar", DeckEditorFrame.filterToggle) { toggleFilter() }
 
-        // Filter strip (Filtrar toggles it): same EditText + owned-only
-        // CheckBox semantics as the previous two-pane screen.
-        filterStrip = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        // S19.29: the original's filter modal (`filter_small_?/w_filter_small.bmp`
+        // 385x121 + the six `filters_btn_*` plaques). Filtrar toggles it and
+        // each plaque sorts the pool grid. The panel absorbs taps so the grid
+        // underneath never receives them.
+        filterPanelArt = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
             visibility = View.GONE
-            background = panelDrawable()
-            setPadding(4, 2, 4, 2)
+            isClickable = true
         }
-        filterInput = EditText(this).apply {
-            hint = "Filtrar cartas"
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
-                override fun afterTextChanged(s: Editable?) {
-                    page = 0
-                    renderBrowser()
-                }
-            })
-        }
-        ownedToggle = CheckBox(this).apply {
-            text = "Solo poseídas"
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 9f)
-            setOnCheckedChangeListener { _, checked ->
-                ownedOnlyOn = checked
-                page = 0
-                renderBrowser()
-            }
-        }
-        filterStrip.addView(filterInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
-        filterStrip.addView(ownedToggle)
-        // S19.13: filter_small sort buttons (original atk/def/lev/nam/atr/typ
-        // = ATQ/DEF/NIV/NOM/ATR/TIPO). Tap an active one again to clear sort.
-        sortBtns.clear()
+        frameContainer.addView(filterPanelArt, frameLayoutParams(DeckEditorFrame.filterPanel))
+        filterSlots.clear()
+        filterSlotPush.clear()
         val sortDefs = listOf(
-            PoolSort.ATK to "ATQ",
-            PoolSort.DEF to "DEF",
-            PoolSort.LEVEL to "NIV",
-            PoolSort.NAME to "NOM",
-            PoolSort.ATTRIBUTE to "ATR",
-            PoolSort.TYPE to "TIPO",
+            "name" to (PoolSort.NAME to "Nombre"),
+            "atk" to (PoolSort.ATK to "ATK"),
+            "def" to (PoolSort.DEF to "DEF"),
+            "type" to (PoolSort.TYPE to "Tipo"),
+            "attribute" to (PoolSort.ATTRIBUTE to "Atributo"),
+            "level" to (PoolSort.LEVEL to "Nivel"),
         )
-        for ((sort, label) in sortDefs) {
-            val btn = TextView(this).apply {
-                text = label
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, 8.5f)
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(0xFF4A120A.toInt())
-                background = chipBackground(active = false)
+        sortDefs.forEachIndexed { index, (asset, pair) ->
+            val (sort, label) = pair
+            val slot = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_XY
+                visibility = View.GONE
                 contentDescription = "Ordenar por $label"
+                isClickable = true
                 setOnClickListener {
                     sortBy = if (sortBy == sort) PoolSort.NONE else sort
                     page = 0
                     renderBrowser()
                 }
             }
-            sortBtns += btn
-            filterStrip.addView(btn, LinearLayout.LayoutParams(34, LinearLayout.LayoutParams.MATCH_PARENT))
+            filterSlots += slot
+            filterSlotAssets += asset
+            frameContainer.addView(slot, frameLayoutParams(DeckEditorFrame.filterSlotRect(index)))
         }
-        frameContainer.addView(filterStrip, frameLayoutParams(DeckEditorFrame.filterStrip))
-        lockAspect(filterStrip)
 
         // Pager on the right edge (vertical, like the original scrollbar)
         // plus GUARDAR stacked above Atrás on the left panel, and the
@@ -1070,7 +1057,9 @@ class DeckEditorActivity : Activity() {
         }
         counterTotalView.text = (counts[DeckCategory.TODAS] ?: 0).toString()
         counterTotalHost.background = counterChip(active = !sideMode && category == DeckCategory.TODAS)
-        lateralBtn.background = chipBackground(active = sideMode)
+        // S19.29: the swap arrows are painted art now; only the chip
+        // fallback (before the art loads) is repainted here.
+        if (swapArrowBm == null) lateralBtn.background = chipBackground(active = sideMode)
         filterBtn.background = chipBackground(active = filterVisible)
         sideCountView.text = sideCounts.values.sum().toString()
         fusionCountView.text = fusionCounts.values.sum().toString()
@@ -1352,8 +1341,8 @@ class DeckEditorActivity : Activity() {
                 names = names,
                 owned = owned,
                 deckCounts = browserCounts(),
-                query = filterInput.text?.toString().orEmpty(),
-                ownedOnly = ownedOnlyOn,
+                query = "",
+                ownedOnly = false,
             )
         } else {
             DeckEditorPresenter.categoryRows(
@@ -1363,8 +1352,8 @@ class DeckEditorActivity : Activity() {
                 names = names,
                 owned = owned,
                 deckCounts = browserCounts(),
-                query = filterInput.text?.toString().orEmpty(),
-                ownedOnly = ownedOnlyOn,
+                query = "",
+                ownedOnly = false,
                 subTypeById = subTypeById,
             )
         }
@@ -1474,13 +1463,13 @@ class DeckEditorActivity : Activity() {
             DeckEditorPresenter.rows(
                 poolIds = poolIds, names = names, owned = owned,
                 deckCounts = browserCounts(),
-                query = filterInput.text?.toString().orEmpty(), ownedOnly = ownedOnlyOn,
+                query = "", ownedOnly = false,
             )
         } else {
             DeckEditorPresenter.categoryRows(
                 category = category, poolIds = poolIds, typeById = typeById,
                 names = names, owned = owned, deckCounts = browserCounts(),
-                query = filterInput.text?.toString().orEmpty(), ownedOnly = ownedOnlyOn,
+                query = "", ownedOnly = false,
                 subTypeById = subTypeById,
             )
         }
@@ -1492,17 +1481,28 @@ class DeckEditorActivity : Activity() {
         }
     }
 
+    /** S19.29: show/hide the original filter modal (art + six plaques). */
     private fun toggleFilter() {
         filterVisible = !filterVisible
-        filterStrip.visibility = if (filterVisible) View.VISIBLE else View.GONE
+        val visibility = if (filterVisible) View.VISIBLE else View.GONE
+        filterPanelArt.visibility = visibility
+        filterSlots.forEach { it.visibility = visibility }
         filterBtn.background = chipBackground(active = filterVisible)
     }
 
-    /** S19.13: highlight the active filter_small sort button (if any). */
+    /**
+     * S19.29: the active plaque shows the original's pushed art
+     * (`filters_btn_*_2.bmp`, the yellow state). Idle plaques draw nothing
+     * because `w_filter_small.bmp` already paints their green label.
+     */
     private fun refreshSortButtons() {
-        val order = listOf(PoolSort.ATK, PoolSort.DEF, PoolSort.LEVEL, PoolSort.NAME, PoolSort.ATTRIBUTE, PoolSort.TYPE)
-        sortBtns.forEachIndexed { i, btn ->
-            btn.background = chipBackground(active = order.getOrNull(i) == sortBy)
+        val order = listOf(
+            PoolSort.NAME, PoolSort.ATK, PoolSort.DEF,
+            PoolSort.TYPE, PoolSort.ATTRIBUTE, PoolSort.LEVEL,
+        )
+        filterSlots.forEachIndexed { index, slot ->
+            val active = order.getOrNull(index) == sortBy
+            slot.setImageBitmap(if (active) filterSlotPush.getOrNull(index) else null)
         }
     }
 
@@ -1536,6 +1536,50 @@ class DeckEditorActivity : Activity() {
         return null
     }
 
+    /** S19.29: `w_filter_small` and the `filters_btn_*` plaques ship on a
+     *  magenta (181,65,255) matte instead of the usual green key. */
+    private val FILTER_KEY = 0xFFB541FF.toInt()
+
+    /** Localized + magenta-keyed chrome art (filter modal / plaques). */
+    private fun chromeKeyed(base: String, key: Int): Bitmap? {
+        for (candidate in localized(base)) {
+            chromeArt.loadKeyed(candidate, key)?.let { return it }
+        }
+        return null
+    }
+
+    /**
+     * S19.29: the swap-arrow sprite is a rectangular crop of `kaban.bmp`,
+     * so its parchment would show as a lighter box over the column's flat
+     * cream. Nothing keys it out (the shaft's pale pink overlaps the
+     * parchment's luminance), so rebuild the alpha from ink darkness plus
+     * magenta saturation and composite over [background].
+     */
+    private fun blendArrow(source: Bitmap, background: Int = 0xFFEAD5A8.toInt()): Bitmap {
+        val w = source.width
+        val h = source.height
+        val px = IntArray(w * h)
+        source.getPixels(px, 0, w, 0, 0, w, h)
+        val br = (background shr 16) and 0xFF
+        val bg = (background shr 8) and 0xFF
+        val bb = background and 0xFF
+        for (i in px.indices) {
+            val p = px[i]
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            val lum = 0.299f * r + 0.587f * g + 0.114f * b
+            val dark = ((200f - lum) / 60f).coerceIn(0f, 1f)
+            val magenta = ((r - g - 45f) / 60f).coerceIn(0f, 1f)
+            val a = if (lum > 232f) 0f else maxOf(dark, magenta)
+            val nr = (r * a + br * (1f - a)).toInt().coerceIn(0, 255)
+            val ng = (g * a + bg * (1f - a)).toInt().coerceIn(0, 255)
+            val nb = (b * a + bb * (1f - a)).toInt().coerceIn(0, 255)
+            px[i] = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
+        }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+    }
+
     private fun chromeAny(vararg paths: String): Bitmap? {
         for (path in paths) for (candidate in localized(path)) {
             // Chrome buttons only (EXPORTAR/IMPORTAR/ATRÁS idle+push, T13):
@@ -1559,10 +1603,12 @@ class DeckEditorActivity : Activity() {
         val slotBm = kabanRaw?.let {
             if (it.height >= 92) Bitmap.createBitmap(it, 29, 35, 94, 57) else it
         }
-        // S19.24: the pink swap double-arrows (kaban.bmp top-left crop)
-        // ARE the original's side-deck toggle atop the detail column.
+        // S19.29: the pink swap double-arrows (`kaban.bmp` top-left art,
+        // pink span x7..35 y7..29) with a 3px margin, drawn 1:1 by
+        // `swapArrowView`. The crop's parchment background is blended away
+        // so no box shows over the column's flat cream.
         val swapArrowBm = kabanRaw?.let {
-            if (it.width >= 68 && it.height >= 30) Bitmap.createBitmap(it, 2, 0, 66, 30) else null
+            if (it.width >= 38 && it.height >= 32) blendArrow(Bitmap.createBitmap(it, 4, 4, 34, 28)) else null
         }
         // S19.25: attribute icon strip for the detail rows.
         val zokuseiBm = chromeArt.load("deck_c/icon/icon_zokusei")
@@ -1581,6 +1627,10 @@ class DeckEditorActivity : Activity() {
         val fIcons = listOf("f_nor_1", "f_eff_1", "f_mag_1", "f_tra_1", "f_rit_1")
             .map { chromeArt.load("deck_c/kabegami/$it") }
         val fAll = chromeArt.load("deck_c/kabegami/f_all_1")
+        // S19.29: the original filter modal (`w_filter_small.bmp` 385x121)
+        // and its six `filters_btn_*` idle/push plaques.
+        val filterPanelBm = chromeKeyed("deck_c/filter_small_{l}/w_filter_small", FILTER_KEY)
+        val filterPushBms = filterSlotAssets.map { chromeKeyed("deck_c/filter_small_{l}/${it}_2", FILTER_KEY) }
         // S19.12: the detail scrollbar art (bar_up/bar_down 16x14 arrows +
         // bar_long track, green chroma keyed like the waku frames). The long
         // variant tiles with ~4 seams instead of bar's ~8.
@@ -1624,7 +1674,16 @@ class DeckEditorActivity : Activity() {
             // Rows built before the slot loaded keep the flat fill:
             // rebuild them so the oval texture shows.
             renderDetails()
-            swapArrowBm?.let { applyButtonArt(lateralBtn, it, null) }
+            swapArrowBm?.let {
+                swapArrowView.setImageBitmap(it)
+                swapArrowView.visibility = View.VISIBLE
+                lateralBtn.text = ""
+                lateralBtn.background = null
+            }
+            filterPanelBm?.let { filterPanelArt.setImageBitmap(it) }
+            filterSlotPush.clear()
+            filterSlotPush.addAll(filterPushBms)
+            refreshSortButtons()
             scrollbarBm?.let { scrollbarArt.setImageBitmap(tiledVertical(it, scrollbarArt.height)) }
             rightScrollbarBm?.let { rightScrollbarView.setImageBitmap(it) }
             vortexBm?.let { vortexView.setImageBitmap(it) }
