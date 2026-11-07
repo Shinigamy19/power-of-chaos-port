@@ -182,20 +182,26 @@ object DeckEditorFrame {
     val listScrollbar = FrameRect(203f, 386f, 221f, 540f)
 
     /**
-     * `right.bmp` 31x600 blue scrollbar near the right edge with a
-     * small gap to the screen edge (not stuck to it), stretched to
-     * the original's 26px strip width (x776-802 measured).
+     * `right.bmp` 31x600 blue scrollbar at the screen's right edge, drawn
+     * natively 1:1 (measured on the original capture: blue 776-784,
+     * striped track 786-792, cyan edge 798-800).
      */
-    val rightScrollbar = FrameRect(770f, 0f, 796f, 600f)
+    val rightScrollbar = FrameRect(769f, 0f, 800f, 600f)
 
     /**
-     * Wallpaper (`kabegami_c.bmp` 467x600) at NATIVE size in
-     * (224,0)-(691,600) like the original: it ends where SideDeck /
-     * FusionDeck end, before the detail column (690+). Not stretched
-     * to 800 wide - the stretch pushed the labels under the detail
-     * panel and cut the words.
+     * Wallpaper (`kabegami_c.bmp` 467x600) in (217,0)-(691,600).
+     *
+     * Left edge at 217, not 224: the art's own first columns ARE the
+     * dark divider measured on the original (x217..222 = 000000/
+     * 1C1C1D/1E2022, matching `kabegami_c` x0..3 = 0F0F10/080606).
+     * Starting it at 224 left the parchment underlay showing as a flat
+     * cream band between the left panel art and the wallpaper.
+     *
+     * It ends at 691 before the detail column: stretching it to 800
+     * pushed the SideDeck/FusionDeck labels under the detail panel and
+     * cut the words.
      */
-    val wallpaperRect = FrameRect(224f, 0f, 691f, 600f)
+    val wallpaperRect = FrameRect(217f, 0f, 691f, 600f)
 
     /**
      * Left panel idle composition (measured on the original capture):
@@ -213,25 +219,41 @@ object DeckEditorFrame {
     val headerTitle = FrameRect(18f, 8f, 219f, 54f)
 
     // ----------------------------------------- left type-counter strip
-    // The original's category filters ARE these counters: `kabegami/f_*_1.bmp`
-    // icons (f_nor/f_eff/f_mag/f_tra/f_rit 20x11, f_all 22x23) with the
-    // deck's per-type counts and the total below the chain. Tapping a row
-    // filters the browse grid to that category; the total row shows all.
-    const val COUNTER_X0 = 224f
-    const val COUNTER_X1 = 258f
-    const val COUNTER_Y0 = 55f
-    const val COUNTER_H = 50f
-    const val COUNTER_PITCH = 60f
+    // S19.31: the category filters are the capsules PAINTED in
+    // `kabegami_c.bmp` (gem on top, dark plate under it); the port only
+    // paints the number on each plate. Geometry read from the art itself
+    // (art x = wallpaper x - 217, 1:1 vertically):
+    //   plates at art y 75-99, 122-146, 169-193, 216-240, 263-287
+    //   (pitch 47, plate height 25, gem 22 above it), total plate
+    //   354-378, side-deck plate 460-484, fusion-deck plate 566-590.
+    const val COUNTER_X0 = 222f
+    const val COUNTER_X1 = 256f
+    /** Capsule top of row 0 (plate top - gem height). */
+    const val COUNTER_Y0 = 53f
+    const val COUNTER_H = 47f
+    const val COUNTER_PITCH = 47f
     const val COUNTER_ROWS = 5
+    /** Number plate inside a capsule (relative to the capsule top). */
+    const val COUNTER_PLATE_TOP = 22f
+    const val COUNTER_PLATE_H = 25f
 
-    /** Normal/Efecto/Magia/Trampa/Ritual rows (index 0..4). */
+    /** Normal/Efecto/Magia/Trampa/Ritual capsule (index 0..4). */
     fun counterRow(index: Int): FrameRect {
         val top = COUNTER_Y0 + index * COUNTER_PITCH
         return FrameRect(COUNTER_X0, top, COUNTER_X1, top + COUNTER_H)
     }
 
-    /** Total row under the five type rows (the "40" with the gold chain). */
-    val counterTotal = FrameRect(COUNTER_X0, COUNTER_Y0 + COUNTER_ROWS * COUNTER_PITCH, COUNTER_X1, COUNTER_Y0 + COUNTER_ROWS * COUNTER_PITCH + COUNTER_H)
+    /** Plate of row [index] where its count is centred. */
+    fun counterPlate(index: Int): FrameRect {
+        val top = COUNTER_Y0 + index * COUNTER_PITCH + COUNTER_PLATE_TOP
+        return FrameRect(COUNTER_X0, top, COUNTER_X1, top + COUNTER_PLATE_H)
+    }
+
+    /** Total capsule under the five type rows (the "40" with the chain). */
+    val counterTotal = FrameRect(COUNTER_X0, 331f, COUNTER_X1, 378f)
+
+    /** Number plate of [counterTotal]. */
+    val counterTotalPlate = FrameRect(COUNTER_X0, 354f, COUNTER_X1, 379f)
 
     // ------------------------------------------------- right-edge toggles
     /**
@@ -349,11 +371,11 @@ object DeckEditorFrame {
     /** GUARDAR stacks above Atrás on the left panel (95x39 like the back art). */
     val buttonSave = FrameRect(60f, 506f, 155f, 545f)
 
-    /** Side-deck count drop (original's gold "0" over the SideDeck label). */
-    val sideCount = FrameRect(228f, 432f, 260f, 455f)
+    /** Side-deck count plate (painted gold oval in `kabegami_c`, art y 460-484). */
+    val sideCount = FrameRect(222f, 460f, 256f, 485f)
 
-    /** Fusion-deck count drop (original's black "1" over the FusionDeck label). */
-    val fusionCount = FrameRect(228f, 548f, 260f, 571f)
+    /** Fusion-deck count plate (painted gold oval, art y 566-590). */
+    val fusionCount = FrameRect(222f, 566f, 256f, 591f)
     /** First fusion card mini shown beside its count. */
     val fusionMini = FrameRect(264f, 543f, 306f, 600f)
 }

@@ -100,8 +100,19 @@ class S11FrameTest {
 
     @Test
     fun `counter strip sits between the scrollbar and the grid`() {
-        // Original: f_* icons + counts at x 224..258, total below.
-        assertEquals(FrameRect(224f, 55f, 258f, 105f), DeckEditorFrame.counterRow(0))
+        // S19.31: the capsules are painted in `kabegami_c`; these rects
+        // must land on its plates (art y 75-99, 122-146, 169-193,
+        // 216-240, 263-287, pitch 47) plus the total at 354-378.
+        assertEquals(FrameRect(222f, 53f, 256f, 100f), DeckEditorFrame.counterRow(0))
+        assertEquals(FrameRect(222f, 75f, 256f, 100f), DeckEditorFrame.counterPlate(0))
+        assertEquals(75f, DeckEditorFrame.counterPlate(0).top)
+        assertEquals(122f, DeckEditorFrame.counterPlate(1).top)
+        assertEquals(169f, DeckEditorFrame.counterPlate(2).top)
+        assertEquals(216f, DeckEditorFrame.counterPlate(3).top)
+        assertEquals(263f, DeckEditorFrame.counterPlate(4).top)
+        assertEquals(354f, DeckEditorFrame.counterTotalPlate.top)
+        assertEquals(460f, DeckEditorFrame.sideCount.top)
+        assertEquals(566f, DeckEditorFrame.fusionCount.top)
         val last = DeckEditorFrame.counterRow(DeckEditorFrame.COUNTER_ROWS - 1)
         assertTrue("strip ends before the total row", last.bottom <= DeckEditorFrame.counterTotal.top)
         assertTrue("strip clears the scrollbar visually", DeckEditorFrame.COUNTER_X0 >= 220f)

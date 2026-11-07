@@ -131,7 +131,6 @@ class DeckEditorActivity : Activity() {
     private lateinit var frameContainer: FrameLayout
     private lateinit var wallpaper: ImageView
     private lateinit var kabanArt: ImageView
-    private lateinit var scrollbarArt: ImageView
     /** S19.17 blue `right.bmp` strip at the far right edge. */
     private lateinit var rightScrollbarView: ImageView
     private lateinit var headerTitle: TextView
@@ -150,10 +149,8 @@ class DeckEditorActivity : Activity() {
 
     /** S19.11 left counter strip: one row per category + total (tap = filter). */
     private val counterHosts = mutableListOf<FrameLayout>()
-    private val counterIcons = mutableListOf<ImageView>()
     private val counterCounts = mutableListOf<TextView>()
     private lateinit var counterTotalHost: FrameLayout
-    private lateinit var counterTotalIcon: ImageView
     private lateinit var counterTotalView: TextView
     private lateinit var lateralBtn: TextView
     private lateinit var filterBtn: TextView
@@ -429,13 +426,10 @@ class DeckEditorActivity : Activity() {
             setBackgroundColor(0xFFD8A858.toInt())
         }
         frameContainer.addView(kabanArt, frameLayoutParams(DeckEditorFrame.leftPanelArt))
-        scrollbarArt = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_XY
-            setBackgroundColor(0xFF8A6A3A.toInt())
-        }
-        // S19.17: gold kaban scrollbar beside the brown panel
-        // (203,386)-(221,540), art `kaban_bar_long` tiled.
-        frameContainer.addView(scrollbarArt, frameLayoutParams(DeckEditorFrame.listScrollbar))
+        // S19.30: the gold scrollbar with its up/down triangles is already
+        // painted in `kabegami_l_?.bmp`; the old `kaban_bar_long` tile
+        // (multicolour gems) was the kaban-list strip and does not go here.
+
 
         // S19.17: vortex card back at its measured rect (18,98)-(202,378),
         // cut at the bottom of the card items; brown panel below it
@@ -662,9 +656,10 @@ class DeckEditorActivity : Activity() {
 
         sideCountView = TextView(this).apply {
             gravity = Gravity.CENTER
-            setTextColor(0xFF3A1004.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
+            setTextColor(0xFFFFFFFF.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 14f)
             typeface = Typeface.DEFAULT_BOLD
+            setShadowLayer(2f, 1f, 1f, 0xFF000000.toInt())
             setOnClickListener {
                 if (!sideMode) {
                     sideMode = true
@@ -679,8 +674,9 @@ class DeckEditorActivity : Activity() {
         fusionCountView = TextView(this).apply {
             gravity = Gravity.CENTER
             setTextColor(0xFFFFFFFF.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 14f)
             typeface = Typeface.DEFAULT_BOLD
+            setShadowLayer(2f, 1f, 1f, 0xFF000000.toInt())
         }
         frameContainer.addView(fusionCountView, frameLayoutParams(DeckEditorFrame.fusionCount))
         lockAspect(fusionCountView)
@@ -985,7 +981,6 @@ class DeckEditorActivity : Activity() {
      */
     private fun buildCounterStrip() {
         counterHosts.clear()
-        counterIcons.clear()
         counterCounts.clear()
         val cats = listOf(
             DeckCategory.NORMAL, DeckCategory.EFECTO, DeckCategory.MAGIA,
@@ -993,17 +988,25 @@ class DeckEditorActivity : Activity() {
         )
         cats.forEachIndexed { i, cat ->
             val host = FrameLayout(this)
-            val icon = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-            host.addView(icon, frameLayoutParams(4f, 3f, 26f, 18f))
             val count = TextView(this).apply {
                 gravity = Gravity.CENTER
                 setTextSize(TypedValue.COMPLEX_UNIT_PX, 16f)
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(0xFFFFFFFF.toInt())
+                setShadowLayer(2f, 1f, 1f, 0xFF000000.toInt())
             }
+            // S19.31: the capsule (gem + number plate) is PAINTED in
+            // `kabegami_c`; the port only writes the count on its plate
+            // (art y 75 + 47i), never a second gem on top.
+            val plate = DeckEditorFrame.counterPlate(i)
             host.addView(
                 count,
-                frameLayoutParams(0f, 21f, DeckEditorFrame.COUNTER_X1 - DeckEditorFrame.COUNTER_X0, 29f),
+                frameLayoutParams(
+                    0f,
+                    plate.top - DeckEditorFrame.counterRow(i).top,
+                    DeckEditorFrame.COUNTER_X1 - DeckEditorFrame.COUNTER_X0,
+                    DeckEditorFrame.COUNTER_PLATE_H,
+                ),
             )
             host.setOnClickListener {
                 if (category != cat || sideMode) {
@@ -1014,23 +1017,28 @@ class DeckEditorActivity : Activity() {
                 }
             }
             frameContainer.addView(host, frameLayoutParams(DeckEditorFrame.counterRow(i)))
-            lockAspect(host)
+            // S19.30: the capsule is art + chip; locking the host shrank the
+            // 34px capsule to 20px and left gaps. Only the numeral locks.
+            lockAspect(count)
             counterHosts += host
-            counterIcons += icon
             counterCounts += count
         }
         counterTotalHost = FrameLayout(this)
-        counterTotalIcon = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-        counterTotalHost.addView(counterTotalIcon, frameLayoutParams(4f, 3f, 26f, 18f))
         counterTotalView = TextView(this).apply {
             gravity = Gravity.CENTER
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 18f)
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(0xFFFFFFFF.toInt())
+            setShadowLayer(2f, 1f, 1f, 0xFF000000.toInt())
         }
         counterTotalHost.addView(
             counterTotalView,
-            frameLayoutParams(0f, 21f, DeckEditorFrame.COUNTER_X1 - DeckEditorFrame.COUNTER_X0, 29f),
+            frameLayoutParams(
+                0f,
+                DeckEditorFrame.counterTotalPlate.top - DeckEditorFrame.counterTotal.top,
+                DeckEditorFrame.COUNTER_X1 - DeckEditorFrame.COUNTER_X0,
+                DeckEditorFrame.COUNTER_PLATE_H,
+            ),
         )
         counterTotalHost.setOnClickListener {
             if (category != DeckCategory.TODAS || sideMode) {
@@ -1041,7 +1049,7 @@ class DeckEditorActivity : Activity() {
             }
         }
         frameContainer.addView(counterTotalHost, frameLayoutParams(DeckEditorFrame.counterTotal))
-        lockAspect(counterTotalHost)
+        lockAspect(counterTotalView)
     }
 
     /** S19.11: refresh the counter strip counts and the side/fusion counts. */
@@ -1209,6 +1217,7 @@ class DeckEditorActivity : Activity() {
                         typeface = Typeface.DEFAULT_BOLD
                         setTextColor(0xFF6B0F0F.toInt())
                         layoutParams = frameLayoutParams(42f, 3f, 50f, 24f)
+                        lockAspect(this)
                     },
                 )
                 host.addView(
@@ -1219,6 +1228,7 @@ class DeckEditorActivity : Activity() {
                         typeface = Typeface.DEFAULT_BOLD
                         setTextColor(0xFF6B0F0F.toInt())
                         layoutParams = frameLayoutParams(42f, 27f, 50f, 24f)
+                        lockAspect(this)
                     },
                 )
             }
@@ -1243,6 +1253,7 @@ class DeckEditorActivity : Activity() {
                     maxLines = 1
                     setSingleLine(true)
                     layoutParams = frameLayoutParams(38f, 6f, 54f, 18f)
+                    lockAspect(this)
                 },
             )
             if (row.atk > 0 || row.def > 0) {
@@ -1254,6 +1265,7 @@ class DeckEditorActivity : Activity() {
                         typeface = Typeface.DEFAULT_BOLD
                         setTextColor(0xFF6B0F0F.toInt())
                         layoutParams = frameLayoutParams(38f, 24f, 30f, 26f)
+                        lockAspect(this)
                     },
                 )
             }
@@ -1279,11 +1291,15 @@ class DeckEditorActivity : Activity() {
                         setTextColor(0xFFFFFFFF.toInt())
                         setShadowLayer(3f, 1f, 1f, 0xFF000000.toInt())
                         layoutParams = frameLayoutParams(84f, 30f, 9f, 16f)
+                        lockAspect(this)
                     },
                 )
             }
         }
-        lockAspect(host)
+        // S19.30: the row is a layout container of pure-art pieces (slot
+        // art, mini, icons), so it is NOT aspect-locked; locking it shrank
+        // the 94-wide row to 56 and left the empty band on its left. Only
+        // the text leaves keep the 0.6 counter-scale.
         return host
     }
 
@@ -1419,6 +1435,7 @@ class DeckEditorActivity : Activity() {
                     setTextColor(0xFFFFFFFF.toInt())
                     setShadowLayer(3f, 1f, 1f, 0xFF000000.toInt())
                     layoutParams = frameLayoutParams(DeckEditorFrame.TILE_W - 15f, DeckEditorFrame.TILE_H - 16f, 15f, 16f)
+                    lockAspect(this)
                 },
             )
         }
@@ -1435,7 +1452,9 @@ class DeckEditorActivity : Activity() {
             // Visible but locked: the S10 progression display.
             host.contentDescription = "No posees ${row.name}"
         }
-        lockAspect(host)
+        // S19.30: the tile is pure art (full card, FIT_XY) and must fill its
+        // 39x68 frame slot like the original's touching cards; the 0.6
+        // counter-scale belongs to text leaves only (count badge above).
         return host
     }
 
@@ -1612,9 +1631,8 @@ class DeckEditorActivity : Activity() {
         }
         // S19.25: attribute icon strip for the detail rows.
         val zokuseiBm = chromeArt.load("deck_c/icon/icon_zokusei")
-        // S19.17: left scrollbar = gold kaban track (tiled), right strip
-        // = blue right.bmp at the far edge.
-        val scrollbarBm = chromeArt.load("deck_c/kabegami/kaban_bar_long")
+        // S19.17: right edge strip = blue `right.bmp` (the left panel's
+        // scrollbar is painted in `kabegami_l_?.bmp`, S19.30).
         val rightScrollbarBm = chromeArt.load("deck_c/kabegami/right")
         val exportIdle = chromeAny("deck_c/kabegami/export_1_{l}")
         val exportPush = chromeAny("deck_c/kabegami/export_2_{l}")
@@ -1622,11 +1640,6 @@ class DeckEditorActivity : Activity() {
         val importPush = chromeAny("deck_c/kabegami/import_2_{l}")
         val backIdle = chromeAny("deck_c/kabegami/back_1_{l}")
         val backPush = chromeAny("deck_c/kabegami/back_2_{l}")
-        // S19.11: the left counter strip's f_* icons (20x11, stretched into
-        // the 26x12 slots). Missing art leaves the count text as the label.
-        val fIcons = listOf("f_nor_1", "f_eff_1", "f_mag_1", "f_tra_1", "f_rit_1")
-            .map { chromeArt.load("deck_c/kabegami/$it") }
-        val fAll = chromeArt.load("deck_c/kabegami/f_all_1")
         // S19.29: the original filter modal (`w_filter_small.bmp` 385x121)
         // and its six `filters_btn_*` idle/push plaques.
         val filterPanelBm = chromeKeyed("deck_c/filter_small_{l}/w_filter_small", FILTER_KEY)
@@ -1684,7 +1697,6 @@ class DeckEditorActivity : Activity() {
             filterSlotPush.clear()
             filterSlotPush.addAll(filterPushBms)
             refreshSortButtons()
-            scrollbarBm?.let { scrollbarArt.setImageBitmap(tiledVertical(it, scrollbarArt.height)) }
             rightScrollbarBm?.let { rightScrollbarView.setImageBitmap(it) }
             vortexBm?.let { vortexView.setImageBitmap(it) }
             exportIdle?.let { applyButtonArt(exportBtn, it, exportPush) }
@@ -1702,8 +1714,6 @@ class DeckEditorActivity : Activity() {
                 importBtn.setOnClickListener { launchImport() }
                 backBtn.setOnClickListener { finishSaving() }
             }
-            fIcons.forEachIndexed { i, bm -> bm?.let { counterIcons.getOrNull(i)?.setImageBitmap(it) } }
-            fAll?.let { counterTotalIcon.setImageBitmap(it) }
             barUp?.let { applyButtonArt(detailScrollUpBtn, it, null) }
             barDown?.let { applyButtonArt(detailScrollDownBtn, it, null) }
             // barTrack intentionally not drawn (see detailTrackView). The
@@ -1719,20 +1729,6 @@ class DeckEditorActivity : Activity() {
     private fun cropMatte(bm: Bitmap): Bitmap {
         if (bm.width <= 4) return bm
         return Bitmap.createBitmap(bm, 2, 0, bm.width - 4, bm.height)
-    }
-
-    /** Tiles a thin strip texture vertically to [height] (no vertical stretch). */
-    private fun tiledVertical(src: Bitmap, height: Int): Bitmap {
-        if (src.height <= 0 || height <= 0) return src
-        val out = Bitmap.createBitmap(src.width, height, src.config ?: Bitmap.Config.ARGB_8888)
-        val c = android.graphics.Canvas(out)
-        var y = 0
-        while (y < height) {
-            c.drawBitmap(src, 0f, y.toFloat(), null)
-            y += src.height
-        }
-        src.recycle()
-        return out
     }
 
     // ------------------------------------------------------- art dialogs (S19.14)
