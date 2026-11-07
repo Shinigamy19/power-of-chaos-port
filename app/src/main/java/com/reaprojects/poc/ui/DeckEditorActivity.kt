@@ -566,7 +566,7 @@ class DeckEditorActivity : Activity() {
             importBtn,
             frameLayoutParams(btns.importX.toFloat(), btns.importY.toFloat(), 95f, 28f),
         )
-        backBtn = navButton("Atrás", 95, 39) { finish() }
+        backBtn = navButton("Atrás", 95, 39) { finishSaving() }
         frameContainer.addView(
             backBtn,
             frameLayoutParams(btns.backX.toFloat(), btns.backY.toFloat(), 95f, 39f),
@@ -670,7 +670,8 @@ class DeckEditorActivity : Activity() {
         frameContainer.addView(next, frameLayoutParams(DeckEditorFrame.pageNext))
         lockAspect(next)
 
-        styledButton("GUARDAR", DeckEditorFrame.buttonSave) { saveDeck() }
+        // S19.28: no GUARDAR button (the original's brown panel is
+        // empty) - Atrás persists the deck like the original return.
 
         sideCountView = TextView(this).apply {
             gravity = Gravity.CENTER
@@ -1640,7 +1641,7 @@ class DeckEditorActivity : Activity() {
                 }
                 exportBtn.setOnClickListener { launchExport() }
                 importBtn.setOnClickListener { launchImport() }
-                backBtn.setOnClickListener { finish() }
+                backBtn.setOnClickListener { finishSaving() }
             }
             fIcons.forEachIndexed { i, bm -> bm?.let { counterIcons.getOrNull(i)?.setImageBitmap(it) } }
             fAll?.let { counterTotalIcon.setImageBitmap(it) }
@@ -1988,6 +1989,24 @@ class DeckEditorActivity : Activity() {
             REQUEST_EXPORT -> exportToFile(uri)
             REQUEST_IMPORT -> importFromFile(uri)
         }
+    }
+
+    /**
+     * S19.28: Atrás persists the deck silently (like the original
+     * return) and finishes. An invalid deck is discarded, as the
+     * original never blocks the return with a save dialog.
+     */
+    private fun finishSaving() {
+        val cards = deckCards()
+        val fusion = fusionCards()
+        val side = sideCards()
+        val main = DeckValidator.validate(cards, maskById, gameBit)
+        val fusionResult = DeckValidator.validateFusion(fusion, subTypeById, maskById, gameBit)
+        val sideResult = DeckValidator.validateSide(side, maskById, gameBit)
+        if (main.ok && fusionResult.ok && sideResult.ok) {
+            deckStore.save(game, cards, fusion, side)
+        }
+        finish()
     }
 
     private fun persist(cards: List<Int>, fusion: List<Int>, side: List<Int> = emptyList()) {
