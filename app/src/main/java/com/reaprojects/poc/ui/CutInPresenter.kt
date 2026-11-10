@@ -42,6 +42,8 @@ class CutInPresenter(
     private val game: String,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val minBustIntervalMs: Long = MIN_BUST_INTERVAL_MS,
+    /** Catalog level by card id (null = unknown); picks the T118 tribute line. */
+    private val levelOf: (Int) -> Int? = { null },
 ) {
 
     /**
@@ -75,6 +77,9 @@ class CutInPresenter(
 
     /** T33: deterministic reaction-pool cycling per side. */
     private var reactionIndex = intArrayOf(0, 0)
+
+    /** T118: next generic summon speech line (advances only on generic lines). */
+    private var summonLineIndex = 0
 
     /** Overflow slot: latest rate-limited candidate, flushed by [tick]. */
     private var pending: Candidate? = null
@@ -232,7 +237,10 @@ class CutInPresenter(
     // --------------------------------------------------------- candidates
 
     private fun summonCandidate(event: PocEvent.MonsterSummoned): Candidate {
-        val scene = CutInScenes.summon(game)
+        val tributes = if (event.special) 0 else tributesForLevel(levelOf(event.cardId))
+        val speech = CutInScenes.summonSpeech(tributes, summonLineIndex)
+        if (tributes == 0) summonLineIndex++
+        val scene = CutInScenes.summon(game, speech)
         return Candidate(
             artPath = scene?.primaryPath ?: CutInArt.summon(game),
             scene = scene,
@@ -287,6 +295,17 @@ class CutInPresenter(
 
         /** Win/lose bust dwell (documented inference - no parent figure). */
         const val WIN_MS = 1600L
+
+        /**
+         * Era-2003 normal summon cost: level 5-6 takes one tribute, level
+         * 7+ takes two; unknown or lower levels take none.
+         */
+        fun tributesForLevel(level: Int?): Int = when {
+            level == null -> 0
+            level >= 7 -> 2
+            level >= 5 -> 1
+            else -> 0
+        }
 
         /** Rate limit: max one art-changing cut-in per 1.2 s. */
         const val MIN_BUST_INTERVAL_MS = 1200L

@@ -70,9 +70,55 @@ class CutInPresenterTest {
         assertEquals("bust_up/shoukan/shoukan_o3", eyes.altPath)
         val mouth = byPath.getValue("bust_up/shoukan/shoukan_o4")
         assertEquals(160, mouth.x); assertEquals(248, mouth.y)
-        val sparkle = byPath.getValue("bust_up/shoukan/shoukan_6a1#s")
-        assertEquals(354, sparkle.x); assertEquals(30, sparkle.y)
-        assertEquals("bust_up/shoukan/shoukan_6a2#s", sparkle.altPath)
+        val speech = byPath.getValue("bust_up/shoukan/shoukan_6a1#s")
+        assertEquals(354, speech.x); assertEquals(30, speech.y)
+        // T118: 6a1..6b2 are five separate speech lines (summon.txt tags
+        // each one セリフ), not a blink pair, so the bubble is static.
+        assertNull(speech.altPath)
+    }
+
+    // ------------------------------------------- summon speech line (T118)
+
+    private fun speechOf(model: CutInPresenter.CutInModel?): CutInLayer =
+        model!!.scene!!.layers.single { it.artPath.startsWith("bust_up/shoukan/shoukan_6") }
+
+    @Test
+    fun `normal summons cycle the three generic speech lines one per summon`() {
+        val p = presenter("yugi")
+        val lines = (0 until 4).map {
+            now += 10_000L
+            speechOf(p.onEvent(PocEvent.MonsterSummoned(1, 42))).artPath
+        }
+        assertEquals(
+            listOf(
+                "bust_up/shoukan/shoukan_6a1#s",
+                "bust_up/shoukan/shoukan_6a2#s",
+                "bust_up/shoukan/shoukan_6a3#s",
+                "bust_up/shoukan/shoukan_6a1#s",
+            ),
+            lines,
+        )
+    }
+
+    @Test
+    fun `tribute summons say the one or two tribute line by card level`() {
+        val levels = mapOf(5 to 5, 6 to 6, 7 to 7, 8 to 8, 4 to 4)
+        val p = CutInPresenter("yugi", clock = { now }, levelOf = { levels[it] })
+            .apply { suppressHumanInitiated = false }
+        fun lineFor(cardId: Int, special: Boolean = false): String {
+            now += 10_000L
+            return speechOf(p.onEvent(PocEvent.MonsterSummoned(1, cardId, special))).artPath
+        }
+        assertEquals("bust_up/shoukan/shoukan_6b2#s", lineFor(5))
+        assertEquals("bust_up/shoukan/shoukan_6b2#s", lineFor(6))
+        assertEquals("bust_up/shoukan/shoukan_6b1#s", lineFor(7))
+        assertEquals("bust_up/shoukan/shoukan_6b1#s", lineFor(8))
+        // No tribute: generic line; tribute lines do not advance the cycle.
+        assertEquals("bust_up/shoukan/shoukan_6a1#s", lineFor(4))
+        // Effect (special) summons pay no tribute even at high level.
+        assertEquals("bust_up/shoukan/shoukan_6a2#s", lineFor(7, special = true))
+        // Unknown card (no catalog level): generic line.
+        assertEquals("bust_up/shoukan/shoukan_6a3#s", lineFor(999))
     }
 
     @Test

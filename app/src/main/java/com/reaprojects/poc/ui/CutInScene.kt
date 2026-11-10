@@ -55,8 +55,11 @@ data class CutInScene(
  */
 object CutInScenes {
 
-    /** yugi summon stack (summon.txt coords). */
-    fun summon(game: String): CutInScene? = when (game) {
+    /**
+     * yugi summon stack (summon.txt coords). [speechPath] is the one
+     * speech line shown for this summon (see [summonSpeech]).
+     */
+    fun summon(game: String, speechPath: String = SUMMON_GENERIC_LINES[0]): CutInScene? = when (game) {
         "yugi" -> CutInScene(
             key = "yugi/shoukan",
             primaryPath = "bust_up/shoukan/shoukan_o1#",
@@ -66,11 +69,32 @@ object CutInScenes {
                 CutInLayer("bust_up/shoukan/shoukan_1s", null, 53, 246, CutInLayer.Key.PLAIN),
                 CutInLayer("bust_up/shoukan/shoukan_o2", "bust_up/shoukan/shoukan_o3", 120, 198, CutInLayer.Key.GREEN),
                 CutInLayer("bust_up/shoukan/shoukan_o4", "bust_up/shoukan/shoukan_o5", 160, 248, CutInLayer.Key.GREEN),
-                CutInLayer("bust_up/shoukan/shoukan_6a1#s", "bust_up/shoukan/shoukan_6a2#s", 354, 30, CutInLayer.Key.GREEN),
+                CutInLayer(speechPath, null, 354, 30, CutInLayer.Key.GREEN),
             ),
         )
         else -> null
     }
+
+    /**
+     * T118: summon.txt lists five separate speech lines (each tagged
+     * セリフ), not a blink pair: 6a1..6a3 are generic ("Por suerte, tengo
+     * esta carta.", "¡Sí! ¡Esta es la carta que estaba esperando!", "Con
+     * esta carta, ¡no puedo perder!"), 6b1 says two monsters are offered
+     * as tribute and 6b2 says one. The tribute lines follow the tribute
+     * count; the generic ones cycle by [genericIndex] (the original's
+     * pick rule is unobservable, documented inference like [reaction]).
+     */
+    fun summonSpeech(tributes: Int, genericIndex: Int): String = when {
+        tributes >= 2 -> "bust_up/shoukan/shoukan_6b1#s"
+        tributes == 1 -> "bust_up/shoukan/shoukan_6b2#s"
+        else -> SUMMON_GENERIC_LINES[genericIndex % SUMMON_GENERIC_LINES.size]
+    }
+
+    private val SUMMON_GENERIC_LINES = listOf(
+        "bust_up/shoukan/shoukan_6a1#s",
+        "bust_up/shoukan/shoukan_6a2#s",
+        "bust_up/shoukan/shoukan_6a3#s",
+    )
 
     /**
      * Reaction scene for [side] (0 = the player's seat reacts), cycling

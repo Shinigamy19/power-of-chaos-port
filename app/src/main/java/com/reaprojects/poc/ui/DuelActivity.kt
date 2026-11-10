@@ -413,7 +413,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
         // Cut-in state machine (T11f): maps the SAME diff events onto the
         // summon/attack overlay + floating damage number.
-        cutIn = CutInPresenter(pack.game)
+        cutIn = CutInPresenter(pack.game, levelOf = { id -> catalogById[id]?.level })
         // T44 (S14.7): in the real duel only the rival's actions get
         // character cut-ins; the demo (AI vs AI) animates every seat
         // exactly like the original's demo loop.
