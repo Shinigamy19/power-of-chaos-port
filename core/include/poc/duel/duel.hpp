@@ -205,6 +205,21 @@ public:
     void record_action(const std::string &line);
     const std::vector<std::string> &action_log() const { return actionLog_; }
     std::string replay_log() const;
+
+    // T74: every resolved card activation (both seats, AI included), in
+    // resolution order, so the UI can play one activation FX per entry
+    // even when a whole AI turn runs inside a single native call. `seq`
+    // grows monotonically; only the last kMaxActivations entries are kept.
+    enum class ActivationKind : std::uint8_t { Spell, Trap, Flip, Self };
+    struct Activation {
+        std::uint32_t seq{0};
+        int player{-1};
+        std::uint16_t card_id{0};
+        ActivationKind kind{ActivationKind::Spell};
+        int zone{-1};  // field zone of the card, -1 = hand spell / GY trigger
+    };
+    static constexpr std::size_t kMaxActivations = 32;
+    const std::vector<Activation> &activations() const { return activations_; }
     ActionError enter_battle();
     // --- T4b-3: Main Phase 2 (era 2003) ---
     // Legal ONLY from the Battle phase - even when zero attacks were
@@ -436,6 +451,10 @@ private:
     std::vector<SelfTrigger> self_triggers_;
     // S22.1: replay capture.
     std::vector<std::string> actionLog_;
+    // T74: activation log (see activations()).
+    void log_activation(int player, std::uint16_t card_id, ActivationKind kind, int zone);
+    std::vector<Activation> activations_;
+    std::uint32_t next_activation_seq_{1};
 };
 
 }  // namespace poc::duel

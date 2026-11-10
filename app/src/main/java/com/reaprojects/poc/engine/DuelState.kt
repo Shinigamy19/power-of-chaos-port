@@ -43,6 +43,13 @@ data class ZoneMonster(
 
 data class SetCard(val id: Int, val down: Boolean)
 
+/**
+ * T74: one resolved card activation from the native log (both seats, AI
+ * included), oldest first. [kind] is "spell", "trap", "flip" or "self";
+ * [zone] is the card's field zone, -1 for a hand spell or a GY trigger.
+ */
+data class Activation(val seq: Int, val side: Int, val id: Int, val kind: String, val zone: Int)
+
 data class WindowInfo(
     val open: Boolean = false,
     val owner: Int = -1,
@@ -101,6 +108,8 @@ data class DuelState(
      * engine). Empty for hand-built states, fakes and LAN sessions.
      */
     val fusionOptions: List<FusionOption> = emptyList(),
+    /** T74: native activation log; absent from pre-T74 snapshots and fakes. */
+    val activations: List<Activation> = emptyList(),
 ) {
     companion object {
 
@@ -154,6 +163,16 @@ data class DuelState(
                 fusion = (root["fusion"] as? List<*>)?.map { int(it) } ?: emptyList(),
                 fusionIds = (root["fusion_ids"] as? List<*>)
                     ?.map { row -> idRow(row as List<*>) } ?: emptyList(),
+                activations = (root["activations"] as? List<*>)?.map { entry ->
+                    val obj = entry as Map<*, *>
+                    Activation(
+                        seq = int(obj["seq"]),
+                        side = int(obj["side"]),
+                        id = int(obj["id"]),
+                        kind = obj["kind"] as String,
+                        zone = int(obj["zone"]),
+                    )
+                } ?: emptyList(),
                 window = WindowInfo(
                     open = bool(window["open"]),
                     owner = int(window["owner"]),

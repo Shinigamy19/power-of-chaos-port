@@ -1,5 +1,6 @@
 package com.reaprojects.poc.audio
 
+import com.reaprojects.poc.engine.Activation
 import com.reaprojects.poc.engine.CanAct
 import com.reaprojects.poc.engine.DuelState
 import com.reaprojects.poc.engine.SetCard
@@ -32,6 +33,7 @@ class StateDiffDetectorTest {
         mon: List<List<ZoneMonster?>> = listOf(List(5) { null }, List(5) { null }),
         st: List<List<SetCard?>> = listOf(List(5) { null }, List(5) { null }),
         window: WindowInfo = WindowInfo.CLOSED,
+        activations: List<Activation> = emptyList(),
     ) = DuelState(
         phase = phase,
         current = current,
@@ -45,6 +47,7 @@ class StateDiffDetectorTest {
         gy = listOf(emptyList(), emptyList()),
         window = window,
         canAct = CanAct.NONE,
+        activations = activations,
     )
 
     /** A monster row with `slot` filled (player row 0). */
@@ -53,6 +56,39 @@ class StateDiffDetectorTest {
 
     private fun oppMon(slot: Int, monster: ZoneMonster?) =
         listOf(List(5) { null }, List(5) { if (it == slot) monster else null })
+
+    // ---------------------------------------------- T74: native activations
+
+    private fun act(seq: Int, side: Int, id: Int, kind: String, zone: Int = -1) =
+        Activation(seq = seq, side = side, id = id, kind = kind, zone = zone)
+
+    @Test
+    fun `every new native activation emits one CardActivated in order`() {
+        // A whole AI turn can land in one snapshot: flip, then a trap.
+        val prev = state(activations = listOf(act(1, 0, 1010, "spell")))
+        val next = state(
+            activations = listOf(
+                act(1, 0, 1010, "spell"),
+                act(2, 1, 500, "flip", zone = 0),
+                act(3, 1, 1002, "trap", zone = 2),
+            ),
+        )
+        val events = StateDiffDetector.detect(prev, next).filterIsInstance<PocEvent.CardActivated>()
+        assertEquals(
+            listOf(
+                PocEvent.CardActivated(side = 1, cardId = 500, kind = "flip", zone = 0),
+                PocEvent.CardActivated(side = 1, cardId = 1002, kind = "trap", zone = 2),
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun `activations already seen emit nothing even when the log is trimmed`() {
+        val prev = state(activations = listOf(act(7, 0, 1010, "spell"), act(8, 1, 47, "self")))
+        val next = state(activations = listOf(act(8, 1, 47, "self")))
+        assertTrue(StateDiffDetector.detect(prev, next).none { it is PocEvent.CardActivated })
+    }
 
     // ------------------------------------------------------ no-event paths
 

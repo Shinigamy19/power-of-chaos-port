@@ -85,6 +85,13 @@ object StateDiffDetector {
             if (activation != null) events += activation
         }
 
+        // T74: every native activation not present in the previous snapshot,
+        // in resolution order (a whole AI turn may arrive in one snapshot).
+        val seen = prev.activations.maxOfOrNull { it.seq } ?: 0
+        next.activations.filter { it.seq > seen }.forEach {
+            events += PocEvent.CardActivated(it.side, it.id, it.kind, it.zone)
+        }
+
         val zonesChanged = zonesChanged(prev, next)
         for (side in 0..1) {
             val before = prev.lp.getOrElse(side) { 0 }

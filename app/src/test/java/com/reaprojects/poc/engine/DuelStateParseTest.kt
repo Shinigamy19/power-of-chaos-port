@@ -83,6 +83,23 @@ class DuelStateParseTest {
     }
 
     @Test
+    fun `T74 activations parse in order and default to empty`() {
+        assertEquals(emptyList<Activation>(), DuelState.parse(sample).activations)
+        val withLog = sample.replace(
+            "\"can_act\":",
+            "\"activations\":[{\"seq\":4,\"side\":1,\"id\":1002,\"kind\":\"trap\",\"zone\":2}," +
+                "{\"seq\":5,\"side\":0,\"id\":500,\"kind\":\"flip\",\"zone\":0}],\"can_act\":",
+        )
+        assertEquals(
+            listOf(
+                Activation(seq = 4, side = 1, id = 1002, kind = "trap", zone = 2),
+                Activation(seq = 5, side = 0, id = 500, kind = "flip", zone = 0),
+            ),
+            DuelState.parse(withLog).activations,
+        )
+    }
+
+    @Test
     fun `closed window with no zones parses as closed`() {
         val s = DuelState.parse(
             """{"phase":"main1","current":1,"over":true,"winner":0,

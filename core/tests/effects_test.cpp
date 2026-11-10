@@ -101,6 +101,20 @@ Duel make_duel(std::vector<CardInstance> d1, std::vector<CardInstance> d2,
 
 }  // namespace
 
+// T74: the last entry of the activation log, checked field by field.
+static void check_last_activation(const Duel &duel, std::uint32_t seq,
+                                  int player, std::uint16_t id,
+                                  Duel::ActivationKind kind, int zone) {
+    CHECK(!duel.activations().empty());
+    if (duel.activations().empty()) return;
+    const Duel::Activation &a = duel.activations().back();
+    CHECK_EQ(a.seq, seq);
+    CHECK_EQ(a.player, player);
+    CHECK_EQ(a.card_id, id);
+    CHECK(a.kind == kind);
+    CHECK_EQ(a.zone, zone);
+}
+
 // ---------------------------------------------------------------- spells
 
 TEST(pot_of_greed_draws_two_and_goes_to_graveyard) {
@@ -109,8 +123,12 @@ TEST(pot_of_greed_draws_two_and_goes_to_graveyard) {
         uniform_deck(2, 40, 1000, 1000), &test_table());
     CHECK_EQ(duel.player(0).hand.size(), 5u);
     CHECK_EQ(duel.player(0).deck.size(), 35u);
+    CHECK(duel.activations().empty());
     CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kPotOfGreed)),
              ActionError::None);
+    // T74: a hand spell is logged once, with no zone.
+    CHECK_EQ(duel.activations().size(), 1u);
+    check_last_activation(duel, 1, 0, kPotOfGreed, Duel::ActivationKind::Spell, -1);
     CHECK_EQ(duel.player(0).hand.size(), 6u);   // 5 - Pot + 2 draws
     CHECK_EQ(duel.player(0).deck.size(), 33u);  // two cards left the deck
     CHECK_EQ(duel.player(0).graveyard.size(), 1u);
@@ -519,7 +537,10 @@ TEST(sangan_destroyed_by_battle_opens_a_self_trigger_for_its_controller) {
     // The controller answers with the dedicated method: the search resolves
     // while the window closes; Sangan itself stays in the GY.
     const std::size_t deck_before = duel.player(0).deck.size();
+    CHECK(duel.activations().empty());
     CHECK_EQ(duel.activate_self_trigger(), ActionError::None);
+    // T74: the controller's self-trigger is logged (Sangan left the field).
+    check_last_activation(duel, 1, 0, kSangan, Duel::ActivationKind::Self, -1);
     CHECK(!duel.trigger_window_open());
     CHECK_EQ(duel.player(0).hand.size(), 5u);   // 4 + the searched card
     CHECK_EQ(duel.player(0).hand[4].id, 9150);  // 1400 <= 1500
@@ -793,6 +814,9 @@ TEST(trap_hole_window_lifecycle_just_set_then_legal_next_cycle) {
     CHECK(duel.trigger_window_open());
     CHECK_EQ(duel.pending_triggers(), std::vector<int>{0});
     CHECK_EQ(duel.activate_set_trap(0), ActionError::None);
+    // T74: the set trap is logged for the window owner with its zone.
+    CHECK_EQ(duel.activations().size(), 1u);
+    check_last_activation(duel, 1, 0, kTrapHole, Duel::ActivationKind::Trap, 0);
     CHECK(!duel.trigger_window_open());
     // The turn-4 summon lands in zone 1 (zone 0 holds the turn-2 survivor).
     CHECK(duel.monster_slot(1, 0).has_value());   // turn-2 monster survived
@@ -955,6 +979,8 @@ TEST(man_eater_bug_flip_summon_destroys_the_strongest_including_a_set_monster) {
     CHECK_EQ(duel.end_turn(), ActionError::None);            // T4 P1
     // T5 P0: the flip summon resolves the OnFlipSelf effect immediately.
     CHECK_EQ(duel.change_position(0), ActionError::None);
+    // T74: the flip summon's effect is logged with the flipped zone.
+    check_last_activation(duel, 1, 0, kManEaterBug, Duel::ActivationKind::Flip, 0);
     CHECK(!duel.monster_slot(0, 0)->face_down);              // flipped face-up
     CHECK(duel.monster_slot(0, 0)->position == Position::Attack);
     // Strongest INCLUDING the set monster: the 2400 dies, the 1500 stays.
@@ -1172,6 +1198,8 @@ TEST(attack_into_a_set_flip_monster_flips_resolves_then_battles_and_queues) {
     CHECK_EQ(duel.normal_summon(0, Position::Attack, {}), ActionError::None);
     CHECK_EQ(duel.enter_battle(), ActionError::None);
     CHECK_EQ(duel.attack(1, 0), ActionError::None);
+    // T74: the attacked set Bug's flip effect is logged for its controller.
+    check_last_activation(duel, 1, 1, kManEaterBug, Duel::ActivationKind::Flip, 0);
     // The flipped Bug died in battle to 1400 > 450, and the damage used
     // the REAL ATK (the old DEF rule would have dealt none: 600 def).
     CHECK(!duel.monster_slot(1, 0).has_value());

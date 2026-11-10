@@ -28,6 +28,10 @@
 //  "gy":[[ids...],[ids...]],
 //  "window":{"open":bool,"owner":-1|0|1,"kind":"none"|"summon"|"attack",
 //            "zones":[candidate zones of the window owner's s/t row]},
+//  "activations":[{"seq":n,"side":0|1,"id":n,          // T74: resolved
+//                   "kind":"spell"|"trap"|"flip"|"self", // activations,
+//                   "zone":-1..4}],                      // oldest first,
+//                                                        // last 32 kept
 //  "can_act":{"summon","set_monster","set_st","activate_spell",
 //             "enter_battle","attack","change_pos","end_turn"}
 // }
@@ -730,6 +734,27 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
     } else {
         json += "\"open\":false,\"owner\":-1,\"kind\":\"none\",\"zones\":[]}";
     }
+
+    // T74: resolved activations, oldest first (see Duel::activations()).
+    // Activated cards are face-up by then, so ids need no masking.
+    json += ",\"activations\":[";
+    const auto &activations = duel.activations();
+    for (std::size_t i = 0; i < activations.size(); ++i) {
+        const auto &a = activations[i];
+        const char *kind = "spell";
+        switch (a.kind) {
+            case Duel::ActivationKind::Trap: kind = "trap"; break;
+            case Duel::ActivationKind::Flip: kind = "flip"; break;
+            case Duel::ActivationKind::Self: kind = "self"; break;
+            default: break;
+        }
+        if (i > 0) json += ",";
+        json += "{\"seq\":" + std::to_string(a.seq) +
+                ",\"side\":" + std::to_string(a.player == viewer ? 0 : 1) +
+                ",\"id\":" + std::to_string(a.card_id) +
+                ",\"kind\":\"" + kind + "\",\"zone\":" + std::to_string(a.zone) + "}";
+    }
+    json += "]";
 
     const CanAct can = compute_can_act(duel, viewer);
     json += ",\"can_act\":{\"summon\":" + std::string(can.summon ? "true" : "false") +

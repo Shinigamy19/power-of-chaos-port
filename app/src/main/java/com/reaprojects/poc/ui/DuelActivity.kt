@@ -2726,10 +2726,14 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
         resolveBattleFx(events)
         // T45: fourth consumer - the rival's summon shine.
         resolveSummonFx(events)
-        // S15.3/T47: a spell/trap activation flashes the kouka rays. Only
-        // the human/opponent SPELL path has an event today; traps resolve
-        // through the window and have no activation event yet (declared).
-        if (events.any { it is com.reaprojects.poc.audio.PocEvent.SpellActivated }) {
+        // S15.3/T47: a spell/trap activation flashes the kouka rays. T74:
+        // traps, flip effects and GY self-triggers come from the native
+        // activation log (CardActivated); hand spells keep the inferred
+        // SpellActivated too. One flash per snapshot either way.
+        if (events.any {
+                it is com.reaprojects.poc.audio.PocEvent.SpellActivated ||
+                    it is com.reaprojects.poc.audio.PocEvent.CardActivated
+            }) {
             activateFx.onActivated()
             mainHandler.removeCallbacks(activateFxTick)
             mainHandler.post(activateFxTick)

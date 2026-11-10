@@ -72,4 +72,10 @@ data class SpellTrapSet(val side: Int, val cardId: Int, val zone: Int) : PocEven
 
 /** One card left [side]'s hand with no summon/set/window: a spell activation. */
     data class SpellActivated(val side: Int, val cardId: Int) : PocEvent()
+
+    /**
+     * T74: a card activation reported by the native log (hand spell, set
+     * trap, flip effect or GY self-trigger) for either seat.
+     */
+    data class CardActivated(val side: Int, val cardId: Int, val kind: String, val zone: Int) : PocEvent()
 }

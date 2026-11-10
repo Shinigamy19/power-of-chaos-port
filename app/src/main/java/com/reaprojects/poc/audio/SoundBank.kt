@@ -125,7 +125,11 @@ class SoundBank(
             // S15.2/S15.5/T78: the set and special-summon FX events have no
             // cue of their own yet (the summon cue already fires through
             // MonsterSummoned), so they stay silent instead of guessing.
-            is PocEvent.MonsterSet, is PocEvent.SpellTrapSet, is PocEvent.SpecialSummoned -> null
+            // T74: CardActivated drives the activation FX only; a hand spell
+            // already sounds through SpellActivated and trap/flip/self cues
+            // are not mapped yet.
+            is PocEvent.MonsterSet, is PocEvent.SpellTrapSet, is PocEvent.SpecialSummoned,
+            is PocEvent.CardActivated -> null
         }
 
         fun rewardJingle(game: String): String =

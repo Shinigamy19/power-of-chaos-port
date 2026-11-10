@@ -274,6 +274,7 @@ ActionError Duel::change_position(int zone) {
             const CardEffect *effect = effects_->find(slot->id);
             if (effect != nullptr &&
                 effect->timing == EffectTiming::OnFlipSelf) {
+                log_activation(current_, slot->id, ActivationKind::Flip, zone);
                 resolve_effect(current_, *effect);
             }
         }
@@ -752,6 +753,7 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index) {
     }
 
     state.hand.erase(state.hand.begin() + static_cast<long>(hand_index));
+    log_activation(current_, card.id, ActivationKind::Spell, -1);
     const int revived_zone = resolve_effect(current_, *effect);
     state.graveyard.push_back(card);  // the used spell goes to its GY
     // A special summon (e.g. Monster Reborn) can open the opponent's
@@ -799,6 +801,7 @@ ActionError Duel::activate_set_trap(int zone) {
 
     CardInstance trap = *slot;
     state.spell_trap_zones[zone].reset();
+    log_activation(window_.owner, trap.id, ActivationKind::Trap, zone);
     resolve_effect(window_.owner, *effect);  // reads window_ summon context
     state.graveyard.push_back(trap);
     const bool was_attack_window =
@@ -879,6 +882,7 @@ ActionError Duel::activate_self_trigger() {
     // The destroyed card sits in `trigger.player`'s GY and the window has
     // blocked every action since it was queued, so it cannot have left.
     // Effects of this timing run AFTER the destruction completed.
+    log_activation(trigger.player, trigger.id, ActivationKind::Self, -1);
     resolve_effect(trigger.player, *effect);
     self_triggers_.erase(self_triggers_.begin());
     window_ = TriggerWindow{};
@@ -957,6 +961,8 @@ void Duel::resolve_attack_damage(int attacker, int my_zone, int opponent_zone) {
         if (effects_ != nullptr) {
             const CardEffect *flip = effects_->find(target_slot->id);
             if (flip != nullptr && flip->timing == EffectTiming::OnFlipSelf) {
+                log_activation(target_player, target_slot->id, ActivationKind::Flip,
+                               opponent_zone);
                 resolve_effect(target_player, *flip);
             }
         }
@@ -1267,6 +1273,11 @@ ActionError Duel::fusion_summon(std::uint16_t result_id,
     return ActionError::None;
 }
 void Duel::record_action(const std::string &line) { actionLog_.push_back(line); }
+
+void Duel::log_activation(int player, std::uint16_t card_id, ActivationKind kind, int zone) {
+    activations_.push_back(Activation{next_activation_seq_++, player, card_id, kind, zone});
+    if (activations_.size() > kMaxActivations) activations_.erase(activations_.begin());
+}
 
 std::string Duel::replay_log() const {
     std::string out;
