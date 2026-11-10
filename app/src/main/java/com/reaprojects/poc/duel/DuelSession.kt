@@ -66,6 +66,9 @@ interface DuelSession {
 
     fun resolveWindow()
 
+    /** T120: activate the queued destroyed-card effect (Sangan, Witch). */
+    fun activateSelf()
+
     fun endTurn()
 
     /**

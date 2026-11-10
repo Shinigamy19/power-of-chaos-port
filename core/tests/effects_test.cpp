@@ -524,6 +524,8 @@ TEST(sangan_destroyed_by_battle_opens_a_self_trigger_for_its_controller) {
     if (info.has_value()) {
         CHECK(info->timing == EffectTiming::OnDestroyedSelf);
         CHECK_EQ(info->owner, 0);  // the CONTROLLER gets the window
+        // T120: the window names the card whose effect may be activated.
+        CHECK_EQ(info->self_card_id, kSangan);
     }
     // No set spell/trap is involved, so there is no zone-candidate path.
     CHECK(duel.pending_triggers().empty());
@@ -813,6 +815,7 @@ TEST(trap_hole_window_lifecycle_just_set_then_legal_next_cycle) {
              ActionError::None);
     CHECK(duel.trigger_window_open());
     CHECK_EQ(duel.pending_triggers(), std::vector<int>{0});
+    CHECK_EQ(duel.trigger_window()->self_card_id, 0);  // T120: not a self window
     CHECK_EQ(duel.activate_set_trap(0), ActionError::None);
     // T74: the set trap is logged for the window owner with its zone.
     CHECK_EQ(duel.activations().size(), 1u);

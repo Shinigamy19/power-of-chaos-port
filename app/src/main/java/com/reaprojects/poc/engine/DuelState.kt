@@ -55,6 +55,8 @@ data class WindowInfo(
     val owner: Int = -1,
     val kind: String = "none",
     val zones: List<Int> = emptyList(),
+    /** T120: card id of a "self" window (destroyed-card trigger); 0 otherwise. */
+    val card: Int = 0,
 ) {
     companion object {
         val CLOSED = WindowInfo()
@@ -178,6 +180,7 @@ data class DuelState(
                     owner = int(window["owner"]),
                     kind = window["kind"] as String,
                     zones = (window["zones"] as List<*>).map { int(it) },
+                    card = (window["card"] as? Number)?.toInt() ?: 0,
                 ),
                 canAct = CanAct(
                     summon = bool(canAct["summon"]),

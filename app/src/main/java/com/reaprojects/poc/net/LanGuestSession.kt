@@ -65,6 +65,8 @@ class LanGuestSession(
 
     override fun resolveWindow() = act(DuelController.KIND_RESOLVE_WINDOW, 0, 0)
 
+    override fun activateSelf() = act(DuelController.KIND_ACTIVATE_SELF, 0, 0)
+
     override fun endTurn() = act(DuelController.KIND_END_TURN, 0, 0)
 
     override fun shutdown() {

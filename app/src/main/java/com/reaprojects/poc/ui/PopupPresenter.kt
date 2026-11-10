@@ -26,6 +26,7 @@ object PopupPresenter {
     const val ACTION_END_TURN = "end_turn"
     const val ACTION_RESOLVE_WINDOW = "resolve_window"
     const val ACTION_ACTIVATE_TRAP = "activate_trap"
+    const val ACTION_ACTIVATE_SELF = "activate_self"
 
     fun isMonster(card: CatalogCard): Boolean =
         card.typeCode != "Spell" && card.typeCode != "Trap"
@@ -68,6 +69,12 @@ object PopupPresenter {
     fun forWindow(zones: List<Int>, nameOf: (Int) -> String): List<PopupItem> =
         zones.map { zone -> PopupItem("$ACTION_ACTIVATE_TRAP:$zone", "Activar: ${nameOf(zone)}", true) } +
             PopupItem(ACTION_RESOLVE_WINDOW, "Omitir", true)
+
+    /** T120: destroyed-card trigger window: Activar <name> + Omitir. */
+    fun forSelfWindow(cardName: String): List<PopupItem> = listOf(
+        PopupItem(ACTION_ACTIVATE_SELF, "Activar: $cardName", true),
+        PopupItem(ACTION_RESOLVE_WINDOW, "Omitir", true),
+    )
 
     /**
      * Popup for tapping an EMPTY field area: the original-style

@@ -83,6 +83,19 @@ class DuelStateParseTest {
     }
 
     @Test
+    fun `T120 window card id is parsed and defaults to zero`() {
+        assertEquals(0, DuelState.parse(sample).window.card)
+        val selfWindow = sample.replace(
+            Regex("\"window\":\\{[^}]*\\}"),
+            "\"window\":{\"open\":true,\"owner\":0,\"kind\":\"self\",\"card\":47,\"zones\":[]}",
+        )
+        val w = DuelState.parse(selfWindow).window
+        assertEquals("self", w.kind)
+        assertEquals(47, w.card)
+        assertEquals(emptyList<Int>(), w.zones)
+    }
+
+    @Test
     fun `T74 activations parse in order and default to empty`() {
         assertEquals(emptyList<Activation>(), DuelState.parse(sample).activations)
         val withLog = sample.replace(

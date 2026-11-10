@@ -902,6 +902,9 @@ std::optional<Duel::TriggerWindowInfo> Duel::trigger_window() const {
     info.attack_player = window_.attack_player;
     info.attack_zone = window_.attack_zone;
     info.attack_target = window_.attack_target;
+    if (window_.timing == EffectTiming::OnDestroyedSelf && !self_triggers_.empty()) {
+        info.self_card_id = self_triggers_.front().id;
+    }
     return info;
 }
 

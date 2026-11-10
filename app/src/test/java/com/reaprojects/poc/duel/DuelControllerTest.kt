@@ -177,6 +177,51 @@ class DuelControllerTest {
     }
 
     @Test
+    fun `T120 player self window with no zones waits for the answer instead of auto-closing`() {
+        val before = state(current = 0)
+        val duringAi = state(current = 1)
+        val selfWindow = state(
+            current = 1,
+            window = WindowInfo(open = true, owner = 0, kind = "self", zones = emptyList(), card = 47),
+        )
+        val closed = state(current = 1)
+        val afterAi = state(current = 0)
+        fake.states.addAll(listOf(before, duringAi, selfWindow, closed, afterAi))
+
+        val controller = newController()
+        controller.start()
+        controller.endTurn()
+
+        assertEquals(selfWindow, published.last())
+        assertTrue(fake.actions.none { it.first == DuelController.KIND_RESOLVE_WINDOW })
+
+        controller.activateSelf()
+
+        assertTrue(
+            "the activation must reach the engine",
+            fake.actions.any { it.first == DuelController.KIND_ACTIVATE_SELF },
+        )
+    }
+
+    @Test
+    fun `T120 a non-self window with no zones still auto-closes`() {
+        val before = state(current = 0)
+        val dead = state(
+            current = 0,
+            window = WindowInfo(open = true, owner = 0, kind = "summon", zones = emptyList()),
+        )
+        val closed = state(current = 0)
+        fake.states.addAll(listOf(before, dead, closed))
+
+        val controller = newController()
+        controller.start()
+        controller.summonHand(0, intArrayOf())
+
+        assertTrue(fake.actions.any { it.first == DuelController.KIND_RESOLVE_WINDOW })
+        assertEquals(closed, published.last())
+    }
+
+    @Test
     fun `AI-owned window during the player turn is answered by the AI`() {
         val before = state(current = 0)
         val window = state(

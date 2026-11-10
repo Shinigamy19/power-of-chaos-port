@@ -132,6 +132,18 @@ class PopupPresenterTest {
     }
 
     @Test
+    fun `T120 self window offers Activar with the card name plus Omitir`() {
+        val items = PopupPresenter.forSelfWindow("Sangan")
+        assertEquals(
+            listOf(PopupPresenter.ACTION_ACTIVATE_SELF, PopupPresenter.ACTION_RESOLVE_WINDOW),
+            items.map { it.id },
+        )
+        assertEquals("Activar: Sangan", items[0].label)
+        assertEquals("Omitir", items[1].label)
+        assertTrue(items.all { it.enabled })
+    }
+
+    @Test
     fun `empty window zone list offers only Omitir`() {
         val items = PopupPresenter.forWindow(emptyList()) { "x" }
         assertEquals(listOf(PopupPresenter.ACTION_RESOLVE_WINDOW), items.map { it.id })

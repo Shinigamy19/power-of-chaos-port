@@ -84,6 +84,8 @@ class PvpHostSession(
 
     override fun resolveWindow() = localIntent(DuelController.KIND_RESOLVE_WINDOW, 0, 0)
 
+    override fun activateSelf() = localIntent(DuelController.KIND_ACTIVATE_SELF, 0, 0)
+
     override fun endTurn() = localIntent(DuelController.KIND_END_TURN, 0, 0)
 
     override fun shutdown() {

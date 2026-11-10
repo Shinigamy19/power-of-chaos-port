@@ -340,6 +340,9 @@ public:
         int attack_player{-1};    // OnAttackDeclared: attacking player
         int attack_zone{-1};      // OnAttackDeclared: attacker's monster zone
         int attack_target{-1};    // OnAttackDeclared: target zone or -1
+        // T120: OnDestroyedSelf: the card whose effect may be activated
+        // (front of the self-trigger queue); 0 for every other timing.
+        std::uint16_t self_card_id{0};
     };
     std::optional<TriggerWindowInfo> trigger_window() const;
 

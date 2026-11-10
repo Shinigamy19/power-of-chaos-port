@@ -1260,6 +1260,7 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
                 clearSelection()
             }
             PopupPresenter.ACTION_RESOLVE_WINDOW -> controller.resolveWindow()
+            PopupPresenter.ACTION_ACTIVATE_SELF -> controller.activateSelf()
             // S21.2: Polymerization opens the chooser of the fusions the
             // ENGINE reports as legal right now.
             FusionPresenter.ACTION_FUSION -> showFusionChooser()
@@ -1760,8 +1761,13 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
 
     /** Auto-shown trap window popup (owner 0) - same zones as the old bar. */
     private fun showWindowPopup(state: DuelState) {
-        val items = PopupPresenter.forWindow(state.window.zones) { zone ->
-            state.st[0].getOrNull(zone)?.let { catalogById[it.id]?.name } ?: "Trampa"
+        val items = if (state.window.kind == DuelController.KIND_SELF_WINDOW) {
+            // T120: destroyed-card trigger (Sangan, Witch): name the card.
+            PopupPresenter.forSelfWindow(catalogById[state.window.card]?.name ?: "Efecto")
+        } else {
+            PopupPresenter.forWindow(state.window.zones) { zone ->
+                state.st[0].getOrNull(zone)?.let { catalogById[it.id]?.name } ?: "Trampa"
+            }
         }
         showPopup(FrameRect(300f, 240f, 480f, 360f), items)
     }
@@ -1921,7 +1927,8 @@ class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListen
             // Auto-play: do not show the interactive window popup; the
             // recorded action (resolve_window / activate_trap) drives it.
             if (!state.window.open || state.window.owner != 0) dismissPopup()
-        } else if (!demoMode && state.window.open && state.window.owner == 0 && state.window.zones.isNotEmpty()) {
+        } else if (!demoMode && state.window.open && state.window.owner == 0 &&
+            (state.window.zones.isNotEmpty() || state.window.kind == DuelController.KIND_SELF_WINDOW)) {
             showWindowPopup(state)
         } else if (!state.window.open || state.window.owner != 0) {
             dismissPopup()

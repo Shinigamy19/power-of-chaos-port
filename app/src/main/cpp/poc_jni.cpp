@@ -26,8 +26,10 @@
 //   [...]],
 //  "st":[[{"id","down":bool}|null x5],[...]],   // spell/trap rows
 //  "gy":[[ids...],[ids...]],
-//  "window":{"open":bool,"owner":-1|0|1,"kind":"none"|"summon"|"attack",
+//  "window":{"open":bool,"owner":-1|0|1,
+//            "kind":"none"|"summon"|"attack"|"self","card":id|0,
 //            "zones":[candidate zones of the window owner's s/t row]},
+//            // "self" = T120 destroyed-card trigger; "card" names it
 //  "activations":[{"seq":n,"side":0|1,"id":n,          // T74: resolved
 //                   "kind":"spell"|"trap"|"flip"|"self", // activations,
 //                   "zone":-1..4}],                      // oldest first,
@@ -74,6 +76,7 @@
 // "change_pos"     own monster zone     -   (T4b-3: a face-down target is
 //                                           FLIP-summoned when legal)
 // "activate_trap"  window owner's s/t zone (player-owned window)
+// "activate_self"  -                    -    (T120: OnDestroyedSelf window)
 // "resolve_window" -                    -
 // "end_turn"       -                    -
 // Returns 0 (ActionErrors::None) on success, the ActionError ordinal
@@ -721,10 +724,14 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
         switch (window->timing) {
             case poc::duel::EffectTiming::OnSummon: kind = "summon"; break;
             case poc::duel::EffectTiming::OnAttackDeclared: kind = "attack"; break;
+            // T120: a destroyed-card trigger (Sangan, Witch) has no s/t zone
+            // to pick; the window names the card instead.
+            case poc::duel::EffectTiming::OnDestroyedSelf: kind = "self"; break;
             default: break;
         }
         json += "\"open\":true,\"owner\":" + std::to_string(window->owner == viewer ? 0 : 1) +
-                ",\"kind\":\"" + kind + "\",\"zones\":[";
+                ",\"kind\":\"" + kind + "\",\"card\":" + std::to_string(window->self_card_id) +
+                ",\"zones\":[";
         const std::vector<int> zones = duel.pending_triggers();
         for (std::size_t i = 0; i < zones.size(); ++i) {
             if (i > 0) json += ",";
@@ -840,6 +847,9 @@ Java_com_reaprojects_poc_engine_NativeEngine_action(JNIEnv *env, jobject /* this
         error = duel.change_position(a);
     } else if (k == "activate_trap") {
         error = duel.activate_set_trap(a);
+    } else if (k == "activate_self") {
+        // T120: the window owner activates the queued destroyed-card effect.
+        error = duel.activate_self_trigger();
     } else if (k == "resolve_window") {
         error = duel.resolve_trigger_window();
     } else if (k == "end_turn") {
