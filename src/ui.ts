@@ -5,6 +5,7 @@
 import { DuelState, newDuel, PHASES, nextPhase, attack, normalSummon, setMonster, setSpellTrap, changeBattlePosition, duelResult } from './duel.js';
 import { Game } from './catalog.js';
 import { getCardArtAsset, getCardName, getCardDescription, lookupCard, gameKey, allCards, loadSavedDeck, loadOptions, saveOptions, saveDeck, loadCollection, addToCollection, getRewardPool, type GameOptions, poolMaskById, gameBit, editorMaps, type EditorMaps, loadWorkingDeck, loadCollectionMap, saveCollectionMap, topUpCollection, saveWorkingDeck, decodeImportedDeck, encodeExportDeck, starterDeck, deckPlanNotice, getLastDeckNotice, getCpuDecks } from './content.js';
+import { TRUNK, trunkScroll, trunkThumbTop, trunkRowAt, trunkRowTop, trunkTopZoneItem, trunkMaxFirst } from './trunk.js';
 import { DeckEditorPresenter, DeckValidator, DeckStore, DeckBytes, browserStorage, type DeckCategory, type DeckModel, type DetailRow, type LoadResult } from './deck.js';
 
 const SURFACE_WIDTH = 1280;
@@ -126,7 +127,8 @@ export interface UI {
   deckCollapsed: boolean;
   deckToast: string | null;
   deckToastUntil: number;
-  deckScroll: number;
+  /** First visible trunk item (whole rows; see trunk.ts). */
+  deckFirst: number;
   deckDescScroll: number;
   deckDialog: {
     kind: 'success' | 'warning' | 'crossgame';
@@ -167,7 +169,7 @@ export function createUI(canvas: HTMLCanvasElement): UI {
     deckCounts: new Map(), fusionCounts: new Map(), sideCounts: new Map(),
     deckCategory: 'TODAS', deckSideMode: false, deckPage: 0,
     deckAttr: null, deckAbc: true, deckSelected: null, deckDetail: null,
-    deckCollapsed: true, deckToast: null, deckToastUntil: 0, deckScroll: 0, deckDescScroll: 0,
+    deckCollapsed: true, deckToast: null, deckToastUntil: 0, deckFirst: 0, deckDescScroll: 0,
     deckDialog: null, deckInitGame: null, deckDrag: null, deckSwipe: null,
     deckLastTap: null, deckLoaded: null,
     collPage: 0,
@@ -842,8 +844,8 @@ const DECK_PAGER = {
 } as const;
 const DECK_GEMS = { x0: 660, y0: 34, x1: 769, y1: 58 } as const;
 const DECK_TRUNK = {
-  box: { x0: 690, y0: 64, x1: 800, y1: 600 },
-  panel: { x0: 690, y0: 64, x1: 800, y1: 600 },
+  box: TRUNK.box,
+  panel: { x0: 680, y0: 0, x1: 800, y1: 600 },
   track: { x0: 776, y0: 63, x1: 792, y1: 568 },
   up: { x0: 776, y0: 49, x1: 792, y1: 63 },
   down: { x0: 776, y0: 568, x1: 792, y1: 582 },
@@ -954,7 +956,7 @@ function deckEntryInit(ui: UI, game: Game): void {
   ui.deckSelected = null;
   ui.deckDetail = null;
   ui.deckCollapsed = true;
-  ui.deckScroll = 0;
+  ui.deckFirst = 0;
   ui.deckLastTap = null;
   ui.deckDrag = null;
   ui.deckSwipe = null;
@@ -1437,14 +1439,13 @@ function renderDeckTrunkRow(ui: UI, game: Game, row: DetailRow, x: number, y: nu
 
 function renderDeckTrunk(ui: UI, game: Game, maps: EditorMaps): void {
   const { ctx } = ui;
-  // Fondo de la columna (kaban.bmp por juego: pergamino Yugi, azul Kaiba, con las ovas).
+  // kaban.bmp (189x600) blitted 1:1 and FIXED at (680,0), measured on the
+  // original: the column is identical in every scroll state, so rows only
+  // ever sit on its 56px grid (trunk.ts).
   const trunkBg = getImage(ui, game, 'chrome/deck_kaban.png');
   if (trunkBg) {
-    // Arte 189×600 con 10 ovas (pitch 56) y las flechas arriba-izquierda.
-    // El origen (660,0) alinea el borde izquierdo de las ovas con el de las filas;
-    // se recorta al panel para no tapar el wallpaper ni duplicar las flechas.
-    const r = deckRect({ x0: 660, y0: 0, x1: 849, y1: 600 });
-    const clipR = deckRect({ x0: 690, y0: 0, x1: 800, y1: 600 });
+    const r = deckRect({ x0: TRUNK.kabanX, y0: 0, x1: TRUNK.kabanX + 189, y1: 600 });
+    const clipR = deckRect(DECK_TRUNK.panel);
     ctx.save();
     ctx.beginPath();
     ctx.rect(clipR.x, clipR.y, clipR.w, clipR.h);
@@ -1458,10 +1459,8 @@ function renderDeckTrunk(ui: UI, game: Game, maps: EditorMaps): void {
   }
   const box = deckRect(DECK_TRUNK.box);
   const rows = deckTrunkRows(ui, maps);
-  const contentH = Math.max(rows.length * DECK_TRUNK.rowPitch, 1);
-  const viewportH = box.h;
-  const maxScroll = Math.max(1, contentH - viewportH);
-  if (ui.deckScroll > maxScroll) ui.deckScroll = maxScroll;
+  if (ui.deckFirst > trunkMaxFirst(rows.length)) ui.deckFirst = trunkMaxFirst(rows.length);
+  renderDeckTrunkTopZone(ui, game, rows);
   ctx.save();
   ctx.beginPath();
   ctx.rect(box.x, box.y, box.w, box.h);
@@ -1475,13 +1474,45 @@ function renderDeckTrunk(ui: UI, game: Game, maps: EditorMaps): void {
     ctx.fillText('Sin cartas', box.x + SX(6), box.y + SS(27));
     ctx.restore();
   } else {
-    for (let i = 0; i < rows.length; i++) {
-      const rowY = box.y + i * DECK_TRUNK.rowPitch - ui.deckScroll;
-      if (rowY > box.y + box.h || rowY + DECK_TRUNK.rowH < box.y) continue;
-      renderDeckTrunkRow(ui, game, rows[i], box.x, rowY, ui.deckSelected === rows[i].id);
+    for (let slot = 0; slot < TRUNK.rows; slot++) {
+      const i = ui.deckFirst + slot;
+      if (i >= rows.length) break;
+      renderDeckTrunkRow(ui, game, rows[i], box.x, SY(trunkRowTop(slot)), ui.deckSelected === rows[i].id);
     }
   }
   ctx.restore();
+}
+
+/**
+ * Top zone above the rows (fy 32..88): the original draws the item at
+ * first-1 (mini at alpha 0.5 + dark red ATK/DEF digits right-aligned at
+ * fx 758). At first = 0 it shows a face-down placeholder cropped from its
+ * own capture, which is not extracted here, so the zone stays empty.
+ */
+function renderDeckTrunkTopZone(ui: UI, game: Game, rows: DetailRow[]): void {
+  const idx = trunkTopZoneItem(ui.deckFirst);
+  if (idx < 0 || idx >= rows.length) return;
+  const { ctx } = ui;
+  const row = rows[idx];
+  const mini = ensureMiniImage(ui, game, row.id);
+  if (mini && mini.complete && mini.naturalWidth > 0) {
+    ctx.save();
+    ctx.globalAlpha = 0.5;
+    drawFitCenter(ctx, mini, deckRect(TRUNK.topMini));
+    ctx.restore();
+  }
+  if (row.atk > 0 || row.def > 0) {
+    ctx.save();
+    ctx.fillStyle = '#6B0F0F';
+    ctx.font = `bold ${SS(11)}px serif`;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    const atk = deckRect(TRUNK.topAtk);
+    const def = deckRect(TRUNK.topDef);
+    ctx.fillText(String(row.atk), atk.x + atk.w, atk.y + atk.h / 2);
+    ctx.fillText(String(row.def), def.x + def.w, def.y + def.h / 2);
+    ctx.restore();
+  }
 }
 
 function renderDeckRightStrip(ui: UI, game: Game): void {
@@ -1491,14 +1522,9 @@ function renderDeckRightStrip(ui: UI, game: Game): void {
   if (strip) ctx.drawImage(strip, r.x, r.y, r.w, r.h);
   else drawRect(ctx, r.x, r.y, r.w, r.h, '#2850A0', true);
   // Thumb (kaban_bar 18x68) en el track.
-  const box = deckRect(DECK_TRUNK.box);
-  const rows = deckTrunkRows(ui, editorMaps(game));
-  const contentH = Math.max(rows.length * DECK_TRUNK.rowPitch, 1);
-  const maxScroll = Math.max(1, contentH - box.h);
-  const ratio = Math.min(1, Math.max(0, ui.deckScroll / maxScroll));
   const track = deckRect(DECK_TRUNK.track);
   const thumbH = SS(68);
-  const thumbY = track.y + ratio * (track.h - thumbH);
+  const thumbY = SY(trunkThumbTop(ui.deckFirst));
   const thumb = getImage(ui, game, 'chrome/deck_kaban_bar.png');
   if (thumb) ctx.drawImage(thumb, track.x - SX(1), thumbY, SX(18), thumbH);
   // Flechas del track (bar_up / bar_down).
@@ -1698,12 +1724,8 @@ function deckChangePage(ui: UI, maps: EditorMaps, delta: number): void {
   if (next !== ui.deckPage) ui.deckPage = next;
 }
 
-function deckScrollTrunk(ui: UI, maps: EditorMaps, delta: number): void {
-  const rows = deckTrunkRows(ui, maps);
-  const contentH = Math.max(rows.length * DECK_TRUNK.rowPitch, 1);
-  const viewportH = deckRect(DECK_TRUNK.box).h;
-  const maxScroll = Math.max(0, contentH - viewportH);
-  ui.deckScroll = Math.max(0, Math.min(maxScroll, ui.deckScroll + delta));
+function deckScrollTrunk(ui: UI, maps: EditorMaps, deltaRows: number): void {
+  ui.deckFirst = trunkScroll(ui.deckFirst, deckTrunkRows(ui, maps).length, deltaRows);
 }
 
 function handleDeckClick(ui: UI, x: number, y: number): void {
@@ -1809,7 +1831,7 @@ function handleDeckClick(ui: UI, x: number, y: number): void {
     const r = deckRect({ x0: left, y0: gtop, x1: left + orb, y1: gtop + orb });
     if (inRect(x, y, r.x, r.y, r.w, r.h)) {
       ui.deckAttr = DECK_GEM_LIST[i][0];
-      ui.deckScroll = 0;
+      ui.deckFirst = 0;
       return;
     }
   }
@@ -1818,7 +1840,7 @@ function handleDeckClick(ui: UI, x: number, y: number): void {
   const abcR = deckRect({ x0: abcLeft, y0: abcTop, x1: abcLeft + abcW, y1: abcTop + 20 });
   if (inRect(x, y, abcR.x, abcR.y, abcR.w, abcR.h)) {
     ui.deckAbc = !ui.deckAbc;
-    ui.deckScroll = 0;
+    ui.deckFirst = 0;
     return;
   }
 
@@ -1831,16 +1853,15 @@ function handleDeckClick(ui: UI, x: number, y: number): void {
   // 9. Flechas del track del baúl.
   const up = DECK_TRUNK.up;
   const down = DECK_TRUNK.down;
-  if (inRect(x, y, SX(up.x0), SY(up.y0), SX(up.x1 - up.x0), SY(up.y1 - up.y0))) { deckScrollTrunk(ui, maps, -DECK_TRUNK.rowPitch); return; }
-  if (inRect(x, y, SX(down.x0), SY(down.y0), SX(down.x1 - down.x0), SY(down.y1 - down.y0))) { deckScrollTrunk(ui, maps, DECK_TRUNK.rowPitch); return; }
+  if (inRect(x, y, SX(up.x0), SY(up.y0), SX(up.x1 - up.x0), SY(up.y1 - up.y0))) { deckScrollTrunk(ui, maps, -TRUNK.arrowStep); return; }
+  if (inRect(x, y, SX(down.x0), SY(down.y0), SX(down.x1 - down.x0), SY(down.y1 - down.y0))) { deckScrollTrunk(ui, maps, TRUNK.arrowStep); return; }
 
   // 10. Filas del baúl.
   const box = deckRect(DECK_TRUNK.box);
   if (inRect(x, y, box.x, box.y, box.w, box.h)) {
     const rows = deckTrunkRows(ui, maps);
-    const relY = y - box.y + ui.deckScroll;
-    const idx = Math.floor(relY / DECK_TRUNK.rowPitch);
-    if (idx >= 0 && idx < rows.length) {
+    const idx = trunkRowAt(y / SC_Y, ui.deckFirst, rows.length);
+    if (idx >= 0) {
       const row = rows[idx];
       const now = Date.now();
       if (ui.deckLastTap && now - ui.deckLastTap.at < 300) {
@@ -1878,9 +1899,8 @@ export function handleDeckLongPress(ui: UI, x: number, y: number): void {
   const box = deckRect(DECK_TRUNK.box);
   if (!inRect(x, y, box.x, box.y, box.w, box.h)) return;
   const rows = deckTrunkRows(ui, maps);
-  const relY = y - box.y + ui.deckScroll;
-  const idx = Math.floor(relY / DECK_TRUNK.rowPitch);
-  if (idx < 0 || idx >= rows.length) return;
+  const idx = trunkRowAt(y / SC_Y, ui.deckFirst, rows.length);
+  if (idx < 0) return;
   ui.deckDetail = rows[idx].id;
   ui.deckSelected = null;
 }
@@ -1956,7 +1976,7 @@ export function deckWheel(ui: UI, x: number, y: number, deltaY: number): void {
   const box = deckRect(DECK_TRUNK.box);
   if (!inRect(x, y, box.x, box.y, box.w, box.h)) return;
   if (ui.deckDialog) return;
-  deckScrollTrunk(ui, editorMaps(deckGame(ui)), deltaY > 0 ? DECK_TRUNK.rowPitch : -DECK_TRUNK.rowPitch);
+  deckScrollTrunk(ui, editorMaps(deckGame(ui)), deltaY > 0 ? TRUNK.wheelStep : -TRUNK.wheelStep);
 }
 
 function renderTournament(ui: UI): void {
