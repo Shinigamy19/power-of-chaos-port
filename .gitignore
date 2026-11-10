@@ -14,9 +14,13 @@ build-vs/
 __pycache__/
 *.pyc
 
-# Extracted Konami game assets — generated locally, never committed (~700 MB/game)
+# Extracted Konami game assets - generated locally, never committed (~700 MB/game)
 assets-raw/
 assets-built/
+
+# Parity corpus: device screenshots + raw frame dumps (generated, and they
+# contain Konami art, so they never enter the repository)
+/parity/
 
 # IDE
 .idea/
