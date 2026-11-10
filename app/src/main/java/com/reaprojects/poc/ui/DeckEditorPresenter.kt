@@ -227,16 +227,53 @@ object DeckEditorPresenter {
      * Left-panel card detail (S19.15): the original shows the selected
      * card's name/art/type/description/ATK-DEF in the kaban panel (idle =
      * card-back art). One row per... one card per view.
+     *
+     * S19.33: the original's brown info panel matches this style — name in
+     * yellow title case ("Ansatsu"), type in green Spanish ("[Guerrero]",
+     * no level suffix; the level stars live on the card art itself),
+     * description in white, ATK/DEF in yellow at the bottom.
      */
     data class DetailInfo(
         val id: Int,
         val name: String,
-        /** `[TYPE/SUBTYPE]` for monsters, `[TYPE]` otherwise (uppercased). */
+        /** `[TIPO]` or `[TIPO/SUBTIPO]` in SPANISH (e.g. "[Guerrero]"). */
         val typeLabel: String,
         val description: String,
         val atk: Int,
         val def: Int,
         val level: Int,
+    )
+
+    /** English card-type code -> Spanish label as the original renders it. */
+    private val SPANISH_TYPE = mapOf(
+        "Warrior" to "Guerrero",
+        "Spellcaster" to "Lanzador de Conjuros",
+        "Dragon" to "Dragón",
+        "Machine" to "Máquina",
+        "Fiend" to "Demonio",
+        "Insect" to "Insecto",
+        "Beast" to "Bestia",
+        "Beast-Warrior" to "Bestia-Guerrero",
+        "Winged-Beast" to "Bestia Alada",
+        "Zombie" to "Zombi",
+        "Fish" to "Pez",
+        "Fairy" to "Hada",
+        "Plant" to "Planta",
+        "Dinosaur" to "Dinosaurio",
+        "Rock" to "Roca",
+        "Aqua" to "Acuático",
+        "Pyro" to "Piro",
+        "Sea-Serpent" to "Serpiente Marina",
+        "Thunder" to "Trueno",
+        "Reptile" to "Reptil",
+        "Spell" to "Magia",
+        "Trap" to "Trampa",
+    )
+
+    private val SPANISH_SUBTYPE = mapOf(
+        "Effect" to "Efecto",
+        "Fusion" to "Fusión",
+        "Normal" to "Normal",
     )
 
     fun detailInfo(
@@ -253,12 +290,15 @@ object DeckEditorPresenter {
         val subType = subTypeById[id] ?: ""
         val isSpellTrap = typeCode.equals("Spell", ignoreCase = true) || typeCode.equals("Trap", ignoreCase = true)
         // Vanilla monsters carry subType "Normal" (redundant in a label).
+        val typeEs = SPANISH_TYPE[typeCode] ?: typeCode
+        val subEs = SPANISH_SUBTYPE[subType] ?: subType
+        // Vanilla monsters carry subType "Normal" (redundant in a label).
         val redundantSub = subType.isEmpty() || subType.equals("Normal", ignoreCase = true) ||
             subType.equals(typeCode, ignoreCase = true)
         val typeLabel = if (!isSpellTrap && !redundantSub) {
-            "[$typeCode/$subType]".uppercase()
+            "[$typeEs/$subEs]"
         } else {
-            "[$typeCode]".uppercase()
+            "[$typeEs]"
         }
         return DetailInfo(
             id = id,

@@ -54,10 +54,10 @@ import java.util.concurrent.Executors
  *
  * S19.11 composition (measured against the original capture): the title
  * sits top-left; the LEFT counter strip carries the category filters
- * (`kabegami/f_*_1.bmp` icons + per-type counts, total below — tapping a
+ * (`kabegami/f_*_1.bmp` icons + per-type counts, total below → tapping a
  * row filters the grid); the swap toggle sits top-right (side-deck
  * editing); GUARDAR stacks above Atrás on the left panel (the original
- * has no bottom Filtrar/GUARDAR/CANCELAR row — Atrás IS the cancel);
+ * has no bottom Filtrar/GUARDAR/CANCELAR row → Atrás IS the cancel);
  * paging uses swipe plus the right-edge arrows; side/fusion counts sit
  * over the wallpaper's painted SideDeck/FusionDeck labels.
  *
@@ -99,6 +99,12 @@ class DeckEditorActivity : Activity() {
 
     /** S19.15 left-panel detail: non-null = show that card's detail instead of the list. */
     private var detailCardId: Int? = null
+
+    /** S19.37: the card currently selected in the trunk (right panel). A plain
+     *  tap selects it; only the add gesture (double tap, the Android
+     *  equivalent of the original's Ctrl+click) moves it into the deck pile.
+     */
+    private var selectedCardId: Int? = null
     private var loadedDeck: DeckModel? = null
 
     /** Working deck as id -> copy count (insertion-ordered). */
@@ -119,13 +125,14 @@ class DeckEditorActivity : Activity() {
     /** S19.27 detail column mode: true = arrows closed (mini+numbers, the original DEFAULT), false = expanded (mini+name+stats+icons). */
     private var detailCollapsed = true
     private var page = 0
-    private var filterVisible = false
-    /** S19.13 filter_small sort (pool grid order; NONE = original pool order). */
-    private var sortBy = PoolSort.NONE
-    /** S19.29: the six plaques of the original filter modal (tap = sort). */
-    private val filterSlots = mutableListOf<ImageView>()
-    private val filterSlotAssets = mutableListOf<String>()
-    private val filterSlotPush = mutableListOf<Bitmap?>()
+    /** S19.34 original's instant attribute filter (null = TODOS/all). */
+    private var attrFilter: String? = null
+    /** S19.34 the seven filter orbs (TODOS + 6 attributes), built at onCreate. */
+    private val attrGemViews = mutableListOf<View>()
+    private val attrGemAttrs = mutableListOf<String?>()
+    /** S19.35 original's ABC toggle: sort the pool by name (on = A→Z). Default ON: the trunk is alphabetical like the original. */
+    private var abcSort = true
+    private lateinit var abcBtnView: TextView
 
     // ------------------------------------------------------------- frame views
     private lateinit var frameContainer: FrameLayout
@@ -137,8 +144,6 @@ class DeckEditorActivity : Activity() {
     private lateinit var deckListScroll: ScrollView
     private lateinit var deckListContent: LinearLayout
     private lateinit var browserHost: SwipeHost
-    /** S19.29 original filter modal art (`w_filter_small.bmp`). */
-    private lateinit var filterPanelArt: ImageView
     /** S19.29 pink swap double-arrows (`kaban.bmp` top-left crop). */
     private lateinit var swapArrowView: ImageView
     private var swapArrowBm: Bitmap? = null
@@ -153,7 +158,6 @@ class DeckEditorActivity : Activity() {
     private lateinit var counterTotalHost: FrameLayout
     private lateinit var counterTotalView: TextView
     private lateinit var lateralBtn: TextView
-    private lateinit var filterBtn: TextView
     private lateinit var sideCountView: TextView
     private lateinit var fusionCountView: TextView
     private lateinit var fusionMiniView: ImageView
@@ -165,6 +169,10 @@ class DeckEditorActivity : Activity() {
     private lateinit var detailTypeView: TextView
     private lateinit var detailDescScroll: ScrollView
     private lateinit var detailDescView: TextView
+    /** S19.35: thumb of the original's brown-panel mini-scrollbar. */
+    private lateinit var descThumbView: View
+    /** S19.35: height of the description row (text + mini-scrollbar). */
+    private val detailDescRowH = 85
     private lateinit var detailStatsView: TextView
 
     /** S19.12 right detail stat column: scrollable deck rows + bar scrollbar. */
@@ -174,6 +182,20 @@ class DeckEditorActivity : Activity() {
     private lateinit var detailThumbView: ImageView
     private lateinit var detailScrollUpBtn: TextView
     private lateinit var detailScrollDownBtn: TextView
+
+    /**
+     * Txx: the original's right column = kaban.bmp blitted 1:1 fixed at
+     * (680,0), plus the top zone (the row above the viewport: the item at
+     * first-1 with its ATK/DEF digits, or the face-down placeholder at first=0).
+     */
+    private lateinit var kabanColumnView: ImageView
+    private lateinit var kabanKageView: ImageView
+    private lateinit var detailTopZone: FrameLayout
+    /** The face-down placeholder card crop (the original's "item -1" row). */
+    private var ghostBm: Bitmap? = null
+    private var kabanColumnBm: Bitmap? = null
+    /** The current trunk ids (filtered/sorted) for the top-zone peek. */
+    private var detailIds: List<Int> = emptyList()
 
     /** S19.16 left panel: vortex (card back) as the background image over the items region. */
     private lateinit var vortexView: ImageView
@@ -244,7 +266,7 @@ class DeckEditorActivity : Activity() {
         chromeArt = ChromeArt(listOf(repo.packDir(game)), Games.chromeDir(game))
         maskById = PackRepository.poolsMasks(pack.poolsBin)
         poolIds = maskById.keys.toList()
-        names = pack.catalog.associate { it.id to it.name }
+        names = pack.catalog.associate { it.id to (it.nameEs.ifBlank { it.name }) }
         typeById = pack.catalog.associate { it.id to it.typeCode }
         subTypeById = pack.catalog.associate { it.id to it.subType }
         atkById = pack.catalog.associate { it.id to it.atk }
@@ -274,8 +296,8 @@ class DeckEditorActivity : Activity() {
      * Loads the saved deck, or seeds the game's own starter when nothing is
      * saved (S19.3).
      *
-     * The starter is the pack's `player.ydc` — byte-identical to the
-     * installed `Deck.ydc` — so it carries both blocks: 40 main ids and the
+     * The starter is the pack's `player.ydc` → byte-identical to the
+     * installed `Deck.ydc` → so it carries both blocks: 40 main ids and the
      * game's own Fusion Deck. Without this seeding a fresh install opened
      * the editor on an empty deck while the launcher said "Sin mazo".
      */
@@ -283,7 +305,7 @@ class DeckEditorActivity : Activity() {
         val result = deckStore.load(game)
         if (result is LoadResult.Loaded) {
             loadedDeck = result.deck
-            // Grouped by id (the duel shuffles decks — order is cosmetic).
+            // Grouped by id (the duel shuffles decks → order is cosmetic).
             deckCounts = result.deck.cards.groupingBy { it }.eachCount()
             fusionCounts = result.deck.fusion.groupingBy { it }.eachCount()
             sideCounts = result.deck.side.groupingBy { it }.eachCount()
@@ -362,7 +384,7 @@ class DeckEditorActivity : Activity() {
         val message = buildString {
             append("Este mazo está guardado para ${Games.label(deck.game)}.")
             if (validation.ok && sideValidation.ok) {
-                append("\n\nTodas sus cartas son legales en ${Games.label(game)}, así que se cargó tal cual.")
+                append("\n\nTodas sus cartas son legales en ${Games.label(game)}, así que se cargá tal cual.")
             } else {
                 append("\n\nEs ilegal en ${Games.label(game)}:")
                 if (!validation.ok) append("\n\n${validation.message}")
@@ -451,75 +473,151 @@ class DeckEditorActivity : Activity() {
             FrameLayout.LayoutParams(DeckEditorFrame.listContent.width.toInt(), FrameLayout.LayoutParams.WRAP_CONTENT),
         )
         clip.addView(deckListScroll, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        // S19.15 left-panel selected-card detail (replaces the list while
-        // open; original shows card-back idle + detail here). Opaque parchment
-        // so it covers the vortex when opened.
+        // S19.15/S19.33 left-panel selected-card detail (replaces the list
+        // while open). S19.33: matches the original's always-on panel →
+        // BIG card (full art, panel width, no letterbox bars) on top and a
+        // brown info panel below: yellow name (title case), green Spanish
+        // type, white description, yellow ATK/DEF pinned at the bottom.
+        // No "Detalle" title (the original has none); the ✕ only closes.
         detailPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            setPadding(6, 4, 6, 4)
-            setBackgroundColor(0xFFF1D49B.toInt())
+            setPadding(0, 0, 0, 0)
+            // Transparent: the existing panel art (vortex + brown panel)
+            // shows through, like the original's kaban detail overlay.
+            setBackgroundColor(0x00000000)
         }
-        val detailHeader = LinearLayout(this).apply {
+        // S19.33: below the card sits the brown info panel → yellow name
+        // (title case), green Spanish type, white description, yellow
+        // ATK/DEF at the bottom (the card art already carries name/level).
+        detailArtView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            // Full card image stretched to fill the vortex area width.
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 280,
+            )
+        }
+        detailPanel.addView(detailArtView)
+        // The close button sits next to the card name (not in a separate
+        // header row) so it does not push the art/info down.
+        val detailNameRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val detailTitle = TextView(this).apply {
-            text = "Detalle"
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(0xFF6B1508.toInt())
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        detailPanel.addView(detailNameRow)
+        detailNameView = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 16f)
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            setTextColor(0xFFFFD24A.toInt())
+            maxLines = 2
+            gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
+            setPadding(10, 2, 10, 2)
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+            )
         }
+        detailNameRow.addView(detailNameView)
         val detailClose = TextView(this).apply {
-            text = "✕"
+            text = "X"
             gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
-            setTextColor(0xFF6B1508.toInt())
-            setPadding(6, 2, 6, 2)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 22f)
+            setTextColor(0xFFFFD24A.toInt())
+            setPadding(10, 2, 10, 2)
+            setShadowLayer(2f, 1f, 1f, 0xFF000000.toInt())
             setOnClickListener {
                 detailCardId = null
+                selectedCardId = null
                 renderAll()
             }
             contentDescription = "Cerrar detalle"
         }
-        detailHeader.addView(detailTitle)
-        detailHeader.addView(detailClose)
-        detailPanel.addView(detailHeader)
-        detailNameView = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(0xFF6B1508.toInt())
-            maxLines = 1
-        }
-        detailPanel.addView(detailNameView)
-        detailArtView = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f,
-            )
-            setBackgroundColor(0xFF16100A.toInt())
-        }
-        detailPanel.addView(detailArtView)
+        detailNameRow.addView(detailClose)
         detailTypeView = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 9f)
-            setTextColor(0xFF6B1508.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
+            typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+            setTextColor(0xFF33D933.toInt())
+            setPadding(10, 0, 10, 2)
         }
         detailPanel.addView(detailTypeView)
         detailDescScroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
         detailDescView = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
-            setTextColor(0xFF3A1004.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
+            typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+            setTextColor(0xFFFFFFFF.toInt())
+            setPadding(10, 4, 10, 4)
         }
         detailDescScroll.addView(detailDescView)
-        detailPanel.addView(
+        // S19.35: the original's brown panel shows its own mini-scrollbar
+        // (gold arrows + track + thumb) for long descriptions: a 16px
+        // strip on the right of the description text.
+        val descStrip = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(16, detailDescRowH)
+        }
+        fun descArrow(text: String, top: Int, delta: Int) = TextView(this).apply {
+            this.text = text
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            setTextColor(0xFFFFD24A.toInt())
+            setOnClickListener { detailDescScroll.scrollBy(0, delta) }
+            contentDescription = if (delta < 0) "Subir descripcián" else "Bajar descripcián"
+            layoutParams = FrameLayout.LayoutParams(16, 14).apply {
+                leftMargin = 0
+                topMargin = top
+            }
+        }
+        descStrip.addView(descArrow("▲", 0, -20))
+        val descTrackH = detailDescRowH - 28
+        descStrip.addView(
+            View(this).apply {
+                setBackgroundColor(0x59000000)
+                layoutParams = FrameLayout.LayoutParams(16, descTrackH).apply {
+                    leftMargin = 0
+                    topMargin = 14
+                }
+            },
+        )
+        descThumbView = View(this).apply {
+            background = GradientDrawable().apply {
+                setColor(0xFFC8A040.toInt())
+                cornerRadius = 4f
+            }
+            layoutParams = FrameLayout.LayoutParams(13, 15).apply {
+                leftMargin = 1
+                topMargin = 14
+            }
+        }
+        descStrip.addView(descThumbView)
+        descStrip.addView(descArrow("▼", detailDescRowH - 14, 20))
+        detailDescScroll.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+            updateDescThumb(scrollY)
+        }
+        val descRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        descRow.addView(
             detailDescScroll,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 70),
+            LinearLayout.LayoutParams(0, detailDescRowH, 1f),
+        )
+        descRow.addView(descStrip)
+        detailPanel.addView(
+            descRow,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, detailDescRowH),
+        )
+        detailDescView.post { updateDescThumb() }
+        // Spacer pins the stats to the bottom of the brown panel, as in
+        // the original (gap between the description and ATK/DEF).
+        detailPanel.addView(
+            View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f,
+                )
+            },
         )
         detailStatsView = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(0xFF6B1508.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 15f)
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            setTextColor(0xFFFFD24A.toInt())
         }
         detailPanel.addView(detailStatsView)
         clip.addView(detailPanel, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -535,7 +633,7 @@ class DeckEditorActivity : Activity() {
         // Title banner top-left: dark plaque with gold border and gold
         // serif text (measured (18,8)-(219,54) on the original).
         headerTitle = TextView(this).apply {
-            text = "Construcción de Deck"
+            text = "Construccián de Deck"
             setTextColor(0xFFEDD988.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 17f)
             typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
@@ -592,45 +690,11 @@ class DeckEditorActivity : Activity() {
             detailCollapsed = !detailCollapsed
             renderDetails()
         }
-        filterBtn = styledButton("Filtrar", DeckEditorFrame.filterToggle) { toggleFilter() }
 
-        // S19.29: the original's filter modal (`filter_small_?/w_filter_small.bmp`
-        // 385x121 + the six `filters_btn_*` plaques). Filtrar toggles it and
-        // each plaque sorts the pool grid. The panel absorbs taps so the grid
-        // underneath never receives them.
-        filterPanelArt = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_XY
-            visibility = View.GONE
-            isClickable = true
-        }
-        frameContainer.addView(filterPanelArt, frameLayoutParams(DeckEditorFrame.filterPanel))
-        filterSlots.clear()
-        filterSlotPush.clear()
-        val sortDefs = listOf(
-            "name" to (PoolSort.NAME to "Nombre"),
-            "atk" to (PoolSort.ATK to "ATK"),
-            "def" to (PoolSort.DEF to "DEF"),
-            "type" to (PoolSort.TYPE to "Tipo"),
-            "attribute" to (PoolSort.ATTRIBUTE to "Atributo"),
-            "level" to (PoolSort.LEVEL to "Nivel"),
-        )
-        sortDefs.forEachIndexed { index, (asset, pair) ->
-            val (sort, label) = pair
-            val slot = ImageView(this).apply {
-                scaleType = ImageView.ScaleType.FIT_XY
-                visibility = View.GONE
-                contentDescription = "Ordenar por $label"
-                isClickable = true
-                setOnClickListener {
-                    sortBy = if (sortBy == sort) PoolSort.NONE else sort
-                    page = 0
-                    renderBrowser()
-                }
-            }
-            filterSlots += slot
-            filterSlotAssets += asset
-            frameContainer.addView(slot, frameLayoutParams(DeckEditorFrame.filterSlotRect(index)))
-        }
+        // S19.36: the zero-sized holder of the original's instant
+        // attribute gems (TODOS + six orbs + ABC) lives at the TOP of
+        // the right-side deck list → see the detail column below
+        // (S11Frame.attrGems), like the video. Nothing is built here.
 
         // Pager on the right edge (vertical, like the original scrollbar)
         // plus GUARDAR stacked above Atrás on the left panel, and the
@@ -686,34 +750,103 @@ class DeckEditorActivity : Activity() {
         }
         frameContainer.addView(fusionMiniView, frameLayoutParams(DeckEditorFrame.fusionMini))
 
-        // S19.12 right detail stat column: scrollable deck rows (one per card
-        // instance, mini + ATK/DEF) with the original's bar scrollbar. The
-        // ScrollView fills the panel; rows use panel width minus the right
-        // 16px bar strip: up arrow, track art, down arrow, on top (no overlap).
-        // Parchment background matches the original's kaban_detail column.
-        val detailBg = View(this).apply {
-            background = GradientDrawable().apply {
-                setColor(0xFFE8D0A0.toInt())
-                setStroke(1, 0xFF8A6234.toInt())
-            }
+        // Txx: the original's right column = kaban.bmp blitted 1:1 FIXED at
+        // (680,0) (measured: byte-identical to the kaban sheet in every scroll
+        // state). The rows scroll OVER it; no per-row slot backgrounds.
+        kabanColumnView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
         }
-        frameContainer.addView(detailBg, frameLayoutParams(DeckEditorFrame.detailPanel))
+        frameContainer.addView(kabanColumnView, frameLayoutParams(DeckEditorFrame.kabanColumn))
+        kabanKageView = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
+        frameContainer.addView(kabanKageView, frameLayoutParams(766f, 0f, 4f, 600f))
+        // Txx: the top zone above the rows' viewport (fy 32..88): the row above
+        // the viewport (item first-1) with its ATK/DEF digits, or the face-down
+        // placeholder card at first=0.
+        detailTopZone = FrameLayout(this).apply {
+            clipChildren = false
+        }
+        frameContainer.addView(detailTopZone, frameLayoutParams(DeckEditorFrame.detailTopZone))
         detailScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
-            setBackgroundColor(0xFFE8D0A0.toInt())
+            background = null
         }
         detailContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xFFE8D0A0.toInt())
+            background = null
+            clipChildren = false
         }
         detailScroll.addView(
             detailContent,
             FrameLayout.LayoutParams(
-                (DeckEditorFrame.detailPanel.width - 16f).toInt(),
+                DeckEditorFrame.detailScrollBox.width.toInt(),
                 FrameLayout.LayoutParams.WRAP_CONTENT,
             ),
         )
-        frameContainer.addView(detailScroll, frameLayoutParams(DeckEditorFrame.detailPanel))
+        frameContainer.addView(detailScroll, frameLayoutParams(DeckEditorFrame.detailScrollBox))
+        // S19.36: the original's instant attribute filter (video + REA
+        // evidence: the exe loads `kaban_list.txt` + `kbtn_*`; the trunk
+        // lives in `\system.dat`; counts > 3 in the video prove the right
+        // list reads owned cards). The gems + ABC button live at the TOP
+        // of the right-side deck list (like the video's top-right cluster)
+        // and filter/sort its rows by attribute/name instantly → no
+        // modal. Deck rows are all owned, so the filter respects the won
+        // cards by definition. Geometry = the 24px header row above the
+        // scroll viewport (S11Frame.attrGems).
+        attrGemViews.clear()
+        attrGemAttrs.clear()
+        val gems = listOf(
+            null to 0xFFB8B0A0.toInt(),
+            "Dark" to 0xFF6A2D91.toInt(),
+            "Light" to 0xFFFFD24A.toInt(),
+            "Earth" to 0xFFB8860B.toInt(),
+            "Water" to 0xFF3A7BD5.toInt(),
+            "Fire" to 0xFFD5483A.toInt(),
+            "Wind" to 0xFF4CAF50.toInt(),
+        )
+        val gemLabels = mapOf<String?, String>(
+            null to "Todos los atributos",
+            "Dark" to "Oscuridad",
+            "Light" to "Luz",
+            "Earth" to "Tierra",
+            "Water" to "Agua",
+            "Fire" to "Fuego",
+            "Wind" to "Viento",
+        )
+        gems.forEachIndexed { index, (attr, color) ->
+            val orb = View(this).apply {
+                isClickable = true
+                contentDescription = gemLabels[attr]
+                setOnClickListener {
+                    attrFilter = attr
+                    renderDetails()
+                    detailScroll.scrollTo(0, 0)
+                }
+            }
+            attrGemAttrs += attr
+            attrGemViews += orb
+            orb.tag = color
+            frameContainer.addView(orb, frameLayoutParams(DeckEditorFrame.attrGemRect(index)))
+            paintAttrGem(orb, attr, color)
+        }
+        // S19.36: the original's ABC button (black square, gold letters):
+        // toggles the right list's name sort, like the video's black
+        // button (the port's deck rows share the Spanish name map).
+        abcBtnView = TextView(this).apply {
+            text = "ABC"
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 9f)
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            setTextColor(0xFFFFD24A.toInt())
+            isClickable = true
+            contentDescription = "Ordenar por nombre"
+            setOnClickListener {
+                abcSort = !abcSort
+                renderDetails()
+                detailScroll.scrollTo(0, 0)
+            }
+        }
+        frameContainer.addView(abcBtnView, frameLayoutParams(DeckEditorFrame.abcBtnRect()))
+        paintAbcBtn()
         // S19.17: blue `right.bmp` strip at the far right edge, behind the
         // detail track/thumb/arrows.
         rightScrollbarView = ImageView(this).apply {
@@ -739,15 +872,18 @@ class DeckEditorActivity : Activity() {
         }
         frameContainer.addView(
             detailThumbView,
-            frameLayoutParams(DeckEditorFrame.detailTrack.left, DeckEditorFrame.detailTrack.top,
-                DeckEditorFrame.detailTrack.width, 40f),
+            frameLayoutParams(DeckEditorFrame.detailThumbRect.left, DeckEditorFrame.detailThumbRect.top,
+                DeckEditorFrame.detailThumbRect.width, 68f),
         )
         detailScroll.setOnScrollChangeListener { _, _, scrollY, _, _ -> updateDetailThumb(scrollY) }
+        // Txx: the original's arrow buttons step 15 items (measured: the thumb
+        // advances ~99px per click == 15 rows of 6.6px); a wheel notch steps
+        // one page (9 items). The down arrow dims at the list end (first=45).
         detailScrollUpBtn = styledButton("▲", DeckEditorFrame.detailScrollUp) {
-            detailScroll.scrollBy(0, -(DeckEditorFrame.DETAIL_ROW_PITCH.toInt()))
+            detailScroll.scrollBy(0, -(15 * DeckEditorFrame.DETAIL_ROW_PITCH.toInt()))
         }
         detailScrollDownBtn = styledButton("▼", DeckEditorFrame.detailScrollDown) {
-            detailScroll.scrollBy(0, DeckEditorFrame.DETAIL_ROW_PITCH.toInt())
+            detailScroll.scrollBy(0, 15 * DeckEditorFrame.DETAIL_ROW_PITCH.toInt())
         }
 
         root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
@@ -858,6 +994,7 @@ class DeckEditorActivity : Activity() {
     // ------------------------------------------------------------- rendering
 
     private fun renderAll() {
+        lastTrunkTap = 0
         renderDeckList()
         renderBrowser()
         renderCounters()
@@ -868,10 +1005,13 @@ class DeckEditorActivity : Activity() {
         pruneLocks(deckListContent)
         // S19.15: while a card detail is open, the list hides (the detail
         // panel sits in the same clip, like the original's kaban detail).
-        if (detailCardId != null) {
+        // S19.37: selecting a trunk row (selectedCardId) shows the same
+        // detail, like the original's click-to-inspect.
+        val showDetail = detailCardId ?: selectedCardId
+        if (showDetail != null) {
             deckListScroll.visibility = View.GONE
             detailPanel.visibility = View.VISIBLE
-            renderCardDetail()
+            renderCardDetail(showDetail)
             return
         }
         // S19.17 idle parity: the original shows the vortex card back +
@@ -880,87 +1020,6 @@ class DeckEditorActivity : Activity() {
         deckListScroll.visibility = View.GONE
         detailPanel.visibility = View.GONE
         deckListContent.removeAllViews()
-        deckListContent.removeAllViews()
-        // S19.11: the validity line leads the list (the original has no header
-        // status band); the full invalid reason follows when the deck is illegal.
-        deckListContent.addView(rowText(DeckEditorPresenter.headerText(deckCards(), maskById, gameBit), bold = true, 10f))
-        DeckEditorPresenter.statusDetail(deckCards(), maskById, gameBit)?.let { detail ->
-            deckListContent.addView(rowText(detail, false, 9f))
-        }
-        val fusionValidation =
-            DeckValidator.validateFusion(fusionCards(), subTypeById, maskById, gameBit)
-        if (!fusionValidation.ok) {
-            deckListContent.addView(rowText(fusionValidation.message, false, 9f))
-        }
-        val grouped = DeckEditorPresenter.sectionedDeckRows(names, deckCounts, typeById, subTypeById)
-        if (grouped.isEmpty() && fusionCounts.isEmpty() && sideCounts.isEmpty()) {
-            deckListContent.addView(
-                rowText("Sin cartas: toca una carta del navegador para agregarla.", bold = false, 10f),
-            )
-            return
-        }
-        for ((sec, rows) in grouped) {
-            val total = rows.sumOf { it.count }
-            deckListContent.addView(rowText("${sec.label} · $total", bold = true, 11f))
-            for (row in rows) {
-                deckListContent.addView(
-                    rowText("${row.name} ×${row.count}", bold = false, 11f).apply {
-                        setOnClickListener {
-                            deckCounts = DeckEditorPresenter.remove(deckCounts, row.id)
-                            renderAll()
-                        }
-                        // S19.15: long-press opens the card detail.
-                        setOnLongClickListener {
-                            detailCardId = row.id
-                            renderAll()
-                            true
-                        }
-                    },
-                )
-            }
-        }
-        // S19.6: the Fusion Deck is its own panel with the game's own label
-        // (dlg_textspa.bin #323 "Mi Baraja de Fusión:").
-        if (fusionCounts.isNotEmpty()) {
-            val total = fusionCounts.values.sum()
-            deckListContent.addView(rowText("Mi Baraja de Fusión: · $total", bold = true, 11f))
-            for ((id, count) in fusionCounts) {
-                deckListContent.addView(
-                    rowText("${names[id] ?: "Carta #$id"} ×$count", bold = false, 11f).apply {
-                        setOnClickListener {
-                            fusionCounts = DeckEditorPresenter.remove(fusionCounts, id)
-                            renderAll()
-                        }
-                        setOnLongClickListener {
-                            detailCardId = id
-                            renderAll()
-                            true
-                        }
-                    },
-                )
-            }
-        }
-        // Side Deck panel (S11.4): 0..15 cards, any type, swappable between
-        // duels. Shown only when it has cards; removal on tap.
-        if (sideCounts.isNotEmpty()) {
-            val total = sideCounts.values.sum()
-            deckListContent.addView(rowText("Mi Baraja Lateral: · $total", bold = true, 11f))
-            for ((id, count) in sideCounts) {
-                deckListContent.addView(
-                    rowText("${names[id] ?: "Carta #$id"} ×$count", bold = false, 11f).apply {
-                        setOnClickListener {
-                            sideCounts = DeckEditorPresenter.remove(sideCounts, id)
-                            renderAll()
-                        }
-                        setOnLongClickListener {
-                            detailCardId = id
-                            renderAll()
-                            true
-                        }
-                    },
-                )
-            }
-        }
     }
 
     private fun rowText(text: String, bold: Boolean, size: Float): TextView =
@@ -1068,7 +1127,6 @@ class DeckEditorActivity : Activity() {
         // S19.29: the swap arrows are painted art now; only the chip
         // fallback (before the art loads) is repainted here.
         if (swapArrowBm == null) lateralBtn.background = chipBackground(active = sideMode)
-        filterBtn.background = chipBackground(active = filterVisible)
         sideCountView.text = sideCounts.values.sum().toString()
         fusionCountView.text = fusionCounts.values.sum().toString()
         val firstFusion = fusionCounts.keys.firstOrNull()
@@ -1103,16 +1161,35 @@ class DeckEditorActivity : Activity() {
     }.toInt()
 
     /**
-     * S19.12: the right detail stat column — one row per card instance of
-     * the main deck (mini + ATK/DEF stacked, blank for spells/traps, like
-     * the original's kaban_detail rows). Tap removes one copy, synced with
-     * the left deck list (both call renderAll).
+     * S19.37: the original's right-side list IS the trunk (owned cards
+     * from `\system.dat`, counts up to x7 in the video - impossible in a
+     * 40-card deck). The gems (TODOS + 6 attributes) filter it instantly
+     * by attribute and ABC sorts it by (Spanish) name; the default
+     * order is ATK descending (video: 2500/1200 before 2500/2100, then
+     * 1850, 1700, ...). Tapping a row adds one copy to the deck pile
+     * (with the 3-copy cap and owned-count rules); long-press shows the
+     * card's left-panel detail.
      */
     private fun renderDetails() {
         pruneLocks(detailContent)
         detailContent.removeAllViews()
-        val rows = DeckEditorPresenter.detailRows(names, deckCounts, typeById, subTypeById, atkById, defById, attrById)
-        if (rows.isEmpty()) {
+        val trunkIds = poolIds.filter { (owned[it] ?: 0) > 0 }
+        var ids = if (attrFilter != null) {
+            trunkIds.filter { attrById[it] == attrFilter }
+        } else {
+            trunkIds
+        }
+        ids = if (abcSort) {
+            ids.sortedBy { names[it] ?: "" }
+        } else {
+            ids.sortedWith(
+                compareByDescending<Int> { atkById[it] ?: 0 }
+                    .thenBy { defById[it] ?: 0 }
+            )
+        }
+        detailIds = ids
+        refreshAttrGems()
+        if (ids.isEmpty()) {
             detailContent.addView(
                 rowText("Sin cartas", bold = false, 9f).apply {
                     layoutParams = LinearLayout.LayoutParams(
@@ -1120,18 +1197,19 @@ class DeckEditorActivity : Activity() {
                     )
                 },
             )
+            updateDetailThumb()
             return
         }
-        for (row in rows) {
-            detailContent.addView(detailRowView(row))
-            detailContent.addView(
-                View(this).apply {
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, 1,
-                    )
-                    setBackgroundColor(0xFF8A6234.toInt())
-                },
+        for (id in ids) {
+            val row = DeckEditorPresenter.DetailRow(
+                id = id,
+                name = names[id] ?: "Carta #$id",
+                atk = atkById[id] ?: 0,
+                def = defById[id] ?: 0,
+                count = owned[id] ?: 0,
+                iconX = DeckEditorPresenter.detailIconX(attrById[id] ?: "", typeById[id] ?: ""),
             )
+            detailContent.addView(detailRowView(row, id == selectedCardId))
         }
         updateDetailThumb()
     }
@@ -1150,238 +1228,248 @@ class DeckEditorActivity : Activity() {
         return oval
     }
 
-    private fun detailRowView(row: DeckEditorPresenter.DetailRow): View {
+    /** Timestamp of the last trunk-row tap, used to detect double-tap (the
+     *  Android equivalent of the original's Ctrl+click = add). */
+    private var lastTrunkTap = 0L
+
+    private fun detailRowView(row: DeckEditorPresenter.DetailRow, isSelected: Boolean): View {
         val host = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, DeckEditorFrame.DETAIL_ROW_H.toInt(),
             )
-            // S19.21: the original's oval slot background (kaban.bmp slot
-            // crop) as an image behind the row instead of a flat fill.
-            if (detailSlotBm != null) {
-                addView(
-                    ImageView(this@DeckEditorActivity).apply {
-                        scaleType = ImageView.ScaleType.FIT_XY
-                        setImageBitmap(detailSlotBm)
-                    },
-                    // S19.23: the original's ovals are taller than the
-                    // row (they overlap the neighbours), centred on the
-                    // row - stretched 94x90 at top -18.
-                    frameLayoutParams(0f, -18f, 94f, 90f),
-                )
-            }
-            // S19.25: bold orange oval outline over the numbers like the
-            // original (the slot art alone renders it too faint).
-            if (ovalOverlayBm == null) {
-                ovalOverlayBm = createOvalOutline()
-            }
-            addView(
-                ImageView(this@DeckEditorActivity).apply {
-                    scaleType = ImageView.ScaleType.FIT_XY
-                    setImageBitmap(ovalOverlayBm)
-                },
-                frameLayoutParams(0f, 0f, 94f, 54f),
-            )
-            if (detailSlotBm == null) {
-                setBackgroundColor(0xFFE8D0A0.toInt())
+            clipChildren = false
+            // Txx: transparent so the fixed kaban.bmp shows through (the original
+            // rows carry no slot backgrounds and no parchment fill).
+            setBackgroundColor(0x00000000)
+            // Visual selection: the selected trunk row gets a gold outline
+            // (like the original's highlight), unselected rows stay plain.
+            if (isSelected) {
+                setBackgroundResource(0)
+                val sel = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(0x30FFD24A.toInt())
+                    setStroke(2, 0xFFFFD24A.toInt())
+                    cornerRadius = 4f
+                }
+                background = sel
             }
             isClickable = true
+            // Plain tap = select the row in the trunk (like the original's
+            // plain click, which only stores the selection index). Double
+            // tap = add one copy to the deck pile (the original's Ctrl+click).
             setOnClickListener {
-                deckCounts = DeckEditorPresenter.remove(deckCounts, row.id)
-                renderAll()
+                val now = System.currentTimeMillis()
+                if (now - lastTrunkTap < 300) {
+                    lastTrunkTap = 0
+                    onCardTapped(row.id)
+                } else {
+                    lastTrunkTap = now
+                    selectedCardId = row.id
+                    // Show the card detail in the left panel (like the
+                    // original's click-to-inspect) and re-render the trunk
+                    // so the selection highlight updates.
+                    renderAll()
+                }
             }
-            // S19.15: long-press opens the card detail (tap removes).
+            // Long-press opens the card detail in the left panel.
             setOnLongClickListener {
                 detailCardId = row.id
+                selectedCardId = null
                 renderAll()
                 true
             }
-            contentDescription = "Quitar una copia de ${row.name}"
+            contentDescription = if (isSelected) "Seleccionada: ${row.name}" else "Tocar para seleccionar ${row.name}"
         }
-        if (detailCollapsed) {
-            // S19.27 arrows closed: mini + big numbers only (like the
-            // original's collapsed column).
-            val mini = ImageView(this).apply {
+        // Txx: the original's trunk rows carry the card mini ONLY (measured:
+        // no ATK/DEF digits, no slot backgrounds, no separators - the fixed
+        // kaban.bmp column shows through). The mini sits at fx 687..721,
+        // row+7..+57 (35x50), faded like the original's rows.
+        host.addView(
+            ImageView(this).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
-                layoutParams = frameLayoutParams(2f, 2f, 38f, 50f)
-                setImageBitmap(cardArt.mini(row.id))
-                // Original collapsed minis are faded (watermark-like).
-                alpha = 0.5f
-            }
-            host.addView(mini)
-            if (row.atk > 0 || row.def > 0) {
-                host.addView(
-                    TextView(this).apply {
-                        text = row.atk.toString()
-                        gravity = Gravity.CENTER
-                        setTextSize(TypedValue.COMPLEX_UNIT_PX, 18f)
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextColor(0xFF6B0F0F.toInt())
-                        layoutParams = frameLayoutParams(42f, 3f, 50f, 24f)
-                        lockAspect(this)
-                    },
+                layoutParams = frameLayoutParams(
+                    DeckEditorFrame.rowMini.left, DeckEditorFrame.rowMini.top,
+                    DeckEditorFrame.rowMini.width, DeckEditorFrame.rowMini.height,
                 )
-                host.addView(
-                    TextView(this).apply {
-                        text = row.def.toString()
-                        gravity = Gravity.CENTER
-                        setTextSize(TypedValue.COMPLEX_UNIT_PX, 18f)
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextColor(0xFF6B0F0F.toInt())
-                        layoutParams = frameLayoutParams(42f, 27f, 50f, 24f)
-                        lockAspect(this)
-                    },
-                )
-            }
-        } else {
-            // S19.27 expanded (like the original): faded mini on the
-            // left + NAME + ATK/DEF stacked under it + attribute icon +
-            // copies badge over the parchment ovals.
-            val mini = ImageView(this).apply {
-                scaleType = ImageView.ScaleType.FIT_CENTER
-                layoutParams = frameLayoutParams(2f, 4f, 34f, 46f)
                 setImageBitmap(cardArt.mini(row.id))
                 alpha = 0.5f
-            }
-            host.addView(mini)
-            host.addView(
-                TextView(this).apply {
-                    text = row.name
-                    gravity = Gravity.CENTER_VERTICAL
-                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
-                    typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
-                    setTextColor(0xFF6B0F0F.toInt())
-                    maxLines = 1
-                    setSingleLine(true)
-                    layoutParams = frameLayoutParams(38f, 6f, 54f, 18f)
-                    lockAspect(this)
-                },
-            )
-            if (row.atk > 0 || row.def > 0) {
-                host.addView(
-                    TextView(this).apply {
-                        text = "${row.atk}\n${row.def}"
-                        gravity = Gravity.START
-                        setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextColor(0xFF6B0F0F.toInt())
-                        layoutParams = frameLayoutParams(38f, 24f, 30f, 26f)
-                        lockAspect(this)
-                    },
-                )
-            }
-            // S19.25: attribute/type icon (zokusei strip) like the original.
-            zokuseiIcon(row.iconX)?.let { icon ->
-                host.addView(
-                    ImageView(this).apply {
-                        scaleType = ImageView.ScaleType.FIT_XY
-                        setImageBitmap(icon)
-                        layoutParams = frameLayoutParams(70f, 32f, 16f, 16f)
-                    },
-                )
-            }
-            // S19.19: copies are NOT duplicated as rows - the row shows one
-            // card with the count badge (like the original's "3"/"5").
-            if (row.count > 1) {
-                host.addView(
-                    TextView(this).apply {
-                        text = row.count.toString()
-                        gravity = Gravity.CENTER
-                        setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
-                        typeface = Typeface.DEFAULT_BOLD
-                        setTextColor(0xFFFFFFFF.toInt())
-                        setShadowLayer(3f, 1f, 1f, 0xFF000000.toInt())
-                        layoutParams = frameLayoutParams(84f, 30f, 9f, 16f)
-                        lockAspect(this)
-                    },
-                )
-            }
-        }
-        // S19.30: the row is a layout container of pure-art pieces (slot
-        // art, mini, icons), so it is NOT aspect-locked; locking it shrank
-        // the 94-wide row to 56 and left the empty band on its left. Only
-        // the text leaves keep the 0.6 counter-scale.
+            },
+        )
         return host
     }
 
     /**
-     * S19.13: position the bar_long thumb in the detail track by scroll
-     * ratio (the original's moving thumb; bar_long is 16x135 native).
+     * Txx: position the thumb by the scroll offset. The original's thumb top
+     * is LINEAR in the first visible item: top = 63 + 6.6 * first (measured:
+     * S0=63, S1=122, S2=182, S5=261, S6=360 for first=0,9,18,30,45), with a
+     * fixed 68px height. The down arrow dims at the list end (first = N-9).
      */
     private fun updateDetailThumb(scrollY: Int = detailScroll.scrollY) {
         if (!::detailThumbView.isInitialized) return
         val track = DeckEditorFrame.detailTrack
-        val contentH = detailContent.height
-        val viewportH = detailScroll.height
-        val maxScroll = (contentH - viewportH).coerceAtLeast(1)
-        val ratio = (scrollY.toFloat() / maxScroll).coerceIn(0f, 1f)
-        // S19.18: fixed gold-oval thumb (kaban_bar native 18x68).
+        val pitch = DeckEditorFrame.DETAIL_ROW_PITCH
+        val maxFirst = (detailIds.size - 9).coerceAtLeast(0)
+        val first = (scrollY.toFloat() / pitch).coerceIn(0f, maxFirst.toFloat())
+        // fixed gold-oval thumb (kaban_bar native 18x68).
         val thumbH = 68f
-        val y = track.top + ratio * (track.height - thumbH)
-        detailThumbView.layoutParams = frameLayoutParams(track.left, y, track.width, thumbH)
+        val y = track.top + 6.6f * first
+        detailThumbView.layoutParams = frameLayoutParams(
+            DeckEditorFrame.detailThumbRect.left, y,
+            DeckEditorFrame.detailThumbRect.width, thumbH)
+        detailScrollDownBtn.alpha = if (first >= maxFirst) 0.45f else 1f
+        updateTopZone(first.toInt())
     }
 
     /**
-     * S19.15: fills the left-panel detail (name, big art, type, description,
-     * ATK/DEF) for the long-pressed card, like the original's kaban detail.
+     * Txx: the top zone (fy 32..88) shows the row above the viewport - the
+     * item at first-1 with its ATK/DEF digits (measured: dark-red digits at
+     * fx 735..758, fy 51..63 / 68..80). At first=0 the original shows the
+     * face-down placeholder card instead (no digits).
      */
-    private fun renderCardDetail() {
-        val info = detailCardId?.let {
-            DeckEditorPresenter.detailInfo(it, names, typeById, subTypeById, atkById, defById, levelById, descById)
-        } ?: return
-        detailNameView.text = info.name.uppercase()
-        detailArtView.setImageBitmap(cardArt.full(info.id))
-        detailTypeView.text = if (info.level > 0) {
-            "${info.typeLabel} · Nivel ${info.level}"
-        } else {
-            info.typeLabel
+    private fun updateTopZone(first: Int) {
+        if (!::detailTopZone.isInitialized) return
+        detailTopZone.removeAllViews()
+        val zone = DeckEditorFrame.detailTopZone
+        if (first <= 0) {
+            ghostBm?.let { bm ->
+                detailTopZone.addView(
+                    ImageView(this).apply {
+                        scaleType = ImageView.ScaleType.FIT_XY
+                        setImageBitmap(bm)
+                    },
+                    frameLayoutParams(
+                        DeckEditorFrame.topMini.left - zone.left,
+                        DeckEditorFrame.topMini.top - zone.top,
+                        DeckEditorFrame.topMini.width, DeckEditorFrame.topMini.height),
+                )
+            }
+            return
         }
+        val idx = first - 1
+        if (idx !in detailIds.indices) return
+        val id = detailIds[idx]
+        detailTopZone.addView(
+            ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                layoutParams = frameLayoutParams(
+                    DeckEditorFrame.topMini.left - zone.left,
+                    DeckEditorFrame.topMini.top - zone.top,
+                    DeckEditorFrame.topMini.width, DeckEditorFrame.topMini.height)
+                setImageBitmap(cardArt.mini(id))
+                alpha = 0.5f
+            },
+        )
+        val atk = atkById[id] ?: 0
+        val def = defById[id] ?: 0
+        if (atk > 0 || def > 0) {
+            detailTopZone.addView(
+                TextView(this).apply {
+                    text = atk.toString()
+                    gravity = Gravity.END
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(0xFF6B0F0F.toInt())
+                    layoutParams = frameLayoutParams(
+                        DeckEditorFrame.topAtk.left - zone.left,
+                        DeckEditorFrame.topAtk.top - zone.top,
+                        DeckEditorFrame.topAtk.width, DeckEditorFrame.topAtk.height)
+                    lockAspect(this)
+                },
+            )
+            detailTopZone.addView(
+                TextView(this).apply {
+                    text = def.toString()
+                    gravity = Gravity.END
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(0xFF6B0F0F.toInt())
+                    layoutParams = frameLayoutParams(
+                        DeckEditorFrame.topDef.left - zone.left,
+                        DeckEditorFrame.topDef.top - zone.top,
+                        DeckEditorFrame.topDef.width, DeckEditorFrame.topDef.height)
+                    lockAspect(this)
+                },
+            )
+        }
+    }
+
+    /**
+     * S19.35: position the description mini-thumb by scroll ratio, like
+     * the original's brown-panel scrollbar (visible arrows + groove; the
+     * thumb only appears when the text overflows the row).
+     */
+    private fun updateDescThumb(scrollY: Int = detailDescScroll.scrollY) {
+        if (!::descThumbView.isInitialized) return
+        val contentH = detailDescView.height
+        val maxScroll = (contentH - detailDescRowH).coerceAtLeast(1)
+        if (contentH <= detailDescRowH) {
+            descThumbView.visibility = View.GONE
+            return
+        }
+        descThumbView.visibility = View.VISIBLE
+        val trackH = detailDescRowH - 28
+        val ratio = (scrollY.toFloat() / maxScroll).coerceIn(0f, 1f)
+        val thumbH = (trackH * detailDescRowH / contentH).coerceIn(10, trackH).toFloat()
+        val y = 14 + ratio * (trackH - thumbH)
+        descThumbView.layoutParams = FrameLayout.LayoutParams(13, thumbH.toInt()).apply {
+            leftMargin = 1
+            topMargin = y.toInt()
+        }
+    }
+
+    /**
+     * S19.15/S19.33: fills the left-panel detail like the original's kaban
+     * panel → big card (full art) on top, brown info panel below with
+     * yellow name (title case), green Spanish type, white description and
+     * yellow ATK/DEF pinned at the bottom.
+     */
+    private fun renderCardDetail(id: Int) {
+        val info = DeckEditorPresenter.detailInfo(
+            id, names, typeById, subTypeById, atkById, defById, levelById, descById,
+        )
+        detailNameView.text = info.name
+        detailArtView.setImageBitmap(cardArt.full(info.id))
+        detailTypeView.text = info.typeLabel
         detailDescView.text = info.description
         detailStatsView.text = if (info.atk > 0 || info.def > 0) {
-            "ATK/ ${info.atk}   DEF/ ${info.def}"
+            "ATK/${info.atk}  DEF/${info.def}"
         } else {
             ""
         }
         detailDescScroll.scrollTo(0, 0)
+        detailDescView.post { updateDescThumb() }
         listOf(detailNameView, detailTypeView, detailDescView, detailStatsView)
             .forEach { lockAspect(it) }
-        lockAspect(detailArtView)
     }
 
+    /**
+     * S19.37 (video + REA evidence, user-verified): the original's
+     * construction screen puts the CURRENT DECK in the centre grid (40
+     * tiles: the deck's cards in deck order, no paging) and the TRUNK
+     * (owned cards) in the right-side list filtered by the attribute
+     * gems. The earlier "browser" model showed the pool here instead,
+     * which is why the deck read as "completely wrong". Tiles are the
+     * deck's cards; tapping one shows its left-panel detail (like the
+     * video); long-pressing removes one copy.
+     */
     private fun renderBrowser() {
         pruneLocks(browserHost)
         browserHost.removeAllViews()
-        val rows = if (sideMode) {
-            // Side editing lists the whole pool (keeps the S19.8 semantics).
-            DeckEditorPresenter.rows(
-                poolIds = poolIds,
-                names = names,
-                owned = owned,
-                deckCounts = browserCounts(),
-                query = "",
-                ownedOnly = false,
-            )
+        val counts = browserCounts()
+        // Deck order preserved (groupingBy keeps first occurrence).
+        val ordered = counts.flatMap { (id, count) -> List(count) { id } }
+        // Fusion cards never go to the main grid (they have their own
+        // pile); side mode shows the side pile instead.
+        val mainOrdered = if (sideMode) {
+            ordered
         } else {
-            DeckEditorPresenter.categoryRows(
-                category = category,
-                poolIds = poolIds,
-                typeById = typeById,
-                names = names,
-                owned = owned,
-                deckCounts = browserCounts(),
-                query = "",
-                ownedOnly = false,
-                subTypeById = subTypeById,
-            )
+            ordered.filter { DeckEditorPresenter.sectionOf(typeById[it], subTypeById[it]) != DeckSection.FUSION }
         }
-        // S19.13: the filter_small sort (pool grid order).
-        val sorted = DeckEditorPresenter.sortRows(rows, sortBy, atkById, defById, levelById, attrById, typeById, names)
-        val pages = DeckEditorPresenter.pageCount(sorted.size, DeckEditorFrame.PAGE_SIZE)
+        val pages = DeckEditorPresenter.pageCount(mainOrdered.size, DeckEditorFrame.PAGE_SIZE)
         page = page.coerceIn(0, pages - 1)
         pageLabel.text = "${page + 1} / $pages"
-        refreshSortButtons()
-        if (sorted.isEmpty()) {
+        if (mainOrdered.isEmpty()) {
             val empty = TextView(this).apply {
-                text = "Ninguna carta coincide con el filtro."
+                text = if (sideMode) "Mazo lateral vacío." else "El mazo está vacío: toca una carta del bañl para agregarla."
                 setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
                 setTextColor(0xFF5A1E08.toInt())
                 gravity = Gravity.CENTER
@@ -1395,18 +1483,93 @@ class DeckEditorActivity : Activity() {
                     DeckEditorFrame.GRID_ROWS * DeckEditorFrame.TILE_PITCH_Y,
                 ),
             )
+            return
         }
-        val pageRows = DeckEditorPresenter.pageSlice(sorted, page, DeckEditorFrame.PAGE_SIZE)
-        for ((index, row) in pageRows.withIndex()) {
+        val pageCards = DeckEditorPresenter.pageSlice(mainOrdered, page, DeckEditorFrame.PAGE_SIZE)
+        for ((index, id) in pageCards.withIndex()) {
             val col = index % DeckEditorFrame.GRID_COLS
             val rowIdx = index / DeckEditorFrame.GRID_COLS
-            browserHost.addView(tileView(row, col, rowIdx))
+            browserHost.addView(deckTileView(id, col, rowIdx))
         }
     }
 
     /**
+     * S19.37 one deck-grid tile: the FULL card art. Tap shows the card's
+     * left-panel detail (like the video); dragging a card toward the right
+     * edge removes one copy from its pile (the original's deck-to-strip
+     * drag gesture, proven by REA: 40→39, monsters 27→26, grid re-flows).
+     */
+    private fun deckTileView(id: Int, col: Int, rowIdx: Int): View {
+        val rect = DeckEditorFrame.tileRect(col, rowIdx)
+        val host = FrameLayout(this).apply {
+            layoutParams = frameLayoutParams(rect.left, rect.top, DeckEditorFrame.TILE_W, DeckEditorFrame.TILE_H)
+            isClickable = true
+        }
+        val mini = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            setBackgroundColor(0xFF16100A.toInt())
+            layoutParams = frameLayoutParams(0f, 0f, DeckEditorFrame.TILE_W, DeckEditorFrame.TILE_H)
+            setImageBitmap(cardArt.full(id) ?: cardArt.mini(id))
+        }
+        host.addView(mini)
+        // Threshold (frame px) for "drag to the right strip = remove".
+        val removeThreshold = (DeckEditorFrame.TILE_W * 0.6f).toInt()
+        var dragStartX = 0f
+        var dragging = false
+        host.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragStartX = event.rawX
+                    dragging = false
+                    false // let the click listener also see short taps
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!dragging && event.rawX - dragStartX > removeThreshold) {
+                        dragging = true
+                        // Visual feedback: dim the tile while dragging to remove.
+                        mini.alpha = 0.4f
+                    }
+                    false
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (dragging) {
+                        mini.alpha = 1f
+                        removeFromDeck(id)
+                        true
+                    } else {
+                        false // short tap → click listener opens detail
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    mini.alpha = 1f
+                    false
+                }
+                else -> false
+            }
+        }
+        host.setOnClickListener {
+            if (!dragging) {
+                detailCardId = id
+                renderAll()
+            }
+        }
+        host.contentDescription = "Ver ${names[id] ?: "Carta #$id"} (arrastra a la derecha para quitar)"
+        return host
+    }
+
+    private fun removeFromDeck(id: Int) {
+        when {
+            sideMode -> sideCounts = DeckEditorPresenter.remove(sideCounts, id)
+            DeckEditorPresenter.sectionOf(typeById[id], subTypeById[id]) == DeckSection.FUSION ->
+                fusionCounts = DeckEditorPresenter.remove(fusionCounts, id)
+            else -> deckCounts = DeckEditorPresenter.remove(deckCounts, id)
+        }
+        renderAll()
+    }
+
+    /**
      * One browse tile: the FULL card (name + art + text box), no frame
-     * overlay and no count strip — measured on the original capture
+     * overlay and no count strip → measured on the original capture
      * (S19.17): full cards 39x68 at pitch 39x95, touching horizontally.
      */
     private fun tileView(row: DeckEditorRow, col: Int, rowIdx: Int): View {
@@ -1462,11 +1625,13 @@ class DeckEditorActivity : Activity() {
         val counts = browserCounts()
         when (val result = DeckEditorPresenter.add(counts, owned, id)) {
             is AddResult.Added -> {
+                selectedCardId = null
+                lastTrunkTap = 0
                 when {
                     sideMode -> sideCounts = result.deckCounts
-                    // A tap routes by the card's own pile wherever it was
-                    // browsed (Todas shows the whole pool, so a Fusion
-                    // monster tapped there still lands in the fusion deck).
+                    // A Fusion monster tapped in the trunk lands in the
+                    // fusion pile (its own section), like the original
+                    // routes by card type.
                     DeckEditorPresenter.sectionOf(typeById[id], subTypeById[id]) ==
                         DeckSection.FUSION -> fusionCounts = result.deckCounts
                     else -> deckCounts = result.deckCounts
@@ -1478,21 +1643,15 @@ class DeckEditorActivity : Activity() {
     }
 
     private fun changePage(delta: Int) {
-        val rows = if (sideMode) {
-            DeckEditorPresenter.rows(
-                poolIds = poolIds, names = names, owned = owned,
-                deckCounts = browserCounts(),
-                query = "", ownedOnly = false,
-            )
-        } else {
-            DeckEditorPresenter.categoryRows(
-                category = category, poolIds = poolIds, typeById = typeById,
-                names = names, owned = owned, deckCounts = browserCounts(),
-                query = "", ownedOnly = false,
-                subTypeById = subTypeById,
-            )
-        }
-        val pages = DeckEditorPresenter.pageCount(rows.size, DeckEditorFrame.PAGE_SIZE)
+        // S19.37: the centre grid is the deck itself; pages split its own
+        // 40..60 cards across the 10x4 grid (the original's deck is 40,
+        // so page 1 of 1 is the common case).
+        val counts = browserCounts()
+        val ordered = counts.flatMap { (id, count) -> List(count) { id } }
+        val total = if (sideMode) ordered.size else ordered.filter {
+            DeckEditorPresenter.sectionOf(typeById[it], subTypeById[it]) != DeckSection.FUSION
+        }.size
+        val pages = DeckEditorPresenter.pageCount(total, DeckEditorFrame.PAGE_SIZE)
         val next = (page + delta).coerceIn(0, pages - 1)
         if (next != page) {
             page = next
@@ -1500,28 +1659,38 @@ class DeckEditorActivity : Activity() {
         }
     }
 
-    /** S19.29: show/hide the original filter modal (art + six plaques). */
-    private fun toggleFilter() {
-        filterVisible = !filterVisible
-        val visibility = if (filterVisible) View.VISIBLE else View.GONE
-        filterPanelArt.visibility = visibility
-        filterSlots.forEach { it.visibility = visibility }
-        filterBtn.background = chipBackground(active = filterVisible)
+    /**
+     * S19.34: repaint the seven filter orbs; the active one (or TODOS
+     * when [attrFilter] is null) gets the gold ring, like the original's
+     * pressed gem.
+     */
+    private fun paintAttrGem(orb: View, attr: String?, color: Int) {
+        val active = attrFilter == attr
+        orb.background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor(color)
+            setStroke(
+                if (active) 3 else 1,
+                if (active) 0xFFFFD24A.toInt() else 0x59000000,
+            )
+        }
     }
 
-    /**
-     * S19.29: the active plaque shows the original's pushed art
-     * (`filters_btn_*_2.bmp`, the yellow state). Idle plaques draw nothing
-     * because `w_filter_small.bmp` already paints their green label.
-     */
-    private fun refreshSortButtons() {
-        val order = listOf(
-            PoolSort.NAME, PoolSort.ATK, PoolSort.DEF,
-            PoolSort.TYPE, PoolSort.ATTRIBUTE, PoolSort.LEVEL,
-        )
-        filterSlots.forEachIndexed { index, slot ->
-            val active = order.getOrNull(index) == sortBy
-            slot.setImageBitmap(if (active) filterSlotPush.getOrNull(index) else null)
+    private fun refreshAttrGems() {
+        attrGemViews.forEachIndexed { index, orb ->
+            val color = orb.tag as? Int ?: 0xFFB8B0A0.toInt()
+            paintAttrGem(orb, attrGemAttrs[index], color)
+        }
+        paintAbcBtn()
+    }
+
+    /** S19.35: the ABC button glows gold while the name sort is active. */
+    private fun paintAbcBtn() {
+        if (!::abcBtnView.isInitialized) return
+        abcBtnView.background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(0xFF3A3A3A.toInt())
+            setStroke(if (abcSort) 2 else 1, if (abcSort) 0xFFFFD24A.toInt() else 0x59000000)
+            cornerRadius = 3f
         }
     }
 
@@ -1551,18 +1720,6 @@ class DeckEditorActivity : Activity() {
     private fun chromePlain(base: String): Bitmap? {
         for (candidate in localized(base)) {
             chromeArt.load(candidate)?.let { return it }
-        }
-        return null
-    }
-
-    /** S19.29: `w_filter_small` and the `filters_btn_*` plaques ship on a
-     *  magenta (181,65,255) matte instead of the usual green key. */
-    private val FILTER_KEY = 0xFFB541FF.toInt()
-
-    /** Localized + magenta-keyed chrome art (filter modal / plaques). */
-    private fun chromeKeyed(base: String, key: Int): Bitmap? {
-        for (candidate in localized(base)) {
-            chromeArt.loadKeyed(candidate, key)?.let { return it }
         }
         return null
     }
@@ -1601,7 +1758,7 @@ class DeckEditorActivity : Activity() {
 
     private fun chromeAny(vararg paths: String): Bitmap? {
         for (path in paths) for (candidate in localized(path)) {
-            // Chrome buttons only (EXPORTAR/IMPORTAR/ATRÁS idle+push, T13):
+            // Chrome buttons only (EXPORTAR/IMPORTAR/ATRúS idle+push, T13):
             // auto-key removes their green/magenta screen backgrounds.
             chromeArt.loadAutoKeyed(candidate)?.let { return it }
         }
@@ -1616,6 +1773,16 @@ class DeckEditorActivity : Activity() {
         // S19.21: detail row slot (one kaban.bmp oval slot) for the row
         // background, cropped at (0,35,189,92).
         val kabanRaw = chromeArt.load("deck_c/kabegami/kaban")
+        // Txx: the kaban sheet itself is the right column's fixed background.
+        kabanColumnBm = kabanRaw
+        val kabanKageBm = chromeArt.load("deck_c/kabegami/kaban_kage")
+        // Txx: the face-down placeholder card for the top zone at first=0
+        // (a 35x50 crop measured on the original capture).
+        ghostBm = try {
+            assets.open("kaban_ghost.bmp").use { BitmapFactory.decodeStream(it) }
+        } catch (_: Exception) {
+            null
+        }
         // S19.23: 94px-native crop centred on the slot oval (oval centre
         // at row-local x66, over the numbers) at 1:1 scale so the fine
         // parchment texture keeps its native contrast.
@@ -1641,9 +1808,6 @@ class DeckEditorActivity : Activity() {
         val backIdle = chromeAny("deck_c/kabegami/back_1_{l}")
         val backPush = chromeAny("deck_c/kabegami/back_2_{l}")
         // S19.29: the original filter modal (`w_filter_small.bmp` 385x121)
-        // and its six `filters_btn_*` idle/push plaques.
-        val filterPanelBm = chromeKeyed("deck_c/filter_small_{l}/w_filter_small", FILTER_KEY)
-        val filterPushBms = filterSlotAssets.map { chromeKeyed("deck_c/filter_small_{l}/${it}_2", FILTER_KEY) }
         // S19.12: the detail scrollbar art (bar_up/bar_down 16x14 arrows +
         // bar_long track, green chroma keyed like the waku frames). The long
         // variant tiles with ~4 seams instead of bar's ~8.
@@ -1693,11 +1857,9 @@ class DeckEditorActivity : Activity() {
                 lateralBtn.text = ""
                 lateralBtn.background = null
             }
-            filterPanelBm?.let { filterPanelArt.setImageBitmap(it) }
-            filterSlotPush.clear()
-            filterSlotPush.addAll(filterPushBms)
-            refreshSortButtons()
             rightScrollbarBm?.let { rightScrollbarView.setImageBitmap(it) }
+            kabanColumnBm?.let { kabanColumnView.setImageBitmap(it) }
+            kabanKageBm?.let { kabanKageView.setImageBitmap(it) }
             vortexBm?.let { vortexView.setImageBitmap(it) }
             exportIdle?.let { applyButtonArt(exportBtn, it, exportPush) }
             importIdle?.let { applyButtonArt(importBtn, it, importPush) }

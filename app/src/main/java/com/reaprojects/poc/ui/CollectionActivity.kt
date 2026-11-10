@@ -155,7 +155,8 @@ class CollectionActivity : Activity() {
             runCatching { repo.load(id) }.getOrNull()
         }
         maskById = PackRepository.unionMasks(installed.map { PackRepository.poolsMasks(it.poolsBin) })
-        names = installed.flatMap { it.catalog }.associate { it.id to it.name }
+        // S19.35: Spanish display names like the original (fallback English).
+        names = installed.flatMap { it.catalog }.associate { it.id to (it.nameEs.ifBlank { it.name }) }
         poolIds = PackRepository.poolsMasks(pack.poolsBin).keys.toList()
         owned = collection.copiesById()
         cardArt = CardArt(installed.map { repo.packDir(it.game) })

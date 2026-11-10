@@ -13,7 +13,10 @@ import java.util.Random
  *
  * `description` is the SPANISH text (T11a/L27: decoded from
  * card_descspa.bin; the English original lives in `description_en`,
- * unused here). Defaulted so existing constructors stay source-compatible.
+ * unused here). `name_es` is the SPANISH name (S19.35: from
+ * card_namespa.bin; the original Spanish build shows these in every
+ * text UI while the card art itself stays English). Defaulted so
+ * existing constructors stay source-compatible.
  */
 data class CatalogCard(
     val id: Int,
@@ -32,6 +35,8 @@ data class CatalogCard(
      * built before the field existed.
      */
     val spellTrapType: String = "",
+    /** S19.35: Spanish display name; blank = untranslated (fall back to [name]). */
+    val nameEs: String = "",
 )
 
 /** The expected content-pack folder is missing on this device. */
@@ -367,6 +372,8 @@ object CatalogJson {
                 description = obj["description"] as? String ?: "",
                 // S15.6/T76: older bundles have no spell_trap_type.
                 spellTrapType = obj["spell_trap_type"] as? String ?: "",
+                // S19.35: older bundles have no name_es (fall back to English).
+                nameEs = obj["name_es"] as? String ?: "",
             )
         }
     }

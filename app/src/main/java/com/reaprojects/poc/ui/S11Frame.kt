@@ -274,6 +274,45 @@ object DeckEditorFrame {
      */
     val filterToggle = FrameRect(454f, 406f, 514f, 434f)
 
+    /** S19.36: the original's instant attribute filter (video + REA
+     * evidence: the exe loads `kaban_list.txt` + `kbtn_*` and the trunk
+     * lives in `\system.dat`; counts > 3 prove the right list reads owned
+     * cards). The gems live at the TOP-RIGHT above the deck list —
+     * TODOS + the six attributes — and filter it instantly by attribute,
+     * exactly like the video (blue gem -> empty, Earth gem -> Earth
+     * cards, TODOS -> all). Row (660,34)-(769,58): over the wallpaper
+     * below the swap arrows, clear of the grid (ends 656), the scrollbar
+     * strip (769+) and the list panel (top 64). The deck rows are all
+     * owned, so the filter respects the won cards by definition. */
+    val attrGems = FrameRect(660f, 34f, 769f, 58f)
+
+    /** Scroll viewport of the right list: 9 rows of 56px (fy 88..592). */
+    val detailScrollBox = FrameRect(687f, 88f, 800f, 592f)
+
+    /** Absolute frame rect of filter orb [index] (0..6: TODOS, Dark, Light, Earth, Water, Fire, Wind). */
+    fun attrGemRect(index: Int): FrameRect {
+        val orb = 11f
+        val gap = 1.5f
+        val abcW = 20f
+        val total = orb * 7 + gap * 6 + gap + abcW
+        val x0 = attrGems.left + (attrGems.width - total) / 2f
+        val left = x0 + index * (orb + gap)
+        val top = attrGems.top + (attrGems.height - orb) / 2f
+        return FrameRect(left, top, left + orb, top + orb)
+    }
+
+    /** S19.36: the ABC button (name-sort toggle) after the 7 orbs. */
+    fun abcBtnRect(): FrameRect {
+        val orb = 11f
+        val gap = 1.5f
+        val abcW = 20f
+        val total = orb * 7 + gap * 6 + gap + abcW
+        val x0 = attrGems.left + (attrGems.width - total) / 2f
+        val left = x0 + 7 * (orb + gap)
+        val top = attrGems.top + (attrGems.height - 20f) / 2f
+        return FrameRect(left, top, left + abcW, top + 20f)
+    }
+
     /**
      * S19.29: the original's filter modal, asset `deck_c/filter_small_?/
      * w_filter_small.bmp` (385x121), centred on the 800x600 frame the way
@@ -321,8 +360,36 @@ object DeckEditorFrame {
     /** Detail panel: rows area (scrollbar strip is its right 16px). */
     val detailPanel = FrameRect(690f, 64f, 800f, 600f)
 
-    /** One detail row: mini (38x50) + ATK/DEF stacked at its right. */
-    const val DETAIL_ROW_H = 54f
+    /**
+     * Txx: the original's right column is `kaban.bmp` blitted 1:1 FIXED at
+     * (680,0) - measured on the original captures: the column is byte-identical
+     * to the kaban sheet in every scroll state (the parchment column with the
+     * row separators baked in). No per-row slot backgrounds and no flat fill.
+     */
+    val kabanColumn = FrameRect(680f, 0f, 869f, 600f)
+
+    /**
+     * Txx: the top zone above the rows' viewport (fy 32..88). The original
+     * draws the row ABOVE the viewport here (the item at first-1) with its
+     * ATK/DEF digits; at first=0 it shows the face-down placeholder card.
+     */
+    val detailTopZone = FrameRect(687f, 32f, 800f, 88f)
+
+    /** The placeholder/mini card in the top zone (35x50 at 687,39). */
+    val topMini = FrameRect(687f, 39f, 722f, 89f)
+
+    /** The ATK/DEF digit columns in the top zone (right-aligned at fx 758). */
+    val topAtk = FrameRect(735f, 51f, 758f, 64f)
+    val topDef = FrameRect(735f, 68f, 758f, 81f)
+
+    /** The row-local mini rect (the original's mini at fx 687..721, row+7..+57). */
+    val rowMini = FrameRect(0f, 7f, 35f, 57f)
+
+    /** The thumb's home rect (18x68 at 777,63; the original's thumb fx 777..794). */
+    val detailThumbRect = FrameRect(777f, 63f, 795f, 131f)
+
+    /** One detail row: the card mini only (the original's rows carry no stats). */
+    const val DETAIL_ROW_H = 56f
     const val DETAIL_ROW_PITCH = 56f
     /**
      * Scrollbar arrows: `bar_up`/`bar_down` 16x14 at native size,

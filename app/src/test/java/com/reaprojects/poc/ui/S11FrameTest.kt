@@ -145,8 +145,8 @@ class S11FrameTest {
         val gridBottom = DeckEditorFrame.GRID_Y0 + DeckEditorFrame.GRID_ROWS * DeckEditorFrame.TILE_PITCH_Y
         assertTrue("pager stays clear of the tiles", DeckEditorFrame.pagePrev.top >= gridBottom)
         assertTrue("pager inside the frame", DeckEditorFrame.pageNext.right <= 800f && DeckEditorFrame.pageNext.bottom <= 600f)
-        assertTrue("toggles stay inside the frame", DeckEditorFrame.lateralToggle.right <= 800f && DeckEditorFrame.filterToggle.bottom <= 600f)
-        // S19.29: the filter UI is the original's centred 385x121 modal.
+        assertTrue("toggles stay inside the frame", DeckEditorFrame.lateralToggle.right <= 800f && DeckEditorFrame.attrGems.bottom <= 600f)
+        // S19.36: the filter UI is the original's centred 385x121 modal.
         val panel = DeckEditorFrame.filterPanel
         assertEquals(385f, panel.width)
         assertEquals(121f, panel.height)
@@ -162,6 +162,28 @@ class S11FrameTest {
                     slot.top >= panel.top && slot.bottom <= panel.bottom,
             )
         }
+        // S19.36: the seven attribute orbs (TODOS + 6 attributes) + ABC
+        // button sit in a row top-right above the deck list, clear of the
+        // swap arrows, the grid tiles, the scrollbar strip and the panel.
+        assertTrue("gems stay clear of the swap arrows", DeckEditorFrame.attrGems.top >= DeckEditorFrame.lateralToggle.bottom)
+        assertTrue("gems stay clear of the grid tiles", DeckEditorFrame.attrGems.left >= 656f)
+        assertTrue("gems stay clear of the scrollbar strip", DeckEditorFrame.attrGems.right <= DeckEditorFrame.rightScrollbar.left)
+        for (index in 0 until 7) {
+            val gem = DeckEditorFrame.attrGemRect(index)
+            assertEquals(11f, gem.width, 0.01f)
+            assertTrue(
+                "gem $index stays inside the gems row",
+                gem.left >= DeckEditorFrame.attrGems.left && gem.right <= DeckEditorFrame.attrGems.right &&
+                    gem.top >= DeckEditorFrame.attrGems.top && gem.bottom <= DeckEditorFrame.attrGems.bottom,
+            )
+        }
+        // S19.36: the ABC button sits after the 7 orbs, still inside the row.
+        val abc = DeckEditorFrame.abcBtnRect()
+        assertEquals(20f, abc.width, 0.01f)
+        assertTrue(
+            "ABC button stays inside the gems row after the orbs",
+            abc.left >= DeckEditorFrame.attrGemRect(6).right && abc.right <= DeckEditorFrame.attrGems.right,
+        )
     }
 
     @Test

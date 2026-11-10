@@ -7,6 +7,12 @@ Layout mapped from the MIT-licensed bitemydusto/YGO-PoC-Toolset:
 Files read (all little-endian):
 - ``card_id.bin``     - u16 card ids; its length defines the record count
 - ``card_nameeng.bin``- 64-byte zero-padded UTF-8 name per card
+- ``card_namespa.bin``- the same 64-byte fixed records for the SPANISH
+  names (S19.35: the original Spanish release shows these in every text
+  UI; the English bin stays for the card art/compat). Real data is
+  CP1252-encoded, decoded UTF-8 first then CP1252 then Latin-1 like the
+  Spanish descriptions. Optional like the spa description pair: when
+  absent every record gets ``""`` (the port falls back to English).
 - ``card_indxeng.bin``- u32 description offset per card (padded to 8192 B)
 - ``card_desceng.bin``- NUL-terminated UTF-8 descriptions in one blob
 - ``card_indxspa.bin``/``card_descspa.bin`` - the same index/blob pair for
@@ -115,6 +121,7 @@ class Card:
     version_raw: int
     property_raw: int
     description_es: str = ""
+    name_es: str = ""
 
     @property
     def in_yugi(self) -> bool:
@@ -132,6 +139,7 @@ class Card:
         return {
             "id": self.id,
             "name": self.name,
+            "name_es": self.name_es,
             "description": self.description,
             "description_es": self.description_es,
             "attribute": self.attribute,
@@ -232,6 +240,38 @@ def _load_spa_descriptions(bin_dir: Path, count: int) -> list[str]:
     return descriptions
 
 
+def _load_spa_names(bin_dir: Path, count: int) -> list[str]:
+    """Spanish names from ``card_namespa.bin`` (64-byte fixed records).
+
+    Optional like the spa description pair: when absent every record
+    gets ``""`` (the port falls back to the English name). Real data is
+    CP1252-encoded; the same UTF-8/CP1252/Latin-1 decode ladder as the
+    descriptions applies. Records are space-padded, so trailing
+    whitespace is stripped; only the bytes before the first NUL count.
+    """
+    names_path = bin_dir / "card_namespa.bin"
+    if not names_path.is_file():
+        return [""] * count
+    blob = names_path.read_bytes()
+    if len(blob) < count * NAME_SIZE:
+        raise ValueError(
+            f"card_namespa.bin: {len(blob)} bytes too small for "
+            f"{count} records of {NAME_SIZE}"
+        )
+    names: list[str] = []
+    for i in range(count):
+        raw = blob[i * NAME_SIZE : (i + 1) * NAME_SIZE].split(b"\x00")[0]
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            try:
+                text = raw.decode("cp1252")
+            except UnicodeDecodeError:
+                text = raw.decode("latin-1")
+        names.append(text.strip())
+    return names
+
+
 def load_catalog(extracted_bin_dir: str | Path) -> list[Card]:
     """Load every card from an extracted data dir's ``bin#`` folder.
 
@@ -283,6 +323,7 @@ def load_catalog(extracted_bin_dir: str | Path) -> list[Card]:
     offsets = struct.unpack(f"<{count}I", index_blob[: count * 4])
     desc = (bin_dir / "card_desceng.bin").read_bytes()
     descriptions_es = _load_spa_descriptions(bin_dir, count)
+    names_es = _load_spa_names(bin_dir, count)
 
     catalog: list[Card] = []
     for i in range(count):
@@ -308,6 +349,7 @@ def load_catalog(extracted_bin_dir: str | Path) -> list[Card]:
                 version_raw=packs[i],
                 property_raw=props[i],
                 description_es=descriptions_es[i],
+                name_es=names_es[i],
             )
         )
     return catalog

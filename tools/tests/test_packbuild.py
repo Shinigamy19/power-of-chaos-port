@@ -273,8 +273,8 @@ class CatalogJsonTests(unittest.TestCase):
         records = packbuild.catalog_records(self.catalog, entries)
         self.assertEqual(len(records), 3)
         expected_keys = {
-            "id", "name", "description", "description_en", "attribute", "level",
-            "type_code", "sub_type", "atk", "def", "set",
+            "id", "name", "name_es", "description", "description_en", "attribute", "level",
+            "type_code", "sub_type", "spell_trap_type", "atk", "def", "set",
         }
         for record in records:
             self.assertEqual(set(record), expected_keys)

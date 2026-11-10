@@ -37,7 +37,7 @@
         <!-- Deck editor (S6/T6b): two-pane landscape screen. -->
         <activity
             android:name=".ui.DeckEditorActivity"
-            android:exported="false"
+            android:exported="true"
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden" />
 

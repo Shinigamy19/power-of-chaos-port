@@ -174,6 +174,10 @@ def catalog_records(
             {
                 "id": card.id,
                 "name": card.name,
+                # S19.35/S20.2: the SPANISH name from card_namespa.bin. The
+                # Android catalog reads `name_es` with an English fallback, so
+                # omitting it here silently downgraded every rebuild to English.
+                "name_es": card.name_es,
                 "description": card.description_es or card.description,
                 "description_en": card.description,
                 "attribute": card.attribute,
