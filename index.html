@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<title>Yu-Gi-Oh! Power of Chaos — Web Port</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #000; height: 100vh; overflow: hidden; }
+  /* El canvas ocupa todo el viewport sin deformarse (16:9, sin bandas si
+     la ventana es más ancha que 16:9 el alto manda; si no, el ancho manda). */
+  #poc-canvas { display: block; margin: 0 auto; width: min(100vw, 177.7778vh); height: auto; max-height: 100vh; background: #000; }
+</style>
+</head>
+<body>
+<script type="module" src="./dist/main.js?v=37"></script>
+</body>
+</html>

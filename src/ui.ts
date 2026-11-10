@@ -1,0 +1,2814 @@
+// Interfaz de usuario TypeScript puro sobre canvas virtual 800×600 (resolución nativa original).
+// Renderiza con los assets reales extraídos de Data.dat (PNG en assets/<game>/...).
+// Si un asset no cargó, dibuja un fallback vectorial para que el duelo siga jugable.
+// Superficie disjunta de Android.
+import { DuelState, newDuel, PHASES, nextPhase, attack, normalSummon, setMonster, setSpellTrap, changeBattlePosition, duelResult } from './duel.js';
+import { Game } from './catalog.js';
+import { getCardArtAsset, getCardName, getCardDescription, lookupCard, gameKey, allCards, loadSavedDeck, loadOptions, saveOptions, saveDeck, loadCollection, addToCollection, getRewardPool, type GameOptions, poolMaskById, gameBit, editorMaps, type EditorMaps, loadWorkingDeck, loadCollectionMap, saveCollectionMap, topUpCollection, saveWorkingDeck, decodeImportedDeck, encodeExportDeck, starterDeck, deckPlanNotice, getLastDeckNotice, getCpuDecks } from './content.js';
+import { DeckEditorPresenter, DeckValidator, DeckStore, DeckBytes, browserStorage, type DeckCategory, type DeckModel, type DetailRow, type LoadResult } from './deck.js';
+
+const SURFACE_WIDTH = 1280;
+const SURFACE_HEIGHT = 720;
+// Full-bleed 16:9 (L38 Android): posiciones con sx=1.6/sy=1.2,
+// tamaños de sprites/texto con escala uniforme sy=1.2 (sin deformar).
+const SC_X = 1.6;
+const SC_Y = 1.2;
+const SX = (v: number) => v * SC_X;
+const SY = (v: number) => v * SC_Y;
+const SS = (v: number) => v * SC_Y;
+
+// --- Layout medido del original 800x600 (DuelFrame del port Android) ------
+// detail.bmp 230x600 en (0,0) + fie_normal.bmp 570x600 en (230,0).
+const PHASE_CODES = ['dr', 'st', 'm1', 'ba', 'm2', 'en'] as const;
+const ZONE_X0 = 330;
+const ZONE_W = 77.4;
+const ZONE_H = 96;
+const OPP_ST_TOP = 87;
+const OPP_MON_TOP = 189;
+const MY_MON_TOP = 307;
+const MY_ST_TOP = 406;
+const MINI_W = 50;
+const MINI_H = 72;
+const HAND_W = 93;
+const HAND_H = 135;
+const HAND_TOP = 529;
+const HAND_CENTRE = 523.5;
+const HAND_MAX_PITCH = 111;
+const HAND_SPAN = 505;
+const OPP_HAND_X0 = 273;
+const OPP_HAND_Y = 1;
+const OPP_HAND_W = 93;
+const OPP_HAND_H = 72;
+const OPP_HAND_PITCH = 103;
+const PILL_LEFT = 207;
+const PILL_TOP = 49;
+const PILL_STEP = 82;
+const PILL_W = 40;
+const PILL_H = 90;
+const BANNER_CX = 407;
+const BANNER_CY = 290;
+const LP_DIGIT_W = 22;
+const LP_DIGIT_H = 30;
+const LP_RIGHT = 222;
+const LP_TOP_OPP = 26;
+const LP_TOP_ME = 563;
+const CRYSTAL_OPP = { x: 28, y: 13, w: 48, h: 43 };
+const CRYSTAL_ME = { x: 28, y: 549, w: 48, h: 43 };
+const END_CONTROLS = { x: 636, y: 504, w: 160, h: 38 };
+const PILE_OPP_DECK = { x: 257, y: 96 };
+const PILE_OPP_GY = { x: 735, y: 104 };
+const PILE_MY_DECK = { x: 743, y: 416 };
+const PILE_MY_GY = { x: 265, y: 424 };
+const PILE_CHASSIS_W = 60;
+const PILE_CHASSIS_H = 82;
+const PILE_PAGES_W = 10;
+const DETAIL_CARD = { x: 5, y: 66, w: 200, h: 290 };
+const DETAIL_SCROLL = { x: 186, y: 357, w: 21, h: 166 };
+const DETAIL_DIVIDER = { x: 7, y: 512, w: 177, h: 1 };
+const HAND_LIFT = 60;
+const HAND_RAIL = '#5CDCE8';
+
+/** Slots de hit en pantalla: el slot se estira con el campo (sx/sy). */
+function slotRect(frame: { x: number; y: number; w: number; h: number }): { x: number; y: number; w: number; h: number } {
+  return { x: SX(frame.x), y: SY(frame.y), w: SX(frame.w), h: SY(frame.h) };
+}
+/** Rect de sprite con escala uniforme: ancla en pantalla, tamaño ×sy. */
+function spriteRect(frame: { x: number; y: number; w: number; h: number }): { x: number; y: number; w: number; h: number } {
+  return { x: SX(frame.x), y: SY(frame.y), w: SS(frame.w), h: SS(frame.h) };
+}
+
+// Botones del título (compartidos por render e hit-test), centrados en 640:
+// con x=280/w=320 → SX(x)+SS(w)/2 = 448+192 = 640; ídem ENTRAR con 287.5.
+const TITLE_BTN = { x: 280, w: 320, h: 44 } as const;
+const TITLE_GAMES = [
+  { id: Game.Yugi, name: 'Yugi the Destiny', y: 290 },
+  { id: Game.Kaiba, name: 'Kaiba the Revenge', y: 345 },
+  { id: Game.Joey, name: 'Joey the Passion', y: 400 },
+] as const;
+const TITLE_DUELAR = { x: 287.5, w: 300, y: 462, h: 42 } as const;
+
+export interface UI {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  screen: 'select' | 'menu' | 'duelSub' | 'rps' | 'duel' | 'options' | 'deck' | 'collection' | 'tournament';
+  duel: DuelState | null;
+  selectedCardId: number | null;
+  hoveredCardId: number | null;
+  inspectedId: number | null;
+  inspectedOwner: Game | null;
+  selectedGame: Game | null;
+  hoveredGame: Game | null;
+  hoveredDuelar: boolean;
+  images: Map<string, HTMLImageElement>;
+  duelGame: Game | null; // juego del jugador (selector de assets)
+  /** Juego cuyo menú se muestra ('menu'/'duelSub'/'rps'). */
+  menuGame: Game | null;
+  /** Mensaje "Próximamente" honesto visible sobre el menú. */
+  soonMsg: string | null;
+  /** Glow de press sobre una fila del bloque de menú (timestamp ms). */
+  pressGlow: { submenu: boolean; row: number; until: number } | null;
+  /** Elegida y rival en el RPS-lite (-1 = sin tirar aún). */
+  rpsChoice: number;
+  rpsCpu: number;
+  rpsPhase: 'choose' | 'done';
+  rpsMsg: string;
+  /** Estado del editor de deck exacto S4 (DeckEditorActivity). */
+  deckCounts: Map<number, number>;
+  fusionCounts: Map<number, number>;
+  sideCounts: Map<number, number>;
+  deckCategory: DeckCategory;
+  deckSideMode: boolean;
+  deckPage: number;
+  deckAttr: string | null;
+  deckAbc: boolean;
+  deckSelected: number | null;
+  deckDetail: number | null;
+  deckCollapsed: boolean;
+  deckToast: string | null;
+  deckToastUntil: number;
+  deckScroll: number;
+  deckDescScroll: number;
+  deckDialog: {
+    kind: 'success' | 'warning' | 'crossgame';
+    title?: string;
+    message: string;
+    withForce: boolean;
+    onOk?: () => void;
+    onForce?: () => void;
+    onDiscard?: () => void;
+  } | null;
+  deckInitGame: number | null;
+  deckDrag: { x0: number; id: number; dragging: boolean } | null;
+  deckSwipe: { x0: number; y0: number; swiped: boolean } | null;
+  deckLastTap: { id: number; at: number } | null;
+  deckLoaded: DeckModel | null;
+  /** Estado de la colección: página. */
+  collPage: number;
+  /** Torneo: oponentes (índices en getCpuDecks) y ronda actual. */
+  tournamentOpponents: number[];
+  tournamentRound: number;
+  tournamentWins: number;
+  tournamentActive: boolean;
+  /** Recompensa ya otorgada para el duelo abierto. */
+  awarded: boolean;
+}
+
+export function createUI(canvas: HTMLCanvasElement): UI {
+  canvas.width = SURFACE_WIDTH;
+  canvas.height = SURFACE_HEIGHT;
+  const ctx = canvas.getContext('2d')!;
+  const ui: UI = {
+    canvas, ctx, screen: 'select', duel: null,
+    selectedCardId: null, hoveredCardId: null, selectedGame: null, hoveredGame: null, hoveredDuelar: false,
+    inspectedId: null, inspectedOwner: null,
+    images: new Map(), duelGame: null,
+    menuGame: null, soonMsg: null, pressGlow: null,
+    rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsMsg: '',
+    deckCounts: new Map(), fusionCounts: new Map(), sideCounts: new Map(),
+    deckCategory: 'TODAS', deckSideMode: false, deckPage: 0,
+    deckAttr: null, deckAbc: true, deckSelected: null, deckDetail: null,
+    deckCollapsed: true, deckToast: null, deckToastUntil: 0, deckScroll: 0, deckDescScroll: 0,
+    deckDialog: null, deckInitGame: null, deckDrag: null, deckSwipe: null,
+    deckLastTap: null, deckLoaded: null,
+    collPage: 0,
+    tournamentOpponents: [],
+    tournamentRound: 0,
+    tournamentWins: 0,
+    tournamentActive: false,
+    awarded: false,
+  };
+  preloadImages(ui);
+  return ui;
+}
+
+// --- Carga de imágenes ------------------------------------------------------
+
+function assetPath(key: string, rel: string): string {
+  return `assets/${key}/${rel}`;
+}
+
+function loadImage(ui: UI, path: string): void {
+  if (ui.images.has(path)) return;
+  const img = new Image();
+  img.src = path;
+  ui.images.set(path, img);
+}
+
+function preloadImages(ui: UI): void {
+  for (const key of ['yugi', 'kaiba', 'joey']) {
+    loadImage(ui, assetPath(key, 'chrome/title.png'));
+    loadImage(ui, assetPath(key, 'chrome/title_bg.png'));
+    loadImage(ui, assetPath(key, 'chrome/title_logo.png'));
+    loadImage(ui, assetPath(key, 'chrome/menu_main.png'));
+    loadImage(ui, assetPath(key, 'chrome/menu_main_press.png'));
+    loadImage(ui, assetPath(key, 'chrome/menu_duel.png'));
+    loadImage(ui, assetPath(key, 'chrome/menu_duel_joey.png'));
+    loadImage(ui, assetPath(key, 'chrome/menu_duel_press.png'));
+    loadImage(ui, assetPath(key, 'chrome/field_fie_normal.png'));
+    loadImage(ui, assetPath(key, 'chrome/detail.png'));
+    loadImage(ui, assetPath(key, 'chrome/detail_line.png'));
+    loadImage(ui, assetPath(key, 'chrome/detail_scroll.png'));
+    loadImage(ui, assetPath(key, 'chrome/life_lp_crystal.png'));
+    loadImage(ui, assetPath(key, 'chrome/life_lp_water.png'));
+    loadImage(ui, assetPath(key, 'chrome/font_duel_fontm_b.png'));
+    loadImage(ui, assetPath(key, 'chrome/font_duel_fontm_r.png'));
+    loadImage(ui, assetPath(key, 'chrome/font_duel_fontm_k.png'));
+    loadImage(ui, assetPath(key, 'chrome/font_duel_fonts.png'));
+    loadImage(ui, assetPath(key, 'chrome/card_deck_shadow.png'));
+    loadImage(ui, assetPath(key, 'cards/back.png'));
+    loadImage(ui, assetPath(key, 'mini/back.png'));
+    loadImage(ui, assetPath(key, 'chrome/life_lp_123.png'));
+    loadImage(ui, assetPath(key, 'chrome/card_deck.png'));
+    loadImage(ui, assetPath(key, 'chrome/card_grave.png'));
+    loadImage(ui, assetPath(key, 'chrome/card_card_wakul.png'));
+    loadImage(ui, assetPath(key, 'chrome/deck_wallpaper.png'));
+    loadImage(ui, assetPath(key, 'chrome/deck_left.png'));
+    loadImage(ui, assetPath(key, 'chrome/deck_kaban.png'));
+    loadImage(ui, assetPath(key, 'chrome/deck_kaban_slot.png'));
+    loadImage(ui, assetPath(key, 'chrome/deck_swap_arrows.png'));
+    loadImage(ui, assetPath(key, 'chrome/deck_right.png'));
+    loadImage(ui, assetPath(key, 'chrome/deck_bar_up.png'));
+    loadImage(ui, assetPath(key, 'chrome/deck_bar_down.png'));
+    loadImage(ui, assetPath(key, 'chrome/deck_kaban_bar.png'));
+    loadImage(ui, assetPath(key, 'chrome/deck_export_idle.png'));
+    loadImage(ui, assetPath(key, 'chrome/deck_export_push.png'));
+    loadImage(ui, assetPath(key, 'chrome/deck_import_idle.png'));
+    loadImage(ui, assetPath(key, 'chrome/deck_import_push.png'));
+    loadImage(ui, assetPath(key, 'chrome/deck_back_idle.png'));
+    loadImage(ui, assetPath(key, 'chrome/deck_back_push.png'));
+    loadImage(ui, assetPath(key, 'chrome/deck_w_success.png'));
+    loadImage(ui, assetPath(key, 'chrome/deck_w_warning.png'));
+    loadImage(ui, assetPath(key, 'chrome/deck_ok_idle.png'));
+    loadImage(ui, assetPath(key, 'chrome/deck_ok_push.png'));
+    for (let zi = 0; zi < 10; zi++) {
+      loadImage(ui, assetPath(key, `chrome/deck_zokusei_${zi}.png`));
+    }
+    for (const code of PHASE_CODES) {
+      loadImage(ui, assetPath(key, `chrome/phase_${code}_b.png`));
+      loadImage(ui, assetPath(key, `chrome/phase_${code}_r.png`));
+      // Kaiba no trae phasebtn_s_* (usa b/r panorámicos).
+      if (key !== 'kaiba') loadImage(ui, assetPath(key, `chrome/phasebtn_s_${code}.png`));
+      loadImage(ui, assetPath(key, `chrome/phasebtn_b_${code}.png`));
+      loadImage(ui, assetPath(key, `chrome/phasebtn_r_${code}.png`));
+    }
+  }
+}
+
+function ensureCardImage(ui: UI, game: Game, cardId: number): HTMLImageElement | null {
+  const asset = getCardArtAsset(game, cardId);
+  if (!asset) return null;
+  const path = assetPath(gameKey(asset.game), `cards/${asset.art}.png`);
+  loadImage(ui, path);
+  return ui.images.get(path) ?? null;
+}
+
+function ensureMiniImage(ui: UI, game: Game, cardId: number): HTMLImageElement | null {
+  const asset = getCardArtAsset(game, cardId);
+  if (!asset) return null;
+  const path = assetPath(gameKey(asset.game), `mini/${asset.art}.png`);
+  loadImage(ui, path);
+  return ui.images.get(path) ?? null;
+}
+
+function getImage(ui: UI, game: Game, rel: string): HTMLImageElement | null {
+  const img = ui.images.get(assetPath(gameKey(game), rel));
+  return img && img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+// --- Utilidades de dibujo ---------------------------------------------------
+
+function drawRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string | CanvasGradient, filled = true, lineWidth = 2) {
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  if (filled) { ctx.fillStyle = color; ctx.fill(); }
+  else { ctx.strokeStyle = color; ctx.lineWidth = lineWidth; ctx.stroke(); }
+  ctx.closePath();
+}
+
+function drawText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color = '#000', size = 16, font = 'monospace') {
+  ctx.fillStyle = color;
+  ctx.font = `${size}px ${font}`;
+  ctx.fillText(text, x, y);
+}
+
+function inRect(x: number, y: number, rx: number, ry: number, rw: number, rh: number): boolean {
+  return x >= rx && x <= rx + rw && y >= ry && y <= ry + rh;
+}
+
+/** Slot de zona en pantalla (hitbox + marco: se estira con el campo). */
+function zoneRect(player: number, zone: number, monsterRow: boolean): { x: number; y: number; w: number; h: number } {
+  const top = player === 1 ? (monsterRow ? OPP_MON_TOP : OPP_ST_TOP) : (monsterRow ? MY_MON_TOP : MY_ST_TOP);
+  const left = ZONE_X0 + zone * ZONE_W;
+  return slotRect({ x: left, y: top, w: ZONE_W, h: ZONE_H });
+}
+
+function zoneCardRect(slot: { x: number; y: number; w: number; h: number }, withStats: boolean, rotated: boolean): { x: number; y: number; w: number; h: number } {
+  const bottom = slot.y + slot.h - (withStats ? 16 : 6) * SC_Y;
+  const cx = slot.x + slot.w / 2;
+  if (rotated) {
+    return { x: cx - SS(MINI_H / 2), y: bottom - SS(MINI_W), w: SS(MINI_H), h: SS(MINI_W) };
+  }
+  return { x: cx - SS(MINI_W / 2), y: bottom - SS(MINI_H), w: SS(MINI_W), h: SS(MINI_H) };
+}
+
+function handPitch(count: number): number {
+  const n = Math.max(1, Math.min(count, 12));
+  if (n <= 1) return 103;
+  const span = Math.min((n - 1) * HAND_MAX_PITCH + HAND_W, HAND_SPAN);
+  return (span - HAND_W) / (n - 1);
+}
+
+function handRowLeft(count: number): number {
+  const n = Math.max(1, Math.min(count, 12));
+  const span = (n - 1) * handPitch(n) + HAND_W;
+  return Math.max(230, Math.min(HAND_CENTRE - span / 2, 794 - span));
+}
+
+function handRect(i: number, count: number): { x: number; y: number; w: number; h: number } {
+  return { x: SX(handRowLeft(count) + handPitch(count) * i), y: SY(HAND_TOP), w: SS(HAND_W), h: SS(HAND_H) };
+}
+
+function oppHandRect(i: number): { x: number; y: number; w: number; h: number } {
+  return { x: SX(OPP_HAND_X0 + OPP_HAND_PITCH * i), y: SY(OPP_HAND_Y), w: SS(OPP_HAND_W), h: SS(OPP_HAND_H) };
+}
+
+function drawCardImage(
+  ui: UI, owner: Game, cardId: number, x: number, y: number, w: number, h: number,
+  faceUp: boolean, selected: boolean, hovered: boolean,
+): void {
+  const { ctx } = ui;
+  const back = getImage(ui, owner, 'cards/back.png');
+  ctx.save();
+  if (selected) { ctx.shadowColor = '#ffd700'; ctx.shadowBlur = 10; }
+  else if (hovered) { ctx.shadowColor = '#dda0dd'; ctx.shadowBlur = 6; }
+  if (faceUp) {
+    const img = ensureCardImage(ui, owner, cardId);
+    if (img && img.complete && img.naturalWidth > 0) {
+      ctx.drawImage(img, x, y, w, h);
+    } else {
+      drawRect(ctx, x, y, w, h, '#f5f5f5', true);
+      drawRect(ctx, x, y, w, h, '#000', false, 2);
+      drawText(ctx, getCardName(cardId).slice(0, 12), x + 4, y + 16, '#000', 10);
+      drawText(ctx, `#${cardId}`, x + 4, y + h - 6, '#000', 10);
+    }
+  } else if (back) {
+    ctx.drawImage(back, x, y, w, h);
+  } else {
+    drawRect(ctx, x, y, w, h, '#2b2b4a', true);
+    drawRect(ctx, x, y, w, h, '#d4af37', false, 2);
+    drawText(ctx, '?', x + w / 2 - 6, y + h / 2 + 7, '#fff', 24);
+  }
+  ctx.restore();
+  if (selected) { ctx.strokeStyle = '#ffd700'; ctx.lineWidth = 3; ctx.strokeRect(x, y, w, h); }
+  else if (hovered) { ctx.strokeStyle = '#dda0dd'; ctx.lineWidth = 2; ctx.strokeRect(x, y, w, h); }
+}
+
+// Dígitos LP con life_lp_123.png (10 glifos 22x30, alineados a X=222).
+// Under la full-bleed, los dígitos son hijos del detail.bg → se estiran
+// con sx/sy (igual que los canisters pintados).
+function drawLp(ui: UI, game: Game, lp: number, top: number): void {
+  const { ctx } = ui;
+  const topS = top;
+  const clamped = Math.max(0, Math.min(99999, lp));
+  const text = String(clamped);
+  const img = getImage(ui, game, 'chrome/life_lp_123.png');
+  if (!img) {
+    drawText(ctx, text, SX(LP_RIGHT - 5 * LP_DIGIT_W), SY(topS) + SS(22), '#0f0', SS(20));
+    return;
+  }
+  const cellW = img.naturalWidth / 10;
+  const first = 5 - text.length;
+  for (let k = 0; k < text.length; k++) {
+    const d = text.charCodeAt(k) - 48;
+    const slot = first + k;
+    const left = SX(LP_RIGHT - 5 * LP_DIGIT_W + slot * LP_DIGIT_W);
+    ctx.drawImage(img, d * cellW, 0, cellW, img.naturalHeight, left, topS, SX(LP_DIGIT_W), SY(LP_DIGIT_H));
+  }
+}
+
+function drawCrystal(ui: UI, game: Game, lp: number, rect: { x: number; y: number; w: number; h: number }): void {
+  const { ctx } = ui;
+  const r = slotRect(rect);
+  // Kaiba/Joey no traen lp_crystal en su Data.dat: el arte es el mismo (fallback).
+  const crystal = getImage(ui, game, 'chrome/life_lp_crystal.png') ?? getImage(ui, Game.Yugi, 'chrome/life_lp_crystal.png');
+  // Líquido azul bajo el cristal (nivel lp/8000, sube desde abajo).
+  const frac = Math.max(0, Math.min(1, lp / 8000));
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(r.x + r.w / 2, r.y + r.h / 2, r.w * 0.34, r.h * 0.34, 0, 0, Math.PI * 2);
+  ctx.clip();
+  const innerH = r.h * 0.34 * 2;
+  const fillH = innerH * frac;
+  const bottom = r.y + r.h / 2 + r.h * 0.34;
+  const grad = ctx.createLinearGradient(0, bottom - fillH, 0, bottom);
+  grad.addColorStop(0, 'rgba(90,160,255,0.9)');
+  grad.addColorStop(1, 'rgba(10,30,110,0.95)');
+  ctx.fillStyle = frac > 0 ? grad : 'rgba(5,10,40,0.9)';
+  ctx.fillRect(r.x, bottom - fillH, r.w, fillH);
+  ctx.restore();
+  if (crystal) ctx.drawImage(crystal, r.x, r.y, r.w, r.h);
+}
+
+// Glifos de fuente bitmap (7x10 estirados a 7x12) con fallback de texto.
+function drawGlyphRow(ui: UI, sheet: HTMLImageElement | null, str: string, cx: number, top: number, gw: number, sheetH: number, drawH: number, startX: number): void {
+  const { ctx } = ui;
+  if (!sheet) {
+    drawText(ctx, str, cx + startX, top + drawH, '#fff', 12);
+    return;
+  }
+  for (let i = 0; i < str.length; i++) {
+    const d = str.charCodeAt(i) - 48;
+    if (d < 0 || d > 9) continue;
+    ctx.drawImage(sheet, d * gw, 0, gw, sheetH, startX + i * gw, top, gw, drawH);
+  }
+}
+
+function drawStats(ui: UI, game: Game, slot: { x: number; y: number; w: number; h: number }, atk: number, def: number): void {
+  const { ctx } = ui;
+  const cx = slot.x + slot.w / 2;
+  const top = slot.y + slot.h - 11 * SC_Y;
+  const atkSheet = getImage(ui, game, 'chrome/font_duel_fontm_b.png');
+  const defSheet = getImage(ui, game, 'chrome/font_duel_fontm_r.png');
+  const slashSheet = getImage(ui, game, 'chrome/font_duel_fontm_k.png');
+  if (!atkSheet || !defSheet || !slashSheet) {
+    ctx.fillStyle = '#fff';
+    ctx.font = `bold ${SS(12)}px monospace`;
+    ctx.shadowColor = '#000';
+    ctx.shadowBlur = 2;
+    const line = `${atk} / ${def}`;
+    ctx.fillText(line, cx - ctx.measureText(line).width / 2, top + SS(11));
+    ctx.shadowBlur = 0;
+    return;
+  }
+  drawGlyphRow(ui, atkSheet, String(atk), cx, top, SS(7), 10, SS(12), cx - SS(35));
+  ctx.drawImage(slashSheet, 10 * 7, 0, 7, 10, cx - SS(3), top, SS(7), SS(12));
+  drawGlyphRow(ui, defSheet, String(def), cx, top, SS(7), 10, SS(12), cx + SS(3));
+}
+
+// Mini sprite 50x72 en zona (defensa rotada 90°), dorsal anclado abajo.
+function drawMiniCard(ui: UI, game: Game, cardId: number, slot: { x: number; y: number; w: number; h: number }, faceUp: boolean, rotated: boolean, selected: boolean): void {
+  const { ctx } = ui;
+  const rect = zoneCardRect(slot, faceUp, rotated);
+  const miniBack = getImage(ui, game, 'mini/back.png');
+  const img = faceUp ? ensureMiniImage(ui, game, cardId) : miniBack;
+  const bmp = img && img.complete && img.naturalWidth > 0 ? img : null;
+  ctx.save();
+  if (selected) { ctx.shadowColor = '#ffe050'; ctx.shadowBlur = 8; }
+  if (bmp) {
+    if (rotated) {
+      ctx.translate(rect.x + rect.w / 2, rect.y + rect.h / 2);
+      ctx.rotate(Math.PI / 2);
+      const w = bmp.naturalWidth;
+      const h = bmp.naturalHeight;
+      const scale = Math.min(72 / h, 50 / w);
+      ctx.drawImage(bmp, -w * scale / 2, -h * scale / 2, w * scale, h * scale);
+    } else {
+      ctx.drawImage(bmp, rect.x, rect.y, rect.w, rect.h);
+    }
+  } else {
+    drawRect(ctx, rect.x, rect.y, rect.w, rect.h, faceUp ? '#f5f5f5' : '#2b2b4a', true);
+    drawRect(ctx, rect.x, rect.y, rect.w, rect.h, '#000', false, 1);
+    if (faceUp) drawText(ctx, getCardName(cardId).slice(0, 8), rect.x + 2, rect.y + 12, '#000', 7);
+  }
+  ctx.restore();
+  if (selected) { ctx.strokeStyle = '#ffe050'; ctx.lineWidth = 3; ctx.strokeRect(rect.x, rect.y, rect.w, rect.h); }
+}
+
+function phaseIndex(phase: string): number {
+  const idx = PHASES.indexOf(phase as (typeof PHASES)[number]);
+  return idx >= 0 ? idx : 0;
+}
+
+// Píldoras medidas (phase.txt): x=207, y=49 paso 82, celda 40x90.
+// Columna x=40 = fase actual (blanqueada), fila según turno (azul/roja).
+// Son elementos de escala uniforme: tamaño ×sy, posiciones ×(sx,sy).
+function drawPhaseSpine(ui: UI, game: Game, phase: string, turnPlayer: Game): void {
+  const { ctx } = ui;
+  const current = phaseIndex(phase);
+  const labels = ['DP', 'SP', 'MP1', 'BP', 'MP2', 'EP'];
+  const ownTurn = turnPlayer === (ui.duelGame ?? turnPlayer);
+  for (let i = 0; i < 6; i++) {
+    const y = SY(PILL_TOP + PILL_STEP * i);
+    const x = SX(PILL_LEFT);
+    const active = i === current;
+    const sheet = getImage(ui, game, `chrome/phasebtn_s_${PHASE_CODES[i]}.png`);
+    if (sheet) {
+      const sx = active ? 40 : 0;
+      const sy = ownTurn ? 0 : 90;
+      ctx.drawImage(sheet, sx, sy, 40, 90, x, y, SS(40), SS(90));
+    } else {
+      drawRect(ctx, x, y, SS(40), SS(90), active ? '#ffd700' : '#3a2a1a', true);
+      drawRect(ctx, x, y, SS(40), SS(90), '#d4af37', false, 2);
+      drawText(ctx, labels[i], x + SS(6), y + SS(54), active ? '#000' : '#ffd700', SS(13));
+    }
+  }
+}
+
+function drawPhaseBanner(ui: UI, game: Game, phase: string, ownTurn: boolean): void {
+  const code = PHASE_CODES[Math.min(5, phaseIndex(phase))];
+  const banner = getImage(ui, game, `chrome/phase_${code}_${ownTurn ? 'b' : 'r'}.png`);
+  if (banner) {
+    const w = SS(banner.naturalWidth);
+    const h = SS(banner.naturalHeight);
+    ui.ctx.drawImage(banner, SX(BANNER_CX) - w / 2, SY(BANNER_CY) - h / 2, w, h);
+  }
+}
+
+// --- Render -----------------------------------------------------------------
+
+export function render(ui: UI): void {
+  const { ctx, screen, duel } = ui;
+  ctx.clearRect(0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
+
+  if (screen === 'select') {
+    renderSelect(ui);
+    return;
+  }
+  if (screen === 'menu' || screen === 'duelSub') {
+    renderMenu(ui, screen === 'duelSub');
+    if (ui.soonMsg) drawSoon(ui, ui.soonMsg);
+    return;
+  }
+  if (screen === 'rps') {
+    renderRps(ui);
+    return;
+  }
+  if (screen === 'options') {
+    renderOptions(ui);
+    return;
+  }
+  if (screen === 'deck') {
+    renderDeckEditor(ui);
+    return;
+  }
+  if (screen === 'collection') {
+    renderCollection(ui);
+    return;
+  }
+  if (screen === 'tournament') {
+    renderTournament(ui);
+    return;
+  }
+  if (!duel) return;
+  renderDuel(ui, duel);
+}
+
+function centerText(ctx: CanvasRenderingContext2D, text: string, cx: number, y: number, color: string, size: number, bold = false) {
+  ctx.fillStyle = color;
+  ctx.font = `${bold ? 'bold ' : ''}${size}px monospace`;
+  ctx.fillText(text, cx - ctx.measureText(text).width / 2, y);
+}
+
+// Placa tipo menú del original: relleno bronce translúcido, doble filete dorado.
+function titleButton(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, label: string, state: 'idle' | 'hover' | 'selected' | 'disabled') {
+  const cx = x + w / 2;
+  if (state === 'selected') {
+    const grad = ctx.createLinearGradient(x, y, x, y + h);
+    grad.addColorStop(0, '#f5d76e');
+    grad.addColorStop(0.5, '#d4af37');
+    grad.addColorStop(1, '#a87f1a');
+    drawRect(ctx, x, y, w, h, grad);
+    drawRect(ctx, x, y, w, h, '#fff2b8', false, 2);
+    centerText(ctx, label, cx, y + h / 2 + 6, '#241700', 17, true);
+    return;
+  }
+  drawRect(ctx, x, y, w, h, state === 'hover' ? 'rgba(52,34,14,0.92)' : 'rgba(18,10,4,0.82)', true);
+  drawRect(ctx, x, y, w, h, state === 'disabled' ? '#6b5a2a' : '#d4af37', false, state === 'hover' ? 3 : 2);
+  drawRect(ctx, x + 3, y + 3, w - 6, h - 6, state === 'disabled' ? '#6b5a2a' : 'rgba(212,175,55,0.35)', false, 1);
+  centerText(ctx, label, cx, y + h / 2 + 6, state === 'disabled' ? '#8a7a45' : '#ffd700', 16, state === 'hover');
+}
+
+function renderSelect(ui: UI): void {
+  const { ctx } = ui;
+  const game = ui.selectedGame ?? Game.Yugi;
+  const title = getImage(ui, game, 'chrome/title_bg.png') ?? getImage(ui, game, 'chrome/title.png');
+  if (title) {
+    ctx.drawImage(title, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
+  } else {
+    drawRect(ctx, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT, '#2b1a10');
+    drawRect(ctx, 0, 0, SURFACE_WIDTH, 60, '#1a0f08', true);
+    drawRect(ctx, 0, SURFACE_HEIGHT - 60, SURFACE_WIDTH, 60, '#1a0f08', true);
+    centerText(ctx, 'YU-GI-OH! POWER OF CHAOS', SURFACE_WIDTH / 2, SS(170), '#ffd700', SS(34), true);
+  }
+  // Logo overlay: solo Kaiba lo necesita (el fondo title_e viene sin
+  // texto; Yugi/Joey lo traen horneado y el overlay duplicaba).
+  const selectLogo = game === Game.Kaiba ? getImage(ui, game, 'chrome/title_logo.png') : null;
+  if (selectLogo) {
+    const w = Math.min(selectLogo.naturalWidth * SC_X, 512);
+    ctx.drawImage(selectLogo, 640 - w / 2, 10, w, (w * selectLogo.naturalHeight) / selectLogo.naturalWidth);
+  }
+
+  // Vuelco oscuro detrás de la columna de botones para contraste con el arte,
+  // centrado en 640 (antes SX(x-30) con SS lo dejaba desplazado).
+  const shadeW = SS(TITLE_BTN.w + 60);
+  const shadeX = SURFACE_WIDTH / 2 - shadeW / 2;
+  const shade = ctx.createLinearGradient(shadeX, 0, shadeX + shadeW, 0);
+  shade.addColorStop(0, 'rgba(0,0,0,0)');
+  shade.addColorStop(0.25, 'rgba(10,5,0,0.55)');
+  shade.addColorStop(0.75, 'rgba(10,5,0,0.55)');
+  shade.addColorStop(1, 'rgba(0,0,0,0)');
+  drawRect(ctx, shadeX, SY(250), shadeW, SS(260), shade);
+
+  for (const g of TITLE_GAMES) {
+    const state = ui.selectedGame === g.id ? 'selected' : ui.hoveredGame === g.id ? 'hover' : 'idle';
+    titleButton(ctx, SX(TITLE_BTN.x), SY(g.y), SS(TITLE_BTN.w), SS(TITLE_BTN.h), g.name, state);
+  }
+  const duelar = ui.selectedGame === null ? 'disabled' : ui.hoveredDuelar ? 'hover' : 'idle';
+  titleButton(ctx, SX(TITLE_DUELAR.x), SY(TITLE_DUELAR.y), SS(TITLE_DUELAR.w), SS(TITLE_DUELAR.h), ui.selectedGame !== null ? 'ENTRAR' : 'ELEGÍ UN JUEGO', duelar);
+}
+
+// --- Menú por juego (TitleActivity: título + bloque menu_s_ani0 + glow) ---
+interface MenuRow { top: number; bottom: number; }
+interface GlowRect { left: number; top: number; right: number; bottom: number; }
+
+const MENU_BOUNDS: Record<string, number[]> = {
+  yugi: [0, 0.2802, 0.4333, 0.5802, 0.7354, 1],
+  kaiba: [0, 0.2458, 0.4125, 0.5792, 0.7458, 1],
+  joey: [0, 0.207, 0.394, 0.587, 0.783, 1],
+};
+const DUEL_BOUNDS_YUGI_KAIBA: Record<number, MenuRow> = {
+  [0]: { top: 0, bottom: 0.3356 },
+  [1]: { top: 0.3356, bottom: 0.5116 },
+  [2]: { top: 0.5116, bottom: 0.662 },
+  [3]: { top: 0.662, bottom: 1 },
+};
+const DUEL_ROWS_YUGI = [DUEL_BOUNDS_YUGI_KAIBA[0], DUEL_BOUNDS_YUGI_KAIBA[1], DUEL_BOUNDS_YUGI_KAIBA[2], DUEL_BOUNDS_YUGI_KAIBA[3]];
+const DUEL_ROWS_KAIBA: MenuRow[] = [
+  { top: 0, bottom: 0.3 },
+  { top: 0.3, bottom: 0.5 },
+  { top: 0.5, bottom: 0.6833 },
+  { top: 0.6833, bottom: 1 },
+];
+const DUEL_ROWS_JOEY: MenuRow[] = [
+  { top: 0, bottom: 0.186 },
+  { top: 0.186, bottom: 0.4 },
+  { top: 0.578, bottom: 0.784 },
+  { top: 0.784, bottom: 1 },
+];
+const MENU_GLOW: Record<string, GlowRect> = {
+  yugi: { left: 0.0144, top: 0.1125, right: 0.9885, bottom: 0.8833 },
+  kaiba: { left: -0.0086, top: 0.0833, right: 1.0086, bottom: 0.9083 },
+  joey: { left: 0, top: 0, right: 1, bottom: 1 },
+};
+const DUEL_GLOW: Record<string, GlowRect> = {
+  yugi: { left: 0, top: 0.162, right: 1, bottom: 0.8472 },
+  kaiba: { left: -0.0086, top: 0.0833, right: 1.0086, bottom: 0.9083 },
+  joey: { left: 0, top: 0, right: 1, bottom: 1 },
+};
+const MENU_ORIGINS: Record<string, { x: number; y: number }> = {
+  yugi: { x: 227, y: 331 },
+  kaiba: { x: 227, y: 330 },
+  joey: { x: 200, y: 320 },
+};
+const DUEL_ORIGINS: Record<string, { x: number; y: number }> = {
+  yugi: { x: 227, y: 343 },
+  kaiba: { x: 227, y: 330 },
+  joey: { x: 200, y: 320 },
+};
+const MENU_ENTRIES = ['Modo Duelo', 'Construcción de Deck', 'Lista de Cartas', 'Opciones', 'Salir'];
+const DUEL_ENTRIES: Record<string, string[]> = {
+  yugi: ['Duelo Individual', 'Torneo', 'Modo Repetición', 'Tutorial'],
+  kaiba: ['Duelo Individual', 'Torneo', 'Modo Repetición', 'Tutorial'],
+  joey: ['Duelo Individual', 'Torneo', 'Modo Repetición', 'Duelo LAN entre 2 jugadores'],
+};
+
+function menuRowsFor(key: string, submenu: boolean): MenuRow[] {
+  if (!submenu) {
+    const b = MENU_BOUNDS[key] ?? MENU_BOUNDS.yugi;
+    return [0, 1, 2, 3, 4].map((i) => ({ top: b[i], bottom: b[i + 1] }));
+  }
+  if (key === 'joey') return DUEL_ROWS_JOEY;
+  if (key === 'kaiba') return DUEL_ROWS_KAIBA;
+  return DUEL_ROWS_YUGI;
+}
+
+// Colocación del bloque (placeBlock de Android): ancho×sx, alto por aspecto,
+// cap al fondo con margen 24, y centro horizontal = centro de pantalla (640).
+function menuBlockPlacement(block: HTMLImageElement, origin: { x: number; y: number }): { x: number; y: number; w: number; h: number } {
+  let W = block.naturalWidth * SC_X;
+  let H = block.naturalHeight * SC_X;
+  const by = SY(origin.y);
+  const budget = SURFACE_HEIGHT - by - 24 * SC_Y;
+  if (budget > 0 && H > budget) {
+    H = budget;
+    W = (H * block.naturalWidth) / block.naturalHeight;
+  }
+  const cx = SURFACE_WIDTH / 2; // 640
+  return { x: cx - W / 2, y: by, w: W, h: H };
+}
+
+function renderMenu(ui: UI, submenu: boolean): void {
+  const { ctx } = ui;
+  const game = ui.menuGame ?? Game.Yugi;
+  const key = gameKey(game);
+  const bg = getImage(ui, game, 'chrome/title_bg.png') ?? getImage(ui, game, 'chrome/title.png');
+  if (bg) ctx.drawImage(bg, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
+  else drawRect(ctx, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT, '#1a1410');
+  // Logo overlay: solo Kaiba (su fondo no trae el texto; Yugi/Joey sí lo hornean).
+  const logo = game === Game.Kaiba ? getImage(ui, game, 'chrome/title_logo.png') : null;
+  if (logo) {
+    const w = Math.min(logo.naturalWidth * SC_X / 1, 512);
+    ctx.drawImage(logo, 640 - w / 2, 10, w, w * logo.naturalHeight / logo.naturalWidth);
+  }
+
+  const blockRel = submenu
+    ? (key === 'joey' ? 'chrome/menu_duel_joey.png' : 'chrome/menu_duel.png')
+    : 'chrome/menu_main.png';
+  const block = getImage(ui, game, blockRel);
+  const press = getImage(ui, game, 'chrome/menu_main_press.png') ?? getImage(ui, game, 'chrome/menu_duel_press.png');
+  const glowRect = submenu ? (DUEL_GLOW[key] ?? DUEL_GLOW.yugi) : (MENU_GLOW[key] ?? MENU_GLOW.yugi);
+  const origin = submenu ? (DUEL_ORIGINS[key] ?? DUEL_ORIGINS.yugi) : (MENU_ORIGINS[key] ?? MENU_ORIGINS.yugi);
+  const rows = menuRowsFor(key, submenu);
+
+  if (block) {
+    const place = menuBlockPlacement(block, origin);
+    const { w: W, h: H, x: bx, y: by } = place;
+    ctx.drawImage(block, bx, by, W, H);
+    // Glow de press: recorte de la fila sobre el ani1, igual que el original.
+    const glow = ui.pressGlow;
+    if (glow && glow.submenu === submenu && glow.row < rows.length && performance.now() < glow.until && press) {
+      const row = rows[glow.row];
+      const span = Math.max(1e-6, glowRect.bottom - glowRect.top);
+      const s0 = Math.max(0, Math.min(1, (row.top - glowRect.top) / span));
+      const s1 = Math.max(s0, Math.min(1, (row.bottom - glowRect.top) / span));
+      const gw = press.naturalWidth;
+      const gh = press.naturalHeight;
+      ctx.drawImage(
+        press,
+        0, s0 * gh, gw, (s1 - s0) * gh,
+        bx + glowRect.left * W, by + row.top * H,
+        (glowRect.right - glowRect.left) * W, (row.bottom - row.top) * H,
+      );
+    }
+  } else {
+    // Fallback: columna de botones de texto en el ancla.
+    const labels = submenu ? (DUEL_ENTRIES[key] ?? DUEL_ENTRIES.yugi) : MENU_ENTRIES;
+    const bx = SX(origin.x);
+    const by = SY(origin.y);
+    labels.forEach((label, i) => {
+      const y = by + i * 52 * SC_Y;
+      const state = ui.pressGlow && ui.pressGlow.submenu === submenu && ui.pressGlow.row === i && performance.now() < ui.pressGlow.until ? 'selected' : 'idle';
+      titleButton(ctx, bx, y, SS(240), SS(48), label, state);
+    });
+  }
+  drawText(ctx, submenu ? 'Volvé con Escape' : 'Elige un modo', SS(12), SS(20), 'rgba(255,255,255,0.7)', SS(12));
+}
+
+function drawSoon(ui: UI, msg: string): void {
+  const { ctx } = ui;
+  drawRect(ctx, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT, 'rgba(0,0,0,0.65)', true);
+  drawRect(ctx, 200, 210, 400, 160, '#241a10', true);
+  drawRect(ctx, 200, 210, 400, 160, '#d4af37', false, 3);
+  centerText(ctx, 'Próximamente', 400, 250, '#ffd700', 20);
+  ctx.fillStyle = '#fff';
+  ctx.font = '12px monospace';
+  wrapText(ctx, msg, 220, 275, 360, 16, 4);
+  centerText(ctx, 'Clic o espacio para cerrar', 400, 355, '#d4af37', 12);
+}
+
+// --- RPS-lite (Piedra, papel o tijera; el ganador empieza) ---
+const RPS_NAMES = ['Piedra', 'Papel', 'Tijera'];
+const RPS_BTNS = [
+  { x: 400, y: 230, w: 90, h: 44 },
+  { x: 505, y: 230, w: 90, h: 44 },
+  { x: 610, y: 230, w: 90, h: 44 },
+];
+
+function renderRps(ui: UI): void {
+  const { ctx } = ui;
+  const game = ui.menuGame ?? Game.Yugi;
+  const bg = getImage(ui, game, 'chrome/title_bg.png') ?? getImage(ui, game, 'chrome/title.png');
+  if (bg) ctx.drawImage(bg, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
+  else drawRect(ctx, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT, '#1a1410');
+  centerText(ctx, 'PIEDRA · PAPEL · TIJERA', 640, SS(180), '#ffd700', SS(22), true);
+  centerText(ctx, 'El ganador empieza el duelo', 640, SS(205), '#fff', SS(13));
+  RPS_BTNS.forEach((b, i) => {
+    const state = ui.rpsPhase === 'done' && ui.rpsChoice === i ? 'selected' : 'idle';
+    titleButton(ctx, SX(b.x), SY(b.y), SS(b.w), SS(b.h), RPS_NAMES[i], state);
+  });
+  if (ui.rpsPhase === 'done') {
+    const msg = ui.rpsMsg;
+    centerText(ctx, msg, 640, SS(320), '#fff', SS(15), true);
+  } else if (ui.rpsMsg) {
+    centerText(ctx, ui.rpsMsg, 640, SS(320), '#ffd700', SS(14));
+  }
+  drawText(ctx, 'La computadora ya eligió', SX(330), SY(350), '#ccc', SS(12));
+}
+
+// Opciones (Opciones del original: dificultad 1-9, Full Deck, mute).
+const OPT_LEVEL_BTN: Record<number, { x: number; y: number; w: number; h: number }> = {
+  [-1]: { x: 290, y: 300, w: 50, h: 40 },
+  1: { x: 350, y: 300, w: 50, h: 40 },
+};
+const OPT_FULL = { x: 290, y: 380, w: 220, h: 40 };
+const OPT_BACK = { x: 250, y: 470, w: 300, h: 42 };
+
+function renderOptions(ui: UI): void {
+  const { ctx } = ui;
+  const game = ui.menuGame ?? Game.Yugi;
+  const key = gameKey(game);
+  const bg = getImage(ui, game, 'chrome/title_bg.png') ?? getImage(ui, game, 'chrome/title.png');
+  if (bg) ctx.drawImage(bg, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
+  else drawRect(ctx, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT, '#1a1410');
+  const options = loadOptions();
+  const opt = options[key];
+  centerText(ctx, 'OPCIONES', 640, SS(110), '#ffd700', SS(26), true);
+  centerText(ctx, `Dificultad IA: ${opt.level}`, 640, SS(250), '#fff', SS(17));
+  titleButton(ctx, SX(290), SY(290), SS(60), SS(44), '◄', 'idle');
+  titleButton(ctx, SX(450), SY(290), SS(60), SS(44), '►', 'idle');
+  centerText(ctx, String(opt.level), SX(425), SS(322), '#ffd700', SS(20), true);
+  const fullLabel = `Full Deck (cartas de los 3 juegos): ${opt.fullDeck ? 'SÍ' : 'NO'}`;
+  titleButton(ctx, SX(290), SY(380), SS(220), SS(40), fullLabel, 'idle');
+  if (key !== 'joey') centerText(ctx, 'Full Deck es opción de Joey en el original', 640, SS(430), '#aaa', SS(11));
+  drawText(ctx, 'Silenciar sonido: no aplica en el port web (sin audio)', SX(240), SY(455), '#888', SS(11));
+  titleButton(ctx, SX(250), SY(495), SS(300), SS(42), 'VOLVER', 'idle');
+}
+
+// ===== Constructor de deck: paridad con el original (S11Frame) ==============
+// Geometría del frame 800x600 (medida del original). Posiciones SX/SY, tamaños SS.
+const DECK_GRID = { x0: 266, y0: 26, cols: 10, rows: 4, tileW: 39, tileH: 68, pitchX: 39, pitchY: 95 } as const;
+const DECK_PAGE_SIZE = 40;
+const DECK_COUNTER = { x0: 222, x1: 256, y0: 53, pitch: 47, h: 47, plateTop: 22, plateH: 25 } as const;
+const DECK_TOTAL = { x0: 222, y0: 331, x1: 256, y1: 378 } as const;
+const DECK_TOTAL_PLATE = { x0: 222, y0: 354, x1: 256, y1: 379 } as const;
+const DECK_SIDE = { x0: 222, y0: 460, x1: 256, y1: 485 } as const;
+const DECK_FUSION = { x0: 222, y0: 566, x1: 256, y1: 591 } as const;
+const DECK_FUSION_MINI = { x0: 264, y0: 543, x1: 306, y1: 600 } as const;
+const DECK_LATERAL = { x0: 688, y0: 4, x1: 722, y1: 32 } as const;
+const DECK_PAGER = {
+  prev: { x0: 266, y0: 406, x1: 304, y1: 434 },
+  label: { x0: 308, y0: 406, x1: 408, y1: 434 },
+  next: { x0: 412, y0: 406, x1: 450, y1: 434 },
+} as const;
+const DECK_GEMS = { x0: 660, y0: 34, x1: 769, y1: 58 } as const;
+const DECK_TRUNK = {
+  box: { x0: 690, y0: 64, x1: 800, y1: 600 },
+  panel: { x0: 690, y0: 64, x1: 800, y1: 600 },
+  track: { x0: 776, y0: 63, x1: 792, y1: 568 },
+  up: { x0: 776, y0: 49, x1: 792, y1: 63 },
+  down: { x0: 776, y0: 568, x1: 792, y1: 582 },
+  rowH: 54, rowPitch: 56, rowW: 79,
+} as const;
+const DECK_LEFT = {
+  art: { x0: 0, y0: 0, x1: 217, y1: 600 },
+  vortex: { x0: 18, y0: 98, x1: 202, y1: 378 },
+  brown: { x0: 18, y0: 386, x1: 202, y1: 540 },
+  clip: { x0: 18, y0: 98, x1: 202, y1: 540 },
+  title: { x0: 18, y0: 8, x1: 219, y1: 54 },
+  wallpaper: { x0: 217, y0: 0, x1: 691, y1: 600 },
+} as const;
+const DECK_DIALOG = {
+  success: { x0: 207, y0: 256, x1: 593, y1: 344 },
+  successOk: { x0: 362, y0: 312, x1: 437, y1: 332 },
+  warning: { x0: 53, y0: 45, x1: 397, y1: 237 },
+  warningMsg: { x0: 78, y0: 100, x1: 353, y1: 195 },
+  warningOk: { x0: 188, y0: 203, x1: 263, y1: 223 },
+  warningForce: { x0: 278, y0: 203, x1: 353, y1: 223 },
+} as const;
+// EXPORTAR/IMPORTAR/ATRÁS (Games.deckButtons): 95x28 / 95x28 / 95x39.
+const DECK_BUTTONS: Record<string, { ex: number; ey: number; ix: number; iy: number; bx: number; by: number }> = {
+  yugi: { ex: 7, ey: 59, ix: 112, iy: 59, bx: 60, by: 553 },
+  kaiba: { ex: 17, ey: 55, ix: 107, iy: 55, bx: 60, by: 553 },
+  joey: { ex: 10, ey: 59, ix: 112, iy: 59, bx: 61, by: 548 },
+};
+// Gemas de atributo (S11Frame.attrGems): TODOS + seis orbes + ABC.
+const DECK_GEM_LIST: Array<[string | null, string]> = [
+  [null, '#B8B0A0'],
+  ['Dark', '#6A2D91'],
+  ['Light', '#FFD24A'],
+  ['Earth', '#B8860B'],
+  ['Water', '#3A7BD5'],
+  ['Fire', '#D5483A'],
+  ['Wind', '#4CAF50'],
+];
+const DECK_GAME_LABELS: Record<string, string> = {
+  yugi: 'Yugi the Destiny',
+  kaiba: 'Kaiba the Revenge',
+  joey: 'Joey the Passion',
+};
+const DECK_CATS: DeckCategory[] = ['NORMAL', 'EFECTO', 'MAGIA', 'TRAMPA', 'RITUAL'];
+
+interface DeckRect { x: number; y: number; w: number; h: number }
+
+function deckRect(r: { x0: number; y0: number; x1: number; y1: number }): DeckRect {
+  return { x: SX(r.x0), y: SY(r.y0), w: SX(r.x1 - r.x0), h: SY(r.y1 - r.y0) };
+}
+
+function deckGame(ui: UI): Game {
+  return ui.menuGame ?? Game.Yugi;
+}
+
+/** Contadores que el browser muestra/agrega (mazo vs lateral vs fusión). */
+function deckBrowserCounts(ui: UI): Map<number, number> {
+  if (ui.deckSideMode) return ui.sideCounts;
+  if (ui.deckCategory === 'FUSION') return ui.fusionCounts;
+  return ui.deckCounts;
+}
+
+function deckOrdered(ui: UI): number[] {
+  const out: number[] = [];
+  for (const [id, count] of deckBrowserCounts(ui)) {
+    for (let i = 0; i < count; i++) out.push(id);
+  }
+  return out;
+}
+
+/** Rejilla central: el mazo actual (sin fusión, que tiene su propia pila). */
+function deckMainOrdered(ui: UI, maps: EditorMaps): number[] {
+  const ordered = deckOrdered(ui);
+  if (ui.deckSideMode) return ordered;
+  return ordered.filter((id) => DeckEditorPresenter.sectionOf(maps.typeById.get(id), maps.subTypeById.get(id)) !== 'FUSION');
+}
+
+function deckShowDetail(ui: UI): number | null {
+  return ui.deckDetail ?? ui.deckSelected;
+}
+
+function deckSum(counts: Map<number, number>): number {
+  let sum = 0;
+  for (const n of counts.values()) sum += n;
+  return sum;
+}
+
+function drawFitCenter(ctx: CanvasRenderingContext2D, img: HTMLImageElement, r: DeckRect): void {
+  const scale = Math.min(r.w / img.naturalWidth, r.h / img.naturalHeight);
+  const w = img.naturalWidth * scale;
+  const h = img.naturalHeight * scale;
+  ctx.drawImage(img, r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h);
+}
+
+/** Init de entrada al constructor (equivalente a onCreate de DeckEditorActivity). */
+function deckEntryInit(ui: UI, game: Game): void {
+  if (ui.deckInitGame === game) return;
+  ui.deckInitGame = game;
+  const working = loadWorkingDeck(game);
+  ui.deckCounts = working.deckCounts;
+  ui.fusionCounts = working.fusionCounts;
+  ui.sideCounts = working.sideCounts;
+  ui.deckLoaded = working.loadedDeck;
+  ui.deckCategory = 'TODAS';
+  ui.deckSideMode = false;
+  ui.deckPage = 0;
+  ui.deckAttr = null;
+  ui.deckAbc = true;
+  ui.deckSelected = null;
+  ui.deckDetail = null;
+  ui.deckCollapsed = true;
+  ui.deckScroll = 0;
+  ui.deckLastTap = null;
+  ui.deckDrag = null;
+  ui.deckSwipe = null;
+  ui.deckDialog = null;
+  topUpCollection(ui.deckCounts, ui.fusionCounts, ui.sideCounts);
+  deckMaybeCrossGame(ui, game);
+}
+
+/** S10: avisa si el mazo cargado pertenece a otro juego. */
+function deckMaybeCrossGame(ui: UI, game: Game): void {
+  const deck = ui.deckLoaded;
+  if (!deck) return;
+  const key = gameKey(game);
+  if (deck.game === key) return;
+  const masks = poolMaskById();
+  const bit = gameBit(game);
+  const validation = DeckValidator.validate(deck.cards, masks, bit);
+  const sideValidation = DeckValidator.validateSide(deck.side, masks, bit);
+  const from = DECK_GAME_LABELS[deck.game] ?? deck.game;
+  const here = DECK_GAME_LABELS[key] ?? key;
+  let message = `Este mazo está guardado para ${from}.`;
+  if (validation.ok && sideValidation.ok) {
+    message += `\n\nTodas sus cartas son legales en ${here}, así que se cargá tal cual.`;
+  } else {
+    message += `\n\nEs ilegal en ${here}:`;
+    if (!validation.ok) message += `\n\n${validation.message}`;
+    if (!sideValidation.ok) message += `\n\n${sideValidation.message}`;
+  }
+  ui.deckDialog = {
+    kind: 'crossgame',
+    title: 'Mazo de otro juego',
+    message,
+    withForce: false,
+    onOk: () => { ui.deckDialog = null; },
+    onDiscard: () => {
+      ui.deckCounts = new Map();
+      ui.fusionCounts = new Map();
+      ui.sideCounts = new Map();
+      ui.deckLoaded = null;
+      ui.deckDialog = null;
+    },
+  };
+}
+
+function renderDeckEditor(ui: UI): void {
+  const { ctx } = ui;
+  const game = deckGame(ui);
+  const key = gameKey(game);
+  const maps = editorMaps(game);
+  deckEntryInit(ui, game);
+
+  const leftArt = getImage(ui, game, 'chrome/deck_left.png');
+  const wallpaper = getImage(ui, game, 'chrome/deck_wallpaper.png');
+
+  // 1. Pergamino base + papel tapiz + columna izquierda (kabegami_l).
+  drawRect(ctx, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT, '#EAD5A8', true);
+  if (wallpaper) {
+    const r = deckRect(DECK_LEFT.wallpaper);
+    ctx.drawImage(wallpaper, r.x, r.y, r.w, r.h);
+  }
+  if (leftArt) {
+    const r = deckRect(DECK_LEFT.art);
+    ctx.drawImage(leftArt, r.x, r.y, r.w, r.h);
+  } else {
+    const r = deckRect(DECK_LEFT.art);
+    drawRect(ctx, r.x, r.y, r.w, r.h, '#D8A858', true);
+  }
+  // 2. Vortex (dorso) siempre visible.
+  const back = getImage(ui, game, 'cards/back.png');
+  if (back) {
+    const r = deckRect(DECK_LEFT.vortex);
+    ctx.drawImage(back, r.x, r.y, r.w, r.h);
+  }
+  // 3. Fallbacks si no cargó el arte izquierdo.
+  if (!leftArt) {
+    const r = deckRect(DECK_LEFT.brown);
+    drawRect(ctx, r.x, r.y, r.w, r.h, '#5C3A1E', true);
+    renderDeckTitleFallback(ui);
+  }
+  // 4. Detalle de carta (panel izquierdo).
+  const showDetail = deckShowDetail(ui);
+  if (showDetail !== null) renderDeckDetail(ui, game, maps, showDetail);
+  // 5. Rejilla del mazo + pager.
+  renderDeckGrid(ui, game, maps);
+  renderDeckPager(ui, maps);
+  // 6. Contadores + lateral + gemas.
+  renderDeckCounters(ui, maps);
+  renderDeckLateral(ui, game);
+  renderDeckGems(ui, game);
+  // 7. Botones EXPORTAR/IMPORTAR/ATRÁS (solo fallback; el arte los trae).
+  if (!leftArt) renderDeckNavFallback(ui, game);
+  // 8. Baúl + franja derecha.
+  renderDeckTrunk(ui, game, maps);
+  renderDeckRightStrip(ui, game);
+  // 9. Diálogo + toast.
+  renderDeckDialog(ui, game);
+  renderDeckToast(ui);
+}
+
+function renderDeckTitleFallback(ui: UI): void {
+  const { ctx } = ui;
+  const r = deckRect(DECK_LEFT.title);
+  drawRect(ctx, r.x, r.y, r.w, r.h, '#3A3400', true);
+  drawRect(ctx, r.x, r.y, r.w, r.h, '#C8A040', false, 2);
+  ctx.save();
+  ctx.fillStyle = '#EDD988';
+  ctx.font = `bold ${SS(17)}px serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('Construcción de Deck', r.x + r.w / 2, r.y + r.h / 2);
+  ctx.restore();
+}
+
+function deckButton(ui: UI, x: number, y: number, w: number, h: number, label: string, size = 10): void {
+  const { ctx } = ui;
+  const r = { x: SX(x), y: SY(y), w: SX(w), h: SY(h) };
+  drawRect(ctx, r.x, r.y, r.w, r.h, '#E8C89A5C', true);
+  drawRect(ctx, r.x, r.y, r.w, r.h, '#6B3A12', false, 2);
+  ctx.save();
+  ctx.fillStyle = '#3A1004';
+  ctx.font = `bold ${SS(size)}px monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, r.x + r.w / 2, r.y + r.h / 2);
+  ctx.restore();
+}
+
+function renderDeckNavFallback(ui: UI, game: Game): void {
+  const b = DECK_BUTTONS[gameKey(game)] ?? DECK_BUTTONS.yugi;
+  deckButton(ui, b.ex, b.ey, 95, 28, 'EXPORTAR');
+  deckButton(ui, b.ix, b.iy, 95, 28, 'IMPORTAR');
+  deckButton(ui, b.bx, b.by, 95, 39, 'ATRÁS');
+}
+
+function renderDeckGrid(ui: UI, game: Game, maps: EditorMaps): void {
+  const { ctx } = ui;
+  const mainOrdered = deckMainOrdered(ui, maps);
+  const pages = DeckEditorPresenter.pageCount(mainOrdered.length, DECK_PAGE_SIZE);
+  if (ui.deckPage >= pages) ui.deckPage = pages - 1;
+  const grid = deckRect({
+    x0: DECK_GRID.x0,
+    y0: DECK_GRID.y0,
+    x1: DECK_GRID.x0 + DECK_GRID.cols * DECK_GRID.pitchX,
+    y1: DECK_GRID.y0 + DECK_GRID.rows * DECK_GRID.pitchY,
+  });
+  if (mainOrdered.length === 0) {
+    ctx.save();
+    ctx.fillStyle = '#5A1E08';
+    ctx.font = `${SS(12)}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const msg = ui.deckSideMode ? 'Mazo lateral vacío.' : 'El mazo está vacío: toca una carta del bañl para agregarla.';
+    ctx.fillText(msg, grid.x + grid.w / 2, grid.y + grid.h / 2);
+    ctx.restore();
+    return;
+  }
+  const pageCards = DeckEditorPresenter.pageSlice(mainOrdered, ui.deckPage, DECK_PAGE_SIZE);
+  for (let index = 0; index < pageCards.length; index++) {
+    const col = index % DECK_GRID.cols;
+    const row = Math.floor(index / DECK_GRID.cols);
+    const x0 = DECK_GRID.x0 + col * DECK_GRID.pitchX;
+    const y0 = DECK_GRID.y0 + row * DECK_GRID.pitchY;
+    const r = deckRect({ x0, y0, x1: x0 + DECK_GRID.tileW, y1: y0 + DECK_GRID.tileH });
+    const id = pageCards[index];
+    const full = ensureCardImage(ui, game, id);
+    const mini = ensureMiniImage(ui, game, id);
+    const img = full && full.complete && full.naturalWidth > 0 ? full : mini;
+    if (img && img.complete && img.naturalWidth > 0) ctx.drawImage(img, r.x, r.y, r.w, r.h);
+    else drawRect(ctx, r.x, r.y, r.w, r.h, '#16100A', true);
+  }
+}
+
+function renderDeckPager(ui: UI, maps: EditorMaps): void {
+  const { ctx } = ui;
+  const mainOrdered = deckMainOrdered(ui, maps);
+  const pages = DeckEditorPresenter.pageCount(mainOrdered.length, DECK_PAGE_SIZE);
+  const label = `${ui.deckPage + 1} / ${pages}`;
+  const prev = DECK_PAGER.prev;
+  const next = DECK_PAGER.next;
+  const lab = DECK_PAGER.label;
+  deckButton(ui, prev.x0, prev.y0, prev.x1 - prev.x0, prev.y1 - prev.y0, '▲', 20);
+  deckButton(ui, next.x0, next.y0, next.x1 - next.x0, next.y1 - next.y0, '▼', 20);
+  const r = deckRect(lab);
+  drawRect(ctx, r.x, r.y, r.w, r.h, '#F0F1DCB0', true);
+  drawRect(ctx, r.x, r.y, r.w, r.h, '#8A6234', false, 1);
+  ctx.save();
+  ctx.fillStyle = '#3A1004';
+  ctx.font = `bold ${SS(10)}px monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, r.x + r.w / 2, r.y + r.h / 2);
+  ctx.restore();
+}
+
+function deckCountText(ui: UI, text: string, r: DeckRect, size: number): void {
+  const { ctx } = ui;
+  ctx.save();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `bold ${SS(size)}px monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = '#000000';
+  ctx.shadowBlur = 2;
+  ctx.shadowOffsetX = 1;
+  ctx.shadowOffsetY = 1;
+  ctx.fillText(text, r.x + r.w / 2, r.y + r.h / 2);
+  ctx.restore();
+}
+
+function renderDeckCounters(ui: UI, maps: EditorMaps): void {
+  const { ctx } = ui;
+  const counts = DeckEditorPresenter.categoryCounts(ui.deckCounts, maps.typeById, maps.subTypeById);
+  for (let i = 0; i < DECK_CATS.length; i++) {
+    const cat = DECK_CATS[i];
+    const plate = deckRect({
+      x0: DECK_COUNTER.x0,
+      y0: DECK_COUNTER.y0 + i * DECK_COUNTER.pitch + DECK_COUNTER.plateTop,
+      x1: DECK_COUNTER.x1,
+      y1: DECK_COUNTER.y0 + i * DECK_COUNTER.pitch + DECK_COUNTER.plateTop + DECK_COUNTER.plateH,
+    });
+    deckCountText(ui, String(counts.get(cat) ?? 0), plate, 16);
+  }
+  deckCountText(ui, String(counts.get('TODAS') ?? 0), deckRect(DECK_TOTAL_PLATE), 18);
+  deckCountText(ui, String(deckSum(ui.sideCounts)), deckRect(DECK_SIDE), 14);
+  deckCountText(ui, String(deckSum(ui.fusionCounts)), deckRect(DECK_FUSION), 14);
+  const fusionIds = [...ui.fusionCounts.keys()];
+  if (fusionIds.length > 0) {
+    const mini = ensureMiniImage(ui, deckGame(ui), fusionIds[0]);
+    if (mini && mini.complete && mini.naturalWidth > 0) {
+      drawFitCenter(ctx, mini, deckRect(DECK_FUSION_MINI));
+    }
+  }
+}
+
+function renderDeckLateral(ui: UI, game: Game): void {
+  const { ctx } = ui;
+  const r = deckRect(DECK_LATERAL);
+  const arrows = getImage(ui, game, 'chrome/deck_swap_arrows.png');
+  if (arrows) {
+    ctx.drawImage(arrows, r.x, r.y, r.w, r.h);
+    return;
+  }
+  drawRect(ctx, r.x, r.y, r.w, r.h, ui.deckSideMode ? '#F0B87830' : '#E8C89A5C', true);
+  drawRect(ctx, r.x, r.y, r.w, r.h, '#6B3A12', false, 2);
+  ctx.save();
+  ctx.fillStyle = '#3A1004';
+  ctx.font = `bold ${SS(9)}px monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('Lateral', r.x + r.w / 2, r.y + r.h / 2);
+  ctx.restore();
+}
+
+function renderDeckGems(ui: UI, game: Game): void {
+  const { ctx } = ui;
+  const orb = 11;
+  const gap = 1.5;
+  const abcW = 20;
+  const total = orb * 7 + gap * 6 + gap + abcW;
+  const x0 = DECK_GEMS.x0 + (DECK_GEMS.x1 - DECK_GEMS.x0 - total) / 2;
+  const top = DECK_GEMS.y0 + (DECK_GEMS.y1 - DECK_GEMS.y0 - orb) / 2;
+  for (let i = 0; i < DECK_GEM_LIST.length; i++) {
+    const [attr, color] = DECK_GEM_LIST[i];
+    const left = x0 + i * (orb + gap);
+    const r = deckRect({ x0: left, y0: top, x1: left + orb, y1: top + orb });
+    const active = ui.deckAttr === attr;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(r.x + r.w / 2, r.y + r.h / 2, r.w / 2, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.lineWidth = SS(active ? 3 : 1);
+    ctx.strokeStyle = active ? '#FFD24A' : 'rgba(0,0,0,0.35)';
+    ctx.stroke();
+    ctx.restore();
+  }
+  const abcLeft = x0 + 7 * (orb + gap);
+  const abcTop = DECK_GEMS.y0 + (DECK_GEMS.y1 - DECK_GEMS.y0 - 20) / 2;
+  const r = deckRect({ x0: abcLeft, y0: abcTop, x1: abcLeft + abcW, y1: abcTop + 20 });
+  drawRect(ctx, r.x, r.y, r.w, r.h, '#3A3A3A', true);
+  drawRect(ctx, r.x, r.y, r.w, r.h, ui.deckAbc ? '#FFD24A' : 'rgba(0,0,0,0.35)', false, ui.deckAbc ? 2 : 1);
+  ctx.save();
+  ctx.fillStyle = '#FFD24A';
+  ctx.font = `bold ${SS(9)}px serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('ABC', r.x + r.w / 2, r.y + r.h / 2);
+  ctx.restore();
+}
+
+function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxW: number): string[] {
+  const words = text.split(' ');
+  const lines: string[] = [];
+  let line = '';
+  for (const word of words) {
+    const test = line ? `${line} ${word}` : word;
+    if (ctx.measureText(test).width > maxW && line) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = test;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+/** Panel izquierdo de detalle (S19.33): arte + nombre + tipo + descripción + stats. */
+function renderDeckDetail(ui: UI, game: Game, maps: EditorMaps, id: number): void {
+  const { ctx } = ui;
+  const clip = deckRect(DECK_LEFT.clip);
+  const info = DeckEditorPresenter.detailInfo(id, maps.names, maps.typeById, maps.subTypeById, maps.atkById, maps.defById, maps.levelById, maps.descById);
+  const pad = SX(4);
+  // ✕ (cierra detalle y selección).
+  ctx.save();
+  ctx.fillStyle = '#FFD24A';
+  ctx.font = `${SS(13)}px monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('✕', clip.x + clip.w - pad - SX(10), clip.y + SY(2) + SS(7));
+  ctx.restore();
+  // Arte (FIT_CENTER, h280).
+  const art = { x: clip.x, y: clip.y + SY(18), w: clip.w, h: SY(280) };
+  const full = ensureCardImage(ui, game, id);
+  if (full && full.complete && full.naturalWidth > 0) drawFitCenter(ctx, full, art);
+  else {
+    drawRect(ctx, art.x, art.y, art.w, art.h, '#2b2b4a', true);
+    ctx.save();
+    ctx.fillStyle = '#FFD24A';
+    ctx.font = `bold ${SS(16)}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(info.name.slice(0, 20), art.x + art.w / 2, art.y + art.h / 2);
+    ctx.restore();
+  }
+  // Nombre (17px serif bold gold, 1 línea).
+  ctx.save();
+  ctx.fillStyle = '#FFD24A';
+  ctx.font = `bold ${SS(17)}px serif`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(info.name, clip.x + pad, clip.y + SY(306));
+  ctx.restore();
+  // Tipo (13px serif verde).
+  ctx.save();
+  ctx.fillStyle = '#33D933';
+  ctx.font = `${SS(13)}px serif`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(info.typeLabel, clip.x + pad, clip.y + SY(328));
+  ctx.restore();
+  // Descripción (13px serif blanca) + mini-scrollbar.
+  const desc = { x: clip.x + pad, y: clip.y + SY(344), w: clip.w - SX(16) - pad * 2, h: SY(75) };
+  const lineH = SS(16);
+  ctx.save();
+  ctx.font = `${SS(13)}px serif`;
+  const lines = wrapLines(ctx, info.description, desc.w);
+  const contentH = Math.max(1, lines.length * lineH);
+  ctx.beginPath();
+  ctx.rect(desc.x, desc.y, desc.w, desc.h);
+  ctx.clip();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  for (let i = 0; i < lines.length; i++) {
+    ctx.fillText(lines[i], desc.x, desc.y + i * lineH - ui.deckDescScroll);
+  }
+  ctx.restore();
+  // Mini-scrollbar (16x75): ▲ / track / thumb / ▼.
+  const strip = { x: clip.x + clip.w - SX(16), y: desc.y, w: SX(16), h: desc.h };
+  ctx.save();
+  ctx.fillStyle = '#FFD24A';
+  ctx.font = `bold ${SS(10)}px serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('▲', strip.x + strip.w / 2, strip.y + SS(7));
+  ctx.fillText('▼', strip.x + strip.w / 2, strip.y + strip.h - SS(7));
+  ctx.restore();
+  const track = { x: strip.x, y: strip.y + SY(14), w: strip.w, h: strip.h - SY(28) };
+  drawRect(ctx, track.x, track.y, track.w, track.h, 'rgba(0,0,0,0.35)', true);
+  const maxScroll = Math.max(1, contentH - desc.h);
+  const ratio = Math.min(1, Math.max(0, ui.deckDescScroll / maxScroll));
+  if (contentH > desc.h) {
+    const thumbH = SS(15);
+    const thumbY = track.y + ratio * (track.h - thumbH);
+    drawRect(ctx, strip.x + SX(1), thumbY, SX(13), thumbH, '#C8A040', true);
+  }
+  // Stats (15px serif bold gold) al fondo.
+  if (info.atk > 0 || info.def > 0) {
+    ctx.save();
+    ctx.fillStyle = '#FFD24A';
+    ctx.font = `bold ${SS(15)}px serif`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`ATK/${info.atk}  DEF/${info.def}`, clip.x + pad, clip.y + clip.h - SY(14));
+    ctx.restore();
+  }
+}
+
+/** Filas del baúl: poseídas > 0, filtro por gema, ABC o ATK/DEF. */
+function deckTrunkRows(ui: UI, maps: EditorMaps): DetailRow[] {
+  const owned = loadCollectionMap();
+  let ids = maps.poolIds.filter((id) => (owned.get(id) ?? 0) > 0);
+  if (ui.deckAttr !== null) ids = ids.filter((id) => maps.attrById.get(id) === ui.deckAttr);
+  const sorted = [...ids];
+  if (ui.deckAbc) {
+    sorted.sort((a, b) => (maps.names.get(a) ?? '').localeCompare(maps.names.get(b) ?? ''));
+  } else {
+    sorted.sort((a, b) => (maps.atkById.get(b) ?? 0) - (maps.atkById.get(a) ?? 0) || (maps.defById.get(a) ?? 0) - (maps.defById.get(b) ?? 0));
+  }
+  return sorted.map((id) => ({
+    id,
+    name: maps.names.get(id) ?? `Carta #${id}`,
+    atk: maps.atkById.get(id) ?? 0,
+    def: maps.defById.get(id) ?? 0,
+    count: owned.get(id) ?? 0,
+    iconX: DeckEditorPresenter.detailIconX(maps.attrById.get(id) ?? '', maps.typeById.get(id) ?? ''),
+  }));
+}
+
+function deckRowText(ui: UI, text: string, x: number, y: number, w: number, h: number, size: number, color = '#6B0F0F'): void {
+  const { ctx } = ui;
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.font = `bold ${SS(size)}px monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  if (text.includes('\n')) {
+    const parts = text.split('\n');
+    ctx.fillText(parts[0], x + w / 2, y + h / 2 - SS(size) / 2);
+    ctx.fillText(parts[1], x + w / 2, y + h / 2 + SS(size) / 2);
+  } else {
+    ctx.fillText(text, x + w / 2, y + h / 2);
+  }
+  ctx.restore();
+}
+
+function renderDeckTrunkRow(ui: UI, game: Game, row: DetailRow, x: number, y: number, selected: boolean): void {
+  const { ctx } = ui;
+  const w = SX(DECK_TRUNK.rowW);
+  const h = SS(DECK_TRUNK.rowH);
+  if (selected) {
+    drawRect(ctx, x, y, w, h, 'rgba(255,210,74,0.19)', true);
+    drawRect(ctx, x, y, w, h, '#FFD24A', false, 2);
+  }
+  // Mini (FIT_CENTER, alfa 0.5).
+  const mini = ensureMiniImage(ui, game, row.id);
+  const miniR = { x: x + SX(2), y: y + SS(ui.deckCollapsed ? 2 : 4), w: SX(34), h: SS(ui.deckCollapsed ? 50 : 46) };
+  if (mini && mini.complete && mini.naturalWidth > 0) {
+    ctx.save();
+    ctx.globalAlpha = 0.5;
+    drawFitCenter(ctx, mini, miniR);
+    ctx.restore();
+  }
+  if (ui.deckCollapsed) {
+    if (row.atk > 0 || row.def > 0) {
+      deckRowText(ui, String(row.atk), x + SX(38), y + SS(3), SX(24), SS(18), 14);
+      deckRowText(ui, String(row.def), x + SX(38), y + SS(26), SX(24), SS(18), 14);
+    }
+  } else {
+    ctx.save();
+    ctx.fillStyle = '#6B0F0F';
+    ctx.font = `bold ${SS(8)}px serif`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(row.name, x + SX(38), y + SS(15));
+    ctx.restore();
+    if (row.atk > 0 || row.def > 0) {
+      deckRowText(ui, `${row.atk}\n${row.def}`, x + SX(38), y + SS(24), SX(30), SS(26), 12);
+    }
+    if (row.iconX >= 0) {
+      const icon = getImage(ui, game, `chrome/deck_zokusei_${Math.round(row.iconX / 16)}.png`);
+      if (icon) ctx.drawImage(icon, x + SX(56), y + SS(32), SX(16), SX(16));
+    }
+    if (row.count > 1) {
+      deckRowText(ui, String(row.count), x + SX(66), y + SS(30), SX(9), SS(16), 10, '#FFFFFF');
+    }
+  }
+}
+
+function renderDeckTrunk(ui: UI, game: Game, maps: EditorMaps): void {
+  const { ctx } = ui;
+  // Fondo de la columna (kaban.bmp por juego: pergamino Yugi, azul Kaiba, con las ovas).
+  const trunkBg = getImage(ui, game, 'chrome/deck_kaban.png');
+  if (trunkBg) {
+    // Arte 189×600 con 10 ovas (pitch 56) y las flechas arriba-izquierda.
+    // El origen (660,0) alinea el borde izquierdo de las ovas con el de las filas;
+    // se recorta al panel para no tapar el wallpaper ni duplicar las flechas.
+    const r = deckRect({ x0: 660, y0: 0, x1: 849, y1: 600 });
+    const clipR = deckRect({ x0: 690, y0: 0, x1: 800, y1: 600 });
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(clipR.x, clipR.y, clipR.w, clipR.h);
+    ctx.clip();
+    ctx.drawImage(trunkBg, r.x, r.y, r.w, r.h);
+    ctx.restore();
+  } else {
+    const panel = deckRect(DECK_TRUNK.panel);
+    drawRect(ctx, panel.x, panel.y, panel.w, panel.h, '#E8D0A0', true);
+    drawRect(ctx, panel.x, panel.y, panel.w, panel.h, '#8A6234', false, 1);
+  }
+  const box = deckRect(DECK_TRUNK.box);
+  const rows = deckTrunkRows(ui, maps);
+  const contentH = Math.max(rows.length * DECK_TRUNK.rowPitch, 1);
+  const viewportH = box.h;
+  const maxScroll = Math.max(1, contentH - viewportH);
+  if (ui.deckScroll > maxScroll) ui.deckScroll = maxScroll;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(box.x, box.y, box.w, box.h);
+  ctx.clip();
+  if (rows.length === 0) {
+    ctx.save();
+    ctx.fillStyle = '#5A1E08';
+    ctx.font = `${SS(9)}px monospace`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Sin cartas', box.x + SX(6), box.y + SS(27));
+    ctx.restore();
+  } else {
+    for (let i = 0; i < rows.length; i++) {
+      const rowY = box.y + i * DECK_TRUNK.rowPitch - ui.deckScroll;
+      if (rowY > box.y + box.h || rowY + DECK_TRUNK.rowH < box.y) continue;
+      renderDeckTrunkRow(ui, game, rows[i], box.x, rowY, ui.deckSelected === rows[i].id);
+    }
+  }
+  ctx.restore();
+}
+
+function renderDeckRightStrip(ui: UI, game: Game): void {
+  const { ctx } = ui;
+  const r = deckRect({ x0: 769, y0: 0, x1: 800, y1: 600 });
+  const strip = getImage(ui, game, 'chrome/deck_right.png');
+  if (strip) ctx.drawImage(strip, r.x, r.y, r.w, r.h);
+  else drawRect(ctx, r.x, r.y, r.w, r.h, '#2850A0', true);
+  // Thumb (kaban_bar 18x68) en el track.
+  const box = deckRect(DECK_TRUNK.box);
+  const rows = deckTrunkRows(ui, editorMaps(game));
+  const contentH = Math.max(rows.length * DECK_TRUNK.rowPitch, 1);
+  const maxScroll = Math.max(1, contentH - box.h);
+  const ratio = Math.min(1, Math.max(0, ui.deckScroll / maxScroll));
+  const track = deckRect(DECK_TRUNK.track);
+  const thumbH = SS(68);
+  const thumbY = track.y + ratio * (track.h - thumbH);
+  const thumb = getImage(ui, game, 'chrome/deck_kaban_bar.png');
+  if (thumb) ctx.drawImage(thumb, track.x - SX(1), thumbY, SX(18), thumbH);
+  // Flechas del track (bar_up / bar_down).
+  const up = getImage(ui, game, 'chrome/deck_bar_up.png');
+  const down = getImage(ui, game, 'chrome/deck_bar_down.png');
+  const upR = deckRect(DECK_TRUNK.up);
+  const downR = deckRect(DECK_TRUNK.down);
+  if (up) ctx.drawImage(up, upR.x, upR.y, upR.w, upR.h);
+  else deckButton(ui, DECK_TRUNK.up.x0, DECK_TRUNK.up.y0, 16, 14, '▲', 10);
+  if (down) ctx.drawImage(down, downR.x, downR.y, downR.w, downR.h);
+  else deckButton(ui, DECK_TRUNK.down.x0, DECK_TRUNK.down.y0, 16, 14, '▼', 10);
+}
+
+function renderDeckDialog(ui: UI, game: Game): void {
+  const { ctx } = ui;
+  const dlg = ui.deckDialog;
+  if (!dlg) return;
+  if (dlg.kind === 'success') {
+    const r = deckRect(DECK_DIALOG.success);
+    const art = getImage(ui, game, 'chrome/deck_w_success.png');
+    if (art) ctx.drawImage(art, r.x, r.y, r.w, r.h);
+    else {
+      drawRect(ctx, r.x, r.y, r.w, r.h, '#F0F1DCB0', true);
+      drawRect(ctx, r.x, r.y, r.w, r.h, '#8A6234', false, 2);
+    }
+    const ok = deckRect(DECK_DIALOG.successOk);
+    const okArt = getImage(ui, game, 'chrome/deck_ok_idle.png');
+    if (okArt) ctx.drawImage(okArt, ok.x, ok.y, ok.w, ok.h);
+    else deckButton(ui, DECK_DIALOG.successOk.x0, DECK_DIALOG.successOk.y0, 75, 20, 'OK', 10);
+    return;
+  }
+  // warning / crossgame
+  const r = deckRect(DECK_DIALOG.warning);
+  const art = getImage(ui, game, 'chrome/deck_w_warning.png');
+  if (art) ctx.drawImage(art, r.x, r.y, r.w, r.h);
+  else {
+    drawRect(ctx, r.x, r.y, r.w, r.h, '#F0F1DCB0', true);
+    drawRect(ctx, r.x, r.y, r.w, r.h, '#8A6234', false, 2);
+  }
+  // Título (solo el diálogo cross-game, que es un AlertDialog nativo).
+  const textTop = deckRect(DECK_DIALOG.warningMsg).y;
+  if (dlg.kind === 'crossgame' && dlg.title) {
+    ctx.save();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `bold ${SS(12)}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(dlg.title, r.x + r.w / 2, r.y + SY(24));
+    ctx.restore();
+  }
+  // Mensaje (11px blanca, pad4, scrollable).
+  const msg = deckRect(DECK_DIALOG.warningMsg);
+  ctx.save();
+  ctx.font = `${SS(11)}px monospace`;
+  const lines = wrapLines(ctx, dlg.message, msg.w - SX(8));
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  const maxLines = Math.floor(msg.h / SS(14));
+  for (let i = 0; i < Math.min(lines.length, maxLines); i++) {
+    ctx.fillText(lines[i], msg.x + SX(4), textTop + i * SS(14));
+  }
+  ctx.restore();
+  // Botones: cross-game → "Usar mazo" / "Descartar mazo"; warning → OK / "Guardar igual".
+  const ok = deckRect(DECK_DIALOG.warningOk);
+  const okArt = getImage(ui, game, 'chrome/deck_ok_idle.png');
+  if (dlg.kind === 'crossgame') {
+    deckButton(ui, DECK_DIALOG.warningOk.x0, DECK_DIALOG.warningOk.y0, 75, 20, 'Usar mazo', 10);
+  } else if (okArt) {
+    ctx.drawImage(okArt, ok.x, ok.y, ok.w, ok.h);
+  } else {
+    deckButton(ui, DECK_DIALOG.warningOk.x0, DECK_DIALOG.warningOk.y0, 75, 20, 'OK', 10);
+  }
+  if (dlg.onDiscard) {
+    deckButton(ui, DECK_DIALOG.warningForce.x0, DECK_DIALOG.warningForce.y0, 75, 20, 'Descartar mazo', 10);
+  } else if (dlg.withForce) {
+    deckButton(ui, DECK_DIALOG.warningForce.x0, DECK_DIALOG.warningForce.y0, 75, 20, 'Guardar igual', 10);
+  }
+}
+
+function renderDeckToast(ui: UI): void {
+  const { ctx } = ui;
+  if (!ui.deckToast || Date.now() >= ui.deckToastUntil) return;
+  const text = ui.deckToast;
+  ctx.save();
+  ctx.font = `bold ${SS(12)}px monospace`;
+  const w = ctx.measureText(text).width + SX(16);
+  const h = SY(26);
+  const x = (SURFACE_WIDTH - w) / 2;
+  const y = SURFACE_HEIGHT - SY(40);
+  drawRect(ctx, x, y, w, h, 'rgba(20,10,4,0.9)', true);
+  drawRect(ctx, x, y, w, h, '#C8A040', false, 1);
+  ctx.fillStyle = '#FFD24A';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, SURFACE_WIDTH / 2, y + h / 2);
+  ctx.restore();
+}
+
+function countIdsLocal(ids: number[]): Map<number, number> {
+  const m = new Map<number, number>();
+  for (const id of ids) m.set(id, (m.get(id) ?? 0) + 1);
+  return m;
+}
+
+function expandCounts(map: Map<number, number>): number[] {
+  const out: number[] = [];
+  for (const [id, n] of map) for (let i = 0; i < n; i++) out.push(id);
+  return out;
+}
+
+/** Suma una copia a la pila correspondiente (mazo / lateral / fusión). */
+function deckAddToDeck(ui: UI, game: Game, id: number): void {
+  const maps = editorMaps(game);
+  const owned = loadCollectionMap();
+  const result = DeckEditorPresenter.add(deckBrowserCounts(ui), owned, id);
+  if (result.kind === 'rejected') {
+    ui.deckToast = result.message;
+    ui.deckToastUntil = Date.now() + 2000;
+    return;
+  }
+  ui.deckSelected = null;
+  ui.deckLastTap = null;
+  if (ui.deckSideMode) ui.sideCounts = result.deckCounts;
+  else if (DeckEditorPresenter.sectionOf(maps.typeById.get(id), maps.subTypeById.get(id)) === 'FUSION') ui.fusionCounts = result.deckCounts;
+  else ui.deckCounts = result.deckCounts;
+}
+
+/** Quita una copia de la pila correspondiente (drag a la derecha en un tile). */
+function deckRemoveFromDeck(ui: UI, game: Game, id: number): void {
+  const maps = editorMaps(game);
+  if (ui.deckSideMode) ui.sideCounts = DeckEditorPresenter.remove(ui.sideCounts, id);
+  else if (DeckEditorPresenter.sectionOf(maps.typeById.get(id), maps.subTypeById.get(id)) === 'FUSION') ui.fusionCounts = DeckEditorPresenter.remove(ui.fusionCounts, id);
+  else ui.deckCounts = DeckEditorPresenter.remove(ui.deckCounts, id);
+}
+
+/** ATRÁS: valida y guarda en silencio si es válido; vuelve al menú igual. */
+function deckFinishSaving(ui: UI, game: Game): void {
+  saveWorkingDeck(game, expandCounts(ui.deckCounts), expandCounts(ui.fusionCounts), expandCounts(ui.sideCounts));
+  ui.deckInitGame = null;
+  ui.screen = 'menu';
+}
+
+function deckExport(ui: UI, game: Game): void {
+  try {
+    const bytes = encodeExportDeck(expandCounts(ui.deckCounts), expandCounts(ui.fusionCounts));
+    const blob = new Blob([bytes.slice()], { type: 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${gameKey(game)}.ydc`;
+    a.click();
+    URL.revokeObjectURL(url);
+    ui.deckDialog = { kind: 'success', message: '', withForce: false, onOk: () => { ui.deckDialog = null; } };
+  } catch (e) {
+    ui.deckToast = `No se pudo exportar: ${e instanceof Error ? e.message : String(e)}`;
+    ui.deckToastUntil = Date.now() + 2000;
+  }
+}
+
+function deckImport(ui: UI, game: Game): void {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.ydc,application/octet-stream';
+  input.onchange = () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    file.arrayBuffer().then((buf) => {
+      try {
+        const decoded = decodeImportedDeck(new Uint8Array(buf));
+        if (!decoded) {
+          ui.deckDialog = {
+            kind: 'warning',
+            message: 'Archivo no válido: no se pudo leer el mazo.',
+            withForce: false,
+            onOk: () => { ui.deckDialog = null; },
+          };
+          return;
+        }
+        ui.deckCounts = countIdsLocal(decoded.main);
+        ui.fusionCounts = countIdsLocal(decoded.fusion);
+        ui.sideCounts = new Map();
+        ui.deckLoaded = null;
+        ui.deckDialog = { kind: 'success', message: '', withForce: false, onOk: () => { ui.deckDialog = null; } };
+      } catch (e) {
+        ui.deckToast = `No se pudo importar: ${e instanceof Error ? e.message : String(e)}`;
+        ui.deckToastUntil = Date.now() + 2000;
+      }
+    });
+  };
+  input.click();
+}
+
+function deckChangePage(ui: UI, maps: EditorMaps, delta: number): void {
+  const pages = DeckEditorPresenter.pageCount(deckMainOrdered(ui, maps).length, DECK_PAGE_SIZE);
+  const next = Math.max(0, Math.min(pages - 1, ui.deckPage + delta));
+  if (next !== ui.deckPage) ui.deckPage = next;
+}
+
+function deckScrollTrunk(ui: UI, maps: EditorMaps, delta: number): void {
+  const rows = deckTrunkRows(ui, maps);
+  const contentH = Math.max(rows.length * DECK_TRUNK.rowPitch, 1);
+  const viewportH = deckRect(DECK_TRUNK.box).h;
+  const maxScroll = Math.max(0, contentH - viewportH);
+  ui.deckScroll = Math.max(0, Math.min(maxScroll, ui.deckScroll + delta));
+}
+
+function handleDeckClick(ui: UI, x: number, y: number): void {
+  const game = deckGame(ui);
+  const key = gameKey(game);
+  const maps = editorMaps(game);
+
+  // 1. Diálogo (bloquea todo lo demás).
+  if (ui.deckDialog) {
+    const dlg = ui.deckDialog;
+    const ok = deckRect(dlg.kind === 'success' ? DECK_DIALOG.successOk : DECK_DIALOG.warningOk);
+    if (inRect(x, y, ok.x, ok.y, ok.w, ok.h)) {
+      const cb = dlg.onOk;
+      ui.deckDialog = null;
+      cb?.();
+      return;
+    }
+    const second = deckRect(DECK_DIALOG.warningForce);
+    if (dlg.onDiscard && inRect(x, y, second.x, second.y, second.w, second.h)) {
+      const cb = dlg.onDiscard;
+      ui.deckDialog = null;
+      cb?.();
+      return;
+    }
+    if (dlg.withForce && inRect(x, y, second.x, second.y, second.w, second.h)) {
+      const cb = dlg.onForce;
+      ui.deckDialog = null;
+      cb?.();
+    }
+    return;
+  }
+
+  // 2. Detalle izquierdo: ✕.
+  if (deckShowDetail(ui) !== null) {
+    const clip = deckRect(DECK_LEFT.clip);
+    const close = { x: clip.x + clip.w - SX(6) - SX(20), y: clip.y + SY(2), w: SX(20), h: SY(14) };
+    if (inRect(x, y, close.x, close.y, close.w, close.h)) {
+      ui.deckDetail = null;
+      ui.deckSelected = null;
+      return;
+    }
+  }
+
+  // 3. EXPORTAR / IMPORTAR / ATRÁS.
+  const b = DECK_BUTTONS[key] ?? DECK_BUTTONS.yugi;
+  if (inRect(x, y, SX(b.ex), SY(b.ey), SX(95), SY(28))) { deckExport(ui, game); return; }
+  if (inRect(x, y, SX(b.ix), SY(b.iy), SX(95), SY(28))) { deckImport(ui, game); return; }
+  if (inRect(x, y, SX(b.bx), SY(b.by), SX(95), SY(39))) { deckFinishSaving(ui, game); return; }
+
+  // 4. Contadores de categoría (5 cápsulas) + total.
+  for (let i = 0; i < DECK_CATS.length; i++) {
+    const r = deckRect({
+      x0: DECK_COUNTER.x0,
+      y0: DECK_COUNTER.y0 + i * DECK_COUNTER.pitch,
+      x1: DECK_COUNTER.x1,
+      y1: DECK_COUNTER.y0 + i * DECK_COUNTER.pitch + DECK_COUNTER.h,
+    });
+    if (inRect(x, y, r.x, r.y, r.w, r.h)) {
+      if (ui.deckCategory !== DECK_CATS[i] || ui.deckSideMode) {
+        ui.deckCategory = DECK_CATS[i];
+        ui.deckSideMode = false;
+        ui.deckPage = 0;
+      }
+      return;
+    }
+  }
+  const total = deckRect(DECK_TOTAL);
+  if (inRect(x, y, total.x, total.y, total.w, total.h)) {
+    if (ui.deckCategory !== 'TODAS' || ui.deckSideMode) {
+      ui.deckCategory = 'TODAS';
+      ui.deckSideMode = false;
+      ui.deckPage = 0;
+    }
+    return;
+  }
+
+  // 5. Contador lateral.
+  const side = deckRect(DECK_SIDE);
+  if (inRect(x, y, side.x, side.y, side.w, side.h)) {
+    if (!ui.deckSideMode) {
+      ui.deckSideMode = true;
+      ui.deckPage = 0;
+    }
+    return;
+  }
+
+  // 6. Lateral (toggle del baúl).
+  const lateral = deckRect(DECK_LATERAL);
+  if (inRect(x, y, lateral.x, lateral.y, lateral.w, lateral.h)) {
+    ui.deckCollapsed = !ui.deckCollapsed;
+    return;
+  }
+
+  // 7. Gemas de atributo + ABC.
+  const orb = 11;
+  const gap = 1.5;
+  const abcW = 20;
+  const totalW = orb * 7 + gap * 6 + gap + abcW;
+  const gx0 = DECK_GEMS.x0 + (DECK_GEMS.x1 - DECK_GEMS.x0 - totalW) / 2;
+  const gtop = DECK_GEMS.y0 + (DECK_GEMS.y1 - DECK_GEMS.y0 - orb) / 2;
+  for (let i = 0; i < DECK_GEM_LIST.length; i++) {
+    const left = gx0 + i * (orb + gap);
+    const r = deckRect({ x0: left, y0: gtop, x1: left + orb, y1: gtop + orb });
+    if (inRect(x, y, r.x, r.y, r.w, r.h)) {
+      ui.deckAttr = DECK_GEM_LIST[i][0];
+      ui.deckScroll = 0;
+      return;
+    }
+  }
+  const abcLeft = gx0 + 7 * (orb + gap);
+  const abcTop = DECK_GEMS.y0 + (DECK_GEMS.y1 - DECK_GEMS.y0 - 20) / 2;
+  const abcR = deckRect({ x0: abcLeft, y0: abcTop, x1: abcLeft + abcW, y1: abcTop + 20 });
+  if (inRect(x, y, abcR.x, abcR.y, abcR.w, abcR.h)) {
+    ui.deckAbc = !ui.deckAbc;
+    ui.deckScroll = 0;
+    return;
+  }
+
+  // 8. Pager.
+  const prev = DECK_PAGER.prev;
+  const next = DECK_PAGER.next;
+  if (inRect(x, y, SX(prev.x0), SY(prev.y0), SX(prev.x1 - prev.x0), SY(prev.y1 - prev.y0))) { deckChangePage(ui, maps, -1); return; }
+  if (inRect(x, y, SX(next.x0), SY(next.y0), SX(next.x1 - next.x0), SY(next.y1 - next.y0))) { deckChangePage(ui, maps, 1); return; }
+
+  // 9. Flechas del track del baúl.
+  const up = DECK_TRUNK.up;
+  const down = DECK_TRUNK.down;
+  if (inRect(x, y, SX(up.x0), SY(up.y0), SX(up.x1 - up.x0), SY(up.y1 - up.y0))) { deckScrollTrunk(ui, maps, -DECK_TRUNK.rowPitch); return; }
+  if (inRect(x, y, SX(down.x0), SY(down.y0), SX(down.x1 - down.x0), SY(down.y1 - down.y0))) { deckScrollTrunk(ui, maps, DECK_TRUNK.rowPitch); return; }
+
+  // 10. Filas del baúl.
+  const box = deckRect(DECK_TRUNK.box);
+  if (inRect(x, y, box.x, box.y, box.w, box.h)) {
+    const rows = deckTrunkRows(ui, maps);
+    const relY = y - box.y + ui.deckScroll;
+    const idx = Math.floor(relY / DECK_TRUNK.rowPitch);
+    if (idx >= 0 && idx < rows.length) {
+      const row = rows[idx];
+      const now = Date.now();
+      if (ui.deckLastTap && now - ui.deckLastTap.at < 300) {
+        ui.deckLastTap = null;
+        deckAddToDeck(ui, game, row.id);
+      } else {
+        ui.deckLastTap = { id: row.id, at: now };
+        ui.deckSelected = row.id;
+      }
+      return;
+    }
+  }
+
+  // 11. Rejilla del mazo: tap → detalle.
+  const mainOrdered = deckMainOrdered(ui, maps);
+  const pages = DeckEditorPresenter.pageCount(mainOrdered.length, DECK_PAGE_SIZE);
+  if (ui.deckPage >= pages) ui.deckPage = pages - 1;
+  const pageCards = DeckEditorPresenter.pageSlice(mainOrdered, ui.deckPage, DECK_PAGE_SIZE);
+  for (let index = 0; index < pageCards.length; index++) {
+    const col = index % DECK_GRID.cols;
+    const row = Math.floor(index / DECK_GRID.cols);
+    const x0 = DECK_GRID.x0 + col * DECK_GRID.pitchX;
+    const y0 = DECK_GRID.y0 + row * DECK_GRID.pitchY;
+    const r = deckRect({ x0, y0, x1: x0 + DECK_GRID.tileW, y1: y0 + DECK_GRID.tileH });
+    if (inRect(x, y, r.x, r.y, r.w, r.h)) {
+      ui.deckDetail = pageCards[index];
+      return;
+    }
+  }
+}
+
+/** Long-press (contextmenu): fila del baúl → detalle. */
+export function handleDeckLongPress(ui: UI, x: number, y: number): void {
+  const maps = editorMaps(deckGame(ui));
+  const box = deckRect(DECK_TRUNK.box);
+  if (!inRect(x, y, box.x, box.y, box.w, box.h)) return;
+  const rows = deckTrunkRows(ui, maps);
+  const relY = y - box.y + ui.deckScroll;
+  const idx = Math.floor(relY / DECK_TRUNK.rowPitch);
+  if (idx < 0 || idx >= rows.length) return;
+  ui.deckDetail = rows[idx].id;
+  ui.deckSelected = null;
+}
+
+/** Tile del mazo bajo el puntero (para el drag-to-remove). */
+function deckTileIdAt(ui: UI, x: number, y: number): number | null {
+  const maps = editorMaps(deckGame(ui));
+  const mainOrdered = deckMainOrdered(ui, maps);
+  const pages = DeckEditorPresenter.pageCount(mainOrdered.length, DECK_PAGE_SIZE);
+  if (ui.deckPage >= pages) ui.deckPage = pages - 1;
+  const pageCards = DeckEditorPresenter.pageSlice(mainOrdered, ui.deckPage, DECK_PAGE_SIZE);
+  for (let index = 0; index < pageCards.length; index++) {
+    const col = index % DECK_GRID.cols;
+    const row = Math.floor(index / DECK_GRID.cols);
+    const x0 = DECK_GRID.x0 + col * DECK_GRID.pitchX;
+    const y0 = DECK_GRID.y0 + row * DECK_GRID.pitchY;
+    const r = deckRect({ x0, y0, x1: x0 + DECK_GRID.tileW, y1: y0 + DECK_GRID.tileH });
+    if (inRect(x, y, r.x, r.y, r.w, r.h)) return pageCards[index];
+  }
+  return null;
+}
+
+/** Gestos del constructor: drag-to-remove en tiles, swipe de página fuera de ellos. */
+export function deckGestureDown(ui: UI, x: number, y: number): void {
+  if (ui.screen !== 'deck') return;
+  if (ui.deckDialog) { ui.deckDrag = null; ui.deckSwipe = null; return; }
+  const id = deckTileIdAt(ui, x, y);
+  if (id !== null) {
+    ui.deckDrag = { x0: x, id, dragging: false };
+    ui.deckSwipe = null;
+  } else {
+    ui.deckDrag = null;
+    ui.deckSwipe = { x0: x, y0: y, swiped: false };
+  }
+}
+
+export function deckGestureMove(ui: UI, x: number, y: number): void {
+  if (ui.screen !== 'deck') return;
+  if (ui.deckDrag) {
+    if (x - ui.deckDrag.x0 > SX(23)) ui.deckDrag.dragging = true;
+  } else if (ui.deckSwipe) {
+    const dx = x - ui.deckSwipe.x0;
+    const dy = y - ui.deckSwipe.y0;
+    if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) ui.deckSwipe.swiped = true;
+  }
+}
+
+export function deckGestureUp(ui: UI, x: number, y: number): boolean {
+  if (ui.screen !== 'deck') return false;
+  if (ui.deckDrag) {
+    const consumed = ui.deckDrag.dragging;
+    if (consumed) deckRemoveFromDeck(ui, deckGame(ui), ui.deckDrag.id);
+    ui.deckDrag = null;
+    ui.deckSwipe = null;
+    return consumed;
+  }
+  if (ui.deckSwipe) {
+    const consumed = ui.deckSwipe.swiped;
+    if (consumed) {
+      const dx = x - ui.deckSwipe.x0;
+      deckChangePage(ui, editorMaps(deckGame(ui)), dx < 0 ? 1 : -1);
+    }
+    ui.deckSwipe = null;
+    ui.deckDrag = null;
+    return consumed;
+  }
+  return false;
+}
+
+/** Rueda: scroll del baúl cuando el puntero está sobre él. */
+export function deckWheel(ui: UI, x: number, y: number, deltaY: number): void {
+  if (ui.screen !== 'deck') return;
+  const box = deckRect(DECK_TRUNK.box);
+  if (!inRect(x, y, box.x, box.y, box.w, box.h)) return;
+  if (ui.deckDialog) return;
+  deckScrollTrunk(ui, editorMaps(deckGame(ui)), deltaY > 0 ? DECK_TRUNK.rowPitch : -DECK_TRUNK.rowPitch);
+}
+
+function renderTournament(ui: UI): void {
+  const { ctx } = ui;
+  const game = ui.menuGame ?? Game.Yugi;
+  const key = gameKey(game);
+  const bg = getImage(ui, game, 'chrome/title_bg.png') ?? getImage(ui, game, 'chrome/title.png');
+  if (bg) ctx.drawImage(bg, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
+  else drawRect(ctx, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT, '#1a1410');
+  centerText(ctx, 'TORNEO', 640, SS(50), '#ffd700', SS(26), true);
+  // Lista de oponentes.
+  if (ui.tournamentOpponents.length === 0) {
+    centerText(ctx, 'Toca INICIAR para comenzar el torneo (4 rondas).', 640, SS(120), '#fff', SS(14));
+  } else {
+    for (let i = 0; i < ui.tournamentOpponents.length; i++) {
+      const g = ui.tournamentOpponents[i] as Game;
+      const name = g === Game.Yugi ? 'Yugi the Destiny' : g === Game.Kaiba ? 'Kaiba the Revenge' : 'Joey the Passion';
+      const y = SS(100 + i * 40);
+      const done = i < ui.tournamentRound;
+      const current = i === ui.tournamentRound && ui.tournamentActive;
+      const color = done ? '#8f8' : current ? '#ffd700' : '#fff';
+      drawText(ctx, `${i + 1}. ${name}`, SX(200), y, color, SS(14));
+      if (done) drawText(ctx, '✔', SX(580), y, '#8f8', SS(14));
+    }
+  }
+  // Estado.
+  if (ui.tournamentActive) {
+    centerText(ctx, `Ronda ${ui.tournamentRound + 1}/${ui.tournamentOpponents.length}  Ganadas: ${ui.tournamentWins}`, 640, SS(280), '#fff', SS(14));
+  }
+  if (ui.tournamentOpponents.length > 0 && ui.tournamentRound >= ui.tournamentOpponents.length) {
+    centerText(ctx, ui.tournamentWins === ui.tournamentOpponents.length ? '¡TORNEO GANADO!' : 'TORNEO PERDIDO', 640, SS(320), ui.tournamentWins === ui.tournamentOpponents.length ? '#8f8' : '#f55', SS(20), true);
+  }
+  // Botones.
+  titleButton(ctx, SX(240), SY(400), SS(140), SS(40), 'INICIAR', 'idle');
+  titleButton(ctx, SX(400), SY(400), SS(140), SS(40), 'VOLVER', 'idle');
+}
+
+function renderCollection(ui: UI): void {
+  const { ctx } = ui;
+  const game = ui.menuGame ?? Game.Yugi;
+  const bg = getImage(ui, game, 'chrome/title_bg.png') ?? getImage(ui, game, 'chrome/title.png');
+  if (bg) ctx.drawImage(bg, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
+  else drawRect(ctx, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT, '#1a1410');
+  const collection = loadCollection();
+  const owned = Object.values(collection).reduce((a, b) => a + b, 0);
+  centerText(ctx, 'LISTA DE CARTAS', 640, SS(40), '#ffd700', SS(22), true);
+  centerText(ctx, `Cartas obtenidas: ${owned}`, 640, SS(64), '#fff', SS(13));
+  drawRect(ctx, SX(60), SY(80), SX(680), SY(440), 'rgba(10,6,2,0.85)', true);
+  drawRect(ctx, SX(60), SY(80), SX(680), SY(440), '#d4af37', false, 2);
+  const perPage = 12;
+  const all = allCards();
+  const pages = Math.max(1, Math.ceil(all.length / perPage));
+  if (ui.collPage >= pages) ui.collPage = pages - 1;
+  const pageCards = all.slice(ui.collPage * perPage, ui.collPage * perPage + perPage);
+  pageCards.forEach((c, i) => {
+    const col = i % 2;
+    const row = Math.floor(i / 2);
+    const x = SX(84 + col * 330);
+    const y = SY(100 + row * 72);
+    const count = collection[c.id] ?? 0;
+    const mini = ensureMiniImage(ui, game, c.id);
+    if (mini && mini.complete && mini.naturalWidth > 0) {
+      ctx.save();
+      if (count === 0) ctx.globalAlpha = 0.35;
+      ctx.drawImage(mini, x, y, SS(36), SS(52));
+      ctx.restore();
+    }
+    drawText(ctx, c.name.slice(0, 22), x + SX(44), y + SS(22), count > 0 ? '#fff' : '#777', SS(12));
+    drawText(ctx, count > 0 ? `x${count}` : 'no obtenida', x + SX(44), y + SS(40), '#ccc', SS(11));
+  });
+  titleButton(ctx, SX(200), SY(532), SS(110), SS(38), '◄', 'idle');
+  centerText(ctx, `${ui.collPage + 1}/${pages}`, SX(400), SY(558), '#fff', SS(12));
+  titleButton(ctx, SX(490), SY(532), SS(110), SS(38), '►', 'idle');
+}
+
+// Pila compuesta (chasis 60x82): sombra + páginas + repisa + dorso.
+// Sprite de escala uniforme: tamaño ×sy, ancla ×(sx,sy).
+function drawPile(ui: UI, game: Game, slot: { x: number; y: number }, kind: 'deck' | 'grave', mirrored: boolean, count: number): void {
+  const { ctx } = ui;
+  const src = getImage(ui, game, kind === 'deck' ? 'chrome/card_deck.png' : 'chrome/card_grave.png');
+  const shadow = getImage(ui, game, 'chrome/card_deck_shadow.png');
+  const back = getImage(ui, game, 'mini/back.png');
+  const sx = SX(slot.x);
+  const sy = SY(slot.y);
+  const W = SS(PILE_CHASSIS_W);
+  const H = SS(PILE_CHASSIS_H);
+  const pagesW = SS(PILE_PAGES_W);
+  const chassisLeft = mirrored ? sx : sx - pagesW;
+  ctx.save();
+  if (mirrored) {
+    ctx.translate(chassisLeft + W / 2, 0);
+    ctx.scale(-1, 1);
+    ctx.translate(-(chassisLeft + W / 2), 0);
+  }
+  if (shadow) ctx.drawImage(shadow, chassisLeft, sy, W, H);
+  if (count > 0) {
+    if (src) {
+      ctx.drawImage(src, 0, 0, PILE_PAGES_W, PILE_CHASSIS_H, chassisLeft, sy, pagesW, H);
+      ctx.drawImage(src, 10, 72, 50, 10, chassisLeft + pagesW, sy + SS(72), SS(50), SS(10));
+    }
+    if (back) ctx.drawImage(back, chassisLeft + pagesW, sy, SS(MINI_W), SS(MINI_H));
+  }
+  ctx.restore();
+  // Conteo con glifos duel_fonts (6x8), tops en slot.bottom + 7.
+  const sheet = getImage(ui, game, 'chrome/font_duel_fonts.png');
+  const countTop = sy + SS(MINI_H) + SS(7);
+  const centre = chassisLeft + W / 2;
+  drawGlyphRow(ui, sheet, String(count), centre, countTop, SS(6), 8, SS(8), centre - (String(count).length * SS(6)) / 2);
+}
+
+function drawDetailPanel(ui: UI, playerGame: Game, cardId: number | null, owner: Game | null): void {
+  const { ctx } = ui;
+  if (cardId === null) return;
+  const cardGame = castGame(owner, playerGame);
+  // El panel se estira con su fondo detail.bmp (sx/sy), como Android.
+  const dc = { x: SX(DETAIL_CARD.x), y: SY(DETAIL_CARD.y), w: SX(DETAIL_CARD.w), h: SY(DETAIL_CARD.h) };
+  const full = ensureCardImage(ui, cardGame, cardId);
+  if (full && full.complete && full.naturalWidth > 0) {
+    ctx.drawImage(full, dc.x, dc.y, dc.w, dc.h);
+  } else {
+    drawRect(ctx, dc.x, dc.y, dc.w, dc.h, '#2b2b4a', true);
+    drawText(ctx, getCardName(cardId).slice(0, 20), dc.x + SS(10), dc.y + dc.h / 2, '#ffd700', SS(16));
+  }
+  const def = lookupCardLocal(cardId);
+  const name = getCardName(cardId);
+  ctx.save();
+  ctx.fillStyle = '#ffff00';
+  ctx.font = `${SS(13)}px monospace`;
+  ctx.shadowColor = '#000';
+  ctx.shadowBlur = 3;
+  wrapText(ctx, name, SX(6), SY(368), SX(176), SS(18));
+  ctx.restore();
+  if (def) {
+    // Descripción del catálogo (español S11.7), hasta 5 líneas.
+    const desc = getCardDescription(cardId);
+    ctx.save();
+    ctx.font = `${SS(11)}px monospace`;
+    ctx.fillStyle = '#fff';
+    ctx.shadowColor = '#000';
+    ctx.shadowBlur = 2;
+    if (desc) wrapText(ctx, desc, SX(6), SY(406), SX(176), SS(16), 5);
+    else {
+      const attr = def.attributeName || '';
+      const sub = def.isSpell ? 'Magia' : def.isTrap ? 'Trampa' : `${def.type} · ${def.subtype}`;
+      wrapText(ctx, def.isSpell || def.isTrap ? sub : `Lv${def.level} ${attr} ${sub}`, SX(6), SY(406), SX(176), SS(16));
+    }
+    ctx.restore();
+    if (!def.isSpell && !def.isTrap) {
+      const divider = getImage(ui, playerGame, 'chrome/detail_line.png');
+      if (divider) ctx.drawImage(divider, SX(DETAIL_DIVIDER.x), SY(DETAIL_DIVIDER.y), SX(DETAIL_DIVIDER.w), SY(DETAIL_DIVIDER.h));
+      else { ctx.fillStyle = '#fff'; ctx.fillRect(SX(DETAIL_DIVIDER.x), SY(DETAIL_DIVIDER.y), SX(DETAIL_DIVIDER.w), SY(1)); }
+      ctx.save();
+      ctx.fillStyle = '#fff';
+      ctx.font = `${SS(11)}px monospace`;
+      ctx.shadowColor = '#000';
+      ctx.shadowBlur = 2;
+      const stats = `ATK ${def.atk} / DEF ${def.def}`;
+      ctx.textAlign = 'right';
+      ctx.fillText(stats, SX(179), SY(526));
+      ctx.textAlign = 'left';
+      ctx.restore();
+    }
+  }
+  const track = getImage(ui, playerGame, 'chrome/detail_scroll.png');
+  if (track) ctx.drawImage(track, SX(DETAIL_SCROLL.x), SY(DETAIL_SCROLL.y), SX(DETAIL_SCROLL.w), SY(DETAIL_SCROLL.h));
+}
+
+function wrapText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxW: number, lineH: number, maxLines = 2): void {
+  const words = text.split(' ');
+  let line = '';
+  let rowY = y;
+  let lines = 0;
+  for (const word of words) {
+    const test = line ? `${line} ${word}` : word;
+    if (ctx.measureText(test).width > maxW && line) {
+      ctx.fillText(line, x, rowY);
+      lines++;
+      rowY += lineH;
+      line = word;
+      if (lines >= maxLines) return;
+    } else {
+      line = test;
+    }
+  }
+  if (line && lines < maxLines) ctx.fillText(line, x, rowY);
+}
+
+function lookupCardLocal(id: number): { atk: number; def: number; level: number; attributeName: string; type: string; subtype: string; isSpell: boolean; isTrap: boolean } | null {
+  return lookupCard(id);
+}
+
+function castGame(owner: Game | null, fallback: Game): Game {
+  return owner ?? fallback;
+}
+
+function renderDuel(ui: UI, duel: DuelState): void {
+  const { ctx } = ui;
+  const playerGame = ui.duelGame ?? duel.turnPlayer;
+  const players = [...duel.players.values()];
+  const me = duel.players.get(playerGame) ?? players[0];
+  const opp = players.find((p) => p !== me) ?? players[0];
+  const oppGame = opp?.game ?? playerGame;
+  const ownTurn = duel.turnPlayer === playerGame;
+
+  // Fondos originales full-bleed: panel + campo con sx/sy.
+  const detail = getImage(ui, playerGame, 'chrome/detail.png');
+  if (detail) ctx.drawImage(detail, 0, 0, SX(230), SURFACE_HEIGHT);
+  else { drawRect(ctx, 0, 0, SX(230), SURFACE_HEIGHT, '#181008', true); drawRect(ctx, 0, 0, SX(230), SURFACE_HEIGHT, '#d4af37', false, 2); }
+  const field = getImage(ui, playerGame, 'chrome/field_fie_normal.png');
+  if (field) ctx.drawImage(field, SX(230), 0, SURFACE_WIDTH - SX(230), SURFACE_HEIGHT);
+  else {
+    drawRect(ctx, SX(230), 0, SURFACE_WIDTH - SX(230), SURFACE_HEIGHT, '#8b6b4f', true);
+    ctx.strokeStyle = '#5a4a3a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let x = SX(230); x < SURFACE_WIDTH; x += 40) { ctx.moveTo(x, 0); ctx.lineTo(x, SURFACE_HEIGHT); }
+    ctx.stroke();
+  }
+
+  // LP: canisters + cristal.
+  drawCrystal(ui, oppGame, opp?.lp ?? 4000, CRYSTAL_OPP);
+  drawCrystal(ui, playerGame, me.lp, CRYSTAL_ME);
+  drawLp(ui, oppGame, opp?.lp ?? 4000, LP_TOP_OPP);
+  drawLp(ui, playerGame, me.lp, LP_TOP_ME);
+
+  // Fases + banner.
+  drawPhaseSpine(ui, playerGame, duel.phase, duel.turnPlayer);
+  drawPhaseBanner(ui, playerGame, duel.phase, ownTurn);
+
+  // Mano rival (dorsos cortados arriba, mitad inferior visible).
+  const oppBack = getImage(ui, oppGame, 'cards/back.png');
+  opp.hand.slice(0, 12).forEach((_c, i) => {
+    const r = oppHandRect(i);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(r.x, r.y, r.w, r.h);
+    ctx.clip();
+    if (oppBack) {
+      const w = r.w;
+      const h = w * oppBack.naturalHeight / oppBack.naturalWidth;
+      ctx.drawImage(oppBack, r.x, r.y + r.h - h, w, h);
+    } else {
+      drawRect(ctx, r.x, r.y, r.w, r.h, '#2b2b4a', true);
+    }
+    ctx.restore();
+  });
+
+  // Pilas diagonales con conteos.
+  drawPile(ui, playerGame, PILE_OPP_DECK, 'deck', true, opp?.deck.length ?? 0);
+  drawPile(ui, playerGame, PILE_OPP_GY, 'grave', true, opp?.grave.length ?? 0);
+  drawPile(ui, playerGame, PILE_MY_DECK, 'deck', false, me.deck.length);
+  drawPile(ui, playerGame, PILE_MY_GY, 'grave', false, me.grave.length);
+
+  // Zonas: fila rival primero.
+  const rows: { player: number; monsterRow: boolean; list: { id: number; faceUp: boolean; position: string }[] }[] = [
+    { player: 1, monsterRow: false, list: opp.st },
+    { player: 1, monsterRow: true, list: opp.field },
+    { player: 0, monsterRow: true, list: me.field },
+    { player: 0, monsterRow: false, list: me.st },
+  ];
+  for (const row of rows) {
+    const ownerGame = row.player === 1 ? oppGame : playerGame;
+    for (let zone = 0; zone < 5; zone++) {
+      const card = row.list[zone];
+      if (!card) continue;
+      const slot = zoneRect(row.player, zone, row.monsterRow);
+      const rotated = card.position === 'defense';
+      const selected = row.player === 0 && ui.selectedCardId === card.id;
+      drawMiniCard(ui, ownerGame, card.id, slot, card.faceUp, rotated, selected);
+      if (row.monsterRow && card.faceUp) {
+        const stats = lookupCardLocal(card.id);
+        if (stats) drawStats(ui, ownerGame, slot, stats.atk, stats.def);
+      }
+    }
+  }
+
+  // Detalle del panel (selección / inspeccionada).
+  const inspected = ui.inspectedId ?? ui.selectedCardId;
+  drawDetailPanel(ui, playerGame, inspected, ui.inspectedOwner);
+
+  // Mano propia: fila inferior centrada, levantada al seleccionar.
+  const count = me.hand.length;
+  me.hand.forEach((c, i) => {
+    const r = handRect(i, count);
+    const selected = ui.selectedCardId === c.id;
+    const y = selected ? r.y - SS(HAND_LIFT) : r.y;
+    drawCardImage(ui, playerGame, c.id, r.x, y, r.w, r.h, true, selected, ui.hoveredCardId === c.id);
+    if (selected) { ctx.strokeStyle = HAND_RAIL; ctx.lineWidth = 3; ctx.strokeRect(r.x, y, r.w, r.h); }
+  });
+
+  // Controles de fin de turno (inferencia documentada del original).
+  const ec = slotRect(END_CONTROLS);
+  drawRect(ctx, ec.x, ec.y, ec.w, ec.h, 'rgba(18,10,4,0.85)', true);
+  drawRect(ctx, ec.x, ec.y, ec.w, ec.h, '#d4af37', false, 2);
+  centerText(ctx, 'FIN DE TURNO', ec.x + ec.w / 2, ec.y + ec.h / 2 + SS(5), '#ffd700', SS(13), true);
+
+  // Última acción sobre el borde superior de la mano.
+  const last = duel.log[duel.log.length - 1];
+  if (last) {
+    ctx.fillStyle = 'rgba(0,0,0,0.65)';
+    ctx.fillRect(SX(230), SY(505), SX(560), SS(18));
+    drawText(ctx, last.slice(0, 92), SX(233), SY(518), '#eee', SS(10));
+  }
+
+  // Resultado.
+  const result = duelResult(duel);
+  if (result !== 'ongoing') {
+    const winner = result === 'draw' ? 'EMPATE' : result === playerGame ? '¡GANÁS!' : 'PIERDES';
+    drawRect(ctx, SX(200), SY(200), SX(400), SY(200), 'rgba(26,26,58,0.95)', true);
+    drawRect(ctx, SX(200), SY(200), SX(400), SY(200), '#d4af37', false, 3);
+    centerText(ctx, 'RESULTADO', SX(400), SY(240), '#ffd700', SS(24), true);
+    centerText(ctx, winner, SX(400), SY(280), result === 'draw' ? '#d4af37' : result === playerGame ? '#0f0' : '#f66', SS(32), true);
+    drawRect(ctx, SX(250), SY(330), SX(300), SY(44), '#3a2a1a', true);
+    drawRect(ctx, SX(250), SY(330), SX(300), SY(44), '#d4af37', false, 2);
+    centerText(ctx, 'ESPACIO para volver al menú', SX(400), SY(360), '#d4af37', SS(14));
+  }
+}
+
+// --- Interacción ------------------------------------------------------------
+
+export function handleHover(ui: UI, x: number, y: number): void {
+  if (ui.screen === 'select') {
+    ui.hoveredGame = null;
+    ui.hoveredDuelar = inRect(x, y, SX(TITLE_DUELAR.x), SY(TITLE_DUELAR.y), SS(TITLE_DUELAR.w), SS(TITLE_DUELAR.h));
+    for (const g of TITLE_GAMES) {
+      if (inRect(x, y, SX(TITLE_BTN.x), SY(g.y), SS(TITLE_BTN.w), SS(TITLE_BTN.h))) {
+        ui.hoveredGame = g.id;
+        return;
+      }
+    }
+    return;
+  }
+  // Previa del panel de detalle al hover sobre mano y zonas.
+  const duel = ui.duel;
+  if (!duel) return;
+  const playerGame = ui.duelGame ?? duel.turnPlayer;
+  const me = duel.players.get(playerGame)!;
+  const opp = [...duel.players.values()].find((p) => p !== me)!;
+  const count = me.hand.length;
+  for (let i = 0; i < count; i++) {
+    const r = handRect(i, count);
+    if (inRect(x, y, r.x, r.y - SS(HAND_LIFT), r.w, r.h + SS(HAND_LIFT))) {
+      ui.inspectedId = me.hand[i].id;
+      ui.inspectedOwner = playerGame;
+      ui.hoveredCardId = me.hand[i].id;
+      return;
+    }
+  }
+  const rows: { list: { id: number; position: string }[]; monsterRow: boolean; player: number; owner: Game }[] = [
+    { list: opp.st, monsterRow: false, player: 1, owner: opp.game },
+    { list: opp.field, monsterRow: true, player: 1, owner: opp.game },
+    { list: me.field, monsterRow: true, player: 0, owner: playerGame },
+    { list: me.st, monsterRow: false, player: 0, owner: playerGame },
+  ];
+  for (const row of rows) {
+    for (let zone = 0; zone < 5; zone++) {
+      const card = row.list[zone];
+      if (!card) continue;
+      const slot = zoneRect(row.player, zone, row.monsterRow);
+      if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
+        ui.inspectedId = card.id;
+        ui.inspectedOwner = row.owner;
+        return;
+      }
+    }
+  }
+}
+
+// Hit-test de una fila del bloque de menú: devuelve la fila o -1.
+function menuRowAt(ui: UI, x: number, y: number, submenu: boolean): number {
+  const game = ui.menuGame ?? Game.Yugi;
+  const key = gameKey(game);
+  const blockRel = submenu
+    ? (key === 'joey' ? 'chrome/menu_duel_joey.png' : 'chrome/menu_duel.png')
+    : 'chrome/menu_main.png';
+  const block = getImage(ui, game, blockRel);
+  const origin = submenu ? (DUEL_ORIGINS[key] ?? DUEL_ORIGINS.yugi) : (MENU_ORIGINS[key] ?? MENU_ORIGINS.yugi);
+  const rows = menuRowsFor(key, submenu);
+  if (block) {
+    // Mismo cap que el render: ancho×sx, alto con tope al fondo.
+    const place = menuBlockPlacement(block, origin);
+    const { w: W, h: H, x: bx, y: by } = place;
+    if (!inRect(x, y, bx, by, W, H)) return -1;
+    for (let i = 0; i < rows.length; i++) {
+      if (inRect(x, y, bx, by + rows[i].top * H, W, (rows[i].bottom - rows[i].top) * H)) {
+        return i;
+      }
+    }
+    return -1;
+  }
+  // Fallback de botones de texto.
+  const bx = SX(origin.x);
+  const by = SY(origin.y);
+  for (let i = 0; i < rows.length; i++) {
+    if (inRect(x, y, bx, by + i * 52 * SC_Y, SS(240), SS(48))) return i;
+  }
+  return -1;
+}
+
+function pressRow(ui: UI, submenu: boolean, row: number, fire: () => void): void {
+  ui.pressGlow = { submenu, row, until: performance.now() + 140 };
+  setTimeout(fire, 150);
+}
+
+const SOON_TEXT: Record<string, string> = {
+  'Torneo': 'El modo Torneo aún no está implementado en este port: falta el llavero de torneo.',
+  'Modo Repetición': 'El modo Repetición aún no está implementado en este port: falta la grabación y reproducción de duelos.',
+  'Tutorial': 'El modo Tutorial aún no está implementado en este port: falta el guion de tutorial del original.',
+  'Duelo LAN entre 2 jugadores': 'El modo Duelo LAN no está implementado en este port web.',
+  'Construcción de Deck': 'El constructor de deck aún no está implementado en este port web.',
+  'Lista de Cartas': 'La lista de cartas aún no está implementada en este port web.',
+  'Opciones': 'Las opciones aún no están implementadas en este port web.',
+};
+
+export function handleClick(ui: UI, x: number, y: number): void {
+  if (ui.screen === 'select') {
+    if (ui.soonMsg) { ui.soonMsg = null; return; }
+    for (const g of TITLE_GAMES) {
+      if (inRect(x, y, SX(TITLE_BTN.x), SY(g.y), SS(TITLE_BTN.w), SS(TITLE_BTN.h))) {
+        ui.selectedGame = g.id;
+        return;
+      }
+    }
+    if (ui.selectedGame !== null && inRect(x, y, SX(TITLE_DUELAR.x), SY(TITLE_DUELAR.y), SS(TITLE_DUELAR.w), SS(TITLE_DUELAR.h))) {
+      // ENTRAR → menú del juego (no directo al duelo).
+      ui.menuGame = ui.selectedGame;
+      ui.screen = 'menu';
+      ui.soonMsg = null;
+    }
+    return;
+  }
+
+  if (ui.screen === 'menu' || ui.screen === 'duelSub') {
+    const submenu = ui.screen === 'duelSub';
+    if (ui.soonMsg) { ui.soonMsg = null; return; }
+    const row = menuRowAt(ui, x, y, submenu);
+    if (row < 0) return;
+    if (!submenu) {
+      pressRow(ui, false, row, () => {
+        if (row === 0) { ui.screen = 'duelSub'; }
+        else if (row === 1) {
+          ui.screen = 'deck';
+        }
+        else if (row === 2) {
+          ui.collPage = 0;
+          ui.screen = 'collection';
+        }
+        else if (row === 3) { ui.screen = 'options'; }
+        else if (row === 4) { ui.screen = 'select'; ui.menuGame = null; }
+      });
+    } else {
+      const labels = DUEL_ENTRIES[gameKey(ui.menuGame ?? Game.Yugi)] ?? DUEL_ENTRIES.yugi;
+      pressRow(ui, true, row, () => {
+        const label = labels[row];
+        if (label === 'Duelo Individual') {
+          ui.rpsChoice = -1;
+          ui.rpsCpu = -1;
+          ui.rpsPhase = 'choose';
+          ui.rpsMsg = '';
+          ui.screen = 'rps';
+        } else if (label === 'Torneo') {
+          ui.tournamentOpponents = [];
+          ui.tournamentRound = 0;
+          ui.tournamentWins = 0;
+          ui.tournamentActive = false;
+          ui.screen = 'tournament';
+        } else {
+          ui.soonMsg = SOON_TEXT[label] ?? 'Próximamente';
+        }
+      });
+    }
+    return;
+  }
+
+  if (ui.screen === 'rps') {
+    if (ui.rpsPhase === 'done') return;
+    for (let i = 0; i < RPS_BTNS.length; i++) {
+      const b = RPS_BTNS[i];
+      if (inRect(x, y, SX(b.x), SY(b.y), SS(b.w), SS(b.h))) {
+        playRps(ui, i);
+        return;
+      }
+    }
+    return;
+  }
+
+  if (ui.screen === 'options') {
+    const game = ui.menuGame!;
+    const options = loadOptions();
+    const opt = options[gameKey(game)];
+    if (inRect(x, y, SX(290), SY(290), SS(60), SS(44))) {
+      opt.level = Math.max(1, opt.level - 1);
+      saveOptions(options);
+      return;
+    }
+    if (inRect(x, y, SX(450), SY(290), SS(60), SS(44))) {
+      opt.level = Math.min(9, opt.level + 1);
+      saveOptions(options);
+      return;
+    }
+    if (inRect(x, y, SX(290), SY(380), SS(220), SS(40))) {
+      opt.fullDeck = !opt.fullDeck;
+      saveOptions(options);
+      return;
+    }
+    if (inRect(x, y, SX(250), SY(495), SS(300), SS(42))) {
+
+      ui.screen = 'menu';
+      return;
+    }
+    return;
+  }
+
+  if (ui.screen === 'deck') {
+    handleDeckClick(ui, x, y);
+    return;
+  }
+
+  if (ui.screen === 'collection') {
+    const all = allCards();
+    const perPage = 12;
+    const pages = Math.max(1, Math.ceil(all.length / perPage));
+    if (inRect(x, y, SX(200), SY(532), SS(110), SS(38))) {
+      ui.collPage = Math.max(0, ui.collPage - 1);
+      return;
+    }
+    if (inRect(x, y, SX(490), SY(532), SS(110), SS(38))) {
+      ui.collPage = Math.min(pages - 1, ui.collPage + 1);
+      return;
+    }
+    // Volver con un clic fuera de las flechas sobre el fondo.
+    ui.screen = 'menu';
+    return;
+  }
+
+  if (ui.screen === 'tournament') {
+    const game = ui.menuGame ?? Game.Yugi;
+    // INICIAR torneo: 4 oponentes de juegos distintos.
+    if (inRect(x, y, SX(240), SY(400), SS(140), SS(40))) {
+      const opps = game === Game.Yugi ? [Game.Kaiba, Game.Joey, Game.Kaiba, Game.Joey]
+        : game === Game.Kaiba ? [Game.Yugi, Game.Joey, Game.Yugi, Game.Joey]
+        : [Game.Yugi, Game.Kaiba, Game.Yugi, Game.Kaiba];
+      ui.tournamentOpponents = opps;
+      ui.tournamentRound = 0;
+      ui.tournamentWins = 0;
+      ui.tournamentActive = true;
+      // Iniciar primer duelo directamente (sin RPS).
+      const opp = opps[0];
+      ui.duelGame = game;
+      ui.duel = newDuel(game, opp, game);
+      ui.selectedCardId = null;
+      ui.screen = 'duel';
+      return;
+    }
+    // VOLVER.
+    if (inRect(x, y, SX(400), SY(400), SS(140), SS(40))) {
+      ui.screen = 'menu';
+      return;
+    }
+    return;
+  }
+
+  const duel = ui.duel!;
+  if (duelResult(duel) !== 'ongoing') {
+    const result = duelResult(duel);
+    const humanWon = result === (ui.duelGame ?? duel.turnPlayer);
+    if (ui.tournamentActive) {
+      if (humanWon) {
+        ui.tournamentWins++;
+        ui.tournamentRound++;
+        if (ui.tournamentRound >= ui.tournamentOpponents.length) {
+          ui.tournamentActive = false;
+          ui.screen = 'tournament';
+        } else {
+          // Siguiente ronda: duelo directo (sin RPS).
+          const game = ui.menuGame ?? Game.Yugi;
+          const opp = ui.tournamentOpponents[ui.tournamentRound] as Game;
+          ui.duelGame = game;
+          ui.duel = newDuel(game, opp, game);
+          ui.selectedCardId = null;
+          ui.screen = 'duel';
+        }
+      } else {
+        ui.tournamentActive = false;
+        ui.screen = 'tournament';
+      }
+    } else {
+      ui.screen = ui.menuGame !== null ? 'menu' : 'select';
+    }
+    ui.duel = null;
+    ui.duelGame = null;
+    ui.selectedCardId = null;
+    return;
+  }
+
+  const playerGame = ui.duelGame ?? duel.turnPlayer;
+  const me = duel.players.get(playerGame)!;
+  const opp = [...duel.players.values()].find((p) => p !== me)!;
+
+  // Píldoras de fase (columna x=207, escala uniforme).
+  for (let i = 0; i < 6; i++) {
+    if (inRect(x, y, SX(PILL_LEFT), SY(PILL_TOP + PILL_STEP * i), SS(40), SS(90))) {
+      const current = phaseIndex(duel.phase);
+      if (i > current) {
+        for (let k = current; k < i; k++) nextPhase(duel);
+        ui.selectedCardId = null;
+      } else if (i !== current) {
+        nextPhase(duel);
+        ui.selectedCardId = null;
+      }
+      return;
+    }
+  }
+
+  // Controles de fin de turno.
+  {
+    const ec = slotRect(END_CONTROLS);
+    if (inRect(x, y, ec.x, ec.y, ec.w, ec.h)) {
+      nextPhase(duel);
+      ui.selectedCardId = null;
+      return;
+    }
+  }
+
+  // Mano: seleccionar → invocar (monstruo) o colocar (magia/trampa).
+  const count = me.hand.length;
+  for (let i = 0; i < count; i++) {
+    const card = me.hand[i];
+    const r = handRect(i, count);
+    const lifted = ui.selectedCardId === card.id;
+    if (inRect(x, y, r.x, lifted ? r.y - SS(HAND_LIFT) : r.y, r.w, r.h + (lifted ? SS(HAND_LIFT) : 0))) {
+      ui.inspectedId = card.id;
+      ui.inspectedOwner = playerGame;
+      if (ui.selectedCardId === card.id) {
+        if (duel.phase === 'Main1') {
+          const def = lookupCard(card.id);
+          if (def && (def.isSpell || def.isTrap)) setSpellTrap(duel, playerGame, card.id);
+          else normalSummon(duel, playerGame, card.id);
+        }
+        ui.selectedCardId = null;
+      } else {
+        ui.selectedCardId = card.id;
+      }
+      return;
+    }
+  }
+
+  // Fila S/T propia: solo inspección.
+  for (let zone = 0; zone < 5; zone++) {
+    const card = me.st[zone];
+    if (!card) continue;
+    const slot = zoneRect(0, zone, false);
+    if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
+      ui.inspectedId = card.id;
+      ui.inspectedOwner = playerGame;
+      return;
+    }
+  }
+
+  // Monstruo propio: seleccionar atacante (o cambiar posición en Battle).
+  for (let zone = 0; zone < 5; zone++) {
+    const card = me.field[zone];
+    if (!card) continue;
+    const slot = zoneRect(0, zone, true);
+    if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
+      ui.inspectedId = card.id;
+      ui.inspectedOwner = playerGame;
+      if (duel.phase === 'Battle' && ui.selectedCardId === card.id) {
+        changeBattlePosition(duel, playerGame, card.id);
+        ui.selectedCardId = null;
+        return;
+      }
+      ui.selectedCardId = card.id;
+      return;
+    }
+  }
+
+  // Rival: fila S/T (inspección) y monstruos (objetivo de ataque).
+  for (let zone = 0; zone < 5; zone++) {
+    const stCard = opp.st[zone];
+    if (stCard) {
+      const slot = zoneRect(1, zone, false);
+      if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
+        ui.inspectedId = stCard.id;
+        ui.inspectedOwner = opp.game;
+        return;
+      }
+    }
+    const target = opp.field[zone];
+    if (!target) continue;
+    const slot = zoneRect(1, zone, true);
+    if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
+      ui.inspectedId = target.id;
+      ui.inspectedOwner = opp.game;
+      if (ui.selectedCardId !== null && duel.phase === 'Battle') {
+        const attacker = me.field.find((c) => c.id === ui.selectedCardId);
+        if (attacker && !attacker.attacked && !attacker.summoningSick && attacker.position === 'attack' && attacker.faceUp) {
+          attack(duel, attacker.id, target.id);
+          ui.selectedCardId = null;
+        }
+      }
+      return;
+    }
+  }
+  // Ataque directo sin monstruos rivales.
+  if (ui.selectedCardId !== null && duel.phase === 'Battle' && opp.field.length === 0) {
+    const attacker = me.field.find((c) => c.id === ui.selectedCardId);
+    if (attacker && !attacker.attacked && !attacker.summoningSick && attacker.position === 'attack' && attacker.faceUp) {
+      attack(duel, attacker.id);
+      ui.selectedCardId = null;
+      return;
+    }
+  }
+
+  ui.selectedCardId = null;
+}
+
+// RPS-lite: piedra(0) > tijera(2) > papel(1) > piedra(0).
+function playRps(ui: UI, choice: number): void {
+  if (!ui.menuGame) return;
+  const cpu = Math.floor(Math.random() * 3);
+  ui.rpsChoice = choice;
+  ui.rpsCpu = cpu;
+  if (choice === cpu) {
+    ui.rpsPhase = 'choose';
+    ui.rpsMsg = `Empate: ${RPS_NAMES[choice]} contra ${RPS_NAMES[cpu]}. Tirás otra vez.`;
+    return;
+  }
+  const beats: [number, number][] = [[0, 2], [2, 1], [1, 0]];
+  const humanWins = beats.some(([a, b]) => a === choice && b === cpu);
+  ui.rpsPhase = 'done';
+  const game: Game = ui.menuGame as Game;
+  const opponent: Game = game === Game.Yugi ? Game.Kaiba : game === Game.Kaiba ? Game.Joey : Game.Yugi;
+  ui.rpsMsg = humanWins
+    ? `Ganás con ${RPS_NAMES[choice]} contra ${RPS_NAMES[cpu]}. ¡Empezás vos!`
+    : `Pierdes con ${RPS_NAMES[choice]} contra ${RPS_NAMES[cpu]}. Empieza la computadora.`;
+  ui.screen = 'duel';
+  startDuel(ui, game, humanWins ? game : opponent);
+}
+
+export function startDuel(ui: UI, gameId: Game, first?: Game): void {
+  // Oponente: el siguiente juego del ciclo (Yugi→Kaiba→Joey→Yugi).
+  const opponent: Game = gameId === Game.Yugi ? Game.Kaiba : gameId === Game.Kaiba ? Game.Joey : Game.Yugi;
+  ui.duelGame = gameId;
+  ui.duel = newDuel(gameId, opponent, first);
+  ui.screen = 'duel';
+  ui.selectedCardId = null;
+  ui.hoveredCardId = null;
+  ui.awarded = false;
+  // La primera carta de la mano llena el panel, como en el original.
+  const firstCard = ui.duel.players.get(gameId)?.hand[0];
+  ui.inspectedId = firstCard ? firstCard.id : null;
+  ui.inspectedOwner = firstCard ? gameId : null;
+}
+
+/** Al terminar el duelo (victoria), suma una carta del pool a la colección. */
+export function maybeAwardReward(ui: UI): void {
+  const duel = ui.duel;
+  if (!duel || ui.awarded || ui.screen !== 'duel') return;
+  const result = duelResult(duel);
+  if (result === 'ongoing' || result === 'draw' || ui.duelGame === null) return;
+  if (result !== ui.duelGame) return;
+  const pool = getRewardPool(ui.duelGame);
+  if (pool.length === 0) return;
+  const rewardId = pool[Math.floor(Math.random() * pool.length)];
+  addToCollection(rewardId);
+  ui.awarded = true;
+  ui.inspectedId = rewardId;
+  ui.inspectedOwner = ui.duelGame;
+  duel.log.push(`You won a reward card: ${getCardName(rewardId)}.`);
+}
+
+export function handleKey(ui: UI, key: string): void {
+  if (ui.screen === 'select') {
+    if (key === ' ' && ui.selectedGame !== null) {
+      ui.menuGame = ui.selectedGame;
+      ui.screen = 'menu';
+    }
+    return;
+  }
+  if (ui.screen === 'menu' || ui.screen === 'duelSub') {
+    if (ui.soonMsg && (key === ' ' || key === 'Escape')) {
+      ui.soonMsg = null;
+      return;
+    }
+    // Sin soonMsg: Escape en el submenú vuelve al bloque principal.
+    if (key === 'Escape' && ui.screen === 'duelSub') {
+      ui.screen = 'menu';
+      return;
+    }
+    return;
+  }
+  if (ui.screen === 'rps') {
+    if (key === 'Escape') {
+      ui.screen = 'duelSub';
+      ui.rpsPhase = 'choose';
+      ui.rpsMsg = '';
+    }
+    return;
+  }
+  if (ui.screen === 'deck') {
+    if (key === 'Escape') deckFinishSaving(ui, deckGame(ui));
+    return;
+  }
+  if (ui.screen === 'options' || ui.screen === 'collection') {
+    if (key === 'Escape') ui.screen = 'menu';
+    return;
+  }
+  if (key === 'Escape') {
+    ui.screen = ui.menuGame !== null ? 'menu' : 'select';
+    ui.duel = null;
+    ui.duelGame = null;
+    ui.selectedCardId = null;
+    return;
+  }
+  if (key === ' ') {
+    const duel = ui.duel!;
+    if (duelResult(duel) !== 'ongoing') {
+      const result = duelResult(duel);
+      const humanWon = result === (ui.duelGame ?? duel.turnPlayer);
+      if (ui.tournamentActive) {
+        if (humanWon) {
+          ui.tournamentWins++;
+          ui.tournamentRound++;
+          if (ui.tournamentRound >= ui.tournamentOpponents.length) {
+            ui.tournamentActive = false;
+            ui.screen = 'tournament';
+          } else {
+            const game = ui.menuGame ?? Game.Yugi;
+            const opp = ui.tournamentOpponents[ui.tournamentRound] as Game;
+            ui.duelGame = game;
+            ui.duel = newDuel(game, opp, game);
+            ui.selectedCardId = null;
+            ui.screen = 'duel';
+          }
+        } else {
+          ui.tournamentActive = false;
+          ui.screen = 'tournament';
+        }
+      } else {
+        ui.screen = ui.menuGame !== null ? 'menu' : 'select';
+      }
+      ui.duel = null;
+      ui.duelGame = null;
+      ui.selectedCardId = null;
+      return;
+    }
+    nextPhase(duel);
+  }
+  if (key.toLowerCase() === 's' && ui.selectedCardId !== null && ui.duel !== null) {
+    // Tecla S: setear la carta de la mano seleccionada (defensa boca abajo).
+    setMonster(ui.duel, ui.duelGame ?? ui.duel.turnPlayer, ui.selectedCardId);
+    ui.selectedCardId = null;
+  }
+}
