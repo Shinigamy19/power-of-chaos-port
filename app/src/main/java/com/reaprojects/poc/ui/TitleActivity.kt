@@ -1,4 +1,4 @@
-﻿package com.reaprojects.poc.ui
+package com.reaprojects.poc.ui
 
 
 import java.io.File

@@ -1,4 +1,4 @@
-﻿package com.reaprojects.poc.ui
+package com.reaprojects.poc.ui
 
 /**
  * S22: the human duel end-of-duel flow, reproduced from the original

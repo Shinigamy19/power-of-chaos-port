@@ -1,4 +1,4 @@
-﻿package com.reaprojects.poc.ui
+package com.reaprojects.poc.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
