@@ -170,7 +170,10 @@ function extractChrome(archive: Archive, game: GameConfig, stats: ExtractionStat
   }
 
   // Menú por juego (TitleActivity): fondo título + logo + bloques de menú.
-  const titleBg = { yugi: `${p}\\title\\title2e.bmp`, kaiba: `${p}\\title\\title_e.bmp`, joey: `${p}\\title\\title_1_e.bmp` }[game.key];
+  // Yugi uses the RETAIL title (title2g, byte-identical to title2f), not title2e,
+  // the Shonen Jump promo edition with a "SHONEN JUMP'S" caption: measured against
+  // the installed original through the GDI hook (logo strip delta 0.00 vs 18.75).
+  const titleBg = { yugi: `${p}\\title\\title2g.bmp`, kaiba: `${p}\\title\\title_e.bmp`, joey: `${p}\\title\\title_1_e.bmp` }[game.key];
   if (archive.has(titleBg)) {
     const bitmap = decodeBmp(archive.read(titleBg));
     writeAsset(`${game.key}/chrome/title_bg.png`, encodePngRgb(bitmap.width, bitmap.height, bitmap.rgb));
