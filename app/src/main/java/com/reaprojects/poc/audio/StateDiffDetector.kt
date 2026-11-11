@@ -36,6 +36,13 @@ object StateDiffDetector {
             events += PocEvent.PhaseChanged(BATTLE)
         }
 
+        // T123: monsters that merely changed side. Their arrival on one field
+        // and departure from the other are NOT a summon and a destruction.
+        val seenControl = prev.controlChanges.maxOfOrNull { it.seq } ?: 0
+        val newControl = next.controlChanges.filter { it.seq > seenControl }
+        val movedIn = newControl.map { it.to to it.id }.toMutableList()
+        val movedOut = newControl.map { it.from to it.id }.toMutableList()
+
         for (side in 0..1) {
             val before = prev.mon.getOrElse(side) { emptyList() }
             val after = next.mon.getOrElse(side) { emptyList() }
@@ -43,6 +50,8 @@ object StateDiffDetector {
                 val was = before[zone]
                 val now = after.getOrNull(zone)
                 when {
+                    was == null && now != null && movedIn.remove(side to now.id) -> Unit
+                    was != null && now == null && movedOut.remove(side to was.id) -> Unit
                     was == null && now != null -> {
                         events += PocEvent.MonsterSummoned(side, now.id, special = now.special)
                         // S15.2/T75: a FACE-DOWN arrival is the Normal Set; the
@@ -84,6 +93,8 @@ object StateDiffDetector {
             val activation = spellActivation(prev, next, side)
             if (activation != null) events += activation
         }
+
+        newControl.forEach { events += PocEvent.ControlChanged(it.from, it.to, it.id) }
 
         // T74: every native activation not present in the previous snapshot,
         // in resolution order (a whole AI turn may arrive in one snapshot).

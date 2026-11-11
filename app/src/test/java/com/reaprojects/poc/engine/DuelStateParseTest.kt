@@ -83,6 +83,23 @@ class DuelStateParseTest {
     }
 
     @Test
+    fun `T123 control changes parse in order and default to empty`() {
+        assertEquals(emptyList<ControlChange>(), DuelState.parse(sample).controlChanges)
+        val withLog = sample.replace(
+            "\"can_act\":",
+            "\"control_changes\":[{\"seq\":3,\"from\":1,\"to\":0,\"id\":9250}," +
+                "{\"seq\":4,\"from\":0,\"to\":1,\"id\":9250}],\"can_act\":",
+        )
+        assertEquals(
+            listOf(
+                ControlChange(seq = 3, from = 1, to = 0, id = 9250),
+                ControlChange(seq = 4, from = 0, to = 1, id = 9250),
+            ),
+            DuelState.parse(withLog).controlChanges,
+        )
+    }
+
+    @Test
     fun `T120 window card id is parsed and defaults to zero`() {
         assertEquals(0, DuelState.parse(sample).window.card)
         val selfWindow = sample.replace(

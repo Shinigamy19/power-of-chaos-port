@@ -34,6 +34,8 @@
 //                   "kind":"spell"|"trap"|"flip"|"self", // activations,
 //                   "zone":-1..4}],                      // oldest first,
 //                                                        // last 32 kept
+//  "control_changes":[{"seq":n,"from":0|1,"to":0|1,"id":n}],  // T123: a
+//                                                  // monster changed side
 //  "can_act":{"summon","set_monster","set_st","activate_spell",
 //             "enter_battle","attack","change_pos","end_turn"}
 // }
@@ -760,6 +762,19 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
                 ",\"side\":" + std::to_string(a.player == viewer ? 0 : 1) +
                 ",\"id\":" + std::to_string(a.card_id) +
                 ",\"kind\":\"" + kind + "\",\"zone\":" + std::to_string(a.zone) + "}";
+    }
+    json += "]";
+
+    // T123: control changes (Change of Heart take and return), oldest first.
+    json += ",\"control_changes\":[";
+    const auto &changes = duel.control_changes();
+    for (std::size_t i = 0; i < changes.size(); ++i) {
+        const auto &c = changes[i];
+        if (i > 0) json += ",";
+        json += "{\"seq\":" + std::to_string(c.seq) +
+                ",\"from\":" + std::to_string(c.from == viewer ? 0 : 1) +
+                ",\"to\":" + std::to_string(c.to == viewer ? 0 : 1) +
+                ",\"id\":" + std::to_string(c.card_id) + "}";
     }
     json += "]";
 

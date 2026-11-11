@@ -2,6 +2,7 @@ package com.reaprojects.poc.audio
 
 import com.reaprojects.poc.engine.Activation
 import com.reaprojects.poc.engine.CanAct
+import com.reaprojects.poc.engine.ControlChange
 import com.reaprojects.poc.engine.DuelState
 import com.reaprojects.poc.engine.SetCard
 import com.reaprojects.poc.engine.WindowInfo
@@ -34,6 +35,7 @@ class StateDiffDetectorTest {
         st: List<List<SetCard?>> = listOf(List(5) { null }, List(5) { null }),
         window: WindowInfo = WindowInfo.CLOSED,
         activations: List<Activation> = emptyList(),
+        controlChanges: List<ControlChange> = emptyList(),
     ) = DuelState(
         phase = phase,
         current = current,
@@ -48,6 +50,7 @@ class StateDiffDetectorTest {
         window = window,
         canAct = CanAct.NONE,
         activations = activations,
+        controlChanges = controlChanges,
     )
 
     /** A monster row with `slot` filled (player row 0). */
@@ -56,6 +59,66 @@ class StateDiffDetectorTest {
 
     private fun oppMon(slot: Int, monster: ZoneMonster?) =
         listOf(List(5) { null }, List(5) { if (it == slot) monster else null })
+
+    // --------------------------------------------- T123: control changes
+
+    @Test
+    fun `taking control emits one ControlChanged and no false summon or destroy`() {
+        val prev = state(mon = oppMon(0, mon(9250)))
+        val next = state(
+            mon = listOf(
+                List(5) { if (it == 0) mon(9250) else null },
+                List(5) { null },
+            ),
+            controlChanges = listOf(ControlChange(seq = 1, from = 1, to = 0, id = 9250)),
+        )
+        val events = StateDiffDetector.detect(prev, next)
+        assertEquals(
+            listOf(PocEvent.ControlChanged(from = 1, to = 0, cardId = 9250)),
+            events.filterIsInstance<PocEvent.ControlChanged>(),
+        )
+        assertTrue(events.none { it is PocEvent.MonsterSummoned })
+        assertTrue(events.none { it is PocEvent.MonsterDestroyed })
+    }
+
+    @Test
+    fun `the same move without a control log still reads as summon plus destroy`() {
+        // Regression guard: older snapshots and fakes carry no control log.
+        val prev = state(mon = oppMon(0, mon(9250)))
+        val next = state(mon = myMon(0, mon(9250)))
+        val events = StateDiffDetector.detect(prev, next)
+        assertTrue(events.any { it is PocEvent.MonsterSummoned })
+        assertTrue(events.any { it is PocEvent.MonsterDestroyed })
+        assertTrue(events.none { it is PocEvent.ControlChanged })
+    }
+
+    @Test
+    fun `a real destruction next to a control change still fires`() {
+        // The borrowed 9250 moves; a different monster (9251) really dies.
+        val prev = state(
+            mon = listOf(
+                List(5) { null },
+                List(5) { if (it == 0) mon(9250) else if (it == 1) mon(9251) else null },
+            ),
+        )
+        val next = state(
+            mon = listOf(List(5) { if (it == 0) mon(9250) else null }, List(5) { null }),
+            controlChanges = listOf(ControlChange(seq = 1, from = 1, to = 0, id = 9250)),
+        )
+        val events = StateDiffDetector.detect(prev, next)
+        assertEquals(
+            listOf(9251),
+            events.filterIsInstance<PocEvent.MonsterDestroyed>().map { it.cardId },
+        )
+    }
+
+    @Test
+    fun `control changes already seen emit nothing`() {
+        val seen = listOf(ControlChange(seq = 5, from = 1, to = 0, id = 9250))
+        val prev = state(controlChanges = seen)
+        val next = state(controlChanges = seen)
+        assertTrue(StateDiffDetector.detect(prev, next).none { it is PocEvent.ControlChanged })
+    }
 
     // ---------------------------------------------- T74: native activations
 

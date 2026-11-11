@@ -44,6 +44,12 @@ data class ZoneMonster(
 data class SetCard(val id: Int, val down: Boolean)
 
 /**
+ * T123: one monster that changed side (Change of Heart take or the end-of-turn
+ * return). [from] and [to] are seats in the viewer's frame (0 = me).
+ */
+data class ControlChange(val seq: Int, val from: Int, val to: Int, val id: Int)
+
+/**
  * T74: one resolved card activation from the native log (both seats, AI
  * included), oldest first. [kind] is "spell", "trap", "flip" or "self";
  * [zone] is the card's field zone, -1 for a hand spell or a GY trigger.
@@ -112,6 +118,8 @@ data class DuelState(
     val fusionOptions: List<FusionOption> = emptyList(),
     /** T74: native activation log; absent from pre-T74 snapshots and fakes. */
     val activations: List<Activation> = emptyList(),
+    /** T123: native control-change log; absent from older snapshots and fakes. */
+    val controlChanges: List<ControlChange> = emptyList(),
 ) {
     companion object {
 
@@ -173,6 +181,15 @@ data class DuelState(
                         id = int(obj["id"]),
                         kind = obj["kind"] as String,
                         zone = int(obj["zone"]),
+                    )
+                } ?: emptyList(),
+                controlChanges = (root["control_changes"] as? List<*>)?.map { entry ->
+                    val obj = entry as Map<*, *>
+                    ControlChange(
+                        seq = int(obj["seq"]),
+                        from = int(obj["from"]),
+                        to = int(obj["to"]),
+                        id = int(obj["id"]),
                     )
                 } ?: emptyList(),
                 window = WindowInfo(

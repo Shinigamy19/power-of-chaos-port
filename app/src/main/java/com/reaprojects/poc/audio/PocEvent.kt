@@ -78,4 +78,10 @@ data class SpellTrapSet(val side: Int, val cardId: Int, val zone: Int) : PocEven
      * trap, flip effect or GY self-trigger) for either seat.
      */
     data class CardActivated(val side: Int, val cardId: Int, val kind: String, val zone: Int) : PocEvent()
+
+    /**
+     * T123: a monster changed side ([from] and [to] are seats in the viewer's
+     * frame). Replaces the summon + destroy the raw state diff would show.
+     */
+    data class ControlChanged(val from: Int, val to: Int, val cardId: Int) : PocEvent()
 }

@@ -225,6 +225,20 @@ public:
     };
     static constexpr std::size_t kMaxActivations = 32;
     const std::vector<Activation> &activations() const { return activations_; }
+
+    // T123: every move of a monster between players (Change of Heart taking
+    // it, and the end-of-turn return), in order, so the UI can tell a
+    // control change from a real summon plus a real destruction. `from` and
+    // `to` are player indices; only the last kMaxActivations are kept. A
+    // borrowed monster that dies or cannot go home is NOT logged (that is a
+    // destruction, which the state diff already reports).
+    struct ControlChange {
+        std::uint32_t seq{0};
+        int from{-1};
+        int to{-1};
+        std::uint16_t card_id{0};
+    };
+    const std::vector<ControlChange> &control_changes() const { return controlChanges_; }
     // T4 batch 5: whether [player] could activate the hand spell [card_id]
     // right now as far as its EffectRequirement goes (true for a card with
     // no entry or no requirement). The AI reads this before choosing.
@@ -467,6 +481,10 @@ private:
     void return_borrowed_monsters(int player);
     // T4 batch 5: see can_activate_effect().
     bool requirement_met(int player, const EffectRequirement &req) const;
+    // T123: control-change log (see control_changes()).
+    void log_control_change(int from, int to, std::uint16_t card_id);
+    std::vector<ControlChange> controlChanges_;
+    std::uint32_t next_control_seq_{1};
     // T74: activation log (see activations()).
     void log_activation(int player, std::uint16_t card_id, ActivationKind kind, int zone);
     std::vector<Activation> activations_;

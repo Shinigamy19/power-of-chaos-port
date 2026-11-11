@@ -889,6 +889,17 @@ static Duel change_of_heart_duel() {
     return duel;
 }
 
+TEST(a_borrowed_monster_that_dies_before_the_turn_ends_is_not_logged_as_returned) {
+    Duel duel = change_of_heart_duel();
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kChangeOfHeart)),
+             ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 1), ActionError::None);  // 2400 vs 2400: it dies
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    // Only the take was logged: nothing was left to give back.
+    CHECK_EQ(duel.control_changes().size(), 1u);
+}
+
 TEST(change_of_heart_is_refused_without_an_opposing_monster) {
     Duel duel = make_duel(
         deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kChangeOfHeart)}),
@@ -937,8 +948,26 @@ TEST(change_of_heart_takes_the_strongest_monster_until_the_end_of_the_turn) {
     CHECK_EQ(duel.monster_slot(0, 0)->original_owner, 1);
     CHECK(!duel.monster_slot(1, 0).has_value());
     CHECK(duel.monster_slot(1, 1).has_value());
+    // The take is logged: from the owner (P1) to the new controller (P0).
+    CHECK_EQ(duel.control_changes().size(), 1u);
+    if (!duel.control_changes().empty()) {
+        const Duel::ControlChange &c = duel.control_changes().back();
+        CHECK_EQ(c.seq, 1u);
+        CHECK_EQ(c.from, 1);
+        CHECK_EQ(c.to, 0);
+        CHECK_EQ(c.card_id, 9250);
+    }
     // End of turn: it goes home to the first free zone of its owner.
     CHECK_EQ(duel.end_turn(), ActionError::None);
+    // The return is logged too, in the opposite direction.
+    CHECK_EQ(duel.control_changes().size(), 2u);
+    if (duel.control_changes().size() == 2u) {
+        const Duel::ControlChange &c = duel.control_changes().back();
+        CHECK_EQ(c.seq, 2u);
+        CHECK_EQ(c.from, 0);
+        CHECK_EQ(c.to, 1);
+        CHECK_EQ(c.card_id, 9250);
+    }
     CHECK(!duel.monster_slot(0, 0).has_value());
     CHECK(duel.monster_slot(1, 0).has_value());
     CHECK_EQ(duel.monster_slot(1, 0)->id, 9250);

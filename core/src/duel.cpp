@@ -148,6 +148,7 @@ void Duel::return_borrowed_monsters(int player) {
         // No free zone at home: the monster is sent to its owner's graveyard.
         if (free_zone >= 0) {
             home.monster_zones[free_zone] = card;
+            log_control_change(player, owner, card.id);
         } else {
             home.graveyard.push_back(card);
         }
@@ -681,6 +682,7 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 taken.position_changed_this_turn = false;
                 players_[side].monster_zones[best].reset();
                 players_[owner].monster_zones[free_zone] = taken;
+                log_control_change(side, owner, taken.id);
                 break;
             }
             case OpKind::DestroyOwnWeakestMonsters: {
@@ -1467,6 +1469,13 @@ ActionError Duel::fusion_summon(std::uint16_t result_id,
     return ActionError::None;
 }
 void Duel::record_action(const std::string &line) { actionLog_.push_back(line); }
+
+void Duel::log_control_change(int from, int to, std::uint16_t card_id) {
+    controlChanges_.push_back(ControlChange{next_control_seq_++, from, to, card_id});
+    if (controlChanges_.size() > kMaxActivations) {
+        controlChanges_.erase(controlChanges_.begin());
+    }
+}
 
 void Duel::log_activation(int player, std::uint16_t card_id, ActivationKind kind, int zone) {
     activations_.push_back(Activation{next_activation_seq_++, player, card_id, kind, zone});

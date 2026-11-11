@@ -129,7 +129,7 @@ class SoundBank(
             // already sounds through SpellActivated and trap/flip/self cues
             // are not mapped yet.
             is PocEvent.MonsterSet, is PocEvent.SpellTrapSet, is PocEvent.SpecialSummoned,
-            is PocEvent.CardActivated -> null
+            is PocEvent.CardActivated, is PocEvent.ControlChanged -> null
         }
 
         fun rewardJingle(game: String): String =
