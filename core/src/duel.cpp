@@ -123,9 +123,35 @@ ActionError Duel::end_turn() {
         return ActionError::WrongPhase;
     }
     phase_ = Phase::End;
+    return_borrowed_monsters(current_);  // T4 batch 6: Change of Heart ends
     current_ = 1 - current_;
     begin_turn();
     return ActionError::None;
+}
+
+void Duel::return_borrowed_monsters(int player) {
+    for (int z = 0; z < 5; ++z) {
+        auto &slot = players_[player].monster_zones[z];
+        if (!slot.has_value() || slot->original_owner < 0) continue;
+        CardInstance card = *slot;
+        const int owner = card.original_owner;
+        card.original_owner = -1;
+        slot.reset();
+        PlayerState &home = players_[owner];
+        int free_zone = -1;
+        for (int h = 0; h < 5; ++h) {
+            if (!home.monster_zones[h].has_value()) {
+                free_zone = h;
+                break;
+            }
+        }
+        // No free zone at home: the monster is sent to its owner's graveyard.
+        if (free_zone >= 0) {
+            home.monster_zones[free_zone] = card;
+        } else {
+            home.graveyard.push_back(card);
+        }
+    }
 }
 
 ActionError Duel::enter_battle() {
@@ -173,7 +199,12 @@ ActionError Duel::tribute_summon(std::size_t hand_index, Position position,
     }
 
     for (int zone : tribute_zones) {
-        state.graveyard.push_back(*state.monster_zones[zone]);
+        CardInstance tributed = *state.monster_zones[zone];
+        // T4 batch 6: a controlled monster belongs to its owner's graveyard.
+        const int grave_owner =
+            tributed.original_owner >= 0 ? tributed.original_owner : current_;
+        tributed.original_owner = -1;
+        players_[grave_owner].graveyard.push_back(tributed);
         state.monster_zones[zone].reset();
     }
 
@@ -294,8 +325,12 @@ ActionError Duel::change_position(int zone) {
 
 void Duel::destroy_monster(int player, int zone) {
     PlayerState &state = players_[player];
-    const CardInstance destroyed = *state.monster_zones[zone];
-    state.graveyard.push_back(destroyed);
+    CardInstance destroyed = *state.monster_zones[zone];
+    // T4 batch 6: a controlled monster goes to its OWNER's graveyard and its
+    // destroyed-trigger belongs to the owner too.
+    const int owner = destroyed.original_owner >= 0 ? destroyed.original_owner : player;
+    destroyed.original_owner = -1;
+    players_[owner].graveyard.push_back(destroyed);
     state.monster_zones[zone].reset();
     // T4b-2: after the move to the GY, a monster with an OnDestroyedSelf
     // table effect queues a self-trigger for its CONTROLLER. The window
@@ -307,7 +342,7 @@ void Duel::destroy_monster(int player, int zone) {
         const CardEffect *effect = effects_->find(destroyed.id);
         if (effect != nullptr &&
             effect->timing == EffectTiming::OnDestroyedSelf) {
-            self_triggers_.push_back({player, destroyed.id});
+            self_triggers_.push_back({owner, destroyed.id});
         }
     }
 }
@@ -593,7 +628,12 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 }
                 if (best < 0) break;  // no monster: no-op
                 PlayerState &target = players_[side];
-                target.hand.push_back(*target.monster_zones[best]);
+                CardInstance bounced = *target.monster_zones[best];
+                // T4 batch 6: a controlled monster returns to its OWNER's hand.
+                const int hand_owner =
+                    bounced.original_owner >= 0 ? bounced.original_owner : side;
+                bounced.original_owner = -1;
+                players_[hand_owner].hand.push_back(bounced);
                 target.monster_zones[best].reset();
                 break;
             }
@@ -610,6 +650,39 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 break;
             }
             // --- T4b-4: era spell/trap ops (auto-resolving, see effects.hpp)
+            case OpKind::TakeControlOfStrongestOpponentMonster: {
+                // Strongest opposing monster (any position, lowest zone on
+                // ties) to the controller's first free zone, flags cleared
+                // so it can attack. No-op without a target or a free zone.
+                const int side = 1 - owner;
+                int best = -1;
+                int best_atk = -1;
+                for (int z = 0; z < 5; ++z) {
+                    const auto &slot = players_[side].monster_zones[z];
+                    if (!slot.has_value()) continue;
+                    const int atk = slot->props.atk();
+                    if (atk > best_atk) {
+                        best_atk = atk;
+                        best = z;
+                    }
+                }
+                int free_zone = -1;
+                for (int z = 0; z < 5; ++z) {
+                    if (!players_[owner].monster_zones[z].has_value()) {
+                        free_zone = z;
+                        break;
+                    }
+                }
+                if (best < 0 || free_zone < 0) break;
+                CardInstance taken = *players_[side].monster_zones[best];
+                taken.original_owner = side;
+                taken.summoned_this_turn = false;
+                taken.attacked_this_turn = false;
+                taken.position_changed_this_turn = false;
+                players_[side].monster_zones[best].reset();
+                players_[owner].monster_zones[free_zone] = taken;
+                break;
+            }
             case OpKind::DestroyOwnWeakestMonsters: {
                 // T4 batch 5: the controller's N weakest bodies (any
                 // position; strict < keeps the LOWEST zone on ties).
@@ -857,6 +930,10 @@ bool Duel::requirement_met(int player, const EffectRequirement &req) const {
             if (slot.has_value() && slot->props.is_spell()) ++spells;
         }
         if (spells < req.opp_spells) return false;
+    }
+    if (req.own_free_monster_zones > 0 &&
+        5 - count_monsters(player) < req.own_free_monster_zones) {
+        return false;
     }
     if (req.own_gy_monsters > 0) {
         int gy = 0;
@@ -1353,7 +1430,14 @@ ActionError Duel::fusion_summon(std::uint16_t result_id,
     // DESCENDING order so earlier erases never shift later ones.
     for (const int field_zone : field_zones) {
         auto &slot = state.monster_zones[static_cast<std::size_t>(field_zone)];
-        if (slot.has_value()) state.graveyard.push_back(*slot);
+        if (slot.has_value()) {
+            // T4 batch 6: a controlled monster belongs to its owner's graveyard.
+            CardInstance material = *slot;
+            const int grave_owner =
+                material.original_owner >= 0 ? material.original_owner : current_;
+            material.original_owner = -1;
+            players_[grave_owner].graveyard.push_back(material);
+        }
         slot.reset();
     }
     std::vector<std::size_t> doomed;

@@ -42,6 +42,8 @@ constexpr std::uint16_t kTwoProngedAttack = 1005;
 constexpr std::uint16_t kDeSpell = 1009;
 constexpr std::uint16_t kGiantTrunade = 1080;
 constexpr std::uint16_t kBackupSoldier = 1147;
+// T4 batch 6: control change.
+constexpr std::uint16_t kChangeOfHeart = 1027;
 
 // Level-4 effect monster (same shape as duel_test.cpp's helper).
 CardInstance vanilla(std::uint16_t id, int atk, int def, int level = 4) {
@@ -861,6 +863,132 @@ TEST(backup_soldier_returns_up_to_three_small_normal_monsters_from_the_graveyard
         if (c.props.is_monster()) ++monsters_in_gy;
     }
     CHECK_EQ(monsters_in_gy, 2);
+}
+
+// ------------------------------------------------------------- T4 batch 6
+
+// P1 summons two 2400 monsters (zones 0 and 1) over two turns; on turn 5 it
+// is P0's main phase with Change of Heart plus a level-4 and a level-5
+// monster in hand.
+static Duel change_of_heart_duel() {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1000, 1000),
+                  {spell(kChangeOfHeart), vanilla(9101, 1000, 1000),
+                   vanilla(9109, 2000, 2000, 5)}),
+        deck_with(uniform_deck(2, 38, 1000, 1000),
+                  {vanilla(9250, 2400, 2000), vanilla(9251, 2400, 1500)}),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9250), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1: zone 0
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9251), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 P1: zone 1
+    return duel;
+}
+
+TEST(change_of_heart_is_refused_without_an_opposing_monster) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kChangeOfHeart)}),
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK(!duel.can_activate_effect(0, kChangeOfHeart));
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kChangeOfHeart)),
+             ActionError::NoEffect);
+    CHECK(duel.player(0).graveyard.empty());
+}
+
+TEST(change_of_heart_is_refused_when_the_own_field_is_full) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 34, 1000, 1000),
+                  {spell(kChangeOfHeart), vanilla(9101, 1000, 1000),
+                   vanilla(9102, 1000, 1000), vanilla(9103, 1000, 1000),
+                   vanilla(9104, 1000, 1000), vanilla(9105, 1000, 1000)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {vanilla(9250, 2400, 2000)}),
+        &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9101), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9250), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
+    for (std::uint16_t id = 9102; id <= 9105; ++id) {
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, id), Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);  // P0 turn
+        CHECK_EQ(duel.end_turn(), ActionError::None);  // P1 passes
+    }
+    for (int z = 0; z < 5; ++z) CHECK(duel.monster_slot(0, z).has_value());
+    CHECK(!duel.can_activate_effect(0, kChangeOfHeart));
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kChangeOfHeart)),
+             ActionError::NoEffect);
+    CHECK(duel.monster_slot(1, 0).has_value());
+}
+
+TEST(change_of_heart_takes_the_strongest_monster_until_the_end_of_the_turn) {
+    Duel duel = change_of_heart_duel();
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kChangeOfHeart)),
+             ActionError::None);
+    check_last_activation(duel, 1, 0, kChangeOfHeart, Duel::ActivationKind::Spell, -1);
+    // Zone 0 (the lowest-zone 2400) now stands on P0's side.
+    CHECK(duel.monster_slot(0, 0).has_value());
+    CHECK_EQ(duel.monster_slot(0, 0)->id, 9250);
+    CHECK_EQ(duel.monster_slot(0, 0)->original_owner, 1);
+    CHECK(!duel.monster_slot(1, 0).has_value());
+    CHECK(duel.monster_slot(1, 1).has_value());
+    // End of turn: it goes home to the first free zone of its owner.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK(!duel.monster_slot(0, 0).has_value());
+    CHECK(duel.monster_slot(1, 0).has_value());
+    CHECK_EQ(duel.monster_slot(1, 0)->id, 9250);
+    CHECK_EQ(duel.monster_slot(1, 0)->original_owner, -1);
+    CHECK(duel.player(0).graveyard.size() == 1u);  // just the spell
+    CHECK(duel.player(1).graveyard.empty());
+}
+
+TEST(a_controlled_monster_can_attack_the_turn_it_is_taken) {
+    Duel duel = change_of_heart_duel();
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kChangeOfHeart)),
+             ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    // 2400 vs 2400: both die. The borrowed one goes to its OWNER's graveyard.
+    CHECK_EQ(duel.attack(0, 1), ActionError::None);
+    CHECK(!duel.monster_slot(0, 0).has_value());
+    CHECK(!duel.monster_slot(1, 1).has_value());
+    CHECK_EQ(duel.player(1).graveyard.size(), 2u);
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);  // only Change of Heart
+    CHECK_EQ(duel.player(0).graveyard[0].id, kChangeOfHeart);
+    CHECK_EQ(duel.player(0).life_points, 8000);
+    CHECK_EQ(duel.player(1).life_points, 8000);
+}
+
+TEST(a_controlled_monster_attacks_directly_when_the_owner_has_no_other_monster) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kChangeOfHeart)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {vanilla(9250, 2400, 2000)}),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9250), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kChangeOfHeart)),
+             ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::None);
+    CHECK_EQ(duel.player(1).life_points, 8000 - 2400);
+}
+
+TEST(tributing_a_controlled_monster_sends_it_to_its_owners_graveyard) {
+    Duel duel = change_of_heart_duel();
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kChangeOfHeart)),
+             ActionError::None);
+    // Level 5 needs one tribute: give up the borrowed monster in zone 0.
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9109), Position::Attack, {0}),
+             ActionError::None);
+    CHECK_EQ(duel.player(1).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(1).graveyard[0].id, 9250);
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);  // only Change of Heart
 }
 
 // ------------------------------------ T4b-2: OnDestroyedSelf trigger window

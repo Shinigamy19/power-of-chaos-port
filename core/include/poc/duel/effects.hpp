@@ -258,6 +258,15 @@ enum class OpKind : std::uint8_t {
     //   (no effect monsters) and real ATK <= 1500 go back to the hand.
     //   Backup Soldier; the ATK ceiling is fixed by the card text.
     ReturnGraveyardMonstersToHand,
+    // T4 batch 6 addition (appended; existing values keep their positions).
+    // TakeControlOfStrongestOpponentMonster: the opponent's strongest
+    //   monster (real ATK, any position, ties to the LOWEST zone) moves to
+    //   the controller's first free zone with CardInstance::original_owner
+    //   set and its per-turn flags cleared (it may attack this turn). It
+    //   goes home when the controller's turn ends. Change of Heart;
+    //   SIMPLIFICATION: the original lets you choose the monster. Needs a
+    //   free own zone (EffectRequirement::own_free_monster_zones).
+    TakeControlOfStrongestOpponentMonster,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;
@@ -285,6 +294,7 @@ struct EffectRequirement {
     int opp_monsters{0};      // monsters on the opponent's field
     int opp_spells{0};        // Spell cards (face-up or set) in the opponent's row
     int own_gy_monsters{0};   // monsters in the controller's graveyard
+    int own_free_monster_zones{0};  // empty monster zones on the controller's side
 };
 
 struct CardEffect {

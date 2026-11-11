@@ -1884,6 +1884,7 @@ TEST(ai_with_an_empty_fusion_deck_never_fuses) {
 constexpr std::uint16_t kTributeToTheDoomed = 1023;
 constexpr std::uint16_t kDeSpell = 1009;
 constexpr std::uint16_t kGiantTrunade = 1080;
+constexpr std::uint16_t kChangeOfHeart = 1027;
 
 TEST(ai_activates_tribute_to_the_doomed_when_outgunned_and_able_to_pay) {
     Duel duel = make_duel(
@@ -1984,4 +1985,37 @@ TEST(ai_activates_giant_trunade_into_two_enemy_st_with_an_empty_own_row) {
         CHECK_EQ(ai.errors(), 0);
         CHECK(!graveyard_has(duel, 0, kGiantTrunade));
     }
+}
+
+TEST(ai_takes_control_of_a_stronger_monster_with_change_of_heart_and_attacks) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kChangeOfHeart)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {vanilla(9250, 2400, 2000)}));
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 passes
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9250), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1: one 2400 monster
+    DuelAI ai(0, AIConfig{5, 42});
+    CHECK(ai.run_turn(duel) > 0);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(graveyard_has(duel, 0, kChangeOfHeart));
+    // The stolen 2400 hit the empty field directly...
+    CHECK(duel.player(1).life_points <= 8000 - 2400);
+    // ...and went home at the end of the AI's turn.
+    CHECK(field_has(duel, 1, 9250));
+}
+
+TEST(ai_keeps_change_of_heart_when_it_is_not_outgunned) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kChangeOfHeart)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {vanilla(9250, 400, 400)}));
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 passes
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9250), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1: a weak monster
+    DuelAI ai(0, AIConfig{5, 42});
+    ai.run_turn(duel);
+    CHECK_EQ(ai.errors(), 0);
+    // A 400 monster is not worth the card when the AI can summon a 1000.
+    CHECK(!graveyard_has(duel, 0, kChangeOfHeart));
 }

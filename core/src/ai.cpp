@@ -32,7 +32,9 @@ constexpr std::uint16_t kTributeToTheDoomed = 1023;  // T4 batch 4
 constexpr std::uint16_t kTwoProngedAttack = 1005;    // T4 batch 5
 constexpr std::uint16_t kDeSpell = 1009;
 constexpr std::uint16_t kGiantTrunade = 1080;
-constexpr std::uint16_t kBackupSoldier = 1147;       // gated spell
+constexpr std::uint16_t kBackupSoldier = 1147;
+constexpr std::uint16_t kChangeOfHeart = 1027;       // T4 batch 6
+constexpr int kChangeOfHeartMargin = 500;            // theirs must beat ours by this       // gated spell
 constexpr std::uint16_t kRingOfDestruction = 939;     // window policy
 // T4b-4 targeting effects: NEVER activated (documented policy in ai.hpp).
 constexpr std::uint16_t kMysticalSpaceTyphoon = 1079;
@@ -315,6 +317,14 @@ int DuelAI::activate_spells(Duel &duel) {
                     // and we hold none (it returns OUR row too).
                     activate = spell_trap_count(duel, 1 - seat_) >= 2 &&
                                spell_trap_count(duel, seat_) == 0;
+                    break;
+                case kChangeOfHeart:
+                    // T4 batch 6: steal their best body when it beats ours
+                    // and attack with it this turn (the engine requirement
+                    // covers "an opposing monster" and "a free zone").
+                    activate = duel.can_activate_effect(seat_, card.id) &&
+                               max_field_atk(duel, 1 - seat_) >
+                                   max_field_atk(duel, seat_) + kChangeOfHeartMargin;
                     break;
                 case kTwoProngedAttack:
                 case kBackupSoldier:

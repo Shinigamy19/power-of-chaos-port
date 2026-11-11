@@ -44,6 +44,11 @@ struct CardInstance {
     // a summon happens once, so no turn-flag clearing (a destroyed and
     // re-summoned monster is a different instance).
     bool special_summoned{false};
+    // T4 batch 6 (Change of Heart): -1 while the card stands on its OWNER's
+    // side; otherwise the index of the player who owns it while another
+    // player controls it. Whatever sends the card to a graveyard or a hand
+    // routes it to this owner, and the turn end gives it back.
+    int original_owner{-1};
 };
 
 struct PlayerState {
@@ -458,6 +463,8 @@ private:
     std::vector<SelfTrigger> self_triggers_;
     // S22.1: replay capture.
     std::vector<std::string> actionLog_;
+    // T4 batch 6: gives every monster [player] borrowed back to its owner.
+    void return_borrowed_monsters(int player);
     // T4 batch 5: see can_activate_effect().
     bool requirement_met(int player, const EffectRequirement &req) const;
     // T74: activation log (see activations()).

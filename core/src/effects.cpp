@@ -146,6 +146,12 @@ EffectTable EffectTable::builtin() {
                         {{OpKind::ReturnGraveyardMonstersToHand, 3,
                           EffectTarget::Self}},
                         EffectRequirement{0, 0, 0, 5}});
+    // T4 batch 6 (real master-catalog id 1027). Needs an opposing monster
+    // and a free zone on the controller's side.
+    table.define(1027, {EffectTiming::Ignition,  // Change of Heart
+                        {{OpKind::TakeControlOfStrongestOpponentMonster, 0,
+                          EffectTarget::Opponent}},
+                        EffectRequirement{0, 1, 0, 0, 1}});
     return table;
 }
 
