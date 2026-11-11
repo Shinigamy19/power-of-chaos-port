@@ -25,6 +25,7 @@ the port, diff the pixels, and keep the provenance.
 | What the code does, xrefs, decompile | `rea` 6.8.0 | installed | `rea --help` |
 | Ground-truth frames of the original | GDI hook (`gdi_hook.js`) + frida | works (frida 17.26) | `python drive.py ...` |
 | "Is it the same, and where is it not?" | `parity.sidebyside` (frame space + heat map) | works | `python -m parity.sidebyside ...` |
+| Frames of the WEB port | `parity.webcap` (Playwright, canvas backing buffer) | works | `python -m parity.webcap ...` |
 | Port screenshots, byte-exact | `parity.capture` (adb as bytes) | works | `python -m parity.capture --game yugi --name deck` |
 | "Is it identical?" | `parity.compare` (per-pixel) | works | `python -m parity.compare --ref a.png --got b.png` |
 | Screen layout coordinates | `parity.scripts` (Konami `*.txt`) | works | `python -m parity.scripts --file chrome/y/title/option.txt --lang s` |
@@ -155,6 +156,27 @@ number.
 - Still different, not yet classified: the menu panel interior (text/texture
   filtering) and the original's own hand cursor, which the port does not draw.
 
+## Web port eyes (Playwright)
+
+Playwright drives browsers, so it sees `power-of-chaos-web` only - not the
+original (Win32/GDI, read through the frida hook) nor the Android app (read
+through adb). `webcap` reads the canvas BACKING BUFFER with `toDataURL`, so the
+capture is the exact 1280x720 image the game drew, whatever the window or CSS
+size. Clicks are given in the original's 800x600 frame coordinates.
+
+```bash
+python -m parity.webcap --out <tmp>/web \
+    --steps "click:400:312,wait:800,click:400:482,wait:1800,shot:title_menu"
+python -m parity.sidebyside --ref <tmp>/cap/title_menu.bgra \
+    --got <tmp>/web/title_menu.png --allow-stretch --out sheet.png --max-pct 100
+```
+
+First run found the same title defect the Android port had (the web extractor
+also used `title2e`); after switching it to `title2g` the logo strip went from
+22.0 to 10.0 mean delta (the remainder is the 1280x720 resample). Still listed,
+not changed: a small "Elige un modo" / "Volvé con Escape" helper label at the top
+left that the original does not draw, and the menu panel's texture.
+
 ## Layout
 
 ```
@@ -165,6 +187,8 @@ tools/parity/scripts.py     Konami *.txt layout tables -> JSON
 tools/parity/gdi_hook.js    frida hook that dumps composed frames as BGRA
 tools/parity/drive.py       spawns the original under the hook and scripts clicks/shots
 tools/parity/sidebyside.py  original vs port in the 800x600 frame space (+ heat map)
+tools/parity/webcap.py      Playwright eyes on the web port (canvas buffer + scripted clicks)
 tools/tests/test_parity.py  unit tests for the parser, the diff and the verdict rule
 tools/tests/test_sidebyside.py  unit tests for the frame-space comparison
+tools/tests/test_webcap.py  unit tests for the web click mapping and step parser
 ```
