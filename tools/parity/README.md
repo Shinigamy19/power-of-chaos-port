@@ -23,7 +23,8 @@ the port, diff the pixels, and keep the provenance.
 | --- | --- | --- | --- |
 | What the binary imports / which renderer | `parity.probe` (raw PE parse) | works | `python -m parity.probe` |
 | What the code does, xrefs, decompile | `rea` 6.8.0 | installed | `rea --help` |
-| Ground-truth frames of the original | GDI hook (`gdi_hook.js`) + frida | **frida missing** | `pip install frida frida-tools` |
+| Ground-truth frames of the original | GDI hook (`gdi_hook.js`) + frida | works (frida 17.26) | `python drive.py ...` |
+| "Is it the same, and where is it not?" | `parity.sidebyside` (frame space + heat map) | works | `python -m parity.sidebyside ...` |
 | Port screenshots, byte-exact | `parity.capture` (adb as bytes) | works | `python -m parity.capture --game yugi --name deck` |
 | "Is it identical?" | `parity.compare` (per-pixel) | works | `python -m parity.compare --ref a.png --got b.png` |
 | Screen layout coordinates | `parity.scripts` (Konami `*.txt`) | works | `python -m parity.scripts --file chrome/y/title/option.txt --lang s` |
@@ -92,19 +93,67 @@ python -m parity.capture --list --game yugi
 capture; a reference plate cropped from a `*.bmp` will be a different size and
 `compare` reports `size-mismatch` instead of pretending to diff.
 
-## Hooking the original (once frida is installed)
+## Hooking the original (verified 2026-11-11)
+
+frida 17.26 is installed (`pip install frida frida-tools`) and the hook works
+against the retail `Yugi_Pc.exe`. ALWAYS run it on a throwaway copy of the game
+folder: the game writes its own files (collection, settings).
 
 ```bash
-mkdir C:\captures
-cd "<game dir>"          # Yugi The Destiny
-frida -l gdi_hook.js -f Yugi_Pc.exe --runtime=v8 -- --out C:\captures --min-pixels 20000
-ffmpeg -f rawvideo -pixel_format bgra -video_size 800x600 -i C:\captures\f00000_800x600.bgra frame.png
+# one-off: copy the install next to its Common folder, outside the repo
+cp -r "C:/Program Files (x86)/Konami/Yu-Gi-Oh! Power of Chaos/Yugi The Destiny" <tmp>/sb/
+cp -r "C:/Program Files (x86)/Konami/Yu-Gi-Oh! Power of Chaos/Yu-Gi-Oh! Power of Chaos Common" <tmp>/sb/
+
+cd tools/parity
+python drive.py --sandbox "<tmp>/sb/Yugi The Destiny" --out <tmp>/cap --seconds 24 \
+    --action 10:click:400:300 --action 15:shot:title_menu
 ```
 
-The hook is shipped but **not yet exercised on this machine** (frida is not
-installed). Its signature follows the documented Win32 prototype for
-`SetDIBitsToDevice`; verify the first dump's dimensions and colours before
-trusting a corpus built from it.
+Two ways to read the original, and they are NOT the same thing:
+
+| Verb | What you get | Use it for |
+| --- | --- | --- |
+| `shot:<name>` | the PRESENTED client area, always 800x600 | comparing a whole screen |
+| `snap` | the last `SetDIBitsToDevice` blit (`latest.bgra`) | inspecting one layer |
+
+The game composes into an off-screen buffer and blits pieces, so `snap` is
+usually a small dirty rect (a 338x185 patch), not the screen. Use `shot` for
+parity. Window clicks are in 800x600 frame coordinates.
+
+## Comparing the original with the port
+
+```bash
+# port screenshot (adb, native 2400x1080) vs the original's presented frame
+python -m parity.sidebyside --ref <tmp>/cap/title_menu.bgra --got port.png \
+    --allow-stretch --out sheet.png --grid 4x3 --max-pct 100
+```
+
+The sheet is `original | port | heat`. `grid_pct_over` says WHICH region of the
+800x600 frame differs, so a defect is located before it is hunted.
+
+Two capture modes, with different costs:
+
+- `--allow-stretch` (default recommendation): takes the native 16:9 screenshot
+  and stretches it back to 4:3. No device change. Stretched layers (backgrounds)
+  line up; aspect-locked sprites and text will show as differences that are
+  not defects.
+- 4:3 device (`adb shell wm size 1200x1600`): sprites line up too, but it
+  CHANGES THE DEVICE'S DISPLAY. Always finish with `adb shell wm size reset`
+  and do not do it on a device someone is using without asking.
+
+Sanity rule learned the hard way: a high percentage usually means the two sides
+are in different STATES (menu closed vs open, splash vs title), not that the
+port is wrong. Compare the same named state, and read the heat map before the
+number.
+
+### What this found (first real measurement, Yugi title)
+
+- Different state: 69% differing; same state: 14.5% (4:3 device).
+- Logo strip: original vs `title2g.bmp` = 0.00 (exact); vs `title2e.bmp` = 18.75.
+  The port drew `title2e` (the Shonen Jump promo edition, with a "SHONEN JUMP'S"
+  caption). Fixed in `TitleActivity.TITLE_BACKGROUND`.
+- Still different, not yet classified: the menu panel interior (text/texture
+  filtering) and the original's own hand cursor, which the port does not draw.
 
 ## Layout
 
@@ -114,5 +163,8 @@ tools/parity/capture.py     device screenshots + provenance sidecars
 tools/parity/compare.py     exact per-pixel diff with a measured verdict
 tools/parity/scripts.py     Konami *.txt layout tables -> JSON
 tools/parity/gdi_hook.js    frida hook that dumps composed frames as BGRA
+tools/parity/drive.py       spawns the original under the hook and scripts clicks/shots
+tools/parity/sidebyside.py  original vs port in the 800x600 frame space (+ heat map)
 tools/tests/test_parity.py  unit tests for the parser, the diff and the verdict rule
+tools/tests/test_sidebyside.py  unit tests for the frame-space comparison
 ```

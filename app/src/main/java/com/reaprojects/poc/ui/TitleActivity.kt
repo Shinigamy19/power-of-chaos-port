@@ -657,8 +657,12 @@ class TitleActivity : Activity() {
 
         /** Fullscreen title backgrounds, relative to chrome/<y|k|j>/ (see the class doc). */
         // T37 (S13.6): DuelActivity reuses the same wall for the duel-end reveal.
+        // Yugi draws the RETAIL picture (`title2g`, byte-identical to `title2f`),
+        // not `title2e`, the Shonen Jump promo edition that adds a "SHONEN JUMP'S"
+        // caption. Measured against the installed original through the GDI hook:
+        // the logo strip matches title2g exactly and title2e by ~21% (parity L161).
         val TITLE_BACKGROUND = mapOf(
-            "yugi" to "title/title2e",
+            "yugi" to "title/title2g",
             "kaiba" to "title/title_e",
             "joey" to "title/title_1_e",
         )
