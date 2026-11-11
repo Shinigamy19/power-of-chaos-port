@@ -314,7 +314,7 @@ class CollectionActivity : Activity() {
         // Magnifier on the art's bottom-right corner: the card in a large dialog.
         magnifier = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_XY
-            setImageBitmap(magnifierIcon())
+            setImageBitmap(CardMagnifier.icon())
             visibility = View.GONE
             isClickable = true
             contentDescription = "Ver la carta en grande"
@@ -723,30 +723,6 @@ class CollectionActivity : Activity() {
         return cachedFullBack ?: cardBack()
     }
 
-    /** A drawn magnifier icon (lens + handle) on a parchment disc. */
-    private fun magnifierIcon(): Bitmap {
-        val size = 64
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        val disc = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6F4E4BE.toInt() }
-        canvas.drawCircle(size / 2f, size / 2f, size / 2f - 1f, disc)
-        val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 3f
-            color = 0xFF6B3A1A.toInt()
-        }
-        canvas.drawCircle(size / 2f, size / 2f, size / 2f - 2.5f, ring)
-        val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 6f
-            strokeCap = Paint.Cap.ROUND
-            color = 0xFF2A1408.toInt()
-        }
-        canvas.drawCircle(27f, 27f, 12f, ink)
-        canvas.drawLine(36f, 36f, 47f, 47f, ink.apply { strokeWidth = 8f })
-        return bitmap
-    }
-
     private fun changePage(delta: Int) {
         val poolRows = CollectionPresenter.rows(poolIds, owned, maskById, gameBit, names)
         val foreignRows =
@@ -917,10 +893,9 @@ class CollectionActivity : Activity() {
     // ---------------------------------------------------------------- dialog
 
     /**
-     * L172: the magnifier's large view of the shown card - the full card
-     * image at a readable size plus its name, type, description, ATK/DEF
-     * and the S10 ownership facts (copies, games it can be used in), which
-     * the old tap dialog showed as plain text.
+     * L172: the magnifier's large view of the shown card, with the S10
+     * ownership facts (copies, games it can be used in) that the old tap
+     * dialog showed as plain text.
      */
     private fun showBigCard() {
         val id = shownId ?: return
@@ -928,55 +903,13 @@ class CollectionActivity : Activity() {
         val info = DeckEditorPresenter.detailInfo(
             id, names, typeById, subTypeById, atkById, defById, levelById, descById,
         )
-        val density = resources.displayMetrics.density
-        fun px(dp: Int) = (dp * density).toInt()
-        // Landscape: the card on the left, its text beside it (readable
-        // without scrolling past the picture).
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(px(20), px(16), px(20), px(8))
-        }
-        val screenH = resources.displayMetrics.heightPixels
-        val artH = (screenH * 0.70f).toInt()
-        root.addView(
-            ImageView(this).apply {
-                scaleType = ImageView.ScaleType.FIT_CENTER
-                adjustViewBounds = true
-                setImageBitmap(cardArt.full(id))
-            },
-            LinearLayout.LayoutParams((artH * 200 / 290), artH),
-        )
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(px(20), 0, 0, 0)
-        }
-        root.addView(
-            android.widget.ScrollView(this).apply { addView(content) },
-            LinearLayout.LayoutParams(0, artH, 1f),
-        )
-        fun line(text: String, sp: Float, bold: Boolean = false) {
-            if (text.isBlank()) return
-            content.addView(
-                TextView(this).apply {
-                    this.text = text
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
-                    typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                    setPadding(0, px(6), 0, 0)
-                },
-            )
-        }
         val monster = typeById[id].let { it != "Spell" && it != "Trap" }
-        line(info.name, 22f, bold = true)
-        line(info.typeLabel, 17f)
-        line(info.description, 17f)
-        if (monster) line(CollectionPresenter.statsLine(info.atk, info.def), 17f, bold = true)
         val usable = if (row.usableGames.isEmpty()) "Ningún juego conocido" else row.usableGames.joinToString(", ")
         val unavailable = if (!row.availableHere) " · No disponible en ${Games.label(game)}" else ""
-        line("Poseídas: ${row.copies}$unavailable · Disponible en: $usable", 14f)
-        AlertDialog.Builder(this)
-            .setView(root)
-            .setPositiveButton("Cerrar", null)
-            .show()
+        CardMagnifier.show(
+            this, cardArt.full(id), info, monster,
+            "Poseídas: ${row.copies}$unavailable · Disponible en: $usable",
+        )
     }
 
     /**

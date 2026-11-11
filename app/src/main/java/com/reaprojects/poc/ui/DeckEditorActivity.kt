@@ -185,6 +185,8 @@ class DeckEditorActivity : Activity() {
     private lateinit var detailStatsView: TextView
     /** The card the left panel shows (or is flipping to); null = card back. */
     private var shownDetailId: Int? = null
+    /** L173: the magnifier on the detail art (same lens as the card list). */
+    private var detailMagnifier: ImageView? = null
     /** L170: the card image that follows the finger during a drag. */
     private var dragGhost: ImageView? = null
     /** The left panel's flip/typewriter animation (shared with the card list). */
@@ -660,6 +662,21 @@ class DeckEditorActivity : Activity() {
             detailCloseView,
             frameLayoutParams(DeckEditorFrame.listContent.width - 30f, 2f, 28f, 26f),
         )
+        // L173: the same magnifier as the card list, on the art's bottom-right
+        // corner: the shown card in a large view with its full text.
+        detailMagnifier = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            setImageBitmap(CardMagnifier.icon())
+            visibility = View.GONE
+            isClickable = true
+            contentDescription = "Ver la carta en grande"
+            setOnClickListener { showBigCard() }
+        }
+        clip.addView(
+            detailMagnifier,
+            frameLayoutParams(DeckEditorFrame.listContent.width - 30f, DETAIL_ART_H - 30f, 26f, 26f),
+        )
+        detailMagnifier?.let { lockAspect(it) }
         // Browser host BELOW the deck clip and the chrome controls: tiles
         // receive taps/swipes, while tabs/buttons/fields stay on top.
         browserHost = SwipeHost(this) { delta -> changePage(delta) }
@@ -1023,6 +1040,7 @@ class DeckEditorActivity : Activity() {
             vortexView.visibility = View.INVISIBLE
             detailPanel.visibility = View.VISIBLE
             detailCloseView?.visibility = View.VISIBLE
+            detailMagnifier?.visibility = View.VISIBLE
             renderCardDetail(showDetail)
             return
         }
@@ -1032,6 +1050,7 @@ class DeckEditorActivity : Activity() {
         deckListScroll.visibility = View.GONE
         detailPanel.visibility = View.GONE
         detailCloseView?.visibility = View.GONE
+        detailMagnifier?.visibility = View.GONE
         vortexView.visibility = View.VISIBLE
         if (shownDetailId != null) {
             stopCardFlip()
@@ -1512,6 +1531,20 @@ class DeckEditorActivity : Activity() {
             mainHandler, detailArtView, detailNameView, detailTypeView, detailDescView,
         ) { detailDescView.post { updateDescThumb() } }.also { cardFlip = it }
         flip.start(oldArt, newArt, name, type, desc)
+    }
+
+    /** L173: the magnifier's large view of the card the panel shows. */
+    private fun showBigCard() {
+        val id = shownDetailId ?: return
+        val info = DeckEditorPresenter.detailInfo(
+            id, names, typeById, subTypeById, atkById, defById, levelById, descById,
+        )
+        val monster = typeById[id].let { it != "Spell" && it != "Trap" }
+        val inDeck = (deckCounts[id] ?: 0) + (fusionCounts[id] ?: 0) + (sideCounts[id] ?: 0)
+        CardMagnifier.show(
+            this, cardArt.full(id), info, monster,
+            "Poseídas: ${owned[id] ?: 0} · En el mazo: $inDeck",
+        )
     }
 
     /** Cancels a running flip and leaves the art at rest. */
