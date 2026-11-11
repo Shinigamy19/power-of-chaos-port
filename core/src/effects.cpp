@@ -127,6 +127,25 @@ EffectTable EffectTable::builtin() {
     // summon, including flip and special summons).
     table.define(1425, {EffectTiming::OnSummon,  // Torrential Tribute
                         {{OpKind::DestroyAllMonsters, 0, EffectTarget::Both}}});
+    // T4 batch 5 (real master-catalog ids 1005 / 1009 / 1080 / 1147). The
+    // first, second and fourth need a precondition: the card refuses to
+    // activate (and stays in hand) until it holds.
+    table.define(1005, {EffectTiming::Ignition,  // Two-Pronged Attack
+                        {{OpKind::DestroyOwnWeakestMonsters, 2, EffectTarget::Self},
+                         {OpKind::DestroyStrongestOpponentMonster, 0,
+                          EffectTarget::Opponent}},
+                        EffectRequirement{2, 1, 0, 0}});
+    table.define(1009, {EffectTiming::Ignition,  // De-Spell
+                        {{OpKind::DestroyFirstOpponentSpell, 0,
+                          EffectTarget::Opponent}},
+                        EffectRequirement{0, 0, 1, 0}});
+    table.define(1080, {EffectTiming::Ignition,  // Giant Trunade
+                        {{OpKind::ReturnAllSpellTrapsToHand, 0,
+                          EffectTarget::Both}}});
+    table.define(1147, {EffectTiming::Ignition,  // Backup Soldier
+                        {{OpKind::ReturnGraveyardMonstersToHand, 3,
+                          EffectTarget::Self}},
+                        EffectRequirement{0, 0, 0, 5}});
     return table;
 }
 

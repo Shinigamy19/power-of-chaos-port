@@ -220,6 +220,10 @@ public:
     };
     static constexpr std::size_t kMaxActivations = 32;
     const std::vector<Activation> &activations() const { return activations_; }
+    // T4 batch 5: whether [player] could activate the hand spell [card_id]
+    // right now as far as its EffectRequirement goes (true for a card with
+    // no entry or no requirement). The AI reads this before choosing.
+    bool can_activate_effect(int player, std::uint16_t card_id) const;
     ActionError enter_battle();
     // --- T4b-3: Main Phase 2 (era 2003) ---
     // Legal ONLY from the Battle phase - even when zero attacks were
@@ -454,6 +458,8 @@ private:
     std::vector<SelfTrigger> self_triggers_;
     // S22.1: replay capture.
     std::vector<std::string> actionLog_;
+    // T4 batch 5: see can_activate_effect().
+    bool requirement_met(int player, const EffectRequirement &req) const;
     // T74: activation log (see activations()).
     void log_activation(int player, std::uint16_t card_id, ActivationKind kind, int zone);
     std::vector<Activation> activations_;

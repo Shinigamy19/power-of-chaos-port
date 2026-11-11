@@ -37,6 +37,11 @@ constexpr std::uint16_t kMagicianOfFaith = 427;
 constexpr std::uint16_t kTributeToTheDoomed = 1023;
 constexpr std::uint16_t kPenguinSoldier = 601;
 constexpr std::uint16_t kTorrentialTribute = 1425;
+// T4 batch 5: effects that need a precondition (EffectRequirement).
+constexpr std::uint16_t kTwoProngedAttack = 1005;
+constexpr std::uint16_t kDeSpell = 1009;
+constexpr std::uint16_t kGiantTrunade = 1080;
+constexpr std::uint16_t kBackupSoldier = 1147;
 
 // Level-4 effect monster (same shape as duel_test.cpp's helper).
 CardInstance vanilla(std::uint16_t id, int atk, int def, int level = 4) {
@@ -44,6 +49,15 @@ CardInstance vanilla(std::uint16_t id, int atk, int def, int level = 4) {
     card.id = id;
     card.props = CardProps::from_values(Attribute::Dark, level, 0x0F,
                                         SubType::Effect, atk, def);
+    return card;
+}
+
+// Vanilla (Normal) monster: Backup Soldier only takes monsters WITHOUT effects.
+CardInstance normal_monster(std::uint16_t id, int atk, int def) {
+    CardInstance card;
+    card.id = id;
+    card.props = CardProps::from_values(Attribute::Dark, 4, 0x0F,
+                                        SubType::Normal, atk, def);
     return card;
 }
 
@@ -636,6 +650,217 @@ TEST(torrential_tribute_destroys_every_monster_when_the_opponent_summons) {
     CHECK_EQ(duel.player(0).graveyard.size(), 2u);  // monster + the trap
     CHECK_EQ(duel.player(1).graveyard.size(), 2u);  // both summoned monsters
     CHECK(!duel.trigger_window_open());
+}
+
+// ------------------------------------------------------------- T4 batch 5
+
+TEST(two_pronged_attack_is_refused_without_two_own_monsters) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1000, 1000),
+                  {spell(kTwoProngedAttack), vanilla(9101, 1000, 1000),
+                   vanilla(9102, 1100, 1000)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {vanilla(9250, 2400, 2000)}),
+        &test_table());
+    CHECK(!duel.can_activate_effect(0, kTwoProngedAttack));
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9101), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9250), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    // One own monster only: the activation is refused and nothing moves.
+    const std::size_t hand_before = duel.player(0).hand.size();
+    CHECK(!duel.can_activate_effect(0, kTwoProngedAttack));
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kTwoProngedAttack)),
+             ActionError::NoEffect);
+    CHECK_EQ(duel.player(0).hand.size(), hand_before);
+    CHECK(duel.player(0).graveyard.empty());
+    CHECK(duel.monster_slot(0, 0).has_value());
+    CHECK(duel.monster_slot(1, 0).has_value());
+    CHECK(duel.activations().empty());
+}
+
+TEST(two_pronged_attack_is_refused_against_an_empty_opposing_field) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 36, 1000, 1000),
+                  {spell(kTwoProngedAttack), vanilla(9101, 1000, 1000),
+                   vanilla(9102, 1100, 1000)}),
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9101), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9102), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kTwoProngedAttack)),
+             ActionError::NoEffect);
+    CHECK(duel.monster_slot(0, 0).has_value());
+    CHECK(duel.monster_slot(0, 1).has_value());
+}
+
+TEST(two_pronged_attack_destroys_the_two_weakest_own_and_the_strongest_opposing) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 35, 1000, 1000),
+                  {spell(kTwoProngedAttack), vanilla(9101, 1000, 1000),
+                   vanilla(9102, 1100, 1000), vanilla(9103, 1900, 1000)}),
+        deck_with(uniform_deck(2, 38, 1000, 1000),
+                  {vanilla(9250, 2400, 2000), vanilla(9251, 1500, 1200)}),
+        &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9101), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9250), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9102), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9251), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 P1
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9103), Position::Attack, {}),
+             ActionError::None);                   // T5 P0: 1000/1100/1900
+    CHECK(duel.can_activate_effect(0, kTwoProngedAttack));
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kTwoProngedAttack)),
+             ActionError::None);
+    check_last_activation(duel, 1, 0, kTwoProngedAttack, Duel::ActivationKind::Spell, -1);
+    // The two weakest own monsters died, the 1900 survives.
+    CHECK(!duel.monster_slot(0, 0).has_value());
+    CHECK(!duel.monster_slot(0, 1).has_value());
+    CHECK(duel.monster_slot(0, 2).has_value());
+    CHECK_EQ(duel.monster_slot(0, 2)->id, 9103);
+    CHECK_EQ(duel.player(0).graveyard.size(), 3u);  // two monsters + the spell
+    // The strongest opposing monster died, the 1500 survives.
+    CHECK(!duel.monster_slot(1, 0).has_value());
+    CHECK(duel.monster_slot(1, 1).has_value());
+    CHECK_EQ(duel.monster_slot(1, 1)->id, 9251);
+    CHECK_EQ(duel.player(1).graveyard.size(), 1u);
+}
+
+TEST(de_spell_is_refused_when_the_opponent_has_no_spell_card_on_the_field) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kDeSpell)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {trap(kTrapHole)}),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kTrapHole)),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1: only a TRAP set
+    CHECK(!duel.can_activate_effect(0, kDeSpell));
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kDeSpell)),
+             ActionError::NoEffect);
+    CHECK(duel.player(1).spell_trap_zones[0].has_value());
+    CHECK(duel.player(0).graveyard.empty());
+}
+
+TEST(de_spell_destroys_the_first_opposing_spell_and_leaves_traps_alone) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kDeSpell)}),
+        deck_with(uniform_deck(2, 38, 1000, 1000),
+                  {trap(kTrapHole), spell(kPotOfGreed)}),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kTrapHole)),
+             ActionError::None);                   // zone 0
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kPotOfGreed)),
+             ActionError::None);                   // zone 1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
+    CHECK(duel.can_activate_effect(0, kDeSpell));
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kDeSpell)),
+             ActionError::None);
+    CHECK(duel.player(1).spell_trap_zones[0].has_value());   // the trap stays
+    CHECK(!duel.player(1).spell_trap_zones[1].has_value());  // the spell died
+    CHECK_EQ(duel.player(1).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(1).graveyard[0].id, kPotOfGreed);
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);           // De-Spell itself
+}
+
+TEST(giant_trunade_returns_every_spell_and_trap_to_its_owners_hand) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 38, 1000, 1000),
+                  {spell(kGiantTrunade), trap(kTrapHole)}),
+        deck_with(uniform_deck(2, 38, 1000, 1000),
+                  {trap(kMirrorForce), spell(kPotOfGreed)}),
+        &test_table());
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kTrapHole)),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kMirrorForce)),
+             ActionError::None);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kPotOfGreed)),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kGiantTrunade)),
+             ActionError::None);
+    for (int p = 0; p < 2; ++p) {
+        for (int z = 0; z < 5; ++z) {
+            CHECK(!duel.player(p).spell_trap_zones[z].has_value());
+        }
+    }
+    // Each card is back in its OWNER's hand, face-up state cleared.
+    const std::size_t th = hand_index(duel, 0, kTrapHole);
+    const std::size_t mf = hand_index(duel, 1, kMirrorForce);
+    const std::size_t pg = hand_index(duel, 1, kPotOfGreed);
+    CHECK(th != static_cast<std::size_t>(-1));
+    CHECK(mf != static_cast<std::size_t>(-1));
+    CHECK(pg != static_cast<std::size_t>(-1));
+    if (mf != static_cast<std::size_t>(-1)) {
+        CHECK(!duel.player(1).hand[mf].face_down);
+        CHECK(!duel.player(1).hand[mf].set_this_turn);
+    }
+    // A return is not a destruction: only Giant Trunade itself hit a GY.
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+    CHECK(duel.player(1).graveyard.empty());
+}
+
+TEST(backup_soldier_is_refused_with_fewer_than_five_graveyard_monsters) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kBackupSoldier)}),
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    const std::size_t hand_before = duel.player(0).hand.size();
+    CHECK(!duel.can_activate_effect(0, kBackupSoldier));
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kBackupSoldier)),
+             ActionError::NoEffect);
+    CHECK_EQ(duel.player(0).hand.size(), hand_before);
+    CHECK(duel.player(0).graveyard.empty());
+}
+
+TEST(backup_soldier_returns_up_to_three_small_normal_monsters_from_the_graveyard) {
+    // Card Destruction dumps five monsters into the graveyard on turn 3
+    // (hand 9101..9104 + the card drawn that turn, 9105); the redraw then
+    // finds Backup Soldier on top of the deck.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 33, 1000, 1000),
+                  {spell(kCardDestruction), normal_monster(9101, 1000, 1000),
+                   normal_monster(9102, 1200, 1000), normal_monster(9103, 1400, 1000),
+                   normal_monster(9104, 1500, 1000), normal_monster(9105, 1800, 1000),
+                   spell(kBackupSoldier)}),
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kCardDestruction)),
+             ActionError::None);
+    CHECK(hand_index(duel, 0, kBackupSoldier) != static_cast<std::size_t>(-1));
+    int monsters_in_gy = 0;
+    for (const auto &c : duel.player(0).graveyard) {
+        if (c.props.is_monster()) ++monsters_in_gy;
+    }
+    CHECK_EQ(monsters_in_gy, 5);
+    CHECK(duel.can_activate_effect(0, kBackupSoldier));
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kBackupSoldier)),
+             ActionError::None);
+    // The first three qualifying monsters, in graveyard order, are back.
+    CHECK(hand_index(duel, 0, 9101) != static_cast<std::size_t>(-1));
+    CHECK(hand_index(duel, 0, 9102) != static_cast<std::size_t>(-1));
+    CHECK(hand_index(duel, 0, 9103) != static_cast<std::size_t>(-1));
+    // The fourth qualifying one (cap of 3) and the 1800 one stay put.
+    CHECK_EQ(hand_index(duel, 0, 9104), static_cast<std::size_t>(-1));
+    CHECK_EQ(hand_index(duel, 0, 9105), static_cast<std::size_t>(-1));
+    monsters_in_gy = 0;
+    for (const auto &c : duel.player(0).graveyard) {
+        if (c.props.is_monster()) ++monsters_in_gy;
+    }
+    CHECK_EQ(monsters_in_gy, 2);
 }
 
 // ------------------------------------ T4b-2: OnDestroyedSelf trigger window

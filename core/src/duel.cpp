@@ -610,6 +610,73 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 break;
             }
             // --- T4b-4: era spell/trap ops (auto-resolving, see effects.hpp)
+            case OpKind::DestroyOwnWeakestMonsters: {
+                // T4 batch 5: the controller's N weakest bodies (any
+                // position; strict < keeps the LOWEST zone on ties).
+                for (int n = 0; n < static_cast<int>(op.param); ++n) {
+                    int worst = -1;
+                    int worst_atk = 0;
+                    for (int z = 0; z < 5; ++z) {
+                        const auto &slot = players_[owner].monster_zones[z];
+                        if (!slot.has_value()) continue;
+                        const int atk = slot->props.atk();
+                        if (worst < 0 || atk < worst_atk) {
+                            worst_atk = atk;
+                            worst = z;
+                        }
+                    }
+                    if (worst < 0) break;  // fewer bodies than asked
+                    destroy_monster(owner, worst);  // normal funnel
+                }
+                break;
+            }
+            case OpKind::DestroyFirstOpponentSpell: {
+                // First SPELL in the opponent's row (face-up or set); traps
+                // are skipped. No-op when there is none.
+                PlayerState &target = players_[1 - owner];
+                for (int z = 0; z < 5; ++z) {
+                    auto &slot = target.spell_trap_zones[z];
+                    if (!slot.has_value() || !slot->props.is_spell()) continue;
+                    target.graveyard.push_back(*slot);
+                    slot.reset();
+                    break;
+                }
+                break;
+            }
+            case OpKind::ReturnAllSpellTrapsToHand: {
+                // Both rows go back to their OWNERS' hands, flags cleared.
+                for (int p = 0; p < 2; ++p) {
+                    for (int z = 0; z < 5; ++z) {
+                        auto &slot = players_[p].spell_trap_zones[z];
+                        if (!slot.has_value()) continue;
+                        CardInstance card = *slot;
+                        card.face_down = false;
+                        card.set_this_turn = false;
+                        players_[p].hand.push_back(card);
+                        slot.reset();
+                    }
+                }
+                break;
+            }
+            case OpKind::ReturnGraveyardMonstersToHand: {
+                // Up to param Normal monsters with ATK <= 1500, in
+                // graveyard order, from the controller's own graveyard.
+                PlayerState &state = players_[owner];
+                int taken = 0;
+                for (auto it = state.graveyard.begin();
+                     it != state.graveyard.end() && taken < static_cast<int>(op.param);) {
+                    if (it->props.is_monster() &&
+                        it->props.sub_type == SubType::Normal &&
+                        it->props.atk() <= 1500) {
+                        state.hand.push_back(*it);
+                        it = state.graveyard.erase(it);
+                        ++taken;
+                    } else {
+                        ++it;
+                    }
+                }
+                break;
+            }
             case OpKind::DestroyAllSpellTraps: {
                 // BOTH spell/trap rows wiped to their OWNERS' graveyards
                 // (owner == controller in this engine; the activator's
@@ -751,6 +818,11 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index) {
     if (effect == nullptr || effect->timing != EffectTiming::Ignition) {
         return ActionError::NoEffect;
     }
+    // T4 batch 5: an unmet precondition refuses the activation and the card
+    // stays in the hand (no cost paid, nothing logged).
+    if (!requirement_met(current_, effect->requirement)) {
+        return ActionError::NoEffect;
+    }
 
     state.hand.erase(state.hand.begin() + static_cast<long>(hand_index));
     log_activation(current_, card.id, ActivationKind::Spell, -1);
@@ -766,6 +838,41 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index) {
     // follows when it closes.
     open_next_self_trigger();
     return ActionError::None;
+}
+
+bool Duel::requirement_met(int player, const EffectRequirement &req) const {
+    const int other = 1 - player;
+    auto count_monsters = [&](int side) {
+        int n = 0;
+        for (const auto &slot : players_[side].monster_zones) {
+            if (slot.has_value()) ++n;
+        }
+        return n;
+    };
+    if (count_monsters(player) < req.own_monsters) return false;
+    if (count_monsters(other) < req.opp_monsters) return false;
+    if (req.opp_spells > 0) {
+        int spells = 0;
+        for (const auto &slot : players_[other].spell_trap_zones) {
+            if (slot.has_value() && slot->props.is_spell()) ++spells;
+        }
+        if (spells < req.opp_spells) return false;
+    }
+    if (req.own_gy_monsters > 0) {
+        int gy = 0;
+        for (const auto &card : players_[player].graveyard) {
+            if (card.props.is_monster()) ++gy;
+        }
+        if (gy < req.own_gy_monsters) return false;
+    }
+    return true;
+}
+
+bool Duel::can_activate_effect(int player, std::uint16_t card_id) const {
+    if (effects_ == nullptr) return true;
+    const CardEffect *effect = effects_->find(card_id);
+    if (effect == nullptr) return true;
+    return requirement_met(player, effect->requirement);
 }
 
 std::vector<int> Duel::pending_triggers() const {

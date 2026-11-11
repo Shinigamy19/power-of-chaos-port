@@ -27,7 +27,12 @@ constexpr std::uint16_t kCardDestruction = 1221;
 constexpr std::uint16_t kNoblemanOfCrossout = 1157;
 // T4b-4 batch 2 (real ids).
 constexpr std::uint16_t kHeavyStorm = 1061;           // gated spell
-constexpr std::uint16_t kGracefulCharity = 968;       // gated spell
+constexpr std::uint16_t kGracefulCharity = 968;
+constexpr std::uint16_t kTributeToTheDoomed = 1023;  // T4 batch 4
+constexpr std::uint16_t kTwoProngedAttack = 1005;    // T4 batch 5
+constexpr std::uint16_t kDeSpell = 1009;
+constexpr std::uint16_t kGiantTrunade = 1080;
+constexpr std::uint16_t kBackupSoldier = 1147;       // gated spell
 constexpr std::uint16_t kRingOfDestruction = 939;     // window policy
 // T4b-4 targeting effects: NEVER activated (documented policy in ai.hpp).
 constexpr std::uint16_t kMysticalSpaceTyphoon = 1079;
@@ -292,6 +297,29 @@ int DuelAI::activate_spells(Duel &duel) {
                                spell_trap_count(duel, 1 - seat_) >=
                                    kFeatherDusterOppStMin;
                     break;
+                case kTributeToTheDoomed:
+                    // T4 batch 4: pays a card to kill their best monster -
+                    // only worth it when outgunned and with a card to pay
+                    // (the spell itself is already not counted below).
+                    activate = bodies_opp >= 1 && hand.size() >= 2 &&
+                               max_field_atk(duel, 1 - seat_) >
+                                   max_field_atk(duel, seat_);
+                    break;
+                case kDeSpell:
+                    // T4 batch 5: fires whenever the opponent has a Spell on
+                    // the field; the engine's requirement is the gate.
+                    activate = duel.can_activate_effect(seat_, card.id);
+                    break;
+                case kGiantTrunade:
+                    // T4 batch 5: bounce their back row when they hold >= 2
+                    // and we hold none (it returns OUR row too).
+                    activate = spell_trap_count(duel, 1 - seat_) >= 2 &&
+                               spell_trap_count(duel, seat_) == 0;
+                    break;
+                case kTwoProngedAttack:
+                case kBackupSoldier:
+                    activate = false;  // costs own monsters / needs targeting: never
+                    break;
                 case kConfiscation:
                 case kDelinquentDuo:
                 case kCardDestruction:
@@ -311,7 +339,11 @@ int DuelAI::activate_spells(Duel &duel) {
             }
         }
         if (index == hand.size()) break;  // nothing worth activating
-        note(duel.activate_hand_spell(index));
+        const ActionError activated = duel.activate_hand_spell(index);
+        note(activated);
+        // T4 batch 5: a refused activation keeps the card in hand, so the
+        // scan would pick it again forever - stop instead.
+        if (activated != ActionError::None) break;
         ++actions;
         // Monster Reborn's revival can open the opponent's OnSummon
         // window; the harness answers it and calls run_turn again.

@@ -235,6 +235,29 @@ enum class OpKind : std::uint8_t {
     BurnAttackerOwner,
     DestroyOpponentSpellTraps,
     ReturnFirstTrapFromGyToHand,
+    // T4 batch 5 additions (appended; existing values keep their positions).
+    // DestroyOwnWeakestMonsters(param N): the effect controller's N weakest
+    //   monsters by real ATK (any position, ties to the LOWEST zone) go to
+    //   the graveyard through the normal destroy funnel; fewer than N means
+    //   all of them. Two-Pronged Attack; SIMPLIFICATION: the original lets
+    //   you choose which monsters to give up.
+    DestroyOwnWeakestMonsters,
+    // DestroyFirstOpponentSpell: the opponent's first (lowest zone) SPELL
+    //   card in the spell/trap row, face-up or face-down, goes to its
+    //   graveyard; traps are never touched. De-Spell; SIMPLIFICATION: the
+    //   original targets any Spell on either field and, on a face-down
+    //   non-spell, flips and re-sets it - the auto-target only picks real
+    //   Spells, so that branch cannot happen.
+    DestroyFirstOpponentSpell,
+    // ReturnAllSpellTrapsToHand: BOTH spell/trap rows return to their
+    //   OWNERS' hands with the face-down/set flags cleared; nothing hits a
+    //   graveyard (a return is not a destruction). Giant Trunade.
+    ReturnAllSpellTrapsToHand,
+    // ReturnGraveyardMonstersToHand(param N): up to N monsters of the
+    //   controller's graveyard, in graveyard order, with SubType::Normal
+    //   (no effect monsters) and real ATK <= 1500 go back to the hand.
+    //   Backup Soldier; the ATK ceiling is fixed by the card text.
+    ReturnGraveyardMonstersToHand,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;
@@ -254,9 +277,22 @@ struct Operation {
     EffectTarget target{EffectTarget::Self};
 };
 
+// T4 batch 5: what must hold for a HAND SPELL to be activatable. Every
+// field is a minimum (0 = no condition), so the default {} keeps the
+// historical "always resolves" behavior of every older entry.
+struct EffectRequirement {
+    int own_monsters{0};      // monsters on the controller's field
+    int opp_monsters{0};      // monsters on the opponent's field
+    int opp_spells{0};        // Spell cards (face-up or set) in the opponent's row
+    int own_gy_monsters{0};   // monsters in the controller's graveyard
+};
+
 struct CardEffect {
     EffectTiming timing{EffectTiming::Ignition};
     std::vector<Operation> ops;
+    // Checked by Duel::activate_hand_spell BEFORE the card leaves the hand;
+    // an unmet requirement is refused with ActionError::NoEffect.
+    EffectRequirement requirement{};
 };
 
 // Card-id -> effect registry. A Duel holds a NON-OWNING pointer to one

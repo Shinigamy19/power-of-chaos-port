@@ -1878,3 +1878,110 @@ TEST(ai_with_an_empty_fusion_deck_never_fuses) {
     CHECK(hand_index(duel, 0, kPolymerization) != static_cast<std::size_t>(-1));
     CHECK(!graveyard_has(duel, 0, kSteelOgre));
 }
+
+// -------------------------------------------------------- T4 batch 4/5 AI
+
+constexpr std::uint16_t kTributeToTheDoomed = 1023;
+constexpr std::uint16_t kDeSpell = 1009;
+constexpr std::uint16_t kGiantTrunade = 1080;
+
+TEST(ai_activates_tribute_to_the_doomed_when_outgunned_and_able_to_pay) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 38, 1000, 1000), {spell(kTributeToTheDoomed)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {vanilla(9250, 2400, 2000)}));
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 passes
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9250), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1: a 2400 monster
+    DuelAI ai(0, AIConfig{5, 42});
+    CHECK(ai.run_turn(duel) > 0);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(graveyard_has(duel, 0, kTributeToTheDoomed));  // activated
+    CHECK_EQ(monster_count(duel, 1), 0);                 // the 2400 died
+    CHECK_EQ(hand_index(duel, 0, kTributeToTheDoomed),
+             static_cast<std::size_t>(-1));
+}
+
+TEST(ai_keeps_tribute_to_the_doomed_when_the_opponent_has_no_monster) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 38, 1000, 1000), {spell(kTributeToTheDoomed)}),
+        uniform_deck(2, 40, 1000, 1000));
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 passes
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 passes
+    DuelAI ai(0, AIConfig{5, 42});
+    ai.run_turn(duel);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(!graveyard_has(duel, 0, kTributeToTheDoomed));
+    CHECK(hand_index(duel, 0, kTributeToTheDoomed) != static_cast<std::size_t>(-1));
+}
+
+TEST(ai_activates_de_spell_only_when_the_opponent_has_a_spell_on_the_field) {
+    // (a) a set Spell: activated.
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kDeSpell)}),
+            deck_with(uniform_deck(2, 39, 1000, 1000), {spell(kPotOfGreed)}));
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kPotOfGreed)),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        DuelAI ai(0, AIConfig{5, 42});
+        ai.run_turn(duel);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(graveyard_has(duel, 0, kDeSpell));
+        CHECK(graveyard_has(duel, 1, kPotOfGreed));
+    }
+    // (b) only a set Trap: the card stays in hand (and the AI does not loop).
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kDeSpell)}),
+            deck_with(uniform_deck(2, 39, 1000, 1000), {trap(kTrapHole)}));
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kTrapHole)),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        DuelAI ai(0, AIConfig{5, 42});
+        ai.run_turn(duel);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(!graveyard_has(duel, 0, kDeSpell));
+        CHECK(hand_index(duel, 0, kDeSpell) != static_cast<std::size_t>(-1));
+    }
+}
+
+TEST(ai_activates_giant_trunade_into_two_enemy_st_with_an_empty_own_row) {
+    // (a) two enemy spell/traps and none of ours: activated.
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kGiantTrunade)}),
+            deck_with(uniform_deck(2, 38, 1000, 1000),
+                      {trap(kTrapHole), trap(kMirrorForce)}));
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kTrapHole)),
+                 ActionError::None);
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kMirrorForce)),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        DuelAI ai(0, AIConfig{5, 42});
+        ai.run_turn(duel);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(graveyard_has(duel, 0, kGiantTrunade));
+        for (int z = 0; z < 5; ++z) {
+            CHECK(!duel.player(1).spell_trap_zones[z].has_value());
+        }
+        CHECK(hand_index(duel, 1, kTrapHole) != static_cast<std::size_t>(-1));
+    }
+    // (b) a single enemy spell/trap: not worth it, kept.
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kGiantTrunade)}),
+            deck_with(uniform_deck(2, 39, 1000, 1000), {trap(kTrapHole)}));
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kTrapHole)),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        DuelAI ai(0, AIConfig{5, 42});
+        ai.run_turn(duel);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(!graveyard_has(duel, 0, kGiantTrunade));
+    }
+}
