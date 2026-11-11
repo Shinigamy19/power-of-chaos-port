@@ -31,6 +31,8 @@ def main() -> int:
     ap.add_argument("--seconds", type=float, default=30.0)
     ap.add_argument("--action", action="append", default=[])
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--min-pixels", type=int, default=20000,
+                    help="smallest blit (w*h) the hook dumps; lower it to catch animation frames")
     args = ap.parse_args()
 
     sandbox = Path(args.sandbox)
@@ -63,7 +65,7 @@ def main() -> int:
     script.load()
     script.exports_sync.configure({
         "out": out.as_posix(),
-        "minPixels": 20000,
+        "minPixels": args.min_pixels,
         "maxFrames": 400,
         "latest": True,
     })

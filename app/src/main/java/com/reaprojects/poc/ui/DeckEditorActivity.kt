@@ -133,8 +133,8 @@ class DeckEditorActivity : Activity() {
     private var page = 0
     /** L165 the expanded trunk's card-kind filter (`filter_mini.bmp`). */
     private var kindFilter = DeckCategory.TODAS
-    /** S19.35 original's ABC toggle: sort the pool by name (on = A→Z). Default ON: the trunk is alphabetical like the original. */
-    private var abcSort = true
+    /** L167 the trunk's sort mode (`icon_sort.bmp`); NAME by default: the original's trunk opens alphabetical. */
+    private var trunkSort = TrunkSort.NAME
     private lateinit var filterMiniView: ImageView
     private val filterHitViews = mutableListOf<View>()
     private lateinit var sortIconView: ImageView
@@ -183,6 +183,12 @@ class DeckEditorActivity : Activity() {
     /** S19.35: the whole mini-scrollbar strip; hidden when the text fits. */
     private var descStripView: FrameLayout? = null
     private lateinit var detailStatsView: TextView
+    /** The card the left panel shows (or is flipping to); null = card back. */
+    private var shownDetailId: Int? = null
+    /** The running flip/typewriter clock, if any. */
+    private var flipTick: Runnable? = null
+    /** The card back (vortex) the first flip starts from. */
+    private var cardBackBm: Bitmap? = null
 
     /** S19.12 right detail stat column: scrollable deck rows + bar scrollbar. */
     private lateinit var detailScroll: ScrollView
@@ -309,6 +315,7 @@ class DeckEditorActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        flipTick?.let { mainHandler.removeCallbacks(it) }
         executor.shutdownNow()
         if (::collection.isInitialized) collection.close()
     }
@@ -551,16 +558,18 @@ class DeckEditorActivity : Activity() {
         detailPanel.addView(detailTypeView)
         detailDescScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
-            // The text box spans the whole brown box (short text centres in it).
+            // The text box spans the whole brown box.
             isFillViewport = true
         }
         detailDescView = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
             typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
             setTextColor(0xFFFFFFFF.toInt())
-            setPadding(8, 6, 8, 6)
-            setLineSpacing(0f, 1.25f)
-            gravity = Gravity.CENTER_VERTICAL
+            setPadding(8, 4, 4, 4)
+            // Measured on the original: small white text from the top-left
+            // corner, lines 19px apart, wrapping across the whole box.
+            if (android.os.Build.VERSION.SDK_INT >= 28) lineHeight = 19 else setLineSpacing(5f, 1f)
+            gravity = Gravity.TOP or Gravity.START
         }
         detailDescScroll.addView(detailDescView)
         // S19.35: the original's brown panel shows its own mini-scrollbar
@@ -835,9 +844,9 @@ class DeckEditorActivity : Activity() {
             scaleType = ImageView.ScaleType.FIT_XY
             visibility = View.GONE
             isClickable = true
-            contentDescription = "Ordenar por nombre"
+            contentDescription = "Cambiar el orden"
             setOnClickListener {
-                abcSort = !abcSort
+                trunkSort = trunkSort.next()
                 renderDetails()
                 detailScroll.scrollTo(0, 0)
             }
@@ -1006,6 +1015,8 @@ class DeckEditorActivity : Activity() {
         val showDetail = detailCardId ?: selectedCardId
         if (showDetail != null) {
             deckListScroll.visibility = View.GONE
+            // The flip shows the panel art behind the card, not the vortex.
+            vortexView.visibility = View.INVISIBLE
             detailPanel.visibility = View.VISIBLE
             detailCloseView?.visibility = View.VISIBLE
             renderCardDetail(showDetail)
@@ -1017,6 +1028,11 @@ class DeckEditorActivity : Activity() {
         deckListScroll.visibility = View.GONE
         detailPanel.visibility = View.GONE
         detailCloseView?.visibility = View.GONE
+        vortexView.visibility = View.VISIBLE
+        if (shownDetailId != null) {
+            stopCardFlip()
+            shownDetailId = null
+        }
         deckListContent.removeAllViews()
     }
 
@@ -1198,22 +1214,15 @@ class DeckEditorActivity : Activity() {
         var ids = trunkIds.filter {
             DeckEditorPresenter.matchesKind(kindFilter, typeById[it], subTypeById[it])
         }
-        ids = if (abcSort) {
-            ids.sortedBy { names[it] ?: "" }
-        } else {
-            ids.sortedWith(
-                compareByDescending<Int> { atkById[it] ?: 0 }
-                    .thenBy { defById[it] ?: 0 }
-            )
-        }
+        ids = DeckEditorPresenter.sortTrunk(ids, trunkSort, names, atkById, defById, levelById, attrById, typeById)
         detailIds = ids
         sortStrip?.let { strip ->
-            // icon_sort.bmp: mode 0 = ABC (name), mode 1 = ATK.
-            val mode = if (abcSort) 0 else 1
+            // icon_sort.bmp: one 30x31 idle icon per mode, in TrunkSort order.
+            val mode = trunkSort.iconIndex
             if (strip.width >= (mode + 1) * 30 && strip.height >= 31) {
                 sortIconView.setImageBitmap(Bitmap.createBitmap(strip, mode * 30, 0, 30, 31))
             }
-            sortIconView.contentDescription = if (abcSort) "Orden: nombre" else "Orden: ATK"
+            sortIconView.contentDescription = "Orden: ${trunkSort.label}"
         }
         if (ids.isEmpty()) {
             detailContent.addView(
@@ -1486,22 +1495,50 @@ class DeckEditorActivity : Activity() {
     }
 
     /**
-     * Grows the description to the largest size that fills the brown box
-     * without overflowing it (like the original, whose text uses the whole
-     * box); long texts drop to the smallest size and scroll.
+     * The original's card change (60 fps recording): the old card narrows and
+     * fades out, the new one widens and fades in ([DeckEditorPresenter.flipFrame]),
+     * while the name, type and description type out one after the other
+     * ([DeckEditorPresenter.typedLengths]). Both run on one 60 fps clock.
      */
-    private fun fitDescription() {
-        val boxW = detailDescScroll.width
-        val boxH = detailDescScroll.height
-        if (boxW <= 0 || boxH <= 0) return
-        val widthSpec = View.MeasureSpec.makeMeasureSpec(boxW, View.MeasureSpec.EXACTLY)
-        val heightSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-        val size = DeckEditorPresenter.fitTextSize(DESC_TEXT_SIZES) { px ->
-            detailDescView.setTextSize(TypedValue.COMPLEX_UNIT_PX, px)
-            detailDescView.measure(widthSpec, heightSpec)
-            detailDescView.measuredHeight <= boxH
+    private fun startCardFlip(oldArt: Bitmap?, newArt: Bitmap?, name: String, type: String, desc: String) {
+        stopCardFlip()
+        detailArtView.setImageBitmap(oldArt ?: newArt)
+        var shownNew = oldArt == null
+        val startMs = android.os.SystemClock.uptimeMillis()
+        val tick = object : Runnable {
+            override fun run() {
+                val frame = ((android.os.SystemClock.uptimeMillis() - startMs) * 60 / 1000).toInt()
+                val (showNew, scale) = DeckEditorPresenter.flipFrame(frame)
+                if (showNew && !shownNew) {
+                    detailArtView.setImageBitmap(newArt)
+                    shownNew = true
+                }
+                detailArtView.scaleX = scale
+                detailArtView.alpha = scale
+                val (n, t, d) = DeckEditorPresenter.typedLengths(frame, name.length, type.length, desc.length)
+                detailNameView.text = name.substring(0, n)
+                detailTypeView.text = type.substring(0, t)
+                detailDescView.text = desc.substring(0, d)
+                val done = frame >= DeckEditorPresenter.FLIP_FRAMES && n == name.length &&
+                    t == type.length && d == desc.length
+                if (done) {
+                    flipTick = null
+                    detailDescView.post { updateDescThumb() }
+                } else {
+                    mainHandler.postDelayed(this, 16)
+                }
+            }
         }
-        detailDescView.setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
+        flipTick = tick
+        tick.run()
+    }
+
+    /** Cancels a running flip and leaves the art at rest. */
+    private fun stopCardFlip() {
+        flipTick?.let { mainHandler.removeCallbacks(it) }
+        flipTick = null
+        detailArtView.scaleX = 1f
+        detailArtView.alpha = 1f
     }
 
     /**
@@ -1511,23 +1548,22 @@ class DeckEditorActivity : Activity() {
      * yellow ATK/DEF pinned at the bottom.
      */
     private fun renderCardDetail(id: Int) {
+        // Re-renders of the same card change nothing (and must not restart
+        // a running flip); only a new card flips and types out.
+        if (id == shownDetailId) return
         val info = DeckEditorPresenter.detailInfo(
             id, names, typeById, subTypeById, atkById, defById, levelById, descById,
         )
-        detailNameView.text = info.name
-        detailArtView.setImageBitmap(cardArt.full(info.id))
-        detailTypeView.text = info.typeLabel
-        detailDescView.text = info.description
+        val oldArt = if (shownDetailId == null) cardBackBm else cardArt.full(shownDetailId!!)
+        shownDetailId = id
+        val newArt = cardArt.full(info.id)
         detailStatsView.text = if (info.atk > 0 || info.def > 0) {
             "ATK/${info.atk}  DEF/${info.def}"
         } else {
             ""
         }
         detailDescScroll.scrollTo(0, 0)
-        detailDescScroll.post {
-            fitDescription()
-            detailDescView.post { updateDescThumb() }
-        }
+        startCardFlip(oldArt, newArt, info.name, info.typeLabel, info.description)
         // Counter the frame stretch on the glyphs only (textScaleX), not on
         // the views: a view scaleX shrinks the text box around its centre and
         // leaves empty bands on both sides of the brown box.
@@ -1852,13 +1888,14 @@ class DeckEditorActivity : Activity() {
             if (it.width >= 38 && it.height >= 32) blendArrow(Bitmap.createBitmap(it, 4, 4, 34, 28)) else null
         }
         // S19.25: attribute icon strip for the detail rows.
-        val zokuseiBm = chromeArt.load("deck_c/icon/icon_zokusei")
+        // The icon strips ship on a (85,255,0) matte, not #00FF00 (see ICON_MATTE).
+        val zokuseiBm = chromeArt.loadKeyed("deck_c/icon/icon_zokusei", ICON_MATTE)
         // L165: the expanded trunk's filter, sort modes and row icons.
         val filterMiniBm = chromeArt.loadColorKey("deck_c/kabegami/filter_mini")
-        val sortBm = chromeArt.loadColorKey("deck_c/icon/icon_sort")
-        val syuzokuBm = chromeArt.load("deck_c/icon/icon_syuzoku")
-        val mahouwanaBm = chromeArt.load("deck_c/icon/icon_mahouwana")
-        val starIconBm = chromeArt.loadColorKey("deck_c/icon/icon_star")
+        val sortBm = chromeArt.loadKeyed("deck_c/icon/icon_sort", ICON_MATTE)
+        val syuzokuBm = chromeArt.loadKeyed("deck_c/icon/icon_syuzoku", ICON_MATTE)
+        val mahouwanaBm = chromeArt.loadKeyed("deck_c/icon/icon_mahouwana", ICON_MATTE)
+        val starIconBm = chromeArt.loadKeyed("deck_c/icon/icon_star", ICON_MATTE)
         // S19.17: right edge strip = blue `right.bmp` (the left panel's
         // scrollbar is painted in `kabegami_l_?.bmp`, S19.30).
         val rightScrollbarBm = chromeArt.load("deck_c/kabegami/right")
@@ -1926,7 +1963,10 @@ class DeckEditorActivity : Activity() {
             rightScrollbarBm?.let { rightScrollbarView.setImageBitmap(it) }
             kabanColumnBm?.let { kabanColumnView.setImageBitmap(it) }
             kabanKageBm?.let { kabanKageView.setImageBitmap(it) }
-            vortexBm?.let { vortexView.setImageBitmap(it) }
+            vortexBm?.let {
+                vortexView.setImageBitmap(it)
+                cardBackBm = it
+            }
             exportIdle?.let { applyButtonArt(exportBtn, it, exportPush) }
             importIdle?.let { applyButtonArt(importBtn, it, importPush) }
             backIdle?.let { applyButtonArt(backBtn, it, backPush) }
@@ -2304,11 +2344,14 @@ class DeckEditorActivity : Activity() {
         const val REQUEST_EXPORT = 9001
         const val REQUEST_IMPORT = 9002
 
-        /** Card art height: listContent top (98) + 288 = the brown box top (386). */
-        private const val DETAIL_ART_H = 288
+        /** Card art height: 280 like the vortex (the original's card ends at fy ~380). */
+        private const val DETAIL_ART_H = 280
 
-        /** Description sizes tried from largest to smallest (px). */
-        private val DESC_TEXT_SIZES = listOf(16f, 15f, 14f, 13f, 12f, 11f)
+        /**
+         * Matte of the `deck_c/icon` strips: (85,255,0) in the files, which
+         * ChromeArt's RGB_565 decode turns into (82,255,0).
+         */
+        private const val ICON_MATTE = 0x52FF00
 
         fun start(context: android.content.Context, game: String) {
             context.startActivity(

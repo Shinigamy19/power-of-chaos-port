@@ -117,6 +117,19 @@ Two ways to read the original, and they are NOT the same thing:
 | `shot:<name>` | the PRESENTED client area, always 800x600 | comparing a whole screen |
 | `snap` | the last `SetDIBitsToDevice` blit (`latest.bgra`) | inspecting one layer |
 
+`SetDIBitsToDevice` dumps also catch ASSET DECODES (icons, card art), not only
+what reaches the screen, so counting blits cannot prove an animation does not
+exist. Animations need a real recording of the window:
+
+```bash
+ffmpeg -f gdigrab -framerate 60 -i "title=Yu-Gi-Oh! Power of Chaos" -t 10 rec.mp4
+```
+
+Hover effects need the REAL cursor (`SetCursorPos`): the game reads the cursor
+position, so `postmove` (posted `WM_MOUSEMOVE`) does not trigger them, and
+`click` triggers click handlers instead. `--min-pixels` lowers the hook's
+smallest dumped blit (default 20000).
+
 The game composes into an off-screen buffer and blits pieces, so `snap` is
 usually a small dirty rect (a 338x185 patch), not the screen. Use `shot` for
 parity. Window clicks are in 800x600 frame coordinates.

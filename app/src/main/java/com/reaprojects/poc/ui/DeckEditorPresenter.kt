@@ -54,6 +54,24 @@ enum class PoolSort {
     NONE, ATK, DEF, LEVEL, NAME, ATTRIBUTE, TYPE,
 }
 
+/**
+ * L167: the expanded trunk's sort button cycles the seven `icon_sort.bmp`
+ * modes in strip order (name, ATK, DEF, race, attribute, level, card
+ * number); the icon shows the active mode and the mode survives a filter
+ * change, as on the original.
+ */
+enum class TrunkSort(val iconIndex: Int, val label: String) {
+    NAME(0, "nombre"),
+    ATK(1, "ATK"),
+    DEF(2, "DEF"),
+    TYPE(3, "tipo"),
+    ATTRIBUTE(4, "atributo"),
+    LEVEL(5, "nivel"),
+    ID(6, "número de carta");
+
+    fun next(): TrunkSort = values()[(ordinal + 1) % values().size]
+}
+
 /** Outcome of tapping a card in the collection pane. */
 sealed class AddResult {
     data class Added(val deckCounts: Map<Int, Int>) : AddResult()
@@ -426,6 +444,38 @@ object DeckEditorPresenter {
         else -> -1
     }
 
+    /** `icon_zokusei.bmp` attribute order (光闇水炎地風). */
+    private val ATTRIBUTES = listOf("Light", "Dark", "Water", "Fire", "Earth", "Wind")
+
+    /**
+     * L167: orders the trunk by [mode]. Stats and level run strongest first;
+     * race and attribute follow their icon strips (cards without one go
+     * last); card number is the catalog id. Ties fall back to the name.
+     */
+    fun sortTrunk(
+        ids: List<Int>,
+        mode: TrunkSort,
+        names: Map<Int, String>,
+        atkById: Map<Int, Int>,
+        defById: Map<Int, Int>,
+        levelById: Map<Int, Int>,
+        attrById: Map<Int, String>,
+        typeById: Map<Int, String>,
+    ): List<Int> {
+        fun rank(list: List<String>, value: String?) = list.indexOf(value).let { if (it < 0) Int.MAX_VALUE else it }
+        val byName = compareBy<Int> { names[it] ?: "" }
+        val primary: Comparator<Int> = when (mode) {
+            TrunkSort.NAME -> byName
+            TrunkSort.ATK -> compareByDescending { atkById[it] ?: 0 }
+            TrunkSort.DEF -> compareByDescending { defById[it] ?: 0 }
+            TrunkSort.TYPE -> compareBy { rank(RACES, typeById[it]) }
+            TrunkSort.ATTRIBUTE -> compareBy { rank(ATTRIBUTES, attrById[it]) }
+            TrunkSort.LEVEL -> compareByDescending { levelById[it] ?: 0 }
+            TrunkSort.ID -> compareBy { it }
+        }
+        return ids.sortedWith(primary.then(byName))
+    }
+
     /** The expanded trunk's card-kind filter (`filter_mini.bmp`, L165). */
     fun matchesKind(kind: DeckCategory, typeCode: String?, subType: String?): Boolean =
         kind == DeckCategory.TODAS || categoryOf(typeCode, subType) == kind
@@ -440,12 +490,45 @@ object DeckEditorPresenter {
     fun rowStats(row: DetailRow): Pair<String, String>? =
         if (row.atk > 0 || row.def > 0) row.atk.toString() to row.def.toString() else null
 
+    /** Length of the card flip in 60 fps frames (measured on the original). */
+    const val FLIP_FRAMES = 30
+
     /**
-     * Largest of [sizes] (descending) whose text [fits] the description box;
-     * the smallest when none fits, so the box scrolls instead.
+     * The left panel's card flip at 60 fps [frame] (measured on the original
+     * with a 60 fps recording): the old card narrows and fades to nothing in
+     * the first half, the new card widens and fades back in the second, the
+     * picture redrawn every 2 frames. Returns (show the new card, horizontal
+     * scale = opacity).
      */
-    fun fitTextSize(sizes: List<Float>, fits: (Float) -> Boolean): Float =
-        sizes.firstOrNull(fits) ?: sizes.last()
+    fun flipFrame(frame: Int): Pair<Boolean, Float> {
+        val step = (frame.coerceIn(0, FLIP_FRAMES) / 2) * 2
+        val half = FLIP_FRAMES / 2
+        return if (step <= half) {
+            false to 1f - step.toFloat() / half
+        } else {
+            true to (step - half).toFloat() / half
+        }
+    }
+
+    private const val NAME_CHARS_PER_FRAME = 3
+    private const val TYPE_CHARS_PER_FRAME = 4
+    private const val DESC_CHARS_PER_FRAME = 2
+
+    /**
+     * Characters of the name, type label and description shown at 60 fps
+     * [frame]: the original types them one after the other (name in ~7
+     * frames, type in ~6, then the description at ~2 characters a frame).
+     */
+    fun typedLengths(frame: Int, nameLen: Int, typeLen: Int, descLen: Int): Triple<Int, Int, Int> {
+        fun ceilDiv(a: Int, b: Int) = (a + b - 1) / b
+        val f = frame.coerceAtLeast(0)
+        val name = minOf(nameLen, f * NAME_CHARS_PER_FRAME)
+        val typeStart = ceilDiv(nameLen, NAME_CHARS_PER_FRAME)
+        val type = (minOf(typeLen, (f - typeStart) * TYPE_CHARS_PER_FRAME)).coerceAtLeast(0)
+        val descStart = typeStart + ceilDiv(typeLen, TYPE_CHARS_PER_FRAME)
+        val desc = (minOf(descLen, (f - descStart) * DESC_CHARS_PER_FRAME)).coerceAtLeast(0)
+        return Triple(name, type, desc)
+    }
 
     /** One page of [items] in order; out-of-range pages clamp into [0, pages). */
     fun <T> pageSlice(items: List<T>, page: Int, pageSize: Int): List<T> {

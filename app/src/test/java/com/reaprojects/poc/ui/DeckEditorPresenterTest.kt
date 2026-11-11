@@ -412,12 +412,65 @@ class DeckEditorPresenterTest {
     }
 
     @Test
-    fun `the description takes the largest text size that fits the box`() {
-        val sizes = listOf(16f, 15f, 14f, 13f, 12f, 11f)
-        assertEquals(16f, DeckEditorPresenter.fitTextSize(sizes) { true })
-        assertEquals(13f, DeckEditorPresenter.fitTextSize(sizes) { it <= 13f })
-        // Nothing fits: the smallest size is used and the box scrolls.
-        assertEquals(11f, DeckEditorPresenter.fitTextSize(sizes) { false })
+    fun `the trunk sort button cycles the seven icon_sort modes in strip order`() {
+        assertEquals(TrunkSort.ATK, TrunkSort.NAME.next())
+        assertEquals(TrunkSort.ID, TrunkSort.LEVEL.next())
+        assertEquals(TrunkSort.NAME, TrunkSort.ID.next())
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 6), TrunkSort.values().map { it.iconIndex })
+    }
+
+    @Test
+    fun `the trunk sorts by the selected mode with ties by name`() {
+        val names = mapOf(1 to "Beta", 2 to "Alfa", 3 to "Gamma")
+        val atk = mapOf(1 to 1000, 2 to 1000, 3 to 2500)
+        val def = mapOf(1 to 300, 2 to 900, 3 to 100)
+        val level = mapOf(1 to 4, 2 to 7, 3 to 4)
+        val attr = mapOf(1 to "Dark", 2 to "Light", 3 to "Earth")
+        val type = mapOf(1 to "Warrior", 2 to "Spellcaster", 3 to "Dragon")
+        fun sorted(mode: TrunkSort) =
+            DeckEditorPresenter.sortTrunk(listOf(3, 1, 2), mode, names, atk, def, level, attr, type)
+        assertEquals(listOf(2, 1, 3), sorted(TrunkSort.NAME))
+        assertEquals(listOf(3, 2, 1), sorted(TrunkSort.ATK))       // 2500, then 1000 ties by name
+        assertEquals(listOf(2, 1, 3), sorted(TrunkSort.DEF))
+        assertEquals(listOf(3, 1, 2), sorted(TrunkSort.TYPE))      // Dragon, Warrior(15), Spellcaster(18)
+        assertEquals(listOf(2, 1, 3), sorted(TrunkSort.ATTRIBUTE)) // Light, Dark, Earth (strip order)
+        assertEquals(listOf(2, 1, 3), sorted(TrunkSort.LEVEL))
+        assertEquals(listOf(1, 2, 3), sorted(TrunkSort.ID))
+    }
+
+    @Test
+    fun `the card flip shrinks the old card then grows the new one in 30 frames at 30 fps`() {
+        // Measured at 60 fps on the original: the old card narrows and fades
+        // to nothing in ~15 frames, the new one widens back in ~15, redrawn
+        // every 2 frames.
+        assertEquals(false to 1f, DeckEditorPresenter.flipFrame(0))
+        assertEquals(DeckEditorPresenter.flipFrame(4), DeckEditorPresenter.flipFrame(5))  // 30 fps steps
+        val (newAt8, scale8) = DeckEditorPresenter.flipFrame(8)
+        assertEquals(false, newAt8)
+        assertTrue(scale8 in 0.3f..0.6f)
+        assertEquals(true, DeckEditorPresenter.flipFrame(16).first)
+        assertTrue(DeckEditorPresenter.flipFrame(16).second < 0.3f)
+        assertEquals(true to 1f, DeckEditorPresenter.flipFrame(DeckEditorPresenter.FLIP_FRAMES))
+        assertEquals(true to 1f, DeckEditorPresenter.flipFrame(99))
+    }
+
+    @Test
+    fun `the card text types out name then type then description`() {
+        val name = "Neo el Magic Swordsman"      // 22 chars: ~7 frames on the original
+        val type = "[Lanzador de Conjuros]"       // then ~6 frames
+        val desc = "x".repeat(90)                 // then ~2 chars per frame
+        assertEquals(Triple(0, 0, 0), DeckEditorPresenter.typedLengths(0, name.length, type.length, desc.length))
+        val early = DeckEditorPresenter.typedLengths(4, name.length, type.length, desc.length)
+        assertTrue(early.first in 1 until name.length)
+        assertEquals(0, early.second)
+        val mid = DeckEditorPresenter.typedLengths(14, name.length, type.length, desc.length)
+        assertEquals(name.length, mid.first)
+        assertEquals(type.length, mid.second)
+        assertTrue(mid.third < desc.length)
+        assertEquals(
+            Triple(name.length, type.length, desc.length),
+            DeckEditorPresenter.typedLengths(200, name.length, type.length, desc.length),
+        )
     }
 
     @Test
