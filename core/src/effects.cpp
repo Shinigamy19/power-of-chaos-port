@@ -107,6 +107,26 @@ EffectTable EffectTable::builtin() {
     table.define(671, {EffectTiming::Ignition,  // Harpie's Feather Duster
                        {{OpKind::DestroyOpponentSpellTraps, 0,
                          EffectTarget::Opponent}}});
+    // T4 batch 4 (Kaiba/Joey default deck; real master-catalog ids 1023 /
+    // 601 / 1425). Every op already exists: only the table entries are new.
+    // Tribute to the Doomed: the real card lets the player pick the discard
+    // and the target; the engine auto-targets (random discard, strongest).
+    table.define(1023, {EffectTiming::Ignition,  // Tribute to the Doomed
+                        {{OpKind::DiscardRandom, 1, EffectTarget::Self},
+                         {OpKind::DestroyStrongestOpponentMonster, 0,
+                          EffectTarget::Opponent}}});
+    // Penguin Soldier: "return up to 2 monsters" -> the opponent's two
+    // strongest (the second op is a no-op on an empty field).
+    table.define(601, {EffectTiming::OnFlipSelf,  // Penguin Soldier
+                       {{OpKind::ReturnStrongestOpponentToHand, 0,
+                         EffectTarget::Opponent},
+                        {OpKind::ReturnStrongestOpponentToHand, 0,
+                         EffectTarget::Opponent}}});
+    // Torrential Tribute: TIMING SIMPLIFICATION like Trap Hole - the window
+    // opens on the OPPONENT's normal summon only (the real card answers any
+    // summon, including flip and special summons).
+    table.define(1425, {EffectTiming::OnSummon,  // Torrential Tribute
+                        {{OpKind::DestroyAllMonsters, 0, EffectTarget::Both}}});
     return table;
 }
 

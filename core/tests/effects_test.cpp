@@ -33,6 +33,10 @@ constexpr std::uint16_t kConfiscation = 1070;
 constexpr std::uint16_t kManEaterBug = 500;
 constexpr std::uint16_t kHaneHane = 540;
 constexpr std::uint16_t kMagicianOfFaith = 427;
+// T4 batch 4 (Kaiba/Joey default deck cards, real master-catalog ids).
+constexpr std::uint16_t kTributeToTheDoomed = 1023;
+constexpr std::uint16_t kPenguinSoldier = 601;
+constexpr std::uint16_t kTorrentialTribute = 1425;
 
 // Level-4 effect monster (same shape as duel_test.cpp's helper).
 CardInstance vanilla(std::uint16_t id, int atk, int def, int level = 4) {
@@ -490,6 +494,148 @@ TEST(search_deck_by_max_atk_is_a_no_op_when_nothing_qualifies) {
     CHECK_EQ(duel.player(0).hand.size(), 4u);   // 5 - spell, nothing added
     CHECK_EQ(duel.player(0).deck.size(), 35u);  // deck untouched
     CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+}
+
+// ------------------------------------------------------------- T4 batch 4
+
+TEST(tribute_to_the_doomed_discards_one_card_and_destroys_the_strongest) {
+    // P1 has two monsters on the field; P0 pays one discard from the rest
+    // of the hand and the STRONGEST opposing monster is destroyed.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1000, 1000),
+                  {spell(kTributeToTheDoomed), vanilla(9001, 1000, 1000)}),
+        deck_with(uniform_deck(2, 36, 1000, 1000),
+                  {vanilla(9250, 2400, 2000), vanilla(9251, 1500, 1200)}),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 passes
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9250), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1: one monster, 2400
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0 passes
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9251), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 P1: 2400 + 1500
+    const std::size_t hand_before = duel.player(0).hand.size();
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kTributeToTheDoomed)),
+             ActionError::None);
+    // The spell left the hand and ONE more card was discarded.
+    CHECK_EQ(duel.player(0).hand.size(), hand_before - 2);
+    // Graveyard: the spell + the discarded card.
+    CHECK_EQ(duel.player(0).graveyard.size(), 2u);
+    // The strongest (2400) died, the 1500 stays.
+    CHECK(!duel.monster_slot(1, 0).has_value());
+    CHECK(duel.monster_slot(1, 1).has_value());
+    CHECK_EQ(duel.monster_slot(1, 1)->id, 9251);
+    CHECK_EQ(duel.player(1).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(1).graveyard[0].id, 9250);
+    check_last_activation(duel, 1, 0, kTributeToTheDoomed, Duel::ActivationKind::Spell, -1);
+}
+
+TEST(tribute_to_the_doomed_with_an_empty_opposing_field_still_costs_a_discard) {
+    // Documented simplification: the engine auto-targets; with nothing to
+    // destroy the discard cost is still paid (like Pot of Greed's draw).
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 38, 1000, 1000),
+                  {spell(kTributeToTheDoomed)}),
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    const std::size_t hand_before = duel.player(0).hand.size();
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kTributeToTheDoomed)),
+             ActionError::None);
+    CHECK_EQ(duel.player(0).hand.size(), hand_before - 2);
+    CHECK_EQ(duel.player(1).graveyard.size(), 0u);
+}
+
+TEST(penguin_soldier_flip_returns_the_two_strongest_opposing_monsters) {
+    // The real card returns up to 2 monsters; the engine auto-targets the
+    // opponent's two strongest (ReturnStrongestOpponentToHand twice).
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000),
+                  {vanilla(kPenguinSoldier, 750, 500, 2)}),
+        deck_with(uniform_deck(2, 35, 1000, 1000),
+                  {vanilla(9260, 2400, 2000), vanilla(9261, 1800, 1200),
+                   vanilla(9262, 1200, 1000)}),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);   // T1 P0 passes
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9260), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);   // T2 P1: 2400
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, kPenguinSoldier), {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);   // T3 P0 sets Penguin
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9261), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);   // T4 P1: 2400 + 1800
+    CHECK_EQ(duel.end_turn(), ActionError::None);   // T5 P0 passes the cycle
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9262), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);   // T6 P1: 2400 + 1800 + 1200
+    CHECK_EQ(duel.change_position(0), ActionError::None);  // T7 P0 flips
+    check_last_activation(duel, 1, 0, kPenguinSoldier, Duel::ActivationKind::Flip, 0);
+    // Two strongest bounced to their OWNER's hand, the weakest stays,
+    // and a return is not a destruction.
+    CHECK(!duel.monster_slot(1, 0).has_value());
+    CHECK(!duel.monster_slot(1, 1).has_value());
+    CHECK(duel.monster_slot(1, 2).has_value());
+    CHECK_EQ(duel.monster_slot(1, 2)->id, 9262);
+    CHECK(hand_index(duel, 1, 9260) != static_cast<std::size_t>(-1));
+    CHECK(hand_index(duel, 1, 9261) != static_cast<std::size_t>(-1));
+    CHECK(duel.player(1).graveyard.empty());
+}
+
+TEST(penguin_soldier_flip_with_one_opposing_monster_returns_just_that_one) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000),
+                  {vanilla(kPenguinSoldier, 750, 500, 2)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000),
+                  {vanilla(9260, 2400, 2000)}),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);   // T1 P0 passes
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9260), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);   // T2 P1
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, kPenguinSoldier), {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);   // T3 P0 sets Penguin
+    CHECK_EQ(duel.end_turn(), ActionError::None);   // T4 P1
+    CHECK_EQ(duel.change_position(0), ActionError::None);  // T5 P0 flips
+    CHECK(!duel.monster_slot(1, 0).has_value());
+    CHECK(hand_index(duel, 1, 9260) != static_cast<std::size_t>(-1));
+}
+
+TEST(torrential_tribute_destroys_every_monster_when_the_opponent_summons) {
+    // Documented simplification (same as Trap Hole): the window opens on
+    // the OPPONENT's summon; the real card also answers any summon.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 36, 1000, 1000),
+                  {trap(kTorrentialTribute), vanilla(9001, 1000, 1000),
+                   vanilla(9002, 1100, 1000)}),
+        uniform_deck(2, 38, 2000, 2000), &test_table());
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kTorrentialTribute)),
+             ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9001), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);   // T1 P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 2), Position::Attack, {}),
+             ActionError::None);
+    CHECK(duel.trigger_window_open());              // set this cycle: just set
+    CHECK_EQ(duel.activate_set_trap(0), ActionError::TrapJustSet);
+    CHECK_EQ(duel.resolve_trigger_window(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);   // T2 P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);   // T3 P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 2), Position::Attack, {}),
+             ActionError::None);                    // T4 P1: second summon
+    CHECK(duel.trigger_window_open());
+    CHECK_EQ(duel.pending_triggers(), std::vector<int>{0});
+    CHECK_EQ(duel.activate_set_trap(0), ActionError::None);
+    check_last_activation(duel, 1, 0, kTorrentialTribute, Duel::ActivationKind::Trap, 0);
+    // Every monster on BOTH fields is gone, the trap went to the GY.
+    for (int z = 0; z < 5; ++z) {
+        CHECK(!duel.monster_slot(0, z).has_value());
+        CHECK(!duel.monster_slot(1, z).has_value());
+    }
+    CHECK_EQ(duel.player(0).graveyard.size(), 2u);  // monster + the trap
+    CHECK_EQ(duel.player(1).graveyard.size(), 2u);  // both summoned monsters
+    CHECK(!duel.trigger_window_open());
 }
 
 // ------------------------------------ T4b-2: OnDestroyedSelf trigger window
