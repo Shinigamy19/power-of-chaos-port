@@ -803,7 +803,8 @@ class DeckEditorActivity : Activity() {
             clipChildren = false
         }
         frameContainer.addView(detailTopZone, frameLayoutParams(DeckEditorFrame.detailTopZone))
-        detailScroll = ScrollView(this).apply {
+        // L171: the trunk moves in whole rows (no free scroll, no fling).
+        detailScroll = RowSnapScrollView(this, DeckEditorFrame.DETAIL_ROW_PITCH.toInt()).apply {
             isVerticalScrollBarEnabled = false
             background = null
         }
@@ -2440,6 +2441,70 @@ class DeckEditorActivity : Activity() {
      * drag past the touch slop with |dx|>|dy| is intercepted, which cancels
      * the child click (no add-on-swipe accidents).
      */
+    /**
+     * L171: the trunk's scroll view. The original moves its list in whole
+     * rows, so every row sits on a slot of the fixed kaban background (user
+     * recording); a finger drag here jumps row by row
+     * ([DeckEditorPresenter.snapTrunkScroll]) instead of sliding freely, and
+     * a mouse wheel notch moves one row. Child rows still get horizontal
+     * drags (they ask the parent not to intercept).
+     */
+    private class RowSnapScrollView(context: Context, private val pitch: Int) : ScrollView(context) {
+
+        private val slop = ViewConfiguration.get(context).scaledTouchSlop
+        private var downY = 0f
+        private var startScroll = 0
+        private var dragging = false
+
+        private fun maxScroll(): Int = ((getChildAt(0)?.height ?: 0) - height).coerceAtLeast(0)
+
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downY = ev.y
+                    startScroll = scrollY
+                    dragging = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (kotlin.math.abs(ev.y - downY) > slop) {
+                        dragging = true
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        @android.annotation.SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downY = ev.y
+                    startScroll = scrollY
+                    dragging = true
+                }
+                MotionEvent.ACTION_MOVE -> if (dragging) {
+                    val target = DeckEditorPresenter.snapTrunkScroll(startScroll, ev.y - downY, pitch, maxScroll())
+                    if (target != scrollY) scrollTo(0, target)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dragging = false
+            }
+            return true
+        }
+
+        override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
+                val notch = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                if (notch != 0f) {
+                    val step = if (notch > 0f) -pitch else pitch
+                    scrollTo(0, (scrollY + step).coerceIn(0, (maxScroll() / pitch) * pitch))
+                    return true
+                }
+            }
+            return super.onGenericMotionEvent(event)
+        }
+    }
+
     private class SwipeHost(context: Context, private val onSwipe: (Int) -> Unit) : FrameLayout(context) {
 
         private val slop = ViewConfiguration.get(context).scaledTouchSlop

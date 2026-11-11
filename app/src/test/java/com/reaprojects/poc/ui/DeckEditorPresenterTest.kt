@@ -412,6 +412,18 @@ class DeckEditorPresenterTest {
     }
 
     @Test
+    fun `the trunk scrolls in whole rows so rows always sit on the background slots`() {
+        // User recording of the original: rows never stop between slots.
+        assertEquals(0, DeckEditorPresenter.snapTrunkScroll(start = 0, dragDy = -20f, pitch = 56, maxScroll = 560))
+        assertEquals(56, DeckEditorPresenter.snapTrunkScroll(start = 0, dragDy = -30f, pitch = 56, maxScroll = 560))
+        assertEquals(112, DeckEditorPresenter.snapTrunkScroll(start = 56, dragDy = -60f, pitch = 56, maxScroll = 560))
+        assertEquals(0, DeckEditorPresenter.snapTrunkScroll(start = 56, dragDy = 200f, pitch = 56, maxScroll = 560))
+        assertEquals(560, DeckEditorPresenter.snapTrunkScroll(start = 504, dragDy = -900f, pitch = 56, maxScroll = 560))
+        // A max that is not a row multiple clamps to the last whole row.
+        assertEquals(504, DeckEditorPresenter.snapTrunkScroll(start = 504, dragDy = -900f, pitch = 56, maxScroll = 530))
+    }
+
+    @Test
     fun `a drop lands in the trunk right of its column and in the deck between the panels`() {
         // Collapsed trunk starts at fx 687, expanded at 587; the left panel ends at fx 220.
         assertEquals(DropZone.TRUNK, DeckEditorPresenter.dropZone(700f, 300f, trunkLeft = 687f))

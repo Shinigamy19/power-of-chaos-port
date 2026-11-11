@@ -492,6 +492,18 @@ object DeckEditorPresenter {
     fun trunkIds(poolIds: List<Int>, owned: Map<Int, Int>, maskById: Map<Int, Int>, gameBit: Int): List<Int> =
         poolIds.filter { (owned[it] ?: 0) > 0 && ((maskById[it] ?: 0) and gameBit) != 0 }
 
+    /**
+     * L171: the trunk scroll after a finger drag of [dragDy] px from [start]:
+     * rounded to whole rows of [pitch] px, so the rows always sit on the
+     * kaban background's slots like the original (user recording), and
+     * clamped to the last whole row at or before [maxScroll].
+     */
+    fun snapTrunkScroll(start: Int, dragDy: Float, pitch: Int, maxScroll: Int): Int {
+        val lastRow = (maxScroll.coerceAtLeast(0) / pitch) * pitch
+        val rows = Math.round((start - dragDy) / pitch)
+        return (rows * pitch).coerceIn(0, lastRow)
+    }
+
     /** Right edge of the left panel (frame px); drops left of it land nowhere. */
     const val LEFT_PANEL_RIGHT = 220f
 
