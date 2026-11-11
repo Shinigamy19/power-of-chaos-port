@@ -358,6 +358,32 @@ class DeckEditorPresenterTest {
     }
 
     @Test
+    fun `the pager is shown only when the deck needs more than one page`() {
+        // Measured: the original draws no pager under a 40-card deck.
+        assertEquals(false, DeckEditorPresenter.showPager(DeckEditorPresenter.pageCount(40, 40)))
+        assertEquals(false, DeckEditorPresenter.showPager(DeckEditorPresenter.pageCount(0, 40)))
+        assertEquals(true, DeckEditorPresenter.showPager(DeckEditorPresenter.pageCount(41, 40)))
+        assertEquals(true, DeckEditorPresenter.showPager(DeckEditorPresenter.pageCount(60, 40)))
+    }
+
+    @Test
+    fun `trunk rows show ATK and DEF digits for monsters only`() {
+        // Measured: the original's trunk rows print `500 / 1100` next to the mini.
+        assertEquals("500" to "1100", DeckEditorPresenter.rowStats(DeckEditorPresenter.DetailRow(1, "A", 500, 1100)))
+        assertEquals("0" to "2000", DeckEditorPresenter.rowStats(DeckEditorPresenter.DetailRow(2, "B", 0, 2000)))
+        assertEquals(null, DeckEditorPresenter.rowStats(DeckEditorPresenter.DetailRow(3, "Spell", 0, 0)))
+    }
+
+    @Test
+    fun `the description takes the largest text size that fits the box`() {
+        val sizes = listOf(16f, 15f, 14f, 13f, 12f, 11f)
+        assertEquals(16f, DeckEditorPresenter.fitTextSize(sizes) { true })
+        assertEquals(13f, DeckEditorPresenter.fitTextSize(sizes) { it <= 13f })
+        // Nothing fits: the smallest size is used and the box scrolls.
+        assertEquals(11f, DeckEditorPresenter.fitTextSize(sizes) { false })
+    }
+
+    @Test
     fun `page slice returns the requested page in order and clamps out-of-range pages`() {
         val items = (1..70).toList()
         assertEquals((1..32).toList(), DeckEditorPresenter.pageSlice(items, 0, 32))

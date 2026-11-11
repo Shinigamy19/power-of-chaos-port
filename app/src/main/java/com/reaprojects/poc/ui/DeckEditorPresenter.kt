@@ -400,6 +400,23 @@ object DeckEditorPresenter {
     fun pageCount(total: Int, pageSize: Int): Int =
         if (total <= 0 || pageSize <= 0) 1 else (total + pageSize - 1) / pageSize
 
+    /** The original draws no pager when the deck fits one page (40 cards). */
+    fun showPager(pages: Int): Boolean = pages > 1
+
+    /**
+     * ATK/DEF digits of a trunk row (dark red, right of the mini, like the
+     * original's `500 / 1100`); null for spells and traps (no stats).
+     */
+    fun rowStats(row: DetailRow): Pair<String, String>? =
+        if (row.atk > 0 || row.def > 0) row.atk.toString() to row.def.toString() else null
+
+    /**
+     * Largest of [sizes] (descending) whose text [fits] the description box;
+     * the smallest when none fits, so the box scrolls instead.
+     */
+    fun fitTextSize(sizes: List<Float>, fits: (Float) -> Boolean): Float =
+        sizes.firstOrNull(fits) ?: sizes.last()
+
     /** One page of [items] in order; out-of-range pages clamp into [0, pages). */
     fun <T> pageSlice(items: List<T>, page: Int, pageSize: Int): List<T> {
         val size = if (pageSize <= 0) 1 else pageSize

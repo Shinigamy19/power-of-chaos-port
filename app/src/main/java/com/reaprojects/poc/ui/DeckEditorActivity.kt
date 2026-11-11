@@ -148,6 +148,8 @@ class DeckEditorActivity : Activity() {
     private lateinit var swapArrowView: ImageView
     private var swapArrowBm: Bitmap? = null
     private lateinit var pageLabel: TextView
+    private lateinit var pagePrev: TextView
+    private lateinit var pageNext: TextView
     private lateinit var exportBtn: TextView
     private lateinit var importBtn: TextView
     private lateinit var backBtn: TextView
@@ -164,6 +166,8 @@ class DeckEditorActivity : Activity() {
 
     /** S19.15 left-panel selected-card detail (replaces the list while open). */
     private lateinit var detailPanel: LinearLayout
+    /** Close button floating on the card art's top-right corner (window X). */
+    private var detailCloseView: TextView? = null
     private lateinit var detailNameView: TextView
     private lateinit var detailArtView: ImageView
     private lateinit var detailTypeView: TextView
@@ -171,8 +175,8 @@ class DeckEditorActivity : Activity() {
     private lateinit var detailDescView: TextView
     /** S19.35: thumb of the original's brown-panel mini-scrollbar. */
     private lateinit var descThumbView: View
-    /** S19.35: height of the description row (text + mini-scrollbar). */
-    private val detailDescRowH = 85
+    /** S19.35: the whole mini-scrollbar strip; hidden when the text fits. */
+    private var descStripView: FrameLayout? = null
     private lateinit var detailStatsView: TextView
 
     /** S19.12 right detail stat column: scrollable deck rows + bar scrollbar. */
@@ -494,7 +498,7 @@ class DeckEditorActivity : Activity() {
             scaleType = ImageView.ScaleType.FIT_XY
             // Full card image stretched to fill the vortex area width.
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 280,
+                LinearLayout.LayoutParams.MATCH_PARENT, DETAIL_ART_H,
             )
         }
         detailPanel.addView(detailArtView)
@@ -506,10 +510,12 @@ class DeckEditorActivity : Activity() {
         }
         detailPanel.addView(detailNameRow)
         detailNameView = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 16f)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
             typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
             setTextColor(0xFFFFD24A.toInt())
-            maxLines = 2
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setLetterSpacing(-0.02f)
             gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
             setPadding(10, 2, 10, 2)
             layoutParams = LinearLayout.LayoutParams(
@@ -517,21 +523,6 @@ class DeckEditorActivity : Activity() {
             )
         }
         detailNameRow.addView(detailNameView)
-        val detailClose = TextView(this).apply {
-            text = "X"
-            gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 22f)
-            setTextColor(0xFFFFD24A.toInt())
-            setPadding(10, 2, 10, 2)
-            setShadowLayer(2f, 1f, 1f, 0xFF000000.toInt())
-            setOnClickListener {
-                detailCardId = null
-                selectedCardId = null
-                renderAll()
-            }
-            contentDescription = "Cerrar detalle"
-        }
-        detailNameRow.addView(detailClose)
         detailTypeView = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
             typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
@@ -539,21 +530,28 @@ class DeckEditorActivity : Activity() {
             setPadding(10, 0, 10, 2)
         }
         detailPanel.addView(detailTypeView)
-        detailDescScroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        detailDescScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            // The text box spans the whole brown box (short text centres in it).
+            isFillViewport = true
+        }
         detailDescView = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
             typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
             setTextColor(0xFFFFFFFF.toInt())
-            setPadding(10, 4, 10, 4)
+            setPadding(8, 6, 8, 6)
+            setLineSpacing(0f, 1.25f)
+            gravity = Gravity.CENTER_VERTICAL
         }
         detailDescScroll.addView(detailDescView)
         // S19.35: the original's brown panel shows its own mini-scrollbar
         // (gold arrows + track + thumb) for long descriptions: a 16px
         // strip on the right of the description text.
         val descStrip = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(16, detailDescRowH)
+            layoutParams = LinearLayout.LayoutParams(16, LinearLayout.LayoutParams.MATCH_PARENT)
         }
-        fun descArrow(text: String, top: Int, delta: Int) = TextView(this).apply {
+        descStripView = descStrip
+        fun descArrow(text: String, atBottom: Boolean, delta: Int) = TextView(this).apply {
             this.text = text
             gravity = Gravity.CENTER
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
@@ -562,18 +560,16 @@ class DeckEditorActivity : Activity() {
             setOnClickListener { detailDescScroll.scrollBy(0, delta) }
             contentDescription = if (delta < 0) "Subir descripcián" else "Bajar descripcián"
             layoutParams = FrameLayout.LayoutParams(16, 14).apply {
-                leftMargin = 0
-                topMargin = top
+                gravity = if (atBottom) Gravity.BOTTOM else Gravity.TOP
             }
         }
-        descStrip.addView(descArrow("▲", 0, -20))
-        val descTrackH = detailDescRowH - 28
+        descStrip.addView(descArrow("▲", false, -20))
         descStrip.addView(
             View(this).apply {
                 setBackgroundColor(0x59000000)
-                layoutParams = FrameLayout.LayoutParams(16, descTrackH).apply {
-                    leftMargin = 0
+                layoutParams = FrameLayout.LayoutParams(16, FrameLayout.LayoutParams.MATCH_PARENT).apply {
                     topMargin = 14
+                    bottomMargin = 14
                 }
             },
         )
@@ -588,7 +584,7 @@ class DeckEditorActivity : Activity() {
             }
         }
         descStrip.addView(descThumbView)
-        descStrip.addView(descArrow("▼", detailDescRowH - 14, 20))
+        descStrip.addView(descArrow("▼", true, 20))
         detailDescScroll.setOnScrollChangeListener { _, _, scrollY, _, _ ->
             updateDescThumb(scrollY)
         }
@@ -597,23 +593,14 @@ class DeckEditorActivity : Activity() {
         }
         descRow.addView(
             detailDescScroll,
-            LinearLayout.LayoutParams(0, detailDescRowH, 1f),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f),
         )
         descRow.addView(descStrip)
         detailPanel.addView(
             descRow,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, detailDescRowH),
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f),
         )
         detailDescView.post { updateDescThumb() }
-        // Spacer pins the stats to the bottom of the brown panel, as in
-        // the original (gap between the description and ATK/DEF).
-        detailPanel.addView(
-            View(this).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f,
-                )
-            },
-        )
         detailStatsView = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 15f)
             typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
@@ -621,6 +608,27 @@ class DeckEditorActivity : Activity() {
         }
         detailPanel.addView(detailStatsView)
         clip.addView(detailPanel, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        // Close button floating on the card art's top-right corner (window X),
+        // visible only while the detail panel is shown.
+        detailCloseView = TextView(this).apply {
+            text = "X"
+            visibility = View.GONE
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 20f)
+            setTextColor(0xFFFFD24A.toInt())
+            setPadding(2, 0, 2, 0)
+            setShadowLayer(2f, 1f, 1f, 0xFF000000.toInt())
+            setOnClickListener {
+                detailCardId = null
+                selectedCardId = null
+                renderAll()
+            }
+            contentDescription = "Cerrar detalle"
+        }
+        clip.addView(
+            detailCloseView,
+            frameLayoutParams(DeckEditorFrame.listContent.width - 30f, 2f, 28f, 26f),
+        )
         // Browser host BELOW the deck clip and the chrome controls: tiles
         // receive taps/swipes, while tabs/buttons/fields stay on top.
         browserHost = SwipeHost(this) { delta -> changePage(delta) }
@@ -699,9 +707,9 @@ class DeckEditorActivity : Activity() {
         // Pager on the right edge (vertical, like the original scrollbar)
         // plus GUARDAR stacked above Atrás on the left panel, and the
         // side/fusion counts over the wallpaper's painted labels.
-        val prev = pagerButton("▲") { changePage(-1) }
-        frameContainer.addView(prev, frameLayoutParams(DeckEditorFrame.pagePrev))
-        lockAspect(prev)
+        pagePrev = pagerButton("▲") { changePage(-1) }
+        frameContainer.addView(pagePrev, frameLayoutParams(DeckEditorFrame.pagePrev))
+        lockAspect(pagePrev)
         pageLabel = TextView(this).apply {
             gravity = Gravity.CENTER
             setTextColor(0xFF3A1004.toInt())
@@ -711,9 +719,9 @@ class DeckEditorActivity : Activity() {
         }
         frameContainer.addView(pageLabel, frameLayoutParams(DeckEditorFrame.pageLabel))
         lockAspect(pageLabel)
-        val next = pagerButton("▼") { changePage(1) }
-        frameContainer.addView(next, frameLayoutParams(DeckEditorFrame.pageNext))
-        lockAspect(next)
+        pageNext = pagerButton("▼") { changePage(1) }
+        frameContainer.addView(pageNext, frameLayoutParams(DeckEditorFrame.pageNext))
+        lockAspect(pageNext)
 
         // S19.28: no GUARDAR button (the original's brown panel is
         // empty) - Atrás persists the deck like the original return.
@@ -1011,6 +1019,7 @@ class DeckEditorActivity : Activity() {
         if (showDetail != null) {
             deckListScroll.visibility = View.GONE
             detailPanel.visibility = View.VISIBLE
+            detailCloseView?.visibility = View.VISIBLE
             renderCardDetail(showDetail)
             return
         }
@@ -1019,6 +1028,7 @@ class DeckEditorActivity : Activity() {
         // list remains available in the right detail column (tap removes).
         deckListScroll.visibility = View.GONE
         detailPanel.visibility = View.GONE
+        detailCloseView?.visibility = View.GONE
         deckListContent.removeAllViews()
     }
 
@@ -1279,8 +1289,8 @@ class DeckEditorActivity : Activity() {
             }
             contentDescription = if (isSelected) "Seleccionada: ${row.name}" else "Tocar para seleccionar ${row.name}"
         }
-        // Txx: the original's trunk rows carry the card mini ONLY (measured:
-        // no ATK/DEF digits, no slot backgrounds, no separators - the fixed
+        // The original's trunk rows carry the card mini plus dark-red ATK/DEF
+        // digits for monsters (no slot backgrounds, no separators - the fixed
         // kaban.bmp column shows through). The mini sits at fx 687..721,
         // row+7..+57 (35x50), faded like the original's rows.
         host.addView(
@@ -1294,6 +1304,10 @@ class DeckEditorActivity : Activity() {
                 alpha = 0.5f
             },
         )
+        DeckEditorPresenter.rowStats(row)?.let { (atk, def) ->
+            host.addView(statDigits(atk, DeckEditorFrame.rowAtk))
+            host.addView(statDigits(def, DeckEditorFrame.rowDef))
+        }
         return host
     }
 
@@ -1358,38 +1372,35 @@ class DeckEditorActivity : Activity() {
                 alpha = 0.5f
             },
         )
-        val atk = atkById[id] ?: 0
-        val def = defById[id] ?: 0
-        if (atk > 0 || def > 0) {
-            detailTopZone.addView(
-                TextView(this).apply {
-                    text = atk.toString()
-                    gravity = Gravity.END
-                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(0xFF6B0F0F.toInt())
-                    layoutParams = frameLayoutParams(
-                        DeckEditorFrame.topAtk.left - zone.left,
-                        DeckEditorFrame.topAtk.top - zone.top,
-                        DeckEditorFrame.topAtk.width, DeckEditorFrame.topAtk.height)
-                    lockAspect(this)
-                },
-            )
-            detailTopZone.addView(
-                TextView(this).apply {
-                    text = def.toString()
-                    gravity = Gravity.END
-                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(0xFF6B0F0F.toInt())
-                    layoutParams = frameLayoutParams(
-                        DeckEditorFrame.topDef.left - zone.left,
-                        DeckEditorFrame.topDef.top - zone.top,
-                        DeckEditorFrame.topDef.width, DeckEditorFrame.topDef.height)
-                    lockAspect(this)
-                },
-            )
+        val stats = DeckEditorPresenter.rowStats(
+            DeckEditorPresenter.DetailRow(id, "", atkById[id] ?: 0, defById[id] ?: 0),
+        )
+        if (stats != null) {
+            fun local(r: FrameRect) = FrameRect(r.left - zone.left, r.top - zone.top, r.right - zone.left, r.bottom - zone.top)
+            detailTopZone.addView(statDigits(stats.first, local(DeckEditorFrame.topAtk)))
+            detailTopZone.addView(statDigits(stats.second, local(DeckEditorFrame.topDef)))
         }
+    }
+
+    /**
+     * Dark-red right-aligned ATK or DEF digits of a trunk row. [rect] is the
+     * measured glyph box (13px tall digits, right edge fixed); the view is
+     * padded around it so four digits never clip, and the narrow bold serif
+     * matches the original's condensed numerals.
+     */
+    private fun statDigits(value: String, rect: FrameRect): TextView = TextView(this).apply {
+        text = value
+        gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        includeFontPadding = false
+        maxLines = 1
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, 17f)
+        textScaleX = 0.78f
+        typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+        setTextColor(0xFF6B0F0F.toInt())
+        layoutParams = frameLayoutParams(rect.left - 12f, rect.top - 3f, rect.width + 12f, rect.height + 6f)
+        // Aspect lock compresses around the right edge, where the digits align.
+        addOnLayoutChangeListener { v, l, _, r, _, _, _, _, _ -> v.pivotX = (r - l).toFloat() }
+        lockAspect(this)
     }
 
     /**
@@ -1400,20 +1411,44 @@ class DeckEditorActivity : Activity() {
     private fun updateDescThumb(scrollY: Int = detailDescScroll.scrollY) {
         if (!::descThumbView.isInitialized) return
         val contentH = detailDescView.height
-        val maxScroll = (contentH - detailDescRowH).coerceAtLeast(1)
-        if (contentH <= detailDescRowH) {
+        val viewportH = detailDescScroll.height
+        val maxScroll = (contentH - viewportH).coerceAtLeast(1)
+        if (viewportH <= 0 || contentH <= viewportH) {
             descThumbView.visibility = View.GONE
+            // INVISIBLE, not GONE: the text must never run under the panel's
+            // painted scrollbar column.
+            descStripView?.visibility = View.INVISIBLE
             return
         }
+        descStripView?.visibility = View.VISIBLE
         descThumbView.visibility = View.VISIBLE
-        val trackH = detailDescRowH - 28
+        val trackH = (viewportH - 28).coerceAtLeast(10)
         val ratio = (scrollY.toFloat() / maxScroll).coerceIn(0f, 1f)
-        val thumbH = (trackH * detailDescRowH / contentH).coerceIn(10, trackH).toFloat()
+        val thumbH = (trackH * viewportH / contentH).coerceIn(10, trackH).toFloat()
         val y = 14 + ratio * (trackH - thumbH)
         descThumbView.layoutParams = FrameLayout.LayoutParams(13, thumbH.toInt()).apply {
             leftMargin = 1
             topMargin = y.toInt()
         }
+    }
+
+    /**
+     * Grows the description to the largest size that fills the brown box
+     * without overflowing it (like the original, whose text uses the whole
+     * box); long texts drop to the smallest size and scroll.
+     */
+    private fun fitDescription() {
+        val boxW = detailDescScroll.width
+        val boxH = detailDescScroll.height
+        if (boxW <= 0 || boxH <= 0) return
+        val widthSpec = View.MeasureSpec.makeMeasureSpec(boxW, View.MeasureSpec.EXACTLY)
+        val heightSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        val size = DeckEditorPresenter.fitTextSize(DESC_TEXT_SIZES) { px ->
+            detailDescView.setTextSize(TypedValue.COMPLEX_UNIT_PX, px)
+            detailDescView.measure(widthSpec, heightSpec)
+            detailDescView.measuredHeight <= boxH
+        }
+        detailDescView.setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
     }
 
     /**
@@ -1436,9 +1471,15 @@ class DeckEditorActivity : Activity() {
             ""
         }
         detailDescScroll.scrollTo(0, 0)
-        detailDescView.post { updateDescThumb() }
+        detailDescScroll.post {
+            fitDescription()
+            detailDescView.post { updateDescThumb() }
+        }
+        // Counter the frame stretch on the glyphs only (textScaleX), not on
+        // the views: a view scaleX shrinks the text box around its centre and
+        // leaves empty bands on both sides of the brown box.
         listOf(detailNameView, detailTypeView, detailDescView, detailStatsView)
-            .forEach { lockAspect(it) }
+            .forEach { it.textScaleX = aspectCounter }
     }
 
     /**
@@ -1467,6 +1508,9 @@ class DeckEditorActivity : Activity() {
         val pages = DeckEditorPresenter.pageCount(mainOrdered.size, DeckEditorFrame.PAGE_SIZE)
         page = page.coerceIn(0, pages - 1)
         pageLabel.text = "${page + 1} / $pages"
+        // Measured: the original shows no pager under a one-page (40-card) deck.
+        val pagerVisibility = if (DeckEditorPresenter.showPager(pages)) View.VISIBLE else View.GONE
+        listOf(pagePrev, pageLabel, pageNext).forEach { it.visibility = pagerVisibility }
         if (mainOrdered.isEmpty()) {
             val empty = TextView(this).apply {
                 text = if (sideMode) "Mazo lateral vacío." else "El mazo está vacío: toca una carta del bañl para agregarla."
@@ -2237,6 +2281,12 @@ class DeckEditorActivity : Activity() {
         const val EXTRA_GAME = "game"
         const val REQUEST_EXPORT = 9001
         const val REQUEST_IMPORT = 9002
+
+        /** Card art height: listContent top (98) + 288 = the brown box top (386). */
+        private const val DETAIL_ART_H = 288
+
+        /** Description sizes tried from largest to smallest (px). */
+        private val DESC_TEXT_SIZES = listOf(16f, 15f, 14f, 13f, 12f, 11f)
 
         fun start(context: android.content.Context, game: String) {
             context.startActivity(

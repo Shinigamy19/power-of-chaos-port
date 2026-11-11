@@ -385,10 +385,18 @@ object DeckEditorFrame {
     /** The row-local mini rect (the original's mini at fx 687..721, row+7..+57). */
     val rowMini = FrameRect(0f, 7f, 35f, 57f)
 
+    /**
+     * Row-local ATK/DEF digit boxes (measured on the original's trunk:
+     * right edge fx 758, `500` at fy 163..176 and `1100` at 180..193 for a
+     * row whose mini starts at fy 152), same column as [topAtk]/[topDef].
+     */
+    val rowAtk = FrameRect(48f, 18f, 71f, 31f)
+    val rowDef = FrameRect(48f, 35f, 71f, 48f)
+
     /** The thumb's home rect (18x68 at 777,63; the original's thumb fx 777..794). */
     val detailThumbRect = FrameRect(777f, 63f, 795f, 131f)
 
-    /** One detail row: the card mini only (the original's rows carry no stats). */
+    /** One detail row: the card mini plus ATK/DEF digits ([rowAtk]/[rowDef]). */
     const val DETAIL_ROW_H = 56f
     const val DETAIL_ROW_PITCH = 56f
     /**
