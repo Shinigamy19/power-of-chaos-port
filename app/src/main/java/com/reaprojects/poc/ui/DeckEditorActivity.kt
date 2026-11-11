@@ -187,8 +187,8 @@ class DeckEditorActivity : Activity() {
     private var shownDetailId: Int? = null
     /** L170: the card image that follows the finger during a drag. */
     private var dragGhost: ImageView? = null
-    /** The running flip/typewriter clock, if any. */
-    private var flipTick: Runnable? = null
+    /** The left panel's flip/typewriter animation (shared with the card list). */
+    private var cardFlip: CardFlip? = null
     /** The card back (vortex) the first flip starts from. */
     private var cardBackBm: Bitmap? = null
 
@@ -318,7 +318,7 @@ class DeckEditorActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        flipTick?.let { mainHandler.removeCallbacks(it) }
+        cardFlip?.stop()
         executor.shutdownNow()
         if (::collection.isInitialized) collection.close()
     }
@@ -1508,44 +1508,15 @@ class DeckEditorActivity : Activity() {
      * ([DeckEditorPresenter.typedLengths]). Both run on one 60 fps clock.
      */
     private fun startCardFlip(oldArt: Bitmap?, newArt: Bitmap?, name: String, type: String, desc: String) {
-        stopCardFlip()
-        detailArtView.setImageBitmap(oldArt ?: newArt)
-        var shownNew = oldArt == null
-        val startMs = android.os.SystemClock.uptimeMillis()
-        val tick = object : Runnable {
-            override fun run() {
-                val frame = ((android.os.SystemClock.uptimeMillis() - startMs) * 60 / 1000).toInt()
-                val (showNew, scale) = DeckEditorPresenter.flipFrame(frame)
-                if (showNew && !shownNew) {
-                    detailArtView.setImageBitmap(newArt)
-                    shownNew = true
-                }
-                detailArtView.scaleX = scale
-                detailArtView.alpha = scale
-                val (n, t, d) = DeckEditorPresenter.typedLengths(frame, name.length, type.length, desc.length)
-                detailNameView.text = name.substring(0, n)
-                detailTypeView.text = type.substring(0, t)
-                detailDescView.text = desc.substring(0, d)
-                val done = frame >= DeckEditorPresenter.FLIP_FRAMES && n == name.length &&
-                    t == type.length && d == desc.length
-                if (done) {
-                    flipTick = null
-                    detailDescView.post { updateDescThumb() }
-                } else {
-                    mainHandler.postDelayed(this, 16)
-                }
-            }
-        }
-        flipTick = tick
-        tick.run()
+        val flip = cardFlip ?: CardFlip(
+            mainHandler, detailArtView, detailNameView, detailTypeView, detailDescView,
+        ) { detailDescView.post { updateDescThumb() } }.also { cardFlip = it }
+        flip.start(oldArt, newArt, name, type, desc)
     }
 
     /** Cancels a running flip and leaves the art at rest. */
     private fun stopCardFlip() {
-        flipTick?.let { mainHandler.removeCallbacks(it) }
-        flipTick = null
-        detailArtView.scaleX = 1f
-        detailArtView.alpha = 1f
+        cardFlip?.stop()
     }
 
     /**

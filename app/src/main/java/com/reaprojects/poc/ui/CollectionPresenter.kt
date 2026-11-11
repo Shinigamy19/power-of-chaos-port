@@ -87,7 +87,35 @@ object CollectionPresenter {
     }
 
     /** "NN / MMM" owned-over-pool counter rendered with the original digit strips. */
-    fun counterText(ownedInPool: Int, poolTotal: Int): String = "$ownedInPool / $poolTotal"
+    fun counterText(ownedInPool: Int, poolTotal: Int): String = "$ownedInPool/$poolTotal"
+
+    /**
+     * L172: the original alternates the counter with the owned percentage
+     * (recording: "32/155" <-> "20.6%" about every 2.1 s), one decimal.
+     */
+    fun percentText(ownedInPool: Int, poolTotal: Int): String {
+        val tenths = if (poolTotal <= 0) 0 else (ownedInPool * 1000L + poolTotal / 2) / poolTotal
+        return "${tenths / 10}.${tenths % 10}%"
+    }
+
+    /** Milliseconds each counter form stays on screen (measured, ~32 frames at 15 fps). */
+    const val COUNTER_SWAP_MS = 2100L
+
+    /**
+     * L172: x offset and width of '/', '.' or '%' in a list symbol strip
+     * (`get_symbol` / `perce_symbol`). list_scene gives the three widths
+     * (`"/.%",2桁ずつで幅`); they add up to each strip's width in all three
+     * packs (yugi 11+5+20=36, kaiba 6+6+12=24, joey 13+9+16=38).
+     */
+    fun symbolSpan(ch: Char, widths: Triple<Int, Int, Int>): Pair<Int, Int>? = when (ch) {
+        '/' -> 0 to widths.first
+        '.' -> widths.first to widths.second
+        '%' -> widths.first + widths.second to widths.third
+        else -> null
+    }
+
+    /** L172: the detail box's stats line, numbers padded to 4 like the original ("ATK/ 500 DEF/1100"). */
+    fun statsLine(atk: Int, def: Int): String = "ATK/%4d DEF/%4d".format(atk, def)
 
     // ------------------------------------------------------ digit strips (T16)
 

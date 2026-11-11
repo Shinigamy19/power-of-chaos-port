@@ -148,11 +148,12 @@ object Games {
      * `counterSlashColor` matches each game's strip ink (T16 strip
      * probes: yugi get_font digits are tan/orange, kaiba perce_font
      * and joey get_font digits are white) so the matched-text "/" of
-     * "N / M" does not clash on the blue/brick chrome. The original's
-     * `get_symbol` "/.%" strip is NOT the counter's slash source — its
-     * list_scene anchors (yugi 110520, kaiba 060612, joey 130916) point
-     * at the detail area / off-canvas slots, so the slash stays a
-     * matched text glyph (documented deviation).
+     * "N/M" does not clash on the blue/brick chrome; it is now only the
+     * fallback. L172: the `get_symbol` / `perce_symbol` strip IS the
+     * counter's "/", "." and "%" source: list_scene's `"/.%",2桁ずつで幅`
+     * gives the three glyph WIDTHS (yugi 11/5/20, kaiba 6/6/12, joey
+     * 13/9/16), which add up to each strip's width exactly (36, 24, 38 px);
+     * the earlier reading as anchor coordinates was wrong.
      */
     data class ListChrome(
         val titleX: Int, val titleY: Int,
@@ -172,6 +173,8 @@ object Games {
         val counterPath: String,
         val counterSlashColor: Int,
         val pageFontPath: String,
+        val symbolPath: String,
+        val symbolWidths: Triple<Int, Int, Int>,
     )
 
     fun listChrome(game: String): ListChrome = when (game) {
@@ -185,6 +188,7 @@ object Games {
             counterRight = 790, counterY = 50,
             counterPath = "list/perce_font", counterSlashColor = 0xFFFFFF,
             pageFontPath = "list/page_font",
+            symbolPath = "list/perce_symbol", symbolWidths = Triple(6, 6, 12),
         )
         "joey" -> ListChrome(
             titleX = 205, titleY = 0, titlePath = "list/{l}_cardlistmoji2",
@@ -196,6 +200,7 @@ object Games {
             counterRight = 697, counterY = 30,
             counterPath = "list/get_font", counterSlashColor = 0xFFFFFF,
             pageFontPath = "list/page_font",
+            symbolPath = "list/get_symbol", symbolWidths = Triple(13, 9, 16),
         )
         else -> ListChrome(
             titleX = 6, titleY = 7, titlePath = "list/list_name_{l}",
@@ -207,6 +212,7 @@ object Games {
             counterRight = 761, counterY = 80,
             counterPath = "list/get_font", counterSlashColor = 0xC8481A,
             pageFontPath = "list/page_font",
+            symbolPath = "list/get_symbol", symbolWidths = Triple(11, 5, 20),
         )
     }
 

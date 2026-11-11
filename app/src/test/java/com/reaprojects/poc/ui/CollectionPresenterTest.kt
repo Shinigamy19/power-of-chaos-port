@@ -108,9 +108,37 @@ class CollectionPresenterTest {
     }
 
     @Test
-    fun `counter text renders owned over pool total`() {
-        assertEquals("32 / 155", CollectionPresenter.counterText(32, 155))
-        assertEquals("0 / 155", CollectionPresenter.counterText(0, 155))
+    fun `counter text renders owned over pool total like the original`() {
+        // Recording of the original: "32/155" (no spaces), alternating with "20.6%".
+        assertEquals("32/155", CollectionPresenter.counterText(32, 155))
+        assertEquals("0/155", CollectionPresenter.counterText(0, 155))
+    }
+
+    @Test
+    fun `the counter alternates with the owned percentage at one decimal`() {
+        assertEquals("20.6%", CollectionPresenter.percentText(32, 155))
+        assertEquals("0.0%", CollectionPresenter.percentText(0, 155))
+        assertEquals("100.0%", CollectionPresenter.percentText(155, 155))
+        assertEquals("0.0%", CollectionPresenter.percentText(0, 0))
+    }
+
+    @Test
+    fun `symbol strip spans follow the list_scene widths for slash dot and percent`() {
+        // list_scene: get_symbol "/.%", 2 digits of width each - yugi 110520 = 11+5+20 = 36 px strip.
+        val widths = Triple(11, 5, 20)
+        assertEquals(0 to 11, CollectionPresenter.symbolSpan('/', widths))
+        assertEquals(11 to 5, CollectionPresenter.symbolSpan('.', widths))
+        assertEquals(16 to 20, CollectionPresenter.symbolSpan('%', widths))
+        assertNull(CollectionPresenter.symbolSpan('x', widths))
+        // kaiba perce_symbol 060612 and joey get_symbol 130916 also add up to their strip widths.
+        assertEquals(12 to 12, CollectionPresenter.symbolSpan('%', Triple(6, 6, 12)))
+        assertEquals(22 to 16, CollectionPresenter.symbolSpan('%', Triple(13, 9, 16)))
+    }
+
+    @Test
+    fun `the detail stats line pads ATK and DEF to four characters like the original`() {
+        assertEquals("ATK/ 500 DEF/1100", CollectionPresenter.statsLine(500, 1100))
+        assertEquals("ATK/1200 DEF/ 800", CollectionPresenter.statsLine(1200, 800))
     }
 
     @Test

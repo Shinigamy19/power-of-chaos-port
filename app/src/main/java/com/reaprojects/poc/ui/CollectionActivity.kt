@@ -106,7 +106,12 @@ class CollectionActivity : Activity() {
     private lateinit var titleView: ImageView
     private lateinit var backView: ImageView
     private lateinit var detailArt: ImageView
-    private lateinit var detailText: TextView
+    private lateinit var detailName: TextView
+    private lateinit var detailType: TextView
+    private lateinit var detailDesc: TextView
+    private lateinit var detailDescScroll: android.widget.ScrollView
+    private lateinit var detailStats: TextView
+    private lateinit var magnifier: ImageView
     private lateinit var counterRow: LinearLayout
     private lateinit var counterFallback: TextView
     private lateinit var pageCurRow: LinearLayout
@@ -118,6 +123,35 @@ class CollectionActivity : Activity() {
 
     /** Original digit strips (green-keyed), decoded off-thread. */
     private var counterStrip: Bitmap? = null
+    /** L172: the counter's "/", "." and "%" glyphs (get_symbol / perce_symbol). */
+    private var symbolStrip: Bitmap? = null
+
+    /** L172: card data for the detail box (union of the installed catalogs). */
+    private var typeById: Map<Int, String> = emptyMap()
+    private var subTypeById: Map<Int, String> = emptyMap()
+    private var atkById: Map<Int, Int> = emptyMap()
+    private var defById: Map<Int, Int> = emptyMap()
+    private var levelById: Map<Int, Int> = emptyMap()
+    private var descById: Map<Int, String> = emptyMap()
+
+    /** L172: the card the left panel shows (null = card back) and its flip. */
+    private var shownId: Int? = null
+    private var lastRows: List<CollectionRow> = emptyList()
+    private var detailStatsReady = false
+    private var cardFlip: CardFlip? = null
+    private var cachedFullBack: Bitmap? = null
+    private var fullBackLoaded = false
+
+    /** L172: the counter alternates "N/M" and "P%" like the original. */
+    private var counterTexts = "" to ""
+    private var showPercent = false
+    private val counterSwap = object : Runnable {
+        override fun run() {
+            showPercent = !showPercent
+            renderCounter(if (showPercent) counterTexts.second else counterTexts.first)
+            mainHandler.postDelayed(this, CollectionPresenter.COUNTER_SWAP_MS)
+        }
+    }
     private var pageStrip: Bitmap? = null
 
     private var transformedForWidth = -1
@@ -156,7 +190,21 @@ class CollectionActivity : Activity() {
         }
         maskById = PackRepository.unionMasks(installed.map { PackRepository.poolsMasks(it.poolsBin) })
         // S19.35: Spanish display names like the original (fallback English).
-        names = installed.flatMap { it.catalog }.associate { it.id to (it.nameEs.ifBlank { it.name }) }
+        val catalog = installed.flatMap { it.catalog }
+        // L172: the same id appears in several packs; a pack without the
+        // Spanish name (or description) must not override one that has it.
+        val byId = catalog.groupBy { it.id }
+        names = byId.mapValues { (_, cards) ->
+            cards.firstOrNull { it.nameEs.isNotBlank() }?.nameEs ?: cards.first().name
+        }
+        descById = byId.mapValues { (_, cards) ->
+            cards.firstOrNull { it.description.isNotBlank() }?.description ?: ""
+        }
+        typeById = catalog.associate { it.id to it.typeCode }
+        subTypeById = catalog.associate { it.id to it.subType }
+        atkById = catalog.associate { it.id to it.atk }
+        defById = catalog.associate { it.id to it.def }
+        levelById = catalog.associate { it.id to it.level }
         poolIds = PackRepository.poolsMasks(pack.poolsBin).keys.toList()
         owned = collection.copiesById()
         cardArt = CardArt(installed.map { repo.packDir(it.game) })
@@ -164,10 +212,13 @@ class CollectionActivity : Activity() {
 
         render()
         executor.execute { loadChromeArt() }
+        mainHandler.postDelayed(counterSwap, CollectionPresenter.COUNTER_SWAP_MS)
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        mainHandler.removeCallbacks(counterSwap)
+        cardFlip?.stop()
         executor.shutdownNow()
         if (::collection.isInitialized) collection.close()
     }
@@ -222,27 +273,66 @@ class CollectionActivity : Activity() {
         }
         frameContainer.addView(backView, frameLayoutParams(CollectionFrame.backButton(game)))
 
-        // Detail panel: full-card art box + description/status text area.
-        detailArt = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            visibility = View.GONE
-        }
+        // L172 detail panel like the original: the card (back when idle) in
+        // the art box, and the parchment text box below with black name,
+        // type label and description, ATK/DEF right-aligned at the bottom.
+        detailArt = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
         frameContainer.addView(detailArt, frameLayoutParams(CollectionFrame.detailArt))
-        lockAspect(detailArt)
-        detailText = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 9f)
-            setTextColor(0xFF5A2A0A.toInt())
-            setPadding(3, 3, 3, 3)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(2, 2, 2, 2)
         }
-        frameContainer.addView(detailText, frameLayoutParams(CollectionFrame.detailText))
-        lockAspect(detailText)
+        fun boxText(bold: Boolean) = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
+            typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            setTextColor(0xFF000000.toInt())
+            includeFontPadding = false
+        }
+        detailName = boxText(bold = true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, 2, 0, 4)
+        }
+        detailType = boxText(bold = false).apply { setPadding(0, 2, 0, 4) }
+        detailDesc = boxText(bold = false).apply {
+            // Measured on the original: lines 19px apart.
+            if (android.os.Build.VERSION.SDK_INT >= 28) lineHeight = 19 else setLineSpacing(5f, 1f)
+        }
+        detailDescScroll = android.widget.ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(detailDesc)
+        }
+        detailStats = boxText(bold = false).apply {
+            gravity = Gravity.END
+            setPadding(0, 0, 4, 2)
+        }
+        box.addView(detailName)
+        box.addView(detailType)
+        box.addView(detailDescScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        box.addView(detailStats)
+        frameContainer.addView(box, frameLayoutParams(CollectionFrame.detailText))
+        // Magnifier on the art's bottom-right corner: the card in a large dialog.
+        magnifier = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            setImageBitmap(magnifierIcon())
+            visibility = View.GONE
+            isClickable = true
+            contentDescription = "Ver la carta en grande"
+            setOnClickListener { showBigCard() }
+        }
+        frameContainer.addView(
+            magnifier,
+            frameLayoutParams(CollectionFrame.detailArt.right - 30f, CollectionFrame.detailArt.bottom - 30f, 26f, 26f),
+        )
+        lockAspect(magnifier)
 
         // Owned counter "NN / MMM": text fallback until the strip loads.
         // END gravity right-aligns whatever mode renders inside the
         // fixed-width row placed at counterRight - width.
         counterRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
+            // Digits and the taller symbol glyphs share their baseline.
+            gravity = Gravity.END or Gravity.BOTTOM
         }
         counterFallback = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
@@ -383,13 +473,16 @@ class CollectionActivity : Activity() {
             if (foreignOn) CollectionPresenter.foreignRows(owned, maskById, gameBit, names)
             else emptyList()
         val all = poolRows + foreignRows
+        lastRows = all
         val ownedInPool = poolRows.count { it.owned }
 
         // Header counter: owned / pool total (S11.5), independent of page.
-        renderCounter(CollectionPresenter.counterText(ownedInPool, poolIds.size))
+        counterTexts = CollectionPresenter.counterText(ownedInPool, poolIds.size) to
+            CollectionPresenter.percentText(ownedInPool, poolIds.size)
+        renderCounter(if (showPercent) counterTexts.second else counterTexts.first)
 
-        // Detail panel: selection, else header + section context.
-        renderDetail(poolRows, foreignRows, ownedInPool)
+        // Detail panel: flips only when the shown card changes.
+        updateDetail(poolRows + foreignRows)
 
         // Pagination math over the concatenated list (existing S10 semantics).
         val pages = CollectionPresenter.pageCount(all.size, CollectionPresenter.PAGE_SIZE)
@@ -426,15 +519,13 @@ class CollectionActivity : Activity() {
         val rect = CollectionFrame.cellRect(col, rowIdx)
         val host = FrameLayout(this).apply {
             layoutParams = frameLayoutParams(rect)
-            // Greyed-out locked cards stay visible: the S10 progression display.
-            alpha = if (row.owned) 1f else 0.45f
+            // L172: unowned slots are plain card backs, like the original.
             isClickable = true
-            contentDescription = row.name
+            contentDescription = if (row.owned) row.name else "Carta no obtenida"
             setOnClickListener {
-                selectedId = row.id
-                val foreign = !row.availableHere && row.owned
+                // Owned: show it in the left panel; unowned: back to the card back.
+                selectedId = if (row.owned) row.id else null
                 render()
-                showCardDialog(row, foreign)
             }
         }
         val image = ImageView(this).apply {
@@ -458,9 +549,26 @@ class CollectionActivity : Activity() {
         }
         val cellW = CollectionPresenter.digitCellWidth(strip.width)
         val cellH = strip.height
-        val slashColor = Games.listChrome(game).counterSlashColor
+        val chrome = Games.listChrome(game)
+        val slashColor = chrome.counterSlashColor
+        val symbols = symbolStrip
+        var width = 0
         for (ch in text) {
+            val span = CollectionPresenter.symbolSpan(ch, chrome.symbolWidths)
+            if (symbols != null && span != null && span.first + span.second <= symbols.width) {
+                // L172: the original's own "/", "." and "%" glyphs.
+                counterRow.addView(
+                    ImageView(this).apply {
+                        scaleType = ImageView.ScaleType.FIT_XY
+                        setImageBitmap(Bitmap.createBitmap(symbols, span.first, 0, span.second, symbols.height))
+                    },
+                    LinearLayout.LayoutParams(span.second, symbols.height),
+                )
+                width += span.second
+                continue
+            }
             val lp = LinearLayout.LayoutParams(cellW, cellH)
+            width += cellW
             when {
                 ch.isDigit() -> counterRow.addView(digitView(strip, ch - '0', cellW, cellH), lp)
                 ch == ' ' -> counterRow.addView(View(this), lp)
@@ -478,7 +586,7 @@ class CollectionActivity : Activity() {
                 )
             }
         }
-        placeCounter(text.length * cellW)
+        placeCounter(width)
     }
 
     /**
@@ -562,51 +670,81 @@ class CollectionActivity : Activity() {
             setImageBitmap(Bitmap.createBitmap(strip, digit * cellW, 0, cellW, cellH))
         }
 
-    private fun renderDetail(
-        poolRows: List<CollectionRow>,
-        foreignRows: List<CollectionRow>,
-        ownedInPool: Int,
-    ) {
-        val selected = selectedId
-        val row = (poolRows + foreignRows).firstOrNull { it.id == selected }
-        if (row != null) {
-            detailArt.visibility = View.VISIBLE
-            detailArt.setImageBitmap(cardArt.full(row.id))
-            detailText.text = buildString {
-                append(row.name)
-                append('\n')
-                append(
-                    when {
-                        !row.availableHere && row.owned ->
-                            "No disponible en ${Games.label(game)} · x${row.copies}"
-                        row.owned -> "x${row.copies}"
-                        else -> "Bloqueada · gana duelo para desbloquearla"
-                    },
-                )
-                append('\n')
-                append("Disponible en: ")
-                append(
-                    if (row.usableGames.isEmpty()) "Ningún juego conocido"
-                    else row.usableGames.joinToString(", "),
-                )
-            }
+    /**
+     * L172: the left panel like the original card list (recording): idle it
+     * shows the card back and an empty box; an owned card flips in with its
+     * name, type and description typing out in black on the parchment and
+     * ATK/DEF right-aligned at the bottom; an unowned slot flips back to the
+     * card back. The magnifier opens the same card in a large dialog.
+     */
+    private fun updateDetail(rows: List<CollectionRow>) {
+        val row = rows.firstOrNull { it.id == selectedId && it.owned }
+        val wanted = row?.id
+        if (wanted == shownId && detailStatsReady) return
+        detailStatsReady = true
+        val oldArt = shownId?.let { cardArt.full(it) } ?: fullBack()
+        shownId = wanted
+        val flip = cardFlip ?: CardFlip(mainHandler, detailArt, detailName, detailType, detailDesc)
+            .also { cardFlip = it }
+        listOf(detailName, detailType, detailDesc, detailStats).forEach { it.textScaleX = aspectCounter }
+        detailDescScroll.scrollTo(0, 0)
+        if (row == null) {
+            detailStats.text = ""
+            magnifier.visibility = View.GONE
+            val note = if (foreignOn) foreignNote(rows) else ""
+            flip.start(oldArt, fullBack(), "", "", note)
             return
         }
-        // Nothing selected: header + the existing section context strings.
-        detailArt.visibility = View.GONE
-        detailText.text = buildString {
-            append(CollectionPresenter.headerText(poolIds.size, ownedInPool))
-            if (foreignOn) {
-                append('\n')
-                append(
-                    if (foreignRows.isEmpty()) {
-                        "${CollectionPresenter.FOREIGN_SECTION}: ninguna poseída"
-                    } else {
-                        "${CollectionPresenter.FOREIGN_SECTION} (poseídas fuera de ${Games.label(game)})"
-                    },
-                )
-            }
+        val info = DeckEditorPresenter.detailInfo(
+            row.id, names, typeById, subTypeById, atkById, defById, levelById, descById,
+        )
+        val monster = typeById[row.id].let { it != "Spell" && it != "Trap" }
+        detailStats.text = if (monster) CollectionPresenter.statsLine(info.atk, info.def) else ""
+        magnifier.visibility = View.VISIBLE
+        flip.start(oldArt, cardArt.full(row.id), info.name, info.typeLabel, info.description)
+    }
+
+    private fun foreignNote(rows: List<CollectionRow>): String {
+        val foreign = rows.any { it.owned && !it.availableHere }
+        return if (foreign) {
+            "${CollectionPresenter.FOREIGN_SECTION} (poseídas fuera de ${Games.label(game)})"
+        } else {
+            "${CollectionPresenter.FOREIGN_SECTION}: ninguna poseída"
         }
+    }
+
+    /** The full-size card back for the idle left panel. */
+    private fun fullBack(): Bitmap? {
+        if (!fullBackLoaded) {
+            fullBackLoaded = true
+            cachedFullBack = repo.cardBackFile(game, mini = false)
+                ?.let { BitmapFactory.decodeFile(it.absolutePath) }
+        }
+        return cachedFullBack ?: cardBack()
+    }
+
+    /** A drawn magnifier icon (lens + handle) on a parchment disc. */
+    private fun magnifierIcon(): Bitmap {
+        val size = 64
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val disc = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6F4E4BE.toInt() }
+        canvas.drawCircle(size / 2f, size / 2f, size / 2f - 1f, disc)
+        val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            color = 0xFF6B3A1A.toInt()
+        }
+        canvas.drawCircle(size / 2f, size / 2f, size / 2f - 2.5f, ring)
+        val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 6f
+            strokeCap = Paint.Cap.ROUND
+            color = 0xFF2A1408.toInt()
+        }
+        canvas.drawCircle(27f, 27f, 12f, ink)
+        canvas.drawLine(36f, 36f, 47f, 47f, ink.apply { strokeWidth = 8f })
+        return bitmap
     }
 
     private fun changePage(delta: Int) {
@@ -695,6 +833,7 @@ class CollectionActivity : Activity() {
         val nextPush = chromeAny("${chrome.nextPath}2", keyed = true)
         val pageBm = chromeAny(chrome.pageFontPath)?.let { keyStrip(it) }
         val counterBm = chromeAny(chrome.counterPath)?.let { keyStrip(it) }
+        val symbolBm = chromeAny(chrome.symbolPath)?.let { keyStrip(it) }
         mainHandler.post {
             if (isFinishing || isDestroyed) return@post
             bgBm?.let { bg.setImageBitmap(it) }
@@ -707,6 +846,7 @@ class CollectionActivity : Activity() {
             }
             pageStrip = pageBm
             counterStrip = counterBm
+            symbolStrip = symbolBm
             backOff?.let { off ->
                 backView.setImageBitmap(off)
                 val lp = backView.layoutParams as FrameLayout.LayoutParams
@@ -776,24 +916,65 @@ class CollectionActivity : Activity() {
 
     // ---------------------------------------------------------------- dialog
 
-    /** EXISTING detail dialog, unchanged (S10 semantics preserved). */
-    private fun showCardDialog(row: CollectionRow, foreign: Boolean) {
-        val usable = if (row.usableGames.isEmpty()) {
-            "Ningún juego conocido"
-        } else {
-            row.usableGames.joinToString(", ")
+    /**
+     * L172: the magnifier's large view of the shown card - the full card
+     * image at a readable size plus its name, type, description, ATK/DEF
+     * and the S10 ownership facts (copies, games it can be used in), which
+     * the old tap dialog showed as plain text.
+     */
+    private fun showBigCard() {
+        val id = shownId ?: return
+        val row = lastRows.firstOrNull { it.id == id } ?: return
+        val info = DeckEditorPresenter.detailInfo(
+            id, names, typeById, subTypeById, atkById, defById, levelById, descById,
+        )
+        val density = resources.displayMetrics.density
+        fun px(dp: Int) = (dp * density).toInt()
+        // Landscape: the card on the left, its text beside it (readable
+        // without scrolling past the picture).
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(px(20), px(16), px(20), px(8))
         }
-        val unavailable = if (foreign) {
-            "\nNo disponible en ${Games.label(game)}."
-        } else if (!row.availableHere) {
-            "\nNo disponible en ${Games.label(game)}."
-        } else {
-            ""
+        val screenH = resources.displayMetrics.heightPixels
+        val artH = (screenH * 0.70f).toInt()
+        root.addView(
+            ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                adjustViewBounds = true
+                setImageBitmap(cardArt.full(id))
+            },
+            LinearLayout.LayoutParams((artH * 200 / 290), artH),
+        )
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(20), 0, 0, 0)
         }
-        val state = if (row.owned) "Poseídas: ${row.copies}" else "Sin poseer"
+        root.addView(
+            android.widget.ScrollView(this).apply { addView(content) },
+            LinearLayout.LayoutParams(0, artH, 1f),
+        )
+        fun line(text: String, sp: Float, bold: Boolean = false) {
+            if (text.isBlank()) return
+            content.addView(
+                TextView(this).apply {
+                    this.text = text
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+                    typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    setPadding(0, px(6), 0, 0)
+                },
+            )
+        }
+        val monster = typeById[id].let { it != "Spell" && it != "Trap" }
+        line(info.name, 22f, bold = true)
+        line(info.typeLabel, 17f)
+        line(info.description, 17f)
+        if (monster) line(CollectionPresenter.statsLine(info.atk, info.def), 17f, bold = true)
+        val usable = if (row.usableGames.isEmpty()) "Ningún juego conocido" else row.usableGames.joinToString(", ")
+        val unavailable = if (!row.availableHere) " · No disponible en ${Games.label(game)}" else ""
+        line("Poseídas: ${row.copies}$unavailable · Disponible en: $usable", 14f)
         AlertDialog.Builder(this)
-            .setTitle(row.name)
-            .setMessage("$state$unavailable\nDisponible en: $usable")
+            .setView(root)
             .setPositiveButton("Cerrar", null)
             .show()
     }
