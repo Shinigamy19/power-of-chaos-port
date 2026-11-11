@@ -476,6 +476,17 @@ object DeckEditorPresenter {
         return ids.sortedWith(primary.then(byName))
     }
 
+    /** Opacity of a trunk mini whose copies are all used by the deck (measured, L168). */
+    const val TRUNK_MINI_USED_ALPHA = 0.43f
+
+    /**
+     * L168: a trunk row's mini is faded while the deck uses the card and
+     * opaque once it leaves the deck (measured on the user's recording).
+     * Assumption: with spare copies (owned > in deck) the mini stays opaque.
+     */
+    fun trunkMiniAlpha(owned: Int, inDeck: Int): Float =
+        if (inDeck > 0 && inDeck >= owned) TRUNK_MINI_USED_ALPHA else 1f
+
     /** The expanded trunk's card-kind filter (`filter_mini.bmp`, L165). */
     fun matchesKind(kind: DeckCategory, typeCode: String?, subType: String?): Boolean =
         kind == DeckCategory.TODAS || categoryOf(typeCode, subType) == kind

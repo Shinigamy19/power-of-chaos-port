@@ -412,6 +412,17 @@ class DeckEditorPresenterTest {
     }
 
     @Test
+    fun `trunk minis fade while the card is in the deck and turn opaque once it is out`() {
+        // Measured on the user's recording: Agujero de trampa in the deck = 0.43
+        // opacity; dragged out of the deck (40 -> 39) = opaque; back in = 0.43.
+        assertEquals(0.43f, DeckEditorPresenter.trunkMiniAlpha(owned = 1, inDeck = 1))
+        assertEquals(1f, DeckEditorPresenter.trunkMiniAlpha(owned = 1, inDeck = 0))
+        // Assumption (not recorded): copies still free keep the mini opaque.
+        assertEquals(1f, DeckEditorPresenter.trunkMiniAlpha(owned = 3, inDeck = 1))
+        assertEquals(0.43f, DeckEditorPresenter.trunkMiniAlpha(owned = 3, inDeck = 3))
+    }
+
+    @Test
     fun `the trunk sort button cycles the seven icon_sort modes in strip order`() {
         assertEquals(TrunkSort.ATK, TrunkSort.NAME.next())
         assertEquals(TrunkSort.ID, TrunkSort.LEVEL.next())

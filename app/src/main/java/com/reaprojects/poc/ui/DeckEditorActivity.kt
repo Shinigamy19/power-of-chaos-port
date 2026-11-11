@@ -1319,7 +1319,7 @@ class DeckEditorActivity : Activity() {
         // The original's trunk rows carry the card mini plus dark-red ATK/DEF
         // digits for monsters (no slot backgrounds, no separators - the fixed
         // kaban.bmp column shows through). The mini sits at fx 687..721,
-        // row+7..+57 (35x50), faded like the original's rows.
+        // row+7..+57 (35x50); faded while the deck uses the card (L168).
         host.addView(
             ImageView(this).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
@@ -1328,7 +1328,8 @@ class DeckEditorActivity : Activity() {
                     DeckEditorFrame.rowMini.width, DeckEditorFrame.rowMini.height,
                 )
                 setImageBitmap(cardArt.mini(row.id))
-                alpha = 0.5f
+                val inDeck = (deckCounts[row.id] ?: 0) + (fusionCounts[row.id] ?: 0) + (sideCounts[row.id] ?: 0)
+                alpha = DeckEditorPresenter.trunkMiniAlpha(owned[row.id] ?: 0, inDeck)
             },
         )
         if (trunkExpanded) {
