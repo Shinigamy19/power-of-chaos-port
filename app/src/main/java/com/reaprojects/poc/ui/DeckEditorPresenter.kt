@@ -331,15 +331,16 @@ object DeckEditorPresenter {
 
     /**
      * S19.25: `icon_zokusei.bmp` (160x16) is six 16px attribute icons at
-     * x0,16,32,48,64,80 (Light/Dark/Water/Earth/Fire/Wind) + a green gap
+     * x0,16,32,48,64,80 (Light/Dark/Water/Fire/Earth/Wind, read off the
+     * strip's kanji 光闇水炎地風) + a green gap
      * + Spell/Trap/Divine at x112,128,144.
      */
     fun detailIconX(attr: String, type: String): Int = when (attr) {
         "Light" -> 0
         "Dark" -> 16
         "Water" -> 32
-        "Earth" -> 48
-        "Fire" -> 64
+        "Fire" -> 48
+        "Earth" -> 64
         "Wind" -> 80
         "Divine" -> 144
         else -> when (type) {
@@ -399,6 +400,35 @@ object DeckEditorPresenter {
     /** Pages needed for [total] items at [pageSize] per page (1 for empty/degenerate). */
     fun pageCount(total: Int, pageSize: Int): Int =
         if (total <= 0 || pageSize <= 0) 1 else (total + pageSize - 1) / pageSize
+
+    /** `icon_syuzoku.bmp` race order (the catalog's 5-bit type codes 1..20). */
+    private val RACES = listOf(
+        "Dragon", "Zombie", "Fiend", "Pyro", "Sea-Serpent", "Rock", "Machine", "Fish",
+        "Dinosaur", "Insect", "Beast", "Beast-Warrior", "Plant", "Aqua", "Warrior",
+        "Winged-Beast", "Fairy", "Spellcaster", "Thunder", "Reptile",
+    )
+
+    /** X of the race's 16px icon in `icon_syuzoku.bmp`; -1 for non-monsters. */
+    fun syuzokuIconX(typeCode: String): Int = RACES.indexOf(typeCode).let { if (it < 0) -1 else it * 16 }
+
+    /**
+     * X of a spell/trap subtype's 16px icon in `icon_mahouwana.bmp` (six
+     * icons, matched by symbol: counter, field, equip, continuous, quick,
+     * ritual); -1 for normal spells/traps, which show no extra icon.
+     */
+    fun mahouwanaIconX(spellTrapType: String): Int = when (spellTrapType) {
+        "Counter" -> 0
+        "Field" -> 16
+        "Equip" -> 32
+        "Continuous" -> 48
+        "Quick" -> 64
+        "Ritual" -> 80
+        else -> -1
+    }
+
+    /** The expanded trunk's card-kind filter (`filter_mini.bmp`, L165). */
+    fun matchesKind(kind: DeckCategory, typeCode: String?, subType: String?): Boolean =
+        kind == DeckCategory.TODAS || categoryOf(typeCode, subType) == kind
 
     /** The original draws no pager when the deck fits one page (40 cards). */
     fun showPager(pages: Int): Boolean = pages > 1

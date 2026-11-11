@@ -145,7 +145,7 @@ class S11FrameTest {
         val gridBottom = DeckEditorFrame.GRID_Y0 + DeckEditorFrame.GRID_ROWS * DeckEditorFrame.TILE_PITCH_Y
         assertTrue("pager stays clear of the tiles", DeckEditorFrame.pagePrev.top >= gridBottom)
         assertTrue("pager inside the frame", DeckEditorFrame.pageNext.right <= 800f && DeckEditorFrame.pageNext.bottom <= 600f)
-        assertTrue("toggles stay inside the frame", DeckEditorFrame.lateralToggle.right <= 800f && DeckEditorFrame.attrGems.bottom <= 600f)
+        assertTrue("toggles stay inside the frame", DeckEditorFrame.lateralToggle.right <= 800f && DeckEditorFrame.filterMini.bottom <= 600f)
         // S19.36: the filter UI is the original's centred 385x121 modal.
         val panel = DeckEditorFrame.filterPanel
         assertEquals(385f, panel.width)
@@ -162,28 +162,27 @@ class S11FrameTest {
                     slot.top >= panel.top && slot.bottom <= panel.bottom,
             )
         }
-        // S19.36: the seven attribute orbs (TODOS + 6 attributes) + ABC
-        // button sit in a row top-right above the deck list, clear of the
-        // swap arrows, the grid tiles, the scrollbar strip and the panel.
-        assertTrue("gems stay clear of the swap arrows", DeckEditorFrame.attrGems.top >= DeckEditorFrame.lateralToggle.bottom)
-        assertTrue("gems stay clear of the grid tiles", DeckEditorFrame.attrGems.left >= 656f)
-        assertTrue("gems stay clear of the scrollbar strip", DeckEditorFrame.attrGems.right <= DeckEditorFrame.rightScrollbar.left)
-        for (index in 0 until 7) {
-            val gem = DeckEditorFrame.attrGemRect(index)
-            assertEquals(11f, gem.width, 0.01f)
+        // L165 (measured on the original with frida): the trunk filter is
+        // `filter_mini.bmp` (113x32) at (620,2), shown only while the trunk
+        // is expanded (the column slides 100px left); the sort icon sits
+        // right after it at (732,3).
+        val mini = DeckEditorFrame.filterMini
+        assertEquals(FrameRect(620f, 2f, 733f, 34f), mini)
+        assertEquals(-100f, DeckEditorFrame.TRUNK_EXPAND_DX)
+        assertEquals(FrameRect(732f, 3f, 762f, 34f), DeckEditorFrame.sortIcon)
+        val hits = DeckEditorFrame.filterMiniHits
+        assertEquals(DeckCategory.values().toList(), hits.map { it.first }.sortedBy { it.ordinal })
+        for ((kind, hit) in hits) {
             assertTrue(
-                "gem $index stays inside the gems row",
-                gem.left >= DeckEditorFrame.attrGems.left && gem.right <= DeckEditorFrame.attrGems.right &&
-                    gem.top >= DeckEditorFrame.attrGems.top && gem.bottom <= DeckEditorFrame.attrGems.bottom,
+                "filter hit $kind stays inside filter_mini",
+                hit.left >= mini.left && hit.right <= mini.right && hit.top >= mini.top && hit.bottom <= mini.bottom,
             )
         }
-        // S19.36: the ABC button sits after the 7 orbs, still inside the row.
-        val abc = DeckEditorFrame.abcBtnRect()
-        assertEquals(20f, abc.width, 0.01f)
-        assertTrue(
-            "ABC button stays inside the gems row after the orbs",
-            abc.left >= DeckEditorFrame.attrGemRect(6).right && abc.right <= DeckEditorFrame.attrGems.right,
-        )
+        // The big gem is TODAS; yellow (top-left of the small grid) is NORMAL.
+        assertEquals(DeckCategory.TODAS, hits.first { it.second.contains(634f, 17f) }.first)
+        assertEquals(DeckCategory.NORMAL, hits.first { it.second.contains(663f, 10f) }.first)
+        assertEquals(DeckCategory.EFECTO, hits.first { it.second.contains(690f, 10f) }.first)
+        assertEquals(DeckCategory.MAGIA, hits.first { it.second.contains(663f, 25f) }.first)
     }
 
     @Test

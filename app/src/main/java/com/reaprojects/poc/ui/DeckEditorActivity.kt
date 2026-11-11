@@ -93,6 +93,8 @@ class DeckEditorActivity : Activity() {
     private var atkById: Map<Int, Int> = emptyMap()
     private var defById: Map<Int, Int> = emptyMap()
     private var levelById: Map<Int, Int> = emptyMap()
+    /** L165: spell/trap subtype (`Equip`, `Field`...) for the expanded rows' icon. */
+    private var spellTrapById: Map<Int, String> = emptyMap()
     private var attrById: Map<Int, String> = emptyMap()
     private var descById: Map<Int, String> = emptyMap()
     private var owned: Map<Int, Int> = emptyMap()
@@ -122,17 +124,20 @@ class DeckEditorActivity : Activity() {
      */
     private var category = DeckCategory.TODAS
     private var sideMode = false
-    /** S19.27 detail column mode: true = arrows closed (mini+numbers, the original DEFAULT), false = expanded (mini+name+stats+icons). */
-    private var detailCollapsed = true
+    /**
+     * L165 trunk mode: false = collapsed (mini + ATK/DEF, the original's
+     * default), true = expanded by the swap arrows (column 100px left, name,
+     * stats and icons per row, plus the card-kind filter and sort button).
+     */
+    private var trunkExpanded = false
     private var page = 0
-    /** S19.34 original's instant attribute filter (null = TODOS/all). */
-    private var attrFilter: String? = null
-    /** S19.34 the seven filter orbs (TODOS + 6 attributes), built at onCreate. */
-    private val attrGemViews = mutableListOf<View>()
-    private val attrGemAttrs = mutableListOf<String?>()
+    /** L165 the expanded trunk's card-kind filter (`filter_mini.bmp`). */
+    private var kindFilter = DeckCategory.TODAS
     /** S19.35 original's ABC toggle: sort the pool by name (on = A→Z). Default ON: the trunk is alphabetical like the original. */
     private var abcSort = true
-    private lateinit var abcBtnView: TextView
+    private lateinit var filterMiniView: ImageView
+    private val filterHitViews = mutableListOf<View>()
+    private lateinit var sortIconView: ImageView
 
     // ------------------------------------------------------------- frame views
     private lateinit var frameContainer: FrameLayout
@@ -195,8 +200,6 @@ class DeckEditorActivity : Activity() {
     private lateinit var kabanColumnView: ImageView
     private lateinit var kabanKageView: ImageView
     private lateinit var detailTopZone: FrameLayout
-    /** The face-down placeholder card crop (the original's "item -1" row). */
-    private var ghostBm: Bitmap? = null
     private var kabanColumnBm: Bitmap? = null
     /** The current trunk ids (filtered/sorted) for the top-zone peek. */
     private var detailIds: List<Int> = emptyList()
@@ -215,6 +218,21 @@ class DeckEditorActivity : Activity() {
     /** S19.25 attribute icon strip + cropped/keyed per-icon cache. */
     private var zokuseiStrip: Bitmap? = null
     private val zokuseiCache = HashMap<Int, Bitmap>()
+
+    /** L165 expanded-row icon strips (race, spell/trap subtype, level star) and sort modes. */
+    private var syuzokuStrip: Bitmap? = null
+    private var mahouwanaStrip: Bitmap? = null
+    private var starBm: Bitmap? = null
+    private var sortStrip: Bitmap? = null
+    private val stripIconCache = HashMap<Pair<Bitmap, Int>, Bitmap>()
+
+    /** A keyed 16px icon at [x] of [strip], cached. */
+    private fun stripIcon(strip: Bitmap?, x: Int): Bitmap? {
+        if (strip == null || x < 0 || x + 16 > strip.width || strip.height < 16) return null
+        return stripIconCache.getOrPut(strip to x) {
+            ChromeArt.chromaGreen(Bitmap.createBitmap(strip, x, 0, 16, 16))
+        }
+    }
 
     private fun zokuseiIcon(x: Int): Bitmap? {
         val strip = zokuseiStrip ?: return null
@@ -276,6 +294,7 @@ class DeckEditorActivity : Activity() {
         atkById = pack.catalog.associate { it.id to it.atk }
         defById = pack.catalog.associate { it.id to it.def }
         levelById = pack.catalog.associate { it.id to it.level }
+        spellTrapById = pack.catalog.associate { it.id to it.spellTrapType }
         attrById = pack.catalog.associate { it.id to it.attribute }
         descById = pack.catalog.associate { it.id to it.description }
         owned = collection.copiesById()
@@ -695,14 +714,12 @@ class DeckEditorActivity : Activity() {
         }
         frameContainer.addView(swapArrowView, frameLayoutParams(DeckEditorFrame.lateralToggle))
         lateralBtn = styledButton("Lateral", DeckEditorFrame.lateralToggle) {
-            detailCollapsed = !detailCollapsed
-            renderDetails()
+            trunkExpanded = !trunkExpanded
+            applyTrunkMode()
         }
 
-        // S19.36: the zero-sized holder of the original's instant
-        // attribute gems (TODOS + six orbs + ABC) lives at the TOP of
-        // the right-side deck list → see the detail column below
-        // (S11Frame.attrGems), like the video. Nothing is built here.
+        // L165: the trunk's card-kind filter belongs to the expanded trunk
+        // column → see the detail column below (S11Frame.filterMini).
 
         // Pager on the right edge (vertical, like the original scrollbar)
         // plus GUARDAR stacked above Atrás on the left panel, and the
@@ -791,60 +808,32 @@ class DeckEditorActivity : Activity() {
             ),
         )
         frameContainer.addView(detailScroll, frameLayoutParams(DeckEditorFrame.detailScrollBox))
-        // S19.36: the original's instant attribute filter (video + REA
-        // evidence: the exe loads `kaban_list.txt` + `kbtn_*`; the trunk
-        // lives in `\system.dat`; counts > 3 in the video prove the right
-        // list reads owned cards). The gems + ABC button live at the TOP
-        // of the right-side deck list (like the video's top-right cluster)
-        // and filter/sort its rows by attribute/name instantly → no
-        // modal. Deck rows are all owned, so the filter respects the won
-        // cards by definition. Geometry = the 24px header row above the
-        // scroll viewport (S11Frame.attrGems).
-        attrGemViews.clear()
-        attrGemAttrs.clear()
-        val gems = listOf(
-            null to 0xFFB8B0A0.toInt(),
-            "Dark" to 0xFF6A2D91.toInt(),
-            "Light" to 0xFFFFD24A.toInt(),
-            "Earth" to 0xFFB8860B.toInt(),
-            "Water" to 0xFF3A7BD5.toInt(),
-            "Fire" to 0xFFD5483A.toInt(),
-            "Wind" to 0xFF4CAF50.toInt(),
-        )
-        val gemLabels = mapOf<String?, String>(
-            null to "Todos los atributos",
-            "Dark" to "Oscuridad",
-            "Light" to "Luz",
-            "Earth" to "Tierra",
-            "Water" to "Agua",
-            "Fire" to "Fuego",
-            "Wind" to "Viento",
-        )
-        gems.forEachIndexed { index, (attr, color) ->
-            val orb = View(this).apply {
+        // L165: the expanded trunk's filter (`filter_mini.bmp`, card kinds)
+        // and its sort button. Both exist only while the trunk is expanded,
+        // like the original; the collapsed column has neither.
+        filterMiniView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            visibility = View.GONE
+        }
+        frameContainer.addView(filterMiniView, frameLayoutParams(DeckEditorFrame.filterMini))
+        filterHitViews.clear()
+        for ((kind, rect) in DeckEditorFrame.filterMiniHits) {
+            val hit = View(this).apply {
                 isClickable = true
-                contentDescription = gemLabels[attr]
+                visibility = View.GONE
+                contentDescription = "Filtrar: ${kind.label}"
                 setOnClickListener {
-                    attrFilter = attr
+                    kindFilter = kind
                     renderDetails()
                     detailScroll.scrollTo(0, 0)
                 }
             }
-            attrGemAttrs += attr
-            attrGemViews += orb
-            orb.tag = color
-            frameContainer.addView(orb, frameLayoutParams(DeckEditorFrame.attrGemRect(index)))
-            paintAttrGem(orb, attr, color)
+            filterHitViews += hit
+            frameContainer.addView(hit, frameLayoutParams(rect))
         }
-        // S19.36: the original's ABC button (black square, gold letters):
-        // toggles the right list's name sort, like the video's black
-        // button (the port's deck rows share the Spanish name map).
-        abcBtnView = TextView(this).apply {
-            text = "ABC"
-            gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 9f)
-            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
-            setTextColor(0xFFFFD24A.toInt())
+        sortIconView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            visibility = View.GONE
             isClickable = true
             contentDescription = "Ordenar por nombre"
             setOnClickListener {
@@ -853,8 +842,7 @@ class DeckEditorActivity : Activity() {
                 detailScroll.scrollTo(0, 0)
             }
         }
-        frameContainer.addView(abcBtnView, frameLayoutParams(DeckEditorFrame.abcBtnRect()))
-        paintAbcBtn()
+        frameContainer.addView(sortIconView, frameLayoutParams(DeckEditorFrame.sortIcon))
         // S19.17: blue `right.bmp` strip at the far right edge, behind the
         // detail track/thumb/arrows.
         rightScrollbarView = ImageView(this).apply {
@@ -1180,14 +1168,35 @@ class DeckEditorActivity : Activity() {
      * (with the 3-copy cap and owned-count rules); long-press shows the
      * card's left-panel detail.
      */
+    /**
+     * L165: switches the trunk between collapsed and expanded like the
+     * original's swap arrows. The kaban column, its top zone, the arrows and
+     * the rows slide [DeckEditorFrame.TRUNK_EXPAND_DX] px; the rows' viewport
+     * widens by the same amount (the scrollbar strip stays put and is drawn
+     * on top); the filter and sort button appear only while expanded.
+     */
+    private fun applyTrunkMode() {
+        val dx = if (trunkExpanded) DeckEditorFrame.TRUNK_EXPAND_DX else 0f
+        listOf(kabanColumnView, swapArrowView, lateralBtn).forEach { it.translationX = dx }
+        val zone = DeckEditorFrame.detailTopZone
+        detailTopZone.layoutParams = frameLayoutParams(zone.left + dx, zone.top, zone.width - dx, zone.height)
+        val box = DeckEditorFrame.detailScrollBox
+        val width = (box.width - dx).toInt()
+        detailScroll.layoutParams = frameLayoutParams(box.left + dx, box.top, box.width - dx, box.height)
+        detailContent.layoutParams = FrameLayout.LayoutParams(width, FrameLayout.LayoutParams.WRAP_CONTENT)
+        val filterVisibility = if (trunkExpanded) View.VISIBLE else View.GONE
+        filterMiniView.visibility = filterVisibility
+        sortIconView.visibility = filterVisibility
+        filterHitViews.forEach { it.visibility = filterVisibility }
+        renderDetails()
+    }
+
     private fun renderDetails() {
         pruneLocks(detailContent)
         detailContent.removeAllViews()
         val trunkIds = poolIds.filter { (owned[it] ?: 0) > 0 }
-        var ids = if (attrFilter != null) {
-            trunkIds.filter { attrById[it] == attrFilter }
-        } else {
-            trunkIds
+        var ids = trunkIds.filter {
+            DeckEditorPresenter.matchesKind(kindFilter, typeById[it], subTypeById[it])
         }
         ids = if (abcSort) {
             ids.sortedBy { names[it] ?: "" }
@@ -1198,7 +1207,14 @@ class DeckEditorActivity : Activity() {
             )
         }
         detailIds = ids
-        refreshAttrGems()
+        sortStrip?.let { strip ->
+            // icon_sort.bmp: mode 0 = ABC (name), mode 1 = ATK.
+            val mode = if (abcSort) 0 else 1
+            if (strip.width >= (mode + 1) * 30 && strip.height >= 31) {
+                sortIconView.setImageBitmap(Bitmap.createBitmap(strip, mode * 30, 0, 30, 31))
+            }
+            sortIconView.contentDescription = if (abcSort) "Orden: nombre" else "Orden: ATK"
+        }
         if (ids.isEmpty()) {
             detailContent.addView(
                 rowText("Sin cartas", bold = false, 9f).apply {
@@ -1210,19 +1226,21 @@ class DeckEditorActivity : Activity() {
             updateDetailThumb()
             return
         }
-        for (id in ids) {
-            val row = DeckEditorPresenter.DetailRow(
-                id = id,
-                name = names[id] ?: "Carta #$id",
-                atk = atkById[id] ?: 0,
-                def = defById[id] ?: 0,
-                count = owned[id] ?: 0,
-                iconX = DeckEditorPresenter.detailIconX(attrById[id] ?: "", typeById[id] ?: ""),
-            )
-            detailContent.addView(detailRowView(row, id == selectedCardId))
+        // L165: the first item lives in the top row slot (updateTopZone).
+        for (id in ids.drop(1)) {
+            detailContent.addView(detailRowView(trunkRow(id), id == selectedCardId))
         }
         updateDetailThumb()
     }
+
+    private fun trunkRow(id: Int) = DeckEditorPresenter.DetailRow(
+        id = id,
+        name = names[id] ?: "Carta #$id",
+        atk = atkById[id] ?: 0,
+        def = defById[id] ?: 0,
+        count = owned[id] ?: 0,
+        iconX = DeckEditorPresenter.detailIconX(attrById[id] ?: "", typeById[id] ?: ""),
+    )
 
     /** S19.25: bold orange oval outline bitmap (94x54) over the numbers. */
     private fun createOvalOutline(): Bitmap {
@@ -1304,24 +1322,91 @@ class DeckEditorActivity : Activity() {
                 alpha = 0.5f
             },
         )
-        DeckEditorPresenter.rowStats(row)?.let { (atk, def) ->
-            host.addView(statDigits(atk, DeckEditorFrame.rowAtk))
-            host.addView(statDigits(def, DeckEditorFrame.rowDef))
+        if (trunkExpanded) {
+            addExpandedRowPieces(host, row)
+        } else {
+            DeckEditorPresenter.rowStats(row)?.let { (atk, def) ->
+                host.addView(statDigits(atk, DeckEditorFrame.rowAtk))
+                host.addView(statDigits(def, DeckEditorFrame.rowDef))
+            }
         }
         return host
+    }
+
+    /**
+     * L165: the expanded row (measured on the original): Spanish name in
+     * dark purple, then ATK / DEF in dark red, the attribute icon, the race
+     * icon and the level star with its number; spells and traps show their
+     * attribute icon plus the subtype icon (none for normal ones).
+     */
+    private fun addExpandedRowPieces(host: FrameLayout, row: DeckEditorPresenter.DetailRow) {
+        host.addView(
+            TextView(this).apply {
+                text = row.name
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                includeFontPadding = false
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, 15f)
+                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+                setTextColor(0xFF2A0035.toInt())
+                textScaleX = aspectCounter
+                layoutParams = frameLayoutParams(DeckEditorFrame.rowNameWide)
+            },
+        )
+        fun icon(bm: Bitmap?, rect: FrameRect) {
+            if (bm == null) return
+            host.addView(
+                ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.FIT_XY
+                    setImageBitmap(bm)
+                    layoutParams = frameLayoutParams(rect)
+                },
+            )
+        }
+        icon(zokuseiIcon(row.iconX), DeckEditorFrame.rowAttrIcon)
+        val type = typeById[row.id] ?: ""
+        val stats = DeckEditorPresenter.rowStats(row)
+        if (type == "Spell" || type == "Trap") {
+            icon(stripIcon(mahouwanaStrip, DeckEditorPresenter.mahouwanaIconX(spellTrapById[row.id] ?: "")), DeckEditorFrame.rowRaceIcon)
+            return
+        }
+        if (stats != null) {
+            host.addView(statDigits(stats.first, DeckEditorFrame.rowAtkWide))
+            host.addView(statDigits("/", DeckEditorFrame.rowSlashWide))
+            host.addView(statDigits(stats.second, DeckEditorFrame.rowDefWide))
+        }
+        icon(stripIcon(syuzokuStrip, DeckEditorPresenter.syuzokuIconX(type)), DeckEditorFrame.rowRaceIcon)
+        val level = levelById[row.id] ?: 0
+        if (level > 0) {
+            icon(starBm, DeckEditorFrame.rowStar)
+            host.addView(
+                TextView(this).apply {
+                    text = level.toString()
+                    includeFontPadding = false
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 16f)
+                    typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC)
+                    setTextColor(0xFF6B3A1A.toInt())
+                    textScaleX = aspectCounter
+                    layoutParams = frameLayoutParams(DeckEditorFrame.rowLevel)
+                },
+            )
+        }
     }
 
     /**
      * Txx: position the thumb by the scroll offset. The original's thumb top
      * is LINEAR in the first visible item: top = 63 + 6.6 * first (measured:
      * S0=63, S1=122, S2=182, S5=261, S6=360 for first=0,9,18,30,45), with a
-     * fixed 68px height. The down arrow dims at the list end (first = N-9).
+     * fixed 68px height. The down arrow dims at the list end (first = N-10:
+     * the top slot plus the 9 viewport rows show the last 10 items).
      */
     private fun updateDetailThumb(scrollY: Int = detailScroll.scrollY) {
         if (!::detailThumbView.isInitialized) return
         val track = DeckEditorFrame.detailTrack
         val pitch = DeckEditorFrame.DETAIL_ROW_PITCH
-        val maxFirst = (detailIds.size - 9).coerceAtLeast(0)
+        val maxFirst = (detailIds.size - 10).coerceAtLeast(0)
         val first = (scrollY.toFloat() / pitch).coerceIn(0f, maxFirst.toFloat())
         // fixed gold-oval thumb (kaban_bar native 18x68).
         val thumbH = 68f
@@ -1334,52 +1419,20 @@ class DeckEditorActivity : Activity() {
     }
 
     /**
-     * Txx: the top zone (fy 32..88) shows the row above the viewport - the
-     * item at first-1 with its ATK/DEF digits (measured: dark-red digits at
-     * fx 735..758, fy 51..63 / 68..80). At first=0 the original shows the
-     * face-down placeholder card instead (no digits).
+     * L165: the top row slot (fy 32..88) shows the item at [first] as an
+     * ordinary row; the viewport below starts at first+1. (An earlier
+     * reading took this slot for a face-down placeholder: it was the first
+     * card's own faded mini.)
      */
     private fun updateTopZone(first: Int) {
         if (!::detailTopZone.isInitialized) return
+        pruneLocks(detailTopZone)
         detailTopZone.removeAllViews()
-        val zone = DeckEditorFrame.detailTopZone
-        if (first <= 0) {
-            ghostBm?.let { bm ->
-                detailTopZone.addView(
-                    ImageView(this).apply {
-                        scaleType = ImageView.ScaleType.FIT_XY
-                        setImageBitmap(bm)
-                    },
-                    frameLayoutParams(
-                        DeckEditorFrame.topMini.left - zone.left,
-                        DeckEditorFrame.topMini.top - zone.top,
-                        DeckEditorFrame.topMini.width, DeckEditorFrame.topMini.height),
-                )
-            }
-            return
-        }
-        val idx = first - 1
-        if (idx !in detailIds.indices) return
-        val id = detailIds[idx]
+        val id = detailIds.getOrNull(first) ?: return
         detailTopZone.addView(
-            ImageView(this).apply {
-                scaleType = ImageView.ScaleType.FIT_CENTER
-                layoutParams = frameLayoutParams(
-                    DeckEditorFrame.topMini.left - zone.left,
-                    DeckEditorFrame.topMini.top - zone.top,
-                    DeckEditorFrame.topMini.width, DeckEditorFrame.topMini.height)
-                setImageBitmap(cardArt.mini(id))
-                alpha = 0.5f
-            },
+            detailRowView(trunkRow(id), id == selectedCardId),
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, DeckEditorFrame.DETAIL_ROW_H.toInt()),
         )
-        val stats = DeckEditorPresenter.rowStats(
-            DeckEditorPresenter.DetailRow(id, "", atkById[id] ?: 0, defById[id] ?: 0),
-        )
-        if (stats != null) {
-            fun local(r: FrameRect) = FrameRect(r.left - zone.left, r.top - zone.top, r.right - zone.left, r.bottom - zone.top)
-            detailTopZone.addView(statDigits(stats.first, local(DeckEditorFrame.topAtk)))
-            detailTopZone.addView(statDigits(stats.second, local(DeckEditorFrame.topDef)))
-        }
     }
 
     /**
@@ -1703,41 +1756,6 @@ class DeckEditorActivity : Activity() {
         }
     }
 
-    /**
-     * S19.34: repaint the seven filter orbs; the active one (or TODOS
-     * when [attrFilter] is null) gets the gold ring, like the original's
-     * pressed gem.
-     */
-    private fun paintAttrGem(orb: View, attr: String?, color: Int) {
-        val active = attrFilter == attr
-        orb.background = android.graphics.drawable.GradientDrawable().apply {
-            shape = android.graphics.drawable.GradientDrawable.OVAL
-            setColor(color)
-            setStroke(
-                if (active) 3 else 1,
-                if (active) 0xFFFFD24A.toInt() else 0x59000000,
-            )
-        }
-    }
-
-    private fun refreshAttrGems() {
-        attrGemViews.forEachIndexed { index, orb ->
-            val color = orb.tag as? Int ?: 0xFFB8B0A0.toInt()
-            paintAttrGem(orb, attrGemAttrs[index], color)
-        }
-        paintAbcBtn()
-    }
-
-    /** S19.35: the ABC button glows gold while the name sort is active. */
-    private fun paintAbcBtn() {
-        if (!::abcBtnView.isInitialized) return
-        abcBtnView.background = android.graphics.drawable.GradientDrawable().apply {
-            setColor(0xFF3A3A3A.toInt())
-            setStroke(if (abcSort) 2 else 1, if (abcSort) 0xFFFFD24A.toInt() else 0x59000000)
-            cornerRadius = 3f
-        }
-    }
-
     // ---------------------------------------------------------------- chrome
 
     /** waku_l_1 (56x78, green chroma) cached after the first load. */
@@ -1820,13 +1838,6 @@ class DeckEditorActivity : Activity() {
         // Txx: the kaban sheet itself is the right column's fixed background.
         kabanColumnBm = kabanRaw
         val kabanKageBm = chromeArt.load("deck_c/kabegami/kaban_kage")
-        // Txx: the face-down placeholder card for the top zone at first=0
-        // (a 35x50 crop measured on the original capture).
-        ghostBm = try {
-            assets.open("kaban_ghost.bmp").use { BitmapFactory.decodeStream(it) }
-        } catch (_: Exception) {
-            null
-        }
         // S19.23: 94px-native crop centred on the slot oval (oval centre
         // at row-local x66, over the numbers) at 1:1 scale so the fine
         // parchment texture keeps its native contrast.
@@ -1842,6 +1853,12 @@ class DeckEditorActivity : Activity() {
         }
         // S19.25: attribute icon strip for the detail rows.
         val zokuseiBm = chromeArt.load("deck_c/icon/icon_zokusei")
+        // L165: the expanded trunk's filter, sort modes and row icons.
+        val filterMiniBm = chromeArt.loadColorKey("deck_c/kabegami/filter_mini")
+        val sortBm = chromeArt.loadColorKey("deck_c/icon/icon_sort")
+        val syuzokuBm = chromeArt.load("deck_c/icon/icon_syuzoku")
+        val mahouwanaBm = chromeArt.load("deck_c/icon/icon_mahouwana")
+        val starIconBm = chromeArt.loadColorKey("deck_c/icon/icon_star")
         // S19.17: right edge strip = blue `right.bmp` (the left panel's
         // scrollbar is painted in `kabegami_l_?.bmp`, S19.30).
         val rightScrollbarBm = chromeArt.load("deck_c/kabegami/right")
@@ -1892,6 +1909,11 @@ class DeckEditorActivity : Activity() {
             }
             slotBm?.let { detailSlotBm = it }
             zokuseiBm?.let { zokuseiStrip = it }
+            filterMiniBm?.let { filterMiniView.setImageBitmap(it) }
+            sortStrip = sortBm
+            syuzokuStrip = syuzokuBm
+            mahouwanaStrip = mahouwanaBm
+            starBm = starIconBm
             // Rows built before the slot loaded keep the flat fill:
             // rebuild them so the oval texture shows.
             renderDetails()

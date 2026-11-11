@@ -375,6 +375,43 @@ class DeckEditorPresenterTest {
     }
 
     @Test
+    fun `attribute icons follow the icon_zokusei strip order`() {
+        // icon_zokusei.bmp reads: light, dark, water, FIRE, EARTH, wind, gap, spell, trap, divine.
+        assertEquals(48, DeckEditorPresenter.detailIconX("Fire", "Pyro"))
+        assertEquals(64, DeckEditorPresenter.detailIconX("Earth", "Warrior"))  // Amo de trampa
+        assertEquals(80, DeckEditorPresenter.detailIconX("Wind", "Winged-Beast"))
+        assertEquals(112, DeckEditorPresenter.detailIconX("", "Spell"))
+        assertEquals(128, DeckEditorPresenter.detailIconX("", "Trap"))
+    }
+
+    @Test
+    fun `expanded trunk rows pick the race icon in icon_syuzoku order`() {
+        // icon_syuzoku.bmp: twenty 16px race icons in the catalog's type-code order.
+        assertEquals(0, DeckEditorPresenter.syuzokuIconX("Dragon"))
+        assertEquals(14 * 16, DeckEditorPresenter.syuzokuIconX("Warrior"))  // Amo de trampa: sword
+        assertEquals(17 * 16, DeckEditorPresenter.syuzokuIconX("Spellcaster"))
+        assertEquals(19 * 16, DeckEditorPresenter.syuzokuIconX("Reptile"))
+        assertEquals(-1, DeckEditorPresenter.syuzokuIconX("Spell"))
+    }
+
+    @Test
+    fun `spell and trap rows add their subtype icon except for normal ones`() {
+        assertEquals(32, DeckEditorPresenter.mahouwanaIconX("Equip"))  // Espada de la destruccion
+        assertEquals(16, DeckEditorPresenter.mahouwanaIconX("Field"))
+        assertEquals(64, DeckEditorPresenter.mahouwanaIconX("Quick"))
+        assertEquals(-1, DeckEditorPresenter.mahouwanaIconX("Normal"))
+        assertEquals(-1, DeckEditorPresenter.mahouwanaIconX(""))
+    }
+
+    @Test
+    fun `the trunk filter keeps one card kind and TODAS keeps everything`() {
+        assertEquals(true, DeckEditorPresenter.matchesKind(DeckCategory.TODAS, "Spell", "Normal"))
+        assertEquals(true, DeckEditorPresenter.matchesKind(DeckCategory.MAGIA, "Spell", "Normal"))
+        assertEquals(false, DeckEditorPresenter.matchesKind(DeckCategory.NORMAL, "Warrior", "Effect"))
+        assertEquals(true, DeckEditorPresenter.matchesKind(DeckCategory.EFECTO, "Warrior", "Effect"))
+    }
+
+    @Test
     fun `the description takes the largest text size that fits the box`() {
         val sizes = listOf(16f, 15f, 14f, 13f, 12f, 11f)
         assertEquals(16f, DeckEditorPresenter.fitTextSize(sizes) { true })

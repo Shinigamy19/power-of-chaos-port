@@ -274,44 +274,60 @@ object DeckEditorFrame {
      */
     val filterToggle = FrameRect(454f, 406f, 514f, 434f)
 
-    /** S19.36: the original's instant attribute filter (video + REA
-     * evidence: the exe loads `kaban_list.txt` + `kbtn_*` and the trunk
-     * lives in `\system.dat`; counts > 3 prove the right list reads owned
-     * cards). The gems live at the TOP-RIGHT above the deck list —
-     * TODOS + the six attributes — and filter it instantly by attribute,
-     * exactly like the video (blue gem -> empty, Earth gem -> Earth
-     * cards, TODOS -> all). Row (660,34)-(769,58): over the wallpaper
-     * below the swap arrows, clear of the grid (ends 656), the scrollbar
-     * strip (769+) and the list panel (top 64). The deck rows are all
-     * owned, so the filter respects the won cards by definition. */
-    val attrGems = FrameRect(660f, 34f, 769f, 58f)
+    /**
+     * L165 (frida capture of the original): the swap arrows EXPAND the trunk
+     * by drawing the same `kaban.bmp` column 100px further left (exact
+     * match, x 680 -> 580); the scrollbar strip stays put.
+     */
+    const val TRUNK_EXPAND_DX = -100f
+
+    /**
+     * L165: the expanded trunk's filter, `filter_mini.bmp` (113x32) pasted at
+     * (620,2). It filters by CARD KIND: the big gem is every card, the 3x2
+     * grid holds Normal/Effect/Fusion over Spell/Trap/Ritual (yellow, red,
+     * purple / green, pink, blue: the card frame colours; normal, effect and
+     * spell were checked by clicking them on the original).
+     */
+    val filterMini = FrameRect(620f, 2f, 733f, 34f)
+
+    /** Hit rects of the [filterMini] gems, in frame coordinates. */
+    val filterMiniHits: List<Pair<DeckCategory, FrameRect>> = run {
+        val x0 = filterMini.left
+        val y0 = filterMini.top
+        fun cell(col: Int, row: Int) = FrameRect(
+            x0 + 29f + col * 28f, y0 + row * 16f, x0 + 29f + (col + 1) * 28f, y0 + (row + 1) * 16f,
+        )
+        listOf(
+            DeckCategory.TODAS to FrameRect(x0, y0, x0 + 29f, filterMini.bottom),
+            DeckCategory.NORMAL to cell(0, 0),
+            DeckCategory.EFECTO to cell(1, 0),
+            DeckCategory.FUSION to cell(2, 0).copy(right = filterMini.right),
+            DeckCategory.MAGIA to cell(0, 1),
+            DeckCategory.TRAMPA to cell(1, 1),
+            DeckCategory.RITUAL to cell(2, 1).copy(right = filterMini.right),
+        )
+    }
+
+    /** L165: the sort button (`icon_sort.bmp`, 30x31 per mode) right of the gems. */
+    val sortIcon = FrameRect(732f, 3f, 762f, 34f)
+
+    /**
+     * L165: expanded row pieces, row-local (rows are 56px; the mini keeps
+     * [rowMini]). Name above; below it ATK / DEF in dark red, then the
+     * attribute icon, the race icon and the level star with its number.
+     * Spells and traps show their attribute icon plus the subtype icon.
+     */
+    val rowNameWide = FrameRect(46f, 9f, 176f, 26f)
+    val rowAtkWide = FrameRect(34f, 31f, 71f, 49f)
+    val rowSlashWide = FrameRect(71f, 31f, 77f, 49f)
+    val rowDefWide = FrameRect(77f, 31f, 99f, 49f)
+    val rowAttrIcon = FrameRect(104f, 31f, 120f, 47f)
+    val rowRaceIcon = FrameRect(121f, 31f, 137f, 47f)
+    val rowStar = FrameRect(141f, 31f, 160f, 47f)
+    val rowLevel = FrameRect(160f, 29f, 176f, 49f)
 
     /** Scroll viewport of the right list: 9 rows of 56px (fy 88..592). */
     val detailScrollBox = FrameRect(687f, 88f, 800f, 592f)
-
-    /** Absolute frame rect of filter orb [index] (0..6: TODOS, Dark, Light, Earth, Water, Fire, Wind). */
-    fun attrGemRect(index: Int): FrameRect {
-        val orb = 11f
-        val gap = 1.5f
-        val abcW = 20f
-        val total = orb * 7 + gap * 6 + gap + abcW
-        val x0 = attrGems.left + (attrGems.width - total) / 2f
-        val left = x0 + index * (orb + gap)
-        val top = attrGems.top + (attrGems.height - orb) / 2f
-        return FrameRect(left, top, left + orb, top + orb)
-    }
-
-    /** S19.36: the ABC button (name-sort toggle) after the 7 orbs. */
-    fun abcBtnRect(): FrameRect {
-        val orb = 11f
-        val gap = 1.5f
-        val abcW = 20f
-        val total = orb * 7 + gap * 6 + gap + abcW
-        val x0 = attrGems.left + (attrGems.width - total) / 2f
-        val left = x0 + 7 * (orb + gap)
-        val top = attrGems.top + (attrGems.height - 20f) / 2f
-        return FrameRect(left, top, left + abcW, top + 20f)
-    }
 
     /**
      * S19.29: the original's filter modal, asset `deck_c/filter_small_?/
@@ -369,18 +385,13 @@ object DeckEditorFrame {
     val kabanColumn = FrameRect(680f, 0f, 869f, 600f)
 
     /**
-     * Txx: the top zone above the rows' viewport (fy 32..88). The original
-     * draws the row ABOVE the viewport here (the item at first-1) with its
-     * ATK/DEF digits; at first=0 it shows the face-down placeholder card.
+     * The top row slot above the rows' viewport (fy 32..88). L165: the
+     * original draws the FIRST visible item here (at first=0 that is the
+     * first card: "Agujero de trampa" with its name in the expanded trunk);
+     * the viewport below continues with the next items. It is an ordinary
+     * row: same pieces and the same taps as [DETAIL_ROW_H] rows.
      */
     val detailTopZone = FrameRect(687f, 32f, 800f, 88f)
-
-    /** The placeholder/mini card in the top zone (35x50 at 687,39). */
-    val topMini = FrameRect(687f, 39f, 722f, 89f)
-
-    /** The ATK/DEF digit columns in the top zone (right-aligned at fx 758). */
-    val topAtk = FrameRect(735f, 51f, 758f, 64f)
-    val topDef = FrameRect(735f, 68f, 758f, 81f)
 
     /** The row-local mini rect (the original's mini at fx 687..721, row+7..+57). */
     val rowMini = FrameRect(0f, 7f, 35f, 57f)
@@ -388,7 +399,7 @@ object DeckEditorFrame {
     /**
      * Row-local ATK/DEF digit boxes (measured on the original's trunk:
      * right edge fx 758, `500` at fy 163..176 and `1100` at 180..193 for a
-     * row whose mini starts at fy 152), same column as [topAtk]/[topDef].
+     * row whose mini starts at fy 152).
      */
     val rowAtk = FrameRect(48f, 18f, 71f, 31f)
     val rowDef = FrameRect(48f, 35f, 71f, 48f)
