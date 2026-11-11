@@ -412,6 +412,37 @@ class DeckEditorPresenterTest {
     }
 
     @Test
+    fun `a drop lands in the trunk right of its column and in the deck between the panels`() {
+        // Collapsed trunk starts at fx 687, expanded at 587; the left panel ends at fx 220.
+        assertEquals(DropZone.TRUNK, DeckEditorPresenter.dropZone(700f, 300f, trunkLeft = 687f))
+        assertEquals(DropZone.DECK, DeckEditorPresenter.dropZone(400f, 100f, trunkLeft = 687f))
+        assertEquals(DropZone.DECK, DeckEditorPresenter.dropZone(640f, 300f, trunkLeft = 687f))
+        assertEquals(DropZone.TRUNK, DeckEditorPresenter.dropZone(640f, 300f, trunkLeft = 587f))
+        assertEquals(DropZone.NONE, DeckEditorPresenter.dropZone(100f, 300f, trunkLeft = 687f))
+    }
+
+    @Test
+    fun `dragging trunk to deck adds and deck to trunk removes, like the original`() {
+        assertEquals(DragAction.ADD, DeckEditorPresenter.dragAction(from = DropZone.TRUNK, to = DropZone.DECK))
+        assertEquals(DragAction.REMOVE, DeckEditorPresenter.dragAction(from = DropZone.DECK, to = DropZone.TRUNK))
+        assertEquals(DragAction.NONE, DeckEditorPresenter.dragAction(from = DropZone.DECK, to = DropZone.DECK))
+        assertEquals(DragAction.NONE, DeckEditorPresenter.dragAction(from = DropZone.TRUNK, to = DropZone.TRUNK))
+        assertEquals(DragAction.NONE, DeckEditorPresenter.dragAction(from = DropZone.TRUNK, to = DropZone.NONE))
+    }
+
+    @Test
+    fun `the trunk lists only owned cards usable in this game`() {
+        // S10(b) forward-only: a Yugi card (0b111) shows in every game, a
+        // Kaiba-only card (0b110) never in Yugi, a Joey-only card (0b100) only in Joey.
+        val masks = mapOf(1 to 0b111, 2 to 0b110, 3 to 0b100, 4 to 0b111)
+        val owned = mapOf(1 to 2, 2 to 1, 3 to 1)  // 4 is not owned
+        val pool = listOf(1, 2, 3, 4)
+        assertEquals(listOf(1), DeckEditorPresenter.trunkIds(pool, owned, masks, gameBit = 0b001))
+        assertEquals(listOf(1, 2), DeckEditorPresenter.trunkIds(pool, owned, masks, gameBit = 0b010))
+        assertEquals(listOf(1, 2, 3), DeckEditorPresenter.trunkIds(pool, owned, masks, gameBit = 0b100))
+    }
+
+    @Test
     fun `trunk minis fade while the card is in the deck and turn opaque once it is out`() {
         // Measured on the user's recording: Agujero de trampa in the deck = 0.43
         // opacity; dragged out of the deck (40 -> 39) = opaque; back in = 0.43.

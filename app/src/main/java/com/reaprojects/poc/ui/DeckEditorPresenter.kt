@@ -72,6 +72,12 @@ enum class TrunkSort(val iconIndex: Int, val label: String) {
     fun next(): TrunkSort = values()[(ordinal + 1) % values().size]
 }
 
+/** L170: where a dragged card is released. */
+enum class DropZone { DECK, TRUNK, NONE }
+
+/** L170: what a drag does (the original adds and removes cards by drag and drop). */
+enum class DragAction { ADD, REMOVE, NONE }
+
 /** Outcome of tapping a card in the collection pane. */
 sealed class AddResult {
     data class Added(val deckCounts: Map<Int, Int>) : AddResult()
@@ -474,6 +480,38 @@ object DeckEditorPresenter {
             TrunkSort.ID -> compareBy { it }
         }
         return ids.sortedWith(primary.then(byName))
+    }
+
+    /**
+     * L169: the trunk lists the cards the player OWNS that this game can use.
+     * The collection is shared by the three games (S10), so it also holds
+     * the other games' starters and rewards; S10(b) forward-only
+     * compatibility keeps Kaiba-only cards out of Yugi and Joey-only cards
+     * out of Yugi and Kaiba, through each card's game bitmask.
+     */
+    fun trunkIds(poolIds: List<Int>, owned: Map<Int, Int>, maskById: Map<Int, Int>, gameBit: Int): List<Int> =
+        poolIds.filter { (owned[it] ?: 0) > 0 && ((maskById[it] ?: 0) and gameBit) != 0 }
+
+    /** Right edge of the left panel (frame px); drops left of it land nowhere. */
+    const val LEFT_PANEL_RIGHT = 220f
+
+    /**
+     * L170: the zone under a released drag, in frame coordinates. Everything
+     * right of [trunkLeft] is the trunk (its left edge moves when the trunk
+     * expands); the area between the left panel and the trunk is the deck.
+     */
+    fun dropZone(fx: Float, fy: Float, trunkLeft: Float): DropZone = when {
+        fy < 0f || fy > 600f -> DropZone.NONE
+        fx >= trunkLeft -> DropZone.TRUNK
+        fx >= LEFT_PANEL_RIGHT -> DropZone.DECK
+        else -> DropZone.NONE
+    }
+
+    /** L170: trunk -> deck adds a copy, deck -> trunk removes one; anything else does nothing. */
+    fun dragAction(from: DropZone, to: DropZone): DragAction = when {
+        from == DropZone.TRUNK && to == DropZone.DECK -> DragAction.ADD
+        from == DropZone.DECK && to == DropZone.TRUNK -> DragAction.REMOVE
+        else -> DragAction.NONE
     }
 
     /** Opacity of a trunk mini whose copies are all used by the deck (measured, L168). */

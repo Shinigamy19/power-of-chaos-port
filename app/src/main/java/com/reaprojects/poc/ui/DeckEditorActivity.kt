@@ -185,6 +185,8 @@ class DeckEditorActivity : Activity() {
     private lateinit var detailStatsView: TextView
     /** The card the left panel shows (or is flipping to); null = card back. */
     private var shownDetailId: Int? = null
+    /** L170: the card image that follows the finger during a drag. */
+    private var dragGhost: ImageView? = null
     /** The running flip/typewriter clock, if any. */
     private var flipTick: Runnable? = null
     /** The card back (vortex) the first flip starts from. */
@@ -305,6 +307,7 @@ class DeckEditorActivity : Activity() {
         descById = pack.catalog.associate { it.id to it.description }
         owned = collection.copiesById()
         loadWorkingDeck()
+        topUpCollectionWithStarter()
 
         renderAll()
         maybeShowCrossGameDialog()
@@ -356,22 +359,22 @@ class DeckEditorActivity : Activity() {
         deckCounts = starter.first.toList().groupingBy { it }.eachCount()
         fusionCounts = starter.second.toList().groupingBy { it }.eachCount()
         sideCounts = emptyMap()
-        topUpCollectionWithStarter()
     }
 
     /**
-     * S19.3: the starter must be EDITABLE on a fresh install, and the shared
-     * collection may start empty (only duel rewards). Tops it up to at least
-     * the starter's own copy counts. Strictly additive: existing copies are
-     * never removed or reduced, and a second run writes nothing.
+     * S19.3/L170: the player always owns this game's STARTER deck, like the
+     * original's trunk on a new game. Tops the shared collection up to the
+     * pack starter's copy counts on every open, whether or not a deck was
+     * saved (the old version only ran on a fresh install and topped up the
+     * WORKING deck, so a reset collection stayed empty and any deck edit
+     * could grant cards). Strictly additive: existing copies are never
+     * removed or reduced, and a second run writes nothing.
      */
     private fun topUpCollectionWithStarter() {
+        val starter = pack.playerDeck?.let { DeckBytes.decode(NativeEngine, it) } ?: return
         val wanted = LinkedHashMap<Int, Int>()
-        deckCounts.forEach { (id, count) -> wanted[id] = count }
-        fusionCounts.forEach { (id, count) ->
-            wanted[id] = maxOf(wanted[id] ?: 0, count)
-        }
-        sideCounts.forEach { (id, count) ->
+        starter.first.toList().groupingBy { it }.eachCount().forEach { (id, count) -> wanted[id] = count }
+        starter.second.toList().groupingBy { it }.eachCount().forEach { (id, count) ->
             wanted[id] = maxOf(wanted[id] ?: 0, count)
         }
         if (wanted.isEmpty()) return
@@ -1210,7 +1213,7 @@ class DeckEditorActivity : Activity() {
     private fun renderDetails() {
         pruneLocks(detailContent)
         detailContent.removeAllViews()
-        val trunkIds = poolIds.filter { (owned[it] ?: 0) > 0 }
+        val trunkIds = DeckEditorPresenter.trunkIds(poolIds, owned, maskById, gameBit)
         var ids = trunkIds.filter {
             DeckEditorPresenter.matchesKind(kindFilter, typeById[it], subTypeById[it])
         }
@@ -1316,6 +1319,8 @@ class DeckEditorActivity : Activity() {
             }
             contentDescription = if (isSelected) "Seleccionada: ${row.name}" else "Tocar para seleccionar ${row.name}"
         }
+        // L170: drag the row onto the deck to put a copy in (vertical moves still scroll).
+        attachCardDrag(host, row.id, DropZone.TRUNK, horizontalOnly = true)
         // The original's trunk rows carry the card mini plus dark-red ATK/DEF
         // digits for monsters (no slot backgrounds, no separators - the fixed
         // kaban.bmp column shows through). The mini sits at fx 687..721,
@@ -1646,49 +1651,117 @@ class DeckEditorActivity : Activity() {
             setImageBitmap(cardArt.full(id) ?: cardArt.mini(id))
         }
         host.addView(mini)
-        // Threshold (frame px) for "drag to the right strip = remove".
-        val removeThreshold = (DeckEditorFrame.TILE_W * 0.6f).toInt()
-        var dragStartX = 0f
-        var dragging = false
-        host.setOnTouchListener { _, event ->
+        // L170: drag the card onto the trunk to take it out of the deck.
+        attachCardDrag(host, id, DropZone.DECK, horizontalOnly = false)
+        host.setOnClickListener {
+            detailCardId = id
+            renderAll()
+        }
+        host.contentDescription = "Ver ${names[id] ?: "Carta #$id"} (arrastrala al baúl para quitarla)"
+        return host
+    }
+
+    /**
+     * L170: drag and drop like the original (user recording: a card is
+     * dragged from the deck to the trunk to take it out, and back to put it
+     * in). A press that moves past the touch slop lifts a ghost of the card
+     * that follows the finger; releasing it applies
+     * [DeckEditorPresenter.dragAction] for the zone under the finger. Short
+     * taps and long presses keep their own listeners. [horizontalOnly] lets
+     * vertical moves keep scrolling the trunk.
+     */
+    private fun attachCardDrag(view: View, id: Int, from: DropZone, horizontalOnly: Boolean) {
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        var downX = 0f
+        var downY = 0f
+        var active = false
+        view.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    dragStartX = event.rawX
-                    dragging = false
-                    false // let the click listener also see short taps
+                    downX = event.rawX
+                    downY = event.rawY
+                    active = false
+                    // Deck tiles: the grid must not take the move as a page swipe.
+                    if (!horizontalOnly) v.parent?.requestDisallowInterceptTouchEvent(true)
+                    false
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (!dragging && event.rawX - dragStartX > removeThreshold) {
-                        dragging = true
-                        // Visual feedback: dim the tile while dragging to remove.
-                        mini.alpha = 0.4f
+                    if (!active) {
+                        val dx = event.rawX - downX
+                        val dy = event.rawY - downY
+                        val far = dx * dx + dy * dy > slop * slop
+                        if (far && (!horizontalOnly || kotlin.math.abs(dx) > kotlin.math.abs(dy))) {
+                            active = true
+                            v.cancelLongPress()
+                            v.isPressed = false
+                            v.parent?.requestDisallowInterceptTouchEvent(true)
+                            showDragGhost(id)
+                        }
                     }
-                    false
+                    if (active) moveDragGhost(event.rawX, event.rawY)
+                    active
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (dragging) {
-                        mini.alpha = 1f
-                        removeFromDeck(id)
-                        true
-                    } else {
-                        false // short tap → click listener opens detail
+                    if (!active) return@setOnTouchListener false
+                    active = false
+                    hideDragGhost()
+                    val (fx, fy) = toFrame(event.rawX, event.rawY)
+                    val zone = DeckEditorPresenter.dropZone(fx, fy, trunkLeft())
+                    when (DeckEditorPresenter.dragAction(from, zone)) {
+                        DragAction.ADD -> onCardTapped(id)
+                        DragAction.REMOVE -> removeFromDeck(id)
+                        DragAction.NONE -> Unit
                     }
+                    true
                 }
                 MotionEvent.ACTION_CANCEL -> {
-                    mini.alpha = 1f
-                    false
+                    val was = active
+                    active = false
+                    if (was) hideDragGhost()
+                    was
                 }
-                else -> false
+                else -> active
             }
         }
-        host.setOnClickListener {
-            if (!dragging) {
-                detailCardId = id
-                renderAll()
-            }
+    }
+
+    /** Screen (raw) coordinates -> 800x600 frame coordinates. */
+    private fun toFrame(rawX: Float, rawY: Float): Pair<Float, Float> {
+        val loc = IntArray(2)
+        frameContainer.getLocationOnScreen(loc)
+        val sx = frameContainer.scaleX.takeIf { it > 0f } ?: 1f
+        val sy = frameContainer.scaleY.takeIf { it > 0f } ?: 1f
+        return (rawX - loc[0]) / sx to (rawY - loc[1]) / sy
+    }
+
+    /** Left edge of the trunk column (it slides left while expanded). */
+    private fun trunkLeft(): Float =
+        DeckEditorFrame.detailScrollBox.left + if (trunkExpanded) DeckEditorFrame.TRUNK_EXPAND_DX else 0f
+
+    private fun showDragGhost(id: Int) {
+        val ghost = dragGhost ?: ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            alpha = 0.85f
+            isClickable = false
+            frameContainer.addView(
+                this, frameLayoutParams(0f, 0f, DeckEditorFrame.TILE_W, DeckEditorFrame.TILE_H),
+            )
+            dragGhost = this
         }
-        host.contentDescription = "Ver ${names[id] ?: "Carta #$id"} (arrastra a la derecha para quitar)"
-        return host
+        ghost.setImageBitmap(cardArt.full(id) ?: cardArt.mini(id))
+        ghost.bringToFront()
+        ghost.visibility = View.VISIBLE
+    }
+
+    private fun moveDragGhost(rawX: Float, rawY: Float) {
+        val ghost = dragGhost ?: return
+        val (fx, fy) = toFrame(rawX, rawY)
+        ghost.translationX = fx - DeckEditorFrame.TILE_W / 2f
+        ghost.translationY = fy - DeckEditorFrame.TILE_H / 2f
+    }
+
+    private fun hideDragGhost() {
+        dragGhost?.visibility = View.GONE
     }
 
     private fun removeFromDeck(id: Int) {
