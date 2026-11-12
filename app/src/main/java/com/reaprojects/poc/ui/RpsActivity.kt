@@ -453,8 +453,41 @@ class RpsActivity : PortActivity() {
             }
             mainHandler.postDelayed({ showChoice(true) }, CHOICE_DELAY_MS)
         } else {
+            // The pack ships no "lose" art, so the message is drawn in the
+            // same slot and gold-on-brown style as the "GANAS" banner.
+            winView.setImageBitmap(loseBanner())
+            winView.contentDescription = "Perdiste"
+            winView.alpha = 0f
+            winView.visibility = android.view.View.VISIBLE
+            winView.animate().alpha(1f).setStartDelay(PANEL_FADE_MS + THROW_MS)
+                .setDuration(PANEL_FADE_MS).start()
             mainHandler.postDelayed({ showChoice(false) }, CHOICE_DELAY_MS)
         }
+    }
+
+    /** "PERDISTE" lettering sized like the 235x85 win banner (drawn at 4x). */
+    private fun loseBanner(): Bitmap {
+        val bmp = Bitmap.createBitmap(940, 340, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bmp)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = android.graphics.Typeface.create(android.graphics.Typeface.SANS_SERIF, android.graphics.Typeface.BOLD_ITALIC)
+            textAlign = android.graphics.Paint.Align.CENTER
+            textSize = 250f
+        }
+        val fit = 900f / paint.measureText(LOSE_TEXT).coerceAtLeast(1f)
+        if (fit < 1f) paint.textSize *= fit
+        val y = bmp.height / 2f - (paint.descent() + paint.ascent()) / 2f
+        paint.style = android.graphics.Paint.Style.STROKE
+        paint.strokeWidth = 34f
+        paint.strokeJoin = android.graphics.Paint.Join.ROUND
+        paint.color = 0xFF3A2200.toInt()
+        paint.setShadowLayer(26f, 0f, 0f, 0xFFFFC21A.toInt())
+        canvas.drawText(LOSE_TEXT, bmp.width / 2f, y, paint)
+        paint.clearShadowLayer()
+        paint.style = android.graphics.Paint.Style.FILL
+        paint.color = 0xFFE9B72A.toInt()
+        canvas.drawText(LOSE_TEXT, bmp.width / 2f, y, paint)
+        return bmp
     }
 
     /**
@@ -627,6 +660,7 @@ class RpsActivity : PortActivity() {
         private const val ADVANCE_DELAY_MS = 1900L
 
         const val WIN_ART = "janken/jya_win_s"
+        private const val LOSE_TEXT = "PERDISTE"
 
         val HAND_ART = mapOf(
             RpsPresenter.Hand.ROCK to "janken/jya_gu_1",
