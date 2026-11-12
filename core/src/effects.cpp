@@ -41,6 +41,11 @@ EffectTable EffectTable::builtin() {
                        {{OpKind::GainLife, 600, EffectTarget::Self}}});
     table.define(341, {EffectTiming::Ignition,       // Dian Keto the Cure Master
                        {{OpKind::GainLife, 1000, EffectTarget::Self}}});
+    // Nightmare's Steelcage: no monster attacks for 2 of the opponent's turns
+    // (the same lock as Swords of Revealing Light; its own turns are not locked
+    // here, a simplification of "all monsters on the field").
+    table.define(1230, {EffectTiming::Ignition,      // Nightmare's Steelcage
+                        {{OpKind::AttackLock, 2, EffectTarget::Opponent}}});
     // More healing (shared handlers 0x556990 / 0x556a30; amounts from the text).
     table.define(1006, {EffectTiming::Ignition,      // Blue Medicine
                         {{OpKind::GainLife, 400, EffectTarget::Self}}});

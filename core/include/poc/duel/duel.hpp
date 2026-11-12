@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "poc/duel/cards.hpp"
+#include "poc/duel/continuous.hpp"
 #include "poc/duel/effects.hpp"
 #include "poc/duel/fusion.hpp"
 
@@ -67,6 +68,8 @@ struct CardInstance {
     // monster (real points). Recomputed with the terrain.
     int equip_atk{0};
     int equip_def{0};
+    // Vengeful Bog Spirit: this monster was flip summoned this turn.
+    bool flip_summoned_this_turn{false};
     // Field spells: the ATK / DEF the active terrain currently adds to this
     // face-up monster (real points; 0 = none). Undone when the card leaves
     // the field or the terrain changes.
@@ -356,6 +359,14 @@ public:
     // spent. Other spells ignore it.
     ActionError activate_hand_spell(std::size_t hand_index, int choice = 0);
 
+    // Continuous TRAPS (Gravity Bind...): flips the set card in `zone` of the
+    // current player face-up during its own Main Phase. A card set this turn
+    // is refused with TrapJustSet.
+    ActionError activate_continuous_trap(int zone);
+    // Own spell/trap zones holding a set continuous trap that can be
+    // activated right now (the UI offers "Activar" on them).
+    std::vector<int> set_activatable(int player) const;
+
     // Equip spells (Legendary Sword...): the legal targets for `card_id` as
     // seen by `player`, encoded 1 + side * 5 + zone (side 0 = `player`'s own
     // field, 1 = the rival's). Only face-up monsters that match the card's
@@ -557,6 +568,20 @@ private:
     void recompute_terrain();
     // Points the bound equip spells add to the monsters (called by the above).
     void recompute_equips();
+    // Continuous cards (see continuous.hpp).
+    bool continuous_active(Continuous kind) const;                 // face-up on either side
+    bool continuous_active_for(Continuous kind, int player) const;  // face-up on `player`'s side
+    // Chain Energy: charges the cost of playing/setting a card from the hand;
+    // false when the player cannot pay (nothing is spent).
+    bool pay_hand_play_cost(int player);
+    // Toll, Gravity Bind, Messenger of Peace, Insect Barrier, Vengeful Bog
+    // Spirit and The Dark Door.
+    bool attack_blocked_by_continuous(int player, const CardInstance &attacker) const;
+    // Standby Phase effects of the player whose turn begins (Messenger of Peace).
+    void standby_effects(int player);
+    // Magic Thorn: 500 damage per card `player` just discarded.
+    void thorn_discard(int player, int count);
+    int attacks_this_turn_[2]{0, 0};  // The Dark Door
     // A monster moved from (from_side, from_zone) to (to_side, to_zone): the
     // equip spells bound to it follow it.
     void rebind_equips(int from_side, int from_zone, int to_side, int to_zone);

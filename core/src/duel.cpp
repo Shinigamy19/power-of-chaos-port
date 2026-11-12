@@ -1,4 +1,5 @@
 #include "poc/duel/duel.hpp"
+#include "poc/duel/continuous.hpp"
 #include "poc/duel/equips.hpp"
 #include "poc/duel/terrain.hpp"
 
@@ -95,6 +96,7 @@ void Duel::draw_or_lose(int player, bool check_exodia) {
     }
     state.hand.push_back(state.deck.front());
     state.deck.erase(state.deck.begin());
+    if (continuous_active_for(Continuous::SolemnWishes, player)) state.life_points += 500;
     if (check_exodia && holds_all_exodia(player)) {
         over_ = true;
         winner_ = player;
@@ -110,6 +112,7 @@ void Duel::clear_turn_flags(PlayerState &state) {
         slot->position_changed_this_turn = false;
         slot->attacked_this_turn = false;
         slot->set_this_turn = false;
+        slot->flip_summoned_this_turn = false;
     }
     // Spell/trap timing: end_turn already cleared the flag of the player
     // whose turn ended (see there); this keeps the older per-player reset as
@@ -235,6 +238,26 @@ void Duel::recompute_equips() {
             host->equip_def += (def_after - def_before) * 10;
         }
     }
+    // Aqua Chorus: monsters that share a name with another face-up monster on
+    // the field (either side) get +500 ATK and DEF.
+    if (continuous_active(Continuous::AquaChorus)) {
+        for (auto &side : players_) {
+            for (auto &slot : side.monster_zones) {
+                if (!slot.has_value() || slot->face_down) continue;
+                int same = 0;
+                for (const auto &other_side : players_) {
+                    for (const auto &other : other_side.monster_zones) {
+                        if (other.has_value() && !other->face_down && other->id == slot->id) ++same;
+                    }
+                }
+                if (same < 2) continue;
+                slot->props.atk_stored = static_cast<std::uint16_t>(slot->props.atk_stored + 50);
+                slot->props.def_stored = static_cast<std::uint16_t>(slot->props.def_stored + 50);
+                slot->equip_atk += 500;
+                slot->equip_def += 500;
+            }
+        }
+    }
 }
 
 void Duel::rebind_equips(int from_side, int from_zone, int to_side, int to_zone) {
@@ -294,9 +317,109 @@ void Duel::recompute_terrain() {
     recompute_equips();
 }
 
+bool Duel::continuous_active(Continuous kind) const {
+    for (const auto &side : players_) {
+        for (const auto &slot : side.spell_trap_zones) {
+            if (slot.has_value() && !slot->face_down && continuous_kind(slot->id) == kind) return true;
+        }
+    }
+    return false;
+}
+
+bool Duel::continuous_active_for(Continuous kind, int player) const {
+    for (const auto &slot : players_[player].spell_trap_zones) {
+        if (slot.has_value() && !slot->face_down && continuous_kind(slot->id) == kind) return true;
+    }
+    return false;
+}
+
+bool Duel::pay_hand_play_cost(int player) {
+    if (!continuous_active(Continuous::ChainEnergy)) return true;
+    if (players_[player].life_points <= 500) return false;  // cannot pay
+    players_[player].life_points -= 500;
+    return true;
+}
+
+bool Duel::attack_blocked_by_continuous(int player, const CardInstance &attacker) const {
+    if (continuous_active(Continuous::GravityBind) && attacker.props.level >= 4) return true;
+    if (continuous_active(Continuous::MessengerOfPeace) && attacker.props.atk() >= 1500) return true;
+    if (continuous_active_for(Continuous::InsectBarrier, 1 - player) && attacker.props.type_code == 10) {
+        return true;
+    }
+    if (continuous_active(Continuous::VengefulBogSpirit) &&
+        (attacker.summoned_this_turn || attacker.flip_summoned_this_turn)) {
+        return true;
+    }
+    if (continuous_active(Continuous::DarkDoor) && attacks_this_turn_[player] >= 1) return true;
+    if (continuous_active(Continuous::Toll) && players_[player].life_points <= 500) return true;
+    return false;
+}
+
+void Duel::standby_effects(int player) {
+    // Messenger of Peace: 100 LP every own Standby Phase, destroyed otherwise.
+    for (auto &slot : players_[player].spell_trap_zones) {
+        if (!slot.has_value() || slot->face_down ||
+            continuous_kind(slot->id) != Continuous::MessengerOfPeace) {
+            continue;
+        }
+        if (players_[player].life_points > 100) {
+            players_[player].life_points -= 100;
+        } else {
+            players_[player].graveyard.push_back(*slot);
+            slot.reset();
+        }
+    }
+}
+
+void Duel::thorn_discard(int player, int count) {
+    if (count <= 0 || !continuous_active_for(Continuous::MagicThorn, 1 - player)) return;
+    players_[player].life_points -= 500 * count;
+    check_life_points(player);
+}
+
+ActionError Duel::activate_continuous_trap(int zone) {
+    if (over_) return ActionError::DuelOver;
+    if (window_.open) return ActionError::WindowOpen;
+    if (phase_ != Phase::Main1 && phase_ != Phase::Main2) return ActionError::WrongPhase;
+    if (zone < 0 || zone >= 5) return ActionError::InvalidTarget;
+    auto &slot = players_[current_].spell_trap_zones[zone];
+    if (!slot.has_value() || !slot->face_down || !is_continuous_trap(slot->id)) {
+        return ActionError::NoEffect;
+    }
+    if (slot->set_this_turn) return ActionError::TrapJustSet;
+    slot->face_down = false;
+    slot->set_this_turn = false;
+    log_activation(current_, slot->id, ActivationKind::Trap, zone);
+    recompute_terrain();  // Aqua Chorus changes stats at once
+    open_next_self_trigger();
+    return ActionError::None;
+}
+
+std::vector<int> Duel::set_activatable(int player) const {
+    std::vector<int> zones;
+    if (over_ || window_.open || player != current_) return zones;
+    if (phase_ != Phase::Main1 && phase_ != Phase::Main2) return zones;
+    for (int z = 0; z < 5; ++z) {
+        const auto &slot = players_[player].spell_trap_zones[z];
+        if (slot.has_value() && slot->face_down && !slot->set_this_turn &&
+            is_continuous_trap(slot->id)) {
+            zones.push_back(z);
+        }
+    }
+    return zones;
+}
+
 void Duel::lose_battle_life(int player, int amount) {
     if (battle_damage_shield_[player]) return;  // Waboku
     players_[player].life_points -= amount;
+    // Robbin' Goblin: battle damage makes the damaged player discard at random.
+    if (amount > 0 && continuous_active_for(Continuous::RobbinGoblin, 1 - player) &&
+        !players_[player].hand.empty()) {
+        std::uniform_int_distribution<std::size_t> pick(0, players_[player].hand.size() - 1);
+        const std::size_t index = pick(rng_);
+        players_[player].graveyard.push_back(players_[player].hand[index]);
+        players_[player].hand.erase(players_[player].hand.begin() + static_cast<long>(index));
+    }
 }
 
 void Duel::begin_turn() {
@@ -313,6 +436,7 @@ void Duel::begin_turn() {
         --attack_locked_turns_[current_];
     }
     clear_turn_flags(players_[current_]);
+    attacks_this_turn_[current_] = 0;
     phase_ = Phase::Draw;
     const bool skip = first_turn_ && config_.first_player_skips_draw;
     first_turn_ = false;
@@ -321,6 +445,7 @@ void Duel::begin_turn() {
     }
     if (over_) return;
     phase_ = Phase::Standby;
+    standby_effects(current_);
     phase_ = Phase::Main1;
 }
 
@@ -416,6 +541,9 @@ ActionError Duel::tribute_summon(std::size_t hand_index, Position position,
     const int level = card.props.level;
     const std::size_t required = level <= 4 ? 0u : (level <= 6 ? 1u : 2u);
     if (tribute_zones.size() != required) return ActionError::InvalidTributes;
+    if (required > 0 && continuous_active(Continuous::MaskOfRestrict)) {
+        return ActionError::InvalidTributes;  // nobody can offer a Tribute
+    }
     for (int zone : tribute_zones) {
         if (zone < 0 || zone >= 5 || !state.monster_zones[zone].has_value()) {
             return ActionError::NoMonstersToTribute;
@@ -447,7 +575,11 @@ ActionError Duel::tribute_summon(std::size_t hand_index, Position position,
         return ActionError::ZoneFull;
     }
 
+    if (!pay_hand_play_cost(current_)) return ActionError::NoEffect;  // Chain Energy
     state.hand.erase(state.hand.begin() + static_cast<long>(hand_index));
+    // Light of Intervention: a monster cannot be Set face-down; it is played
+    // face-up in Defense Position and counts as summoned.
+    if (face_down && continuous_active(Continuous::LightOfIntervention)) face_down = false;
     card.face_down = face_down;
     card.position = face_down ? Position::Defense : position;
     card.summoned_this_turn = true;
@@ -491,6 +623,7 @@ ActionError Duel::set_spell_trap(std::size_t hand_index) {
         }
     }
     if (empty_zone < 0) return ActionError::ZoneFull;
+    if (!pay_hand_play_cost(current_)) return ActionError::NoEffect;  // Chain Energy
     CardInstance placed = state.hand[hand_index];
     state.hand.erase(state.hand.begin() + static_cast<long>(hand_index));
     placed.face_down = true;
@@ -528,6 +661,7 @@ ActionError Duel::change_position(int zone) {
         slot->face_down = false;
         slot->position = Position::Attack;  // flip summons into attack
         slot->position_changed_this_turn = true;
+        slot->flip_summoned_this_turn = true;
         recompute_terrain();
         // The OnFlipSelf effect resolves IMMEDIATELY - no response window
         // (documented simplification: effects in this engine never have a
@@ -737,6 +871,7 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 revived.special_summoned = true;
                 state.monster_zones[zone] = revived;
                 revived_zone = zone;
+                if (continuous_active_for(Continuous::CardOfSafeReturn, owner)) draw_or_lose(owner);
                 break;
             }
             case OpKind::SearchDeckById: {
@@ -772,6 +907,7 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                         target.graveyard.push_back(target.hand[index]);
                         target.hand.erase(target.hand.begin() +
                                           static_cast<long>(index));
+                        thorn_discard(side, 1);
                     }
                 };
                 if (op.target == EffectTarget::Both) {
@@ -797,6 +933,7 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                                             target.hand.begin(),
                                             target.hand.end());
                     target.hand.clear();
+                    thorn_discard(side, static_cast<int>(count));
                     for (std::size_t i = 0; i < count && !over_; ++i) {
                         draw_or_lose(side);
                     }
@@ -1321,6 +1458,7 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
         // A field spell goes face-up into the player's field zone; a card
         // already there is replaced (it goes to the graveyard). Its effect
         // is the terrain step of the stat routine, not a table entry.
+        if (!pay_hand_play_cost(current_)) return ActionError::NoEffect;  // Chain Energy
         state.hand.erase(state.hand.begin() + static_cast<long>(hand_index));
         log_activation(current_, card.id, ActivationKind::Spell, -1);
         if (state.field_zone.has_value()) state.graveyard.push_back(*state.field_zone);
@@ -1356,6 +1494,7 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
         const int rel = (code - 1) / 5;
         const int host_side = rel == 0 ? current_ : 1 - current_;
         const int host_zone = (code - 1) % 5;
+        if (!pay_hand_play_cost(current_)) return ActionError::NoEffect;  // Chain Energy
         state.hand.erase(state.hand.begin() + static_cast<long>(hand_index));
         log_activation(current_, card.id, ActivationKind::Spell, -1);
         CardInstance placed = card;
@@ -1366,6 +1505,29 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
         placed.bound_zone = host_zone;
         state.spell_trap_zones[free_zone] = placed;
         recompute_terrain();  // also applies the equip
+        open_next_self_trigger();
+        return ActionError::None;
+    }
+    if (is_continuous_spell(card.id)) {
+        // A continuous spell lands face-up in a free spell/trap zone at once.
+        int free_zone = -1;
+        for (int z = 0; z < 5; ++z) {
+            if (!state.spell_trap_zones[z].has_value()) {
+                free_zone = z;
+                break;
+            }
+        }
+        if (free_zone < 0) return ActionError::ZoneFull;
+        if (!pay_hand_play_cost(current_)) return ActionError::NoEffect;  // Chain Energy
+        state.hand.erase(state.hand.begin() + static_cast<long>(hand_index));
+        log_activation(current_, card.id, ActivationKind::Spell, -1);
+        CardInstance placed = card;
+        placed.face_down = false;
+        placed.set_this_turn = false;
+        placed.bind_kind = 0;
+        placed.bound_side = placed.bound_zone = -1;
+        state.spell_trap_zones[free_zone] = placed;
+        recompute_terrain();
         open_next_self_trigger();
         return ActionError::None;
     }
@@ -1443,6 +1605,7 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
         }
     }
 
+    if (!pay_hand_play_cost(current_)) return ActionError::NoEffect;  // Chain Energy
     state.hand.erase(state.hand.begin() + static_cast<long>(hand_index));
     log_activation(current_, card.id, ActivationKind::Spell, -1);
     effect_choice_ = (revives || takes_control || boosts || picks_spell || picks_trap ||
@@ -1564,6 +1727,12 @@ std::vector<int> Duel::equip_targets(int player, std::uint16_t card_id) const {
 
 bool Duel::can_activate_effect(int player, std::uint16_t card_id) const {
     if (find_equip(card_id) != nullptr) return !equip_targets(player, card_id).empty();
+    if (is_continuous_spell(card_id)) {
+        for (const auto &slot : players_[player].spell_trap_zones) {
+            if (!slot.has_value()) return true;
+        }
+        return false;
+    }
     if (effects_ == nullptr) return true;
     const CardEffect *effect = effects_->find(card_id);
     if (effect == nullptr) return true;
@@ -2024,6 +2193,18 @@ ActionError Duel::attack(int my_zone, int opponent_zone) {
         for (const auto &defender : players_[target_player].monster_zones) {
             if (defender.has_value()) return ActionError::InvalidTarget;
         }
+    }
+
+    // Continuous cards: Gravity Bind, Messenger of Peace, Insect Barrier,
+    // Vengeful Bog Spirit, The Dark Door and Toll restrict the attack...
+    if (attack_blocked_by_continuous(current_, *attacker_slot)) return ActionError::AttackLocked;
+    ++attacks_this_turn_[current_];
+    // ...Toll charges it and Gravekeeper's Servant mills the attacker's deck.
+    if (continuous_active(Continuous::Toll)) players_[current_].life_points -= 500;
+    if (continuous_active_for(Continuous::GravekeepersServant, target_player) &&
+        !players_[current_].deck.empty()) {
+        players_[current_].graveyard.push_back(players_[current_].deck.front());
+        players_[current_].deck.erase(players_[current_].deck.begin());
     }
 
     // T4b: a set spell/trap of the DEFENDER with an OnAttackDeclared effect

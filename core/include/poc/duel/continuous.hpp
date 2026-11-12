@@ -1,0 +1,44 @@
+#pragma once
+
+#include <cstdint>
+
+namespace poc::duel {
+
+// Continuous spell / trap cards: they stay FACE-UP in a spell/trap zone and
+// change a rule while they are there. The rules are the cards' own text (the
+// original scatters them through the engine and only the shared "place on the
+// field" handler 0x56e530 is common).
+//
+// Continuous SPELLS are activated from the hand (they land face-up at once);
+// continuous TRAPS are set and then activated during the owner's own Main
+// Phase (assumption: the original's timing for them is not captured yet).
+enum class Continuous : std::uint8_t {
+    None,
+    // spells
+    Toll,                 // 1066: attacking costs 500 LP per monster (both players)
+    ChainEnergy,          // 1078: playing or setting a card from the hand costs 500 LP
+    MessengerOfPeace,     // 1131: 100 LP per own Standby Phase; ATK >= 1500 cannot attack
+    InsectBarrier,        // 1352: the opponent's Insect-Type monsters cannot attack
+    VengefulBogSpirit,    // 1552: no attack the turn a monster is summoned or flipped
+    DarkDoor,             // 1538: one attacking monster per player per Battle Phase
+    CardOfSafeReturn,     // 1429: draw 1 when a monster is Special Summoned from the Graveyard
+    GravekeepersServant,  // 1063: the attacking player sends the top card of the Deck to the GY
+    // traps
+    GravityBind,          // 1323: Level 4 or higher monsters cannot attack
+    MaskOfRestrict,       // 1418: nobody can offer a Tribute
+    SolemnWishes,         // 1305: +500 LP for every card drawn
+    AquaChorus,           // 1178: same-name monsters on the field get +500 ATK / DEF
+    MagicThorn,           // 1038: 500 damage per card the opponent discards
+    RobbinGoblin,         // 1045: battle damage makes the opponent discard a random card
+    LightOfIntervention,  // 1151: monsters cannot be Set face-down
+};
+
+Continuous continuous_kind(std::uint16_t card_id);
+
+// Spells in the list above (activated from the hand).
+bool is_continuous_spell(std::uint16_t card_id);
+
+// Traps in the list above (set, then activated in the owner's Main Phase).
+bool is_continuous_trap(std::uint16_t card_id);
+
+}  // namespace poc::duel

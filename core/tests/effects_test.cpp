@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "poc/duel/duel.hpp"
+#include "poc/duel/continuous.hpp"
 #include "poc/duel/effects.hpp"
 #include "poc/duel/equips.hpp"
 #include "poc/duel/terrain.hpp"
@@ -2408,6 +2409,245 @@ TEST(equips_with_a_leaving_clause_burn_or_return_to_the_deck_when_the_host_dies)
             CHECK_EQ(duel.player(0).deck.front().id, id);
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Continuous spells and traps (continuous.hpp): they stay face-up in the
+// spell/trap row and change a rule while they are there. The texts are the
+// cards' own.
+// ---------------------------------------------------------------------------
+static Duel continuous_duel(std::vector<CardInstance> p0, std::vector<CardInstance> p1) {
+    p0.insert(p0.end(), 40 - p0.size(), vanilla(1, 1000, 1000));
+    p1.insert(p1.end(), 40 - p1.size(), vanilla(2, 1000, 1000));
+    return make_duel(std::move(p0), std::move(p1), &test_table());
+}
+
+TEST(the_continuous_registry_lists_spells_and_traps_apart) {
+    CHECK(is_continuous_spell(1066) && is_continuous_spell(1063));
+    CHECK(!is_continuous_spell(1323));
+    CHECK(is_continuous_trap(1323) && is_continuous_trap(1151));
+    CHECK(!is_continuous_trap(1066));
+    CHECK(continuous_kind(335) == Continuous::None);
+}
+
+TEST(toll_makes_each_attack_cost_500_life_points_and_blocks_an_unpayable_one) {
+    Duel duel = continuous_duel({spell(1066), vanilla(9900, 1000, 1000)}, {vanilla(9910, 500, 500)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1066)), ActionError::None);
+    CHECK(duel.player(0).spell_trap_zones[0].has_value());
+    CHECK(!duel.player(0).spell_trap_zones[0]->face_down);   // stays face-up
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9910), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);        // T3 P0
+    duel.set_life_points(0, 500);
+    CHECK_EQ(duel.attack(0, 0), ActionError::AttackLocked);  // cannot pay 500
+    CHECK_EQ(duel.enter_main2(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    duel.set_life_points(0, 3000);
+    CHECK_EQ(duel.end_turn(), ActionError::None);            // T4 P1 passes
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);          // T5 P0
+    CHECK_EQ(duel.player(0).life_points, 3000 - 500);
+}
+
+TEST(chain_energy_charges_500_for_every_card_played_or_set_from_the_hand) {
+    Duel duel = continuous_duel({spell(1078), spell(kPotOfGreed), trap(9950), trap(9951)}, {});
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1078)), ActionError::None);  // free: not active yet
+    CHECK_EQ(duel.player(0).life_points, 8000);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 9950)), ActionError::None);
+    CHECK_EQ(duel.player(0).life_points, 7500);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kPotOfGreed)), ActionError::None);
+    CHECK_EQ(duel.player(0).life_points, 7000);
+    duel.set_life_points(0, 500);
+    const std::size_t hand_before = duel.player(0).hand.size();
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 9951)), ActionError::NoEffect);  // cannot pay
+    CHECK_EQ(duel.player(0).hand.size(), hand_before);
+    CHECK_EQ(duel.player(0).life_points, 500);
+}
+
+TEST(messenger_of_peace_stops_1500_atk_attackers_and_costs_100_each_own_standby) {
+    Duel duel = continuous_duel({spell(1131), vanilla(9900, 1600, 1000), vanilla(9901, 1000, 1000)}, {});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1131)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);            // T2 P1 passes
+    CHECK_EQ(duel.player(0).life_points, 8000 - 100);        // T3 standby upkeep
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9901), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::AttackLocked);  // 1600 ATK
+    CHECK_EQ(duel.attack(1, -1), ActionError::None);          // 1000 ATK is fine
+    // With 100 LP or less the card is destroyed at the next own Standby Phase.
+    CHECK_EQ(duel.enter_main2(), ActionError::None);
+    duel.set_life_points(0, 100);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK(!duel.player(0).spell_trap_zones[0].has_value());
+    CHECK_EQ(duel.player(0).graveyard.back().id, 1131);
+}
+
+TEST(insect_barrier_stops_the_opponents_insects_only) {
+    Duel duel = continuous_duel({spell(1352)}, {monster_of_race(9910, 10, 1000, 1000)});  // Insect
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1352)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9910), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::AttackLocked);
+}
+
+TEST(vengeful_bog_spirit_forbids_attacking_the_turn_a_monster_is_summoned_or_flipped) {
+    Duel duel = continuous_duel({spell(1552)}, {vanilla(9910, 1000, 1000), vanilla(9911, 1000, 1000)});
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1552)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_monster(hand_index(duel, 1, 9910), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);            // T3 P0 passes
+    CHECK_EQ(duel.change_position(0), ActionError::None);    // T4 P1: flip summon 9910
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::AttackLocked); // flipped this turn
+    CHECK_EQ(duel.enter_main2(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);            // T6 P1: it has been there since
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::None);
+}
+
+TEST(the_dark_door_allows_one_attacking_monster_per_player_and_turn) {
+    Duel duel = continuous_duel({spell(1538), vanilla(9900, 1000, 1000), vanilla(9901, 1000, 1000)}, {});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1538)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9901), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::None);
+    CHECK_EQ(duel.attack(1, -1), ActionError::AttackLocked);  // the second attacker
+}
+
+TEST(gravekeepers_servant_mills_the_attackers_deck_each_attack) {
+    Duel duel = continuous_duel({spell(1063)}, {vanilla(9910, 1000, 1000)});
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1063)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9910), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    const std::size_t deck_before = duel.player(1).deck.size();
+    const std::size_t grave_before = duel.player(1).graveyard.size();
+    CHECK_EQ(duel.attack(0, -1), ActionError::None);
+    CHECK_EQ(duel.player(1).deck.size(), deck_before - 1);
+    CHECK_EQ(duel.player(1).graveyard.size(), grave_before + 1);
+}
+
+TEST(card_of_safe_return_draws_when_a_monster_is_special_summoned_from_the_graveyard) {
+    Duel duel = continuous_duel(
+        {spell(1429), spell(kDarkHole), spell(kMonsterReborn), vanilla(9900, 1000, 1000)}, {});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1429)), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kDarkHole)), ActionError::None);  // own monster dies
+    const std::size_t deck_before = duel.player(0).deck.size();
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kMonsterReborn)), ActionError::None);
+    CHECK_EQ(duel.player(0).deck.size(), deck_before - 1);  // drew 1
+}
+
+TEST(nightmares_steelcage_locks_the_opponents_attacks_for_two_turns) {
+    Duel duel = continuous_duel({spell(1230)}, {});
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1230)), ActionError::None);
+    CHECK_EQ(duel.attack_locked_turns(1), 2);
+}
+
+// Continuous traps are set, then activated in the owner's own Main Phase.
+static void activate_set_trap_in_own_turn(Duel &duel, int zone = 0) {
+    CHECK_EQ(duel.activate_continuous_trap(zone), ActionError::TrapJustSet);  // same turn: refused
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // the rival passes
+}
+
+TEST(a_continuous_trap_flips_face_up_in_the_next_own_turn_and_is_listed_for_the_ui) {
+    Duel duel = continuous_duel({trap(1323)}, {});
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 1323)), ActionError::None);
+    CHECK(duel.set_activatable(0).empty());              // set this turn
+    activate_set_trap_in_own_turn(duel);
+    CHECK_EQ(duel.set_activatable(0), std::vector<int>{0});
+    CHECK_EQ(duel.activate_continuous_trap(4), ActionError::NoEffect);  // empty zone
+    CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);
+    CHECK(!duel.player(0).spell_trap_zones[0]->face_down);
+    CHECK(duel.set_activatable(0).empty());              // already face-up
+    check_last_activation(duel, 1, 0, 1323, Duel::ActivationKind::Trap, 0);
+}
+
+TEST(gravity_bind_stops_level_4_or_higher_attackers_on_both_sides) {
+    Duel duel = continuous_duel({trap(1323)}, {vanilla(9910, 1000, 1000, 4), vanilla(9911, 1000, 1000, 3)});
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 1323)), ActionError::None);
+    activate_set_trap_in_own_turn(duel);
+    CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9910), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::AttackLocked);  // Level 4
+}
+
+TEST(mask_of_restrict_forbids_offering_tributes) {
+    Duel duel = continuous_duel({trap(1418), vanilla(9900, 1000, 1000), vanilla(9901, 1800, 1000, 5)}, {});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 1418)), ActionError::None);
+    activate_set_trap_in_own_turn(duel);
+    CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9901), Position::Attack, {0}), ActionError::InvalidTributes);
+    CHECK(duel.monster_slot(0, 0).has_value());  // nothing was offered
+}
+
+TEST(solemn_wishes_gains_500_life_points_for_every_card_drawn) {
+    Duel duel = continuous_duel({trap(1305), spell(kPotOfGreed)}, {});
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 1305)), ActionError::None);
+    activate_set_trap_in_own_turn(duel);
+    CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);
+    const int lp = duel.player(0).life_points;
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kPotOfGreed)), ActionError::None);  // 2 cards
+    CHECK_EQ(duel.player(0).life_points, lp + 1000);
+}
+
+TEST(aqua_chorus_raises_monsters_that_share_a_name_by_500_while_it_lasts) {
+    Duel duel = continuous_duel({trap(1178), vanilla(9900, 1000, 800)}, {vanilla(9900, 1000, 800)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 1178)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1500);
+    CHECK_EQ(duel.monster_slot(1, 0)->props.def(), 1300);
+}
+
+TEST(magic_thorn_hurts_the_opponent_for_each_card_they_discard) {
+    Duel duel = continuous_duel({trap(1038), spell(1077)}, {});  // Forceful Sentry: opp discards 1
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 1038)), ActionError::None);
+    activate_set_trap_in_own_turn(duel);
+    CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1077)), ActionError::None);
+    CHECK_EQ(duel.player(1).life_points, 8000 - 500);
+}
+
+TEST(robbin_goblin_makes_the_battle_damaged_opponent_discard_a_card) {
+    Duel duel = continuous_duel({trap(1045), vanilla(9900, 1000, 1000)}, {});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 1045)), ActionError::None);
+    activate_set_trap_in_own_turn(duel);
+    CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    const std::size_t hand_before = duel.player(1).hand.size();
+    CHECK_EQ(duel.attack(0, -1), ActionError::None);
+    CHECK_EQ(duel.player(1).life_points, 8000 - 1000);
+    CHECK_EQ(duel.player(1).hand.size(), hand_before - 1);
+}
+
+TEST(light_of_intervention_turns_a_set_monster_into_a_face_up_defense_summon) {
+    Duel duel = continuous_duel({trap(1151)}, {vanilla(9910, 1000, 1000)});
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 1151)), ActionError::None);
+    activate_set_trap_in_own_turn(duel);
+    CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_monster(hand_index(duel, 1, 9910), {}), ActionError::None);
+    CHECK(!duel.monster_slot(1, 0)->face_down);
+    CHECK(duel.monster_slot(1, 0)->position == Position::Defense);
 }
 
 TEST(an_equip_can_be_put_on_a_rival_monster_and_a_dark_equip_lowers_def) {

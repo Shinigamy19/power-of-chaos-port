@@ -11,6 +11,7 @@ add_library(poc_core STATIC
     src/ai.cpp
     src/cards.cpp
     src/collection.cpp
+    src/continuous.cpp
     src/duel.cpp
     src/effects.cpp
     src/equips.cpp
