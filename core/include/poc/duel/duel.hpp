@@ -86,6 +86,13 @@ struct CardInstance {
     // Relinquished / Thousand-Eyes Restrict: the once-per-turn effect was used (the original
     // rearms a flag on every face-up copy at each turn start, 0x54bab0).
     bool effect_used_this_turn{false};
+    // Slate Warrior: it was flipped (+500 ATK/DEF while face-up).
+    bool flip_boosted{false};
+    // Slate Warrior / Electromagnetic Bagworm / Rigras Leever: how many times a monster that
+    // destroyed one of them in battle lost 500 ATK and DEF (permanent while it stays).
+    int slayer_debuff{0};
+    // The monster was flipped face-up (Spear Cretin's trigger needs it).
+    bool flipped_up{false};
 };
 
 struct PlayerState {
@@ -569,6 +576,10 @@ private:
     const HeldMonster *held_of(int side, int zone) const;
     // Relinquished: a battle that would destroy it destroys the equipped monster instead.
     bool relinquished_guard(int side, int zone);
+    // A card leaving the field forgets its field-only marks.
+    static void clear_field_marks(CardInstance &card);
+    // Slate Warrior family: the monster that destroyed one in battle loses 500 ATK/DEF.
+    void apply_slayer_debuff(int side, int zone);
     // Thousand-Eyes Restrict: no OTHER monster can attack or change position.
     bool restrict_blocks(const CardInstance &card) const;
     void check_life_points(int player);

@@ -100,6 +100,15 @@ EffectTable EffectTable::builtin() {
                        {{OpKind::LockOpponentMonster, 0, EffectTarget::Opponent}}});
     table.define(1332, {EffectTiming::OnSummonedSelf,          // Invitation to a Dark Sleep
                         {{OpKind::LockOpponentMonster, 0, EffectTarget::Opponent}}});
+    // Flip monsters of the small families (handlers 0x55d3b0 and 0x55d3e0).
+    table.define(1254, {EffectTiming::OnFlipSelf,              // Slate Warrior
+                        {{OpKind::BoostSelfOnFlip, 0, EffectTarget::Self}}});
+    table.define(1307, {EffectTiming::OnFlipSelf,              // Bubonic Vermin
+                        {{OpKind::SpecialSummonSameNameFromDeck, 3, EffectTarget::Self}}});
+    table.define(1116, {EffectTiming::OnDestroyedSelf,         // Spear Cretin (only once flipped)
+                        {{OpKind::ReviveBothGraveyards, 0, EffectTarget::Both}}});
+    table.define(1112, {EffectTiming::OnFieldIgnition,         // Karate Man
+                        {{OpKind::DoubleOwnAtk, 0, EffectTarget::Self}}});
     // Relinquished / Thousand-Eyes Restrict: take a rival monster as an equip (handler
     // 0x5587f0, filter 0x54fc20 = a monster of the opponent, any position).
     {

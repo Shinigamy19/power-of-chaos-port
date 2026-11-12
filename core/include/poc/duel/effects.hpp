@@ -348,8 +348,8 @@ enum class OpKind : std::uint8_t {
     //   Tomato DARK; 1500 ATK). The original lets the player SELECT it; the
     //   port picks the strongest. No shuffle (like SearchDeckByMaxAtk).
     SpecialSummonFromDeckByAttribute,
-    // SpecialSummonSameNameFromDeck (param 0 = face-up Attack, 1 = face-down
-    //   Defense): every card of the SAME NAME as the card whose trigger is
+    // SpecialSummonSameNameFromDeck (param bit 0 = face-down Defense instead of face-up
+    //   Attack, bit 1 = only ONE copy instead of every copy): every card of the SAME NAME as the card whose trigger is
     //   resolving is taken from the Deck while zones are free (Giant Germ,
     //   Nimble Momonga).
     SpecialSummonSameNameFromDeck,
@@ -384,6 +384,17 @@ enum class OpKind : std::uint8_t {
     //   as an equip: the source's ATK/DEF become the equipped monster's (0 when it is
     //   face-down; stat routine 0x546470, bind kind 5), see Duel::held_monster.
     EquipRivalMonster,
+    // BoostSelfOnFlip: Slate Warrior. The flipped monster gets +500 ATK and DEF while it
+    //   stays face-up (stat routine 0x546470 case 0x4e6).
+    BoostSelfOnFlip,
+    // DoubleOwnAtk: Karate Man. Once per turn the ATK doubles (0x546470 case 0x458) and the
+    //   card is destroyed at the end of the turn (0x54bdb0).
+    DoubleOwnAtk,
+    // ReviveBothGraveyards: Spear Cretin, once it was flipped and is sent to the Graveyard,
+    //   both players Special Summon 1 monster from their own Graveyard (the turn player
+    //   first). The original lets each player pick the monster and the position (handler
+    //   0x55d7a0, actions 0xe / 0xdf); the port takes the strongest, face-up in Attack.
+    ReviveBothGraveyards,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;

@@ -237,6 +237,22 @@ void Duel::sweep_circles() {
     recompute_terrain();
 }
 
+void Duel::clear_field_marks(CardInstance &card) {
+    card.flip_boosted = false;
+    card.slayer_debuff = 0;
+    card.flipped_up = false;
+    card.effect_used_this_turn = false;
+    card.attack_locked = false;
+    card.lock_side = card.lock_zone = -1;
+}
+
+void Duel::apply_slayer_debuff(int side, int zone) {
+    auto &slot = players_[side].monster_zones[zone];
+    if (!slot.has_value()) return;
+    ++slot->slayer_debuff;
+    recompute_terrain();
+}
+
 const Duel::HeldMonster *Duel::held_of(int side, int zone) const {
     for (const HeldMonster &held : held_) {
         if (held.side == side && held.zone == zone) return &held;
@@ -329,6 +345,30 @@ void Duel::recompute_equips() {
         source->props.def_stored = static_cast<std::uint16_t>(source->props.def_stored + def / 10);
         source->equip_atk += atk;
         source->equip_def += def;
+    }
+    // Slate Warrior (+500 once flipped), Karate Man (ATK doubled once its effect was used) and
+    // the -500 a monster keeps for destroying a Slate Warrior family card.
+    for (auto &side : players_) {
+        for (auto &slot : side.monster_zones) {
+            if (!slot.has_value() || slot->face_down) continue;
+            int atk = 0;
+            int def = 0;
+            if (slot->id == 1254 && slot->flip_boosted) atk = def = 500;
+            if (slot->id == 1112 && slot->effect_used_this_turn) {
+                atk += static_cast<int>(slot->props.atk_stored) * 10 - slot->temp_atk - slot->terrain_atk;
+            }
+            atk -= 500 * slot->slayer_debuff;
+            def -= 500 * slot->slayer_debuff;
+            if (atk == 0 && def == 0) continue;
+            const int atk_before = static_cast<int>(slot->props.atk_stored);
+            const int def_before = static_cast<int>(slot->props.def_stored);
+            const int atk_after = std::max(0, atk_before + atk / 10);
+            const int def_after = std::max(0, def_before + def / 10);
+            slot->props.atk_stored = static_cast<std::uint16_t>(atk_after);
+            slot->props.def_stored = static_cast<std::uint16_t>(def_after);
+            slot->equip_atk += (atk_after - atk_before) * 10;
+            slot->equip_def += (def_after - def_before) * 10;
+        }
     }
     for (const auto &side : players_) {
         for (const auto &slot : side.spell_trap_zones) {
@@ -505,6 +545,10 @@ ActionError Duel::activate_monster_effect(int zone, int choice) {
     }
     const bool rescue = !effect->ops.empty() && effect->ops.front().kind == OpKind::RescueBattleDead;
     const bool equip_rival = !effect->ops.empty() && effect->ops.front().kind == OpKind::EquipRivalMonster;
+    if (!effect->ops.empty() && effect->ops.front().kind == OpKind::DoubleOwnAtk &&
+        source->effect_used_this_turn) {
+        return ActionError::NoEffect;  // once per turn (flag 0x1000, precondition 0x552610)
+    }
     if (equip_rival) {
         // Once per turn, and only while nothing is equipped (precondition 0x5529b0).
         if (source->effect_used_this_turn || held_of(current_, zone) != nullptr) {
@@ -557,6 +601,10 @@ std::vector<std::pair<int, int>> Duel::monster_activatable(int player) const {
         if (!requirement_met(player, effect->requirement)) continue;
         if (!effect->ops.empty() && effect->ops.front().kind == OpKind::EquipRivalMonster &&
             (slot->effect_used_this_turn || held_of(player, z) != nullptr)) {
+            continue;
+        }
+        if (!effect->ops.empty() && effect->ops.front().kind == OpKind::DoubleOwnAtk &&
+            slot->effect_used_this_turn) {
             continue;
         }
         int count = 0;
@@ -612,6 +660,9 @@ void Duel::lose_battle_life(int player, int amount) {
         players_[player].hand.erase(players_[player].hand.begin() + static_cast<long>(index));
     }
 }
+
+// Slate Warrior, Electromagnetic Bagworm, Rigras Leever (ids 0x4e6..0x4e8, 0x575065).
+static bool is_slate_family(std::uint16_t id) { return id >= 1254 && id <= 1256; }
 
 // Graveyard indices of the monsters a spirit can remove from play (its Attribute).
 static std::vector<std::size_t> spirit_pool(const PlayerState &state, const SpiritRule &rule) {
@@ -686,6 +737,13 @@ ActionError Duel::end_turn() {
     // because the owner only acts in its own turn.
     for (auto &slot : players_[current_].spell_trap_zones) {
         if (slot.has_value()) slot->set_this_turn = false;
+    }
+    // Karate Man whose effect was used is destroyed at the end of the turn (0x54bdb0).
+    for (int z = 0; z < 5; ++z) {
+        const auto &slot = players_[current_].monster_zones[z];
+        if (slot.has_value() && !slot->face_down && slot->id == 1112 && slot->effect_used_this_turn) {
+            destroy_monster(current_, z);
+        }
     }
     for (auto &side : players_) {  // Reinforcements / Castle Walls end here
         for (auto &slot : side.monster_zones) {
@@ -898,6 +956,7 @@ ActionError Duel::change_position(int zone) {
         slot->position = Position::Attack;  // flip summons into attack
         slot->position_changed_this_turn = true;
         slot->flip_summoned_this_turn = true;
+        slot->flipped_up = true;
         recompute_terrain();
         // The OnFlipSelf effect resolves IMMEDIATELY - no response window
         // (documented simplification: effects in this engine never have a
@@ -916,7 +975,11 @@ ActionError Duel::change_position(int zone) {
                     window_.flip_card_id = slot->id;
                     return ActionError::None;  // choose_flip_target resolves it
                 }
+                effect_zone_ = zone;
+                effect_source_id_ = slot->id;
                 resolve_effect(current_, *effect);
+                effect_zone_ = -1;
+                effect_source_id_ = 0;
             }
         }
         // A destroy op inside the flip effect may have queued self-triggers
@@ -959,6 +1022,8 @@ void Duel::destroy_monster(int player, int zone, bool by_battle) {
     PlayerState &state = players_[player];
     CardInstance destroyed = *state.monster_zones[zone];
     strip_temp_bonus(destroyed);
+    const bool was_flipped = destroyed.flipped_up;
+    clear_field_marks(destroyed);
     // T4 batch 6: a controlled monster goes to its OWNER's graveyard and its
     // destroyed-trigger belongs to the owner too.
     const int owner = destroyed.original_owner >= 0 ? destroyed.original_owner : player;
@@ -974,7 +1039,9 @@ void Duel::destroy_monster(int player, int zone, bool by_battle) {
     // action finishes (uniform for battle and effect destruction).
     if (effects_ != nullptr) {
         const CardEffect *effect = effects_->find(destroyed.id);
-        if (effect != nullptr &&
+        // Spear Cretin only triggers once it was flipped (0x55d7a0).
+        const bool needs_flip = destroyed.id == 1116 && !was_flipped;
+        if (effect != nullptr && !needs_flip &&
             (effect->timing == EffectTiming::OnDestroyedSelf ||
              (by_battle && effect->timing == EffectTiming::OnBattleDestroyedSelf))) {
             self_triggers_.push_back({owner, destroyed.id});
@@ -1515,7 +1582,8 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                                                  [&](const CardInstance &c) {
                                                      return c.id == effect_source_id_;
                                                  });
-                        if (same == state.deck.end() || !place(same, op.param == 1)) break;
+                        if (same == state.deck.end() || !place(same, (op.param & 1) != 0)) break;
+                        if ((op.param & 2) != 0) break;  // Bubonic Vermin: only 1 copy
                     }
                 }
                 break;
@@ -1547,6 +1615,7 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                     CardInstance offered = *players_[owner].monster_zones[z];
                     last_offered_atk_ += offered.props.atk();
                     strip_temp_bonus(offered);
+                    clear_field_marks(offered);
                     const int grave_owner = offered.original_owner >= 0 ? offered.original_owner : owner;
                     offered.original_owner = -1;
                     players_[grave_owner].graveyard.push_back(offered);
@@ -1567,6 +1636,48 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                     }
                 }
                 if (best >= 0) apply_monster_lock(owner, side, best);
+                break;
+            }
+            case OpKind::ReviveBothGraveyards: {
+                // The turn player first, then the other one; each takes its strongest
+                // Graveyard monster while a zone is free.
+                for (int turn = 0; turn < 2; ++turn) {
+                    const int side = turn == 0 ? current_ : 1 - current_;
+                    PlayerState &state = players_[side];
+                    auto best = state.graveyard.end();
+                    for (auto it = state.graveyard.begin(); it != state.graveyard.end(); ++it) {
+                        if (!it->props.is_monster()) continue;
+                        if (best == state.graveyard.end() || it->props.atk() > best->props.atk()) best = it;
+                    }
+                    int zone = -1;
+                    for (int z = 0; z < 5 && zone < 0; ++z) {
+                        if (!state.monster_zones[z].has_value()) zone = z;
+                    }
+                    if (best == state.graveyard.end() || zone < 0) continue;
+                    CardInstance revived = *best;
+                    state.graveyard.erase(best);
+                    revived.face_down = false;
+                    revived.position = Position::Attack;
+                    revived.set_this_turn = false;
+                    revived.summoned_this_turn = true;
+                    revived.position_changed_this_turn = false;
+                    revived.attacked_this_turn = false;
+                    revived.special_summoned = true;
+                    state.monster_zones[zone] = revived;
+                }
+                recompute_terrain();
+                break;
+            }
+            case OpKind::BoostSelfOnFlip: {
+                if (effect_zone_ < 0 || !players_[owner].monster_zones[effect_zone_].has_value()) break;
+                players_[owner].monster_zones[effect_zone_]->flip_boosted = true;
+                recompute_terrain();
+                break;
+            }
+            case OpKind::DoubleOwnAtk: {
+                if (effect_zone_ < 0 || !players_[owner].monster_zones[effect_zone_].has_value()) break;
+                players_[owner].monster_zones[effect_zone_]->effect_used_this_turn = true;
+                recompute_terrain();
                 break;
             }
             case OpKind::EquipRivalMonster: {
@@ -2721,6 +2832,7 @@ void Duel::resolve_attack_damage(int attacker, int my_zone, int opponent_zone) {
     if (target_slot->face_down) {
         flipped = true;
         target_slot->face_down = false;
+        target_slot->flipped_up = true;
         target_slot->position = Position::Defense;
         recompute_terrain();  // its DEF counts the terrain in the battle that follows
         if (effects_ != nullptr) {
@@ -2744,7 +2856,11 @@ void Duel::resolve_attack_damage(int attacker, int my_zone, int opponent_zone) {
                     window_.flip_attacker_atk = attacker_atk;
                     return;
                 }
+                effect_zone_ = opponent_zone;
+                effect_source_id_ = target_slot->id;
                 resolve_effect(target_player, *flip);
+                effect_zone_ = -1;
+                effect_source_id_ = 0;
             }
         }
     }
@@ -2755,6 +2871,7 @@ void Duel::return_monster_to_hand(int side, int zone) {
     PlayerState &target = players_[side];
     CardInstance bounced = *target.monster_zones[zone];
     strip_temp_bonus(bounced);
+    clear_field_marks(bounced);
     // T4 batch 6: a controlled monster returns to its OWNER's hand.
     const int hand_owner = bounced.original_owner >= 0 ? bounced.original_owner : side;
     bounced.original_owner = -1;
@@ -2818,8 +2935,10 @@ void Duel::battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
     if (target_defense) {
         const int target_def = target_slot->props.def();
         if (attacker_atk > target_def) {
+            const bool slayed = is_slate_family(target_slot->id);
             if (!relinquished_guard(target_player, opponent_zone)) {
                 destroy_monster(target_player, opponent_zone, true);
+                if (slayed) apply_slayer_debuff(attacker, my_zone);
             }
         } else if (attacker_atk < target_def && !attacker_gone) {
             // Nobody is destroyed: the ATTACKER's controller pays the gap
@@ -2835,8 +2954,10 @@ void Duel::battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
             // inflicted on the attacker's controller (text; the exe routine was not read).
             const bool reflects = held_of(target_player, opponent_zone) != nullptr &&
                                   target_slot->id == 730;
+            const bool slayed = is_slate_family(target_slot->id);
             if (!relinquished_guard(target_player, opponent_zone)) {
                 destroy_monster(target_player, opponent_zone, true);
+                if (slayed) apply_slayer_debuff(attacker, my_zone);
             }
             lose_battle_life(target_player, attacker_atk - target_atk);
             if (reflects) {
@@ -2845,7 +2966,9 @@ void Duel::battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
             }
             check_life_points(target_player);
         } else if (attacker_atk < target_atk) {
+            const bool slayed = is_slate_family(attacker_side.monster_zones[my_zone]->id);
             destroy_monster(attacker, my_zone, true);
+            if (slayed) apply_slayer_debuff(target_player, opponent_zone);
             lose_battle_life(attacker, target_atk - attacker_atk);
             check_life_points(attacker);
         } else {

@@ -4108,3 +4108,111 @@ TEST(thousand_eyes_restrict_stops_the_other_monsters_from_attacking_or_changing_
     CHECK_EQ(duel.attack(0, -1), ActionError::AttackLocked);          // the vanilla monster
     CHECK_EQ(duel.attack(1, -1), ActionError::None);                  // Restrict itself may attack
 }
+
+// Small flip families: Slate Warrior, Karate Man, Bubonic Vermin.
+TEST(slate_warrior_gets_500_when_flipped_and_a_monster_that_destroys_it_loses_500) {
+    Duel duel = relinquished_duel({monster_with(1254, Attribute::Dark, 4, 7, 1900, 400)},
+                                  {vanilla(9906, 2500, 900)});
+    // Flipped: +500 ATK and DEF.
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 1254), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 2400);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 900);
+    // Never flipped (summoned face-up): no bonus, and its destroyer is weakened.
+    Duel plain = relinquished_duel({monster_with(1254, Attribute::Dark, 4, 7, 1900, 400)},
+                                   {vanilla(9906, 2500, 900)});
+    CHECK_EQ(plain.normal_summon(hand_index(plain, 0, 1254), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(plain.monster_slot(0, 0)->props.atk(), 1900);
+    CHECK_EQ(plain.end_turn(), ActionError::None);
+    CHECK_EQ(plain.normal_summon(hand_index(plain, 1, 9906), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(plain.enter_battle(), ActionError::None);
+    CHECK_EQ(plain.attack(0, 0), ActionError::None);
+    CHECK(!plain.monster_slot(0, 0).has_value());
+    CHECK_EQ(plain.monster_slot(1, 0)->props.atk(), 2000);
+    CHECK_EQ(plain.monster_slot(1, 0)->props.def(), 400);
+}
+
+TEST(karate_man_doubles_its_atk_once_per_turn_and_is_destroyed_at_the_end_of_the_turn) {
+    Duel duel = relinquished_duel({monster_with(1112, Attribute::Earth, 4, 15, 1000, 1000)}, {});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 1112), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.monster_activatable(0), (std::vector<std::pair<int, int>>{{0, 0}}));
+    CHECK_EQ(duel.activate_monster_effect(0), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 2000);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1000);
+    CHECK(duel.monster_activatable(0).empty());
+    CHECK_EQ(duel.activate_monster_effect(0), ActionError::NoEffect);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK(!duel.monster_slot(0, 0).has_value());
+    CHECK_EQ(duel.player(0).graveyard.back().id, 1112);
+}
+
+TEST(a_karate_man_that_never_used_its_effect_survives_the_turn) {
+    Duel duel = relinquished_duel({monster_with(1112, Attribute::Earth, 4, 15, 1000, 1000)}, {});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 1112), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK(duel.monster_slot(0, 0).has_value());
+}
+
+TEST(bubonic_vermin_flip_brings_only_one_copy_face_down_in_defense) {
+    const CardInstance vermin = monster_with(1307, Attribute::Earth, 3, 4, 900, 600);
+    // One copy in the opening hand, two behind five other cards (in the Deck).
+    Duel duel = relinquished_duel({vermin, spell(9990), spell(9990), spell(9990), spell(9990), spell(9990),
+                                   vermin, vermin}, {});
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 1307), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::None);  // flip
+    int on_field = 0;
+    for (int z = 0; z < 5; ++z) on_field += duel.monster_slot(0, z).has_value() ? 1 : 0;
+    CHECK_EQ(on_field, 2);                                 // the flipped one plus ONE copy
+    CHECK(duel.monster_slot(0, 1)->face_down);
+    CHECK(duel.monster_slot(0, 1)->position == Position::Defense);
+}
+
+TEST(spear_cretin_revives_a_monster_for_each_player_once_it_was_flipped_and_destroyed) {
+    // P0 sets Spear Cretin, flips it, and the rival destroys it in battle.
+    std::vector<CardInstance> d0 = {monster_with(1116, Attribute::Dark, 3, 5, 500, 500), vanilla(9910, 1200, 800)};
+    d0.insert(d0.end(), 38, spell(9990));
+    std::vector<CardInstance> d1 = {vanilla(9906, 2500, 900), vanilla(9911, 1700, 700)};
+    d1.insert(d1.end(), 38, spell(9991));
+    Duel duel = make_duel(std::move(d0), std::move(d1), &test_table());
+    // Give each side a monster in its Graveyard: P0 summons 9910, P1 kills it.
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9910), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9911), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);  // 1700 into 1200: 9910 dies
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 1116), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9906), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::None);  // flip: nothing happens yet
+    CHECK(!duel.trigger_window_open());
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(1, 0), ActionError::None);        // 2500 into Cretin: it is destroyed
+    CHECK(duel.trigger_window_open());
+    CHECK_EQ(duel.activate_self_trigger(), ActionError::None);
+    // P0 got 9910 back (the strongest of its Graveyard besides Cretin itself: Cretin 500 < 1200).
+    bool p0_has_9910 = false;
+    for (int z = 0; z < 5; ++z) {
+        const auto &slot = duel.monster_slot(0, z);
+        if (slot.has_value() && slot->id == 9910) p0_has_9910 = true;
+    }
+    CHECK(p0_has_9910);
+}
+
+TEST(spear_cretin_destroyed_without_ever_being_flipped_does_nothing) {
+    Duel duel = relinquished_duel({monster_with(1116, Attribute::Dark, 3, 5, 500, 500)},
+                                  {vanilla(9906, 2500, 900)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 1116), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9906), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK(!duel.monster_slot(0, 0).has_value());
+    CHECK(!duel.trigger_window_open());
+}
