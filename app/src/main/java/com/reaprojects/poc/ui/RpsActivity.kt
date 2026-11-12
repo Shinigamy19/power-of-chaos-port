@@ -65,6 +65,20 @@ class RpsActivity : PortActivity() {
     private var eyeViews: List<ImageView> = emptyList()
     private var labelView: ImageView? = null
     private lateinit var handsRow: List<ImageView>
+    private val carousel = RpsCarousel()
+    private var handArt: Map<RpsPresenter.Hand, List<Bitmap?>> = emptyMap()
+    private var lastTick = 0L
+    private var heldTile = -1
+    private var pickedTile = -1
+    private val tick = object : Runnable {
+        override fun run() {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (lastTick != 0L) carousel.step((now - lastTick) / 1000f)
+            lastTick = now
+            layoutRows()
+            mainHandler.postDelayed(this, TICK_MS)
+        }
+    }
     private lateinit var revealPanel: android.view.View
     private lateinit var playerReveal: ImageView
     private lateinit var aiReveal: ImageView
@@ -118,11 +132,13 @@ class RpsActivity : PortActivity() {
         playJankenBgm()
         buildUi()
         mainHandler.postDelayed(blink, EYE_PERIOD_MS)
+        mainHandler.postDelayed(tick, TICK_MS)
     }
 
     override fun onDestroy() {
         super.onDestroy()
         mainHandler.removeCallbacks(blink)
+        mainHandler.removeCallbacks(tick)
         mainHandler.removeCallbacks(advance)
         bgmPlayer?.release()
         bgmPlayer = null
@@ -191,37 +207,29 @@ class RpsActivity : PortActivity() {
         }
 
         // S21.10/T81: four eye slots, measured off the original's pick grid.
-        eyeViews = RpsFrame.eyes.map { slot ->
-            val view = aspectImage(slot)
+        eyeViews = (0 until ROW_TILES).map {
+            val view = rowTile(RpsFrame.eyes[0])
             view.contentDescription = "Ojos del rival"
             chrome.load("janken/jya_eye_1")?.let(view::setImageBitmap)
             view
         }
 
-        // The measured four-tile hand row: the two scissors slots
-        // (`jya_cyo_1` / `jya_cyo_2`) map to the SAME gesture, which is what
-        // the capture shows (two scissors tiles framing paper and rock).
-        val handTiles = listOf(
-            RpsPresenter.Hand.SCISSORS to "janken/jya_cyo_1",
-            RpsPresenter.Hand.PAPER to "janken/jya_pa_1",
-            RpsPresenter.Hand.ROCK to "janken/jya_gu_1",
-            RpsPresenter.Hand.SCISSORS to "janken/jya_cyo_2",
-        )
-        handsRow = handTiles.mapIndexed { index, tile ->
-            val (hand, artPath) = tile
-            val slot = RpsFrame.hands[index]
-            val art = chrome.load(artPath)
-            val view = aspectImage(slot)
-            view.contentDescription = handLabel(hand)
+        // The original's hand row is a CAROUSEL: tiles scroll left forever,
+        // repeating paper / rock / scissors ([RpsCarousel]); the tile under the
+        // finger lights up (`_2`) and a press (`_3`) picks its hand.
+        handArt = mapOf(
+            RpsPresenter.Hand.PAPER to HAND_ART_PA,
+            RpsPresenter.Hand.ROCK to HAND_ART_GU,
+            RpsPresenter.Hand.SCISSORS to HAND_ART_CYO,
+        ).mapValues { (_, base) -> (1..3).map { chrome.load(base + it) } }
+        handsRow = (0 until ROW_TILES).map { index ->
+            val view = rowTile(RpsFrame.hands[0])
             view.isClickable = true
-            if (art != null) {
-                view.setImageBitmap(art)
-            } else {
-                view.setBackgroundColor(0xFF2E3B30.toInt())
-            }
-            view.setOnClickListener { onPick(hand) }
+            view.setOnTouchListener { _, ev -> onTileTouch(index, ev) }
+            view.setOnHoverListener { _, ev -> onTileHover(index, ev) }
             view
         }
+        layoutRows()
 
         // S21.8/T79: the measured black backdrop of the reveal screen sits
         // BEHIND both hands, so it has to be added first.
@@ -274,6 +282,16 @@ class RpsActivity : PortActivity() {
         }
     }
 
+    /**
+     * A scrolling-row tile: stretched to the full 200 px pitch so neighbours
+     * touch like the original's (aspect-locking would open gaps).
+     */
+    private fun rowTile(slot: FrameRect): ImageView {
+        val view = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
+        frameContainer.addView(view, frameParams(slot.left, slot.top, RpsCarousel.TILE, slot.height))
+        return view
+    }
+
     /** Aspect-locked art view (sprites keep their proportions under L38). */
     private fun aspectImage(slot: FrameRect): ImageView {
         val view = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
@@ -302,15 +320,83 @@ class RpsActivity : PortActivity() {
 
     // ------------------------------------------------------------- flow
 
+    /** Places both scrolling rows and refreshes each tile's art. */
+    private fun layoutRows() {
+        val shift = carousel.shift()
+        handsRow.forEachIndexed { k, view ->
+            view.translationX = k * RpsCarousel.TILE - shift
+            val hand = carousel.handAt(k)
+            val level = when (k) {
+                pickedTile -> 2
+                heldTile -> 1
+                else -> 0
+            }
+            val art = handArt[hand]?.get(level)
+            if (art != null && view.tag !== art) {
+                view.setImageBitmap(art)
+                view.tag = art
+            }
+            view.contentDescription = handLabel(hand)
+        }
+        eyeViews.forEachIndexed { k, view ->
+            view.translationX = (k - 1) * RpsCarousel.TILE + shift
+        }
+    }
+
+    private fun onTileHover(index: Int, ev: android.view.MotionEvent): Boolean {
+        if (phase != Phase.PICK) return false
+        when (ev.actionMasked) {
+            android.view.MotionEvent.ACTION_HOVER_ENTER, android.view.MotionEvent.ACTION_HOVER_MOVE -> {
+                heldTile = index
+                carousel.hold(true)
+            }
+            android.view.MotionEvent.ACTION_HOVER_EXIT -> {
+                if (heldTile == index) heldTile = -1
+                carousel.hold(false)
+            }
+        }
+        return true
+    }
+
+    private fun onTileTouch(index: Int, ev: android.view.MotionEvent): Boolean {
+        if (phase != Phase.PICK) return false
+        when (ev.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                heldTile = index
+                carousel.hold(true)
+            }
+            android.view.MotionEvent.ACTION_UP -> {
+                val view = handsRow[index]
+                val inside = ev.x in 0f..view.width.toFloat() && ev.y in 0f..view.height.toFloat()
+                heldTile = -1
+                carousel.hold(false)
+                if (inside) {
+                    pickedTile = index
+                    onPick(carousel.handAt(index))
+                }
+            }
+            android.view.MotionEvent.ACTION_CANCEL -> {
+                heldTile = -1
+                carousel.hold(false)
+            }
+        }
+        return true
+    }
+
     private fun onPick(hand: RpsPresenter.Hand) {
         if (phase != Phase.PICK) return
         playJankenCue(JankenSound.PICK)
         when (val outcome = presenter.play(hand)) {
             is RpsPresenter.Outcome.Tie -> {
                 // The original re-prompts on the same screen, no result art.
+                pickedTile = -1
+                carousel.resume()
                 status.text = "¡Empate! Elige de nuevo."
             }
-            is RpsPresenter.Outcome.Decided -> showReveal(hand, outcome)
+            is RpsPresenter.Outcome.Decided -> {
+                carousel.stop()
+                showReveal(hand, outcome)
+            }
         }
     }
 
@@ -453,6 +539,14 @@ class RpsActivity : PortActivity() {
         /** Eye blink order over `jya_eye_1..3` (open, half, closed, half). */
         private val EYE_LOOP = intArrayOf(1, 1, 2, 3, 2)
         private const val EYE_PERIOD_MS = 280L
+
+        /** Scroll refresh (~60 fps) and tiles per row (4 visible + 1 wrapping). */
+        private const val TICK_MS = 16L
+        private const val ROW_TILES = 5
+
+        private const val HAND_ART_PA = "janken/jya_pa_"
+        private const val HAND_ART_GU = "janken/jya_gu_"
+        private const val HAND_ART_CYO = "janken/jya_cyo_"
 
         /** Time on the reveal before the turn-order screen. */
         private const val CHOICE_DELAY_MS = 2200L
