@@ -87,6 +87,8 @@ class PvpHostSession(
 
     override fun activateSelf() = localIntent(DuelController.KIND_ACTIVATE_SELF, 0, 0)
 
+    override fun activateSet(zone: Int) = localIntent(DuelController.KIND_ACTIVATE_SET, zone, 0)
+
     override fun chooseFlipTarget(choice: Int) =
         localIntent(DuelController.KIND_FLIP_TARGET, choice, 0)
 

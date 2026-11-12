@@ -81,6 +81,7 @@
 // "activate_trap"  window owner's s/t zone  choice (Reinforcements/Castle Walls/Two-Pronged picks)
 // "activate_self"  -                    -    (T120: OnDestroyedSelf window)
 // "flip_target"    choice               -    (OnFlipSelf window; see Duel::choose_flip_target)
+// "activate_set"   own s/t zone         -    (Duel::activate_continuous_trap)
 // "resolve_window" -                    -
 // "end_turn"       -                    -
 // Returns 0 (ActionErrors::None) on success, the ActionError ordinal
@@ -841,6 +842,14 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
         }
         json += "]";
     }
+    json += "]";
+    // Own set continuous traps that can be activated right now (Gravity Bind...).
+    json += ",\"set_activatable\":[";
+    const std::vector<int> set_zones = duel.set_activatable(viewer);
+    for (std::size_t i = 0; i < set_zones.size(); ++i) {
+        if (i > 0) json += ",";
+        json += std::to_string(set_zones[i]);
+    }
     json += "]}}";
 }
 
@@ -920,6 +929,9 @@ Java_com_reaprojects_poc_engine_NativeEngine_action(JNIEnv *env, jobject /* this
     } else if (k == "activate_self") {
         // T120: the window owner activates the queued destroyed-card effect.
         error = duel.activate_self_trigger();
+    } else if (k == "activate_set") {
+        // A set continuous trap flipped face-up in the owner's Main Phase.
+        error = duel.activate_continuous_trap(a);
     } else if (k == "flip_target") {
         // 1 + side * 5 + zone (side 0 = the window owner's field), 0 = default.
         error = duel.choose_flip_target(a);

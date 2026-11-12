@@ -85,6 +85,8 @@ data class CanAct(
      * `1 + side * 5 + zone` (side 0 = own); empty for every other card.
      */
     val handTargets: List<List<Int>> = emptyList(),
+    /** Own spell/trap zones holding a set continuous trap that can be activated now. */
+    val setActivatable: List<Int> = emptyList(),
 ) {
     companion object {
         val NONE = CanAct()
@@ -227,6 +229,8 @@ data class DuelState(
                     handTargets = (canAct["hand_targets"] as? List<*>)?.map { row ->
                         (row as? List<*>)?.mapNotNull { (it as? Number)?.toInt() } ?: emptyList()
                     } ?: emptyList(),
+                    setActivatable = (canAct["set_activatable"] as? List<*>)
+                        ?.mapNotNull { (it as? Number)?.toInt() } ?: emptyList(),
                 ),
             )
         }

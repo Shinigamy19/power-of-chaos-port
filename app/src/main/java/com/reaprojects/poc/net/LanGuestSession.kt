@@ -67,6 +67,8 @@ class LanGuestSession(
 
     override fun activateSelf() = act(DuelController.KIND_ACTIVATE_SELF, 0, 0)
 
+    override fun activateSet(zone: Int) = act(DuelController.KIND_ACTIVATE_SET, zone, 0)
+
     override fun chooseFlipTarget(choice: Int) = act(DuelController.KIND_FLIP_TARGET, choice, 0)
 
     override fun endTurn() = act(DuelController.KIND_END_TURN, 0, 0)

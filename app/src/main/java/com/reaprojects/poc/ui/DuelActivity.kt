@@ -1463,7 +1463,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 }
                 exitModes()
             }
-            else -> if (item.id.startsWith("${PopupPresenter.ACTION_ACTIVATE_TRAP}:")) {
+            else -> if (item.id.startsWith("$ACTION_ACTIVATE_SET:")) {
+                controller.activateSet(item.id.substringAfterLast(':').toInt())
+            } else if (item.id.startsWith("${PopupPresenter.ACTION_ACTIVATE_TRAP}:")) {
                 activateTrapFromWindow(item.id.substringAfterLast(':').toInt())
             } else if (RevivePresenter.parsePick(item.id) != null) {
                 // Monster Reborn, step 2: the position of the picked monster.
@@ -1932,6 +1934,15 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             changeMode && player == 0 && monsterRow -> {
                 controller.changePos(zone)
                 exitModes()
+            }
+            player == 0 && !monsterRow && !state.over && zone in state.canAct.setActivatable -> {
+                // A set continuous trap (Gravity Bind...): "Activar" on the card.
+                updateDetail(state.st[0].getOrNull(zone)?.let { catalogById[it.id] })
+                showPopup(
+                    DuelFrame.zoneRect(0, zone, monsterRow = false),
+                    listOf(PopupItem("$ACTION_ACTIVATE_SET:$zone", "Activar", true)),
+                    bubbleStyle = true,
+                )
             }
             player == 0 && monsterRow && !state.over -> {
                 // Original interaction: tap your monster -> contextual
@@ -2591,6 +2602,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             "attack" -> controller.attack(a, b)
             "change_pos" -> controller.changePos(a)
             "activate_trap" -> controller.activateTrap(a, b)
+            "activate_set" -> controller.activateSet(a)
             "flip_target" -> controller.chooseFlipTarget(a)
             "resolve_window" -> controller.resolveWindow()
             "end_turn" -> controller.endTurn()
@@ -3681,6 +3693,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
         const val EXTRA_AI_LEVEL = "ai_level"
         private const val KIND_SUMMON_WINDOW = "summon"
+        private const val ACTION_ACTIVATE_SET = "act_set"
         const val EXTRA_FULL_DECK = "full_deck"
 
         /**

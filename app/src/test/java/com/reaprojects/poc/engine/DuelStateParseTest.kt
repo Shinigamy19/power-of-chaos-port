@@ -55,6 +55,13 @@ class DuelStateParseTest {
     }
 
     @Test
+    fun `set continuous traps default to none and parse as zones`() {
+        assertEquals(emptyList<Int>(), DuelState.parse(sample).canAct.setActivatable)
+        val withSet = sample.replace("\"end_turn\":true}", "\"end_turn\":true,\"set_activatable\":[0,3]}")
+        assertEquals(listOf(0, 3), DuelState.parse(withSet).canAct.setActivatable)
+    }
+
+    @Test
     fun `parses every documented field`() {
         val s = DuelState.parse(sample)
         assertEquals("battle", s.phase)
