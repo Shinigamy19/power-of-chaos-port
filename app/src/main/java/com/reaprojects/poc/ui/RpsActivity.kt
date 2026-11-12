@@ -131,6 +131,8 @@ class RpsActivity : PortActivity() {
         }
         playJankenBgm()
         buildUi()
+        // Coming from the speech: blinds dissolve (no-op otherwise).
+        root.post { BlindsTransition.play(this) }
         mainHandler.postDelayed(tick, TICK_MS)
     }
 

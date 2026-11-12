@@ -42,8 +42,12 @@ class StartActivity : PortActivity() {
     private var eyeViews: List<ImageView> = emptyList()
     private var mouthViews: List<ImageView> = emptyList()
 
-    private var line = 0
+    private var line = StartTimeline.pickLine()
     private var talkStep = 0
+    private var bustGroup: List<View> = emptyList()
+    private var raysView: ImageView? = null
+    private var sceneStart = 0L
+    private var leaving = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val talk = object : Runnable {
@@ -69,12 +73,38 @@ class StartActivity : PortActivity() {
             Games.chromeDir(game),
         )
         buildUi()
+        sceneStart = android.os.SystemClock.uptimeMillis()
+        playEntrance()
         mainHandler.postDelayed(talk, TALK_PERIOD_MS)
+        mainHandler.postDelayed(rays, StartTimeline.RAYS_FROM_MS)
+        mainHandler.postDelayed({ advance() }, StartTimeline.TOTAL_MS)
+    }
+
+    /** The bust slides in from the right, then the bubble pops. */
+    private fun playEntrance() {
+        bustGroup.forEach {
+            it.translationX = StartTimeline.SLIDE_TRAVEL
+            it.animate().translationX(0f).setDuration(StartTimeline.SLIDE_MS)
+                .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        }
+        bubbleView.visibility = View.INVISIBLE
+        mainHandler.postDelayed({ bubbleView.visibility = View.VISIBLE }, StartTimeline.BUBBLE_AT_MS)
+    }
+
+    /** Burst rays blink on/off at the end of the speech (measured cadence). */
+    private val rays = object : Runnable {
+        override fun run() {
+            val elapsed = android.os.SystemClock.uptimeMillis() - sceneStart
+            raysView?.visibility = if (StartTimeline.raysOn(elapsed)) View.VISIBLE else View.INVISIBLE
+            mainHandler.postDelayed(this, StartTimeline.RAY_HALF_PERIOD_MS)
+        }
     }
 
     override fun onDestroy() {
         super.onDestroy()
         mainHandler.removeCallbacks(talk)
+        mainHandler.removeCallbacks(rays)
+        mainHandler.removeCallbacksAndMessages(null)
     }
 
     // ------------------------------------------------------------ layout
@@ -91,8 +121,8 @@ class StartActivity : PortActivity() {
 
         // Script order: bg, bg2, bust, eyes, mouth, serifu (+ ready).
         addLayer(StartFrame.bg(game), null)
-        StartFrame.bg2(game)?.let { addLayer(it, null) }
-        addLayer(StartFrame.bust(game), StartFrame.bustKey(game))
+        raysView = StartFrame.bg2(game)?.let { addLayer(it, null) }?.also { if (game == "yugi") it.visibility = View.INVISIBLE }
+        val bustView = addLayer(StartFrame.bust(game), StartFrame.bustKey(game))
 
         // ONE view per feature; the talk loop swaps its bitmap+rect per
         // frame (each script frame carries its own coords), so no stale
@@ -100,6 +130,7 @@ class StartActivity : PortActivity() {
         eyeViews = StartFrame.eyes(game).firstOrNull()?.let { listOf(addLayer(it, null)) } ?: emptyList()
         mouthViews = StartFrame.mouth(game).firstOrNull()?.let { listOf(addLayer(it, null)) } ?: emptyList()
 
+        bustGroup = listOf<View>(bustView) + eyeViews + mouthViews
         bubbleView = addLayer(StartFrame.bubble(game, line), ChromeArt.GREEN_KEY)
         StartFrame.ready(game)?.let { addLayer(it, null) }
 
@@ -147,17 +178,15 @@ class StartActivity : PortActivity() {
         }
     }
 
+    /** One speech only: when it ends (or on a tap) blinds dissolve into the janken. */
     private fun advance() {
-        val next = StartFrame.nextLine(line) ?: run {
-            mainHandler.removeCallbacks(talk)
-            RpsActivity.start(this, game, aiLevel, fullDeck)
-            finish()
-            return
-        }
-        line = next
-        chrome.loadKeyed(StartFrame.bubble(game, line).path, ChromeArt.GREEN_KEY)?.let {
-            bubbleView.setImageBitmap(it)
-        }
+        if (leaving) return
+        leaving = true
+        mainHandler.removeCallbacksAndMessages(null)
+        BlindsTransition.hold(BlindsTransition.capture(root))
+        RpsActivity.start(this, game, aiLevel, fullDeck)
+        finish()
+        overridePendingTransition(0, 0)
     }
 
     // --------------------------------------------------------- transform
