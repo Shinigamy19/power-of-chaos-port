@@ -183,7 +183,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     // The original's "GUARDAR" window (deck_c/replay_s/w_replay_s.bmp, 386x221).
     private lateinit var replaySaveWindow: ImageView
     private lateinit var replaySaveName: android.widget.EditText
-    private lateinit var replaySaveList: android.widget.TextView
+    private lateinit var replaySaveList: android.widget.ScrollView
+    private lateinit var replaySaveRows: android.widget.LinearLayout
     private lateinit var replaySaveOk: View
     private lateinit var replaySaveCancel: View
     private var replaySaveOpen = false
@@ -1122,10 +1123,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             isClickable = true; isFocusable = false
         }
         frameContainer.addView(replaySaveWindow, frameLayout(207f, 190f, 386f, 221f))
-        replaySaveList = android.widget.TextView(this).apply {
-            setTextColor(Color.rgb(250, 235, 190))
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 13f)
-            maxLines = 7; visibility = View.GONE
+        // The saved replays: scrollable, a tap copies the name into the field.
+        replaySaveRows = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL }
+        replaySaveList = android.widget.ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            visibility = View.GONE
+            addView(replaySaveRows)
         }
         frameContainer.addView(replaySaveList, frameLayout(280f, 236f, 214f, 100f))
         replaySaveName = android.widget.EditText(this).apply {
@@ -2282,7 +2285,18 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         replaySaveWindow.setImageBitmap(chromeArt.loadKeyed("deck_c/replay_s/w_replay_s", REPLAY_MATTE))
         val names = replayDir().listFiles { f -> f.name.startsWith(ReplayName.PREFIX) && f.name.endsWith(ReplayName.SUFFIX) }
             ?.sortedBy { it.name }?.map { ReplayName.label(it.name) }.orEmpty()
-        replaySaveList.text = names.joinToString("\n")
+        replaySaveRows.removeAllViews()
+        for (name in names) {
+            replaySaveRows.addView(
+                android.widget.TextView(this).apply {
+                    text = name
+                    setTextColor(Color.rgb(250, 235, 190))
+                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 13f)
+                    setPadding(2, 3, 2, 3)
+                    setOnClickListener { replaySaveName.setText(name) }
+                },
+            )
+        }
         replaySaveName.setText("")
         hideReplayDialog()
         for (v in arrayOf(replaySaveWindow, replaySaveList, replaySaveName, replaySaveOk, replaySaveCancel)) {
