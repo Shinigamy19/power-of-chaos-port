@@ -179,6 +179,14 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private lateinit var replayDialog: ImageView
     private lateinit var replayYes: View
     private lateinit var replayNo: View
+
+    // The original's "GUARDAR" window (deck_c/replay_s/w_replay_s.bmp, 386x221).
+    private lateinit var replaySaveWindow: ImageView
+    private lateinit var replaySaveName: android.widget.EditText
+    private lateinit var replaySaveList: android.widget.TextView
+    private lateinit var replaySaveOk: View
+    private lateinit var replaySaveCancel: View
+    private var replaySaveOpen = false
     // S22 victory screen layers (scene script bust_up/win.txt)
     private lateinit var victoryBubble: ImageView
     private lateinit var victoryBust: ImageView
@@ -1103,6 +1111,37 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         frameContainer.addView(replayYes, frameLayout(314f, 440f, 75f, 19f))
         replayNo = replayChoiceArea { onReplayAnswer(false) }
         frameContainer.addView(replayNo, frameLayout(409f, 440f, 77f, 19f))
+        // "GUARDAR" window, positions measured on the capture (2026-11-12_06-36-37):
+        // window (207,190), list box (278,234 .. 497,338), name field
+        // (276,347 .. 503,366), GUARDAR (345,377) and CANCELAR (430,377), 75x20 each.
+        replaySaveWindow = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY; visibility = View.GONE
+            isClickable = true; isFocusable = false
+        }
+        frameContainer.addView(replaySaveWindow, frameLayout(207f, 190f, 386f, 221f))
+        replaySaveList = android.widget.TextView(this).apply {
+            setTextColor(Color.rgb(250, 235, 190))
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 13f)
+            maxLines = 7; visibility = View.GONE
+        }
+        frameContainer.addView(replaySaveList, frameLayout(280f, 236f, 214f, 100f))
+        replaySaveName = android.widget.EditText(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            setTextColor(Color.WHITE)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 14f)
+            setSingleLine(true)
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE or
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            filters = arrayOf(android.text.InputFilter.LengthFilter(ReplayName.MAX_LENGTH))
+            setPadding(4, 0, 4, 0)
+            visibility = View.GONE
+            setOnEditorActionListener { _, _, _ -> confirmReplaySave(); true }
+        }
+        frameContainer.addView(replaySaveName, frameLayout(276f, 347f, 227f, 19f))
+        replaySaveOk = replayChoiceArea { confirmReplaySave() }
+        frameContainer.addView(replaySaveOk, frameLayout(345f, 377f, 75f, 20f))
+        replaySaveCancel = replayChoiceArea { closeReplaySave(); victoryFx.answer(false) }
+        frameContainer.addView(replaySaveCancel, frameLayout(430f, 377f, 75f, 20f))
         // S22 victory bubble overlay: last in the 800x600 layer order, above
         // the bust. Frame rect (346,35) from `bust_up/win.txt` (`346035`).
         victoryBubble = ImageView(this).apply {
@@ -2204,9 +2243,46 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
     private fun onReplayAnswer(save: Boolean) {
         if (save) {
-            saveReplayFile()
+            // The original asks for a name first (GUARDAR / CANCELAR).
+            openReplaySave()
+            return
         }
-        victoryFx.answer(save)
+        victoryFx.answer(false)
+    }
+
+    private fun replayDir(): File = File(repo.packDir(pack.game), "replay").apply { mkdirs() }
+
+    private fun openReplaySave() {
+        replaySaveOpen = true
+        replaySaveWindow.setImageBitmap(chromeArt.loadKeyed("deck_c/replay_s/w_replay_s", REPLAY_MATTE))
+        val names = replayDir().listFiles { f -> f.name.startsWith(ReplayName.PREFIX) && f.name.endsWith(ReplayName.SUFFIX) }
+            ?.sortedBy { it.name }?.map { ReplayName.label(it.name) }.orEmpty()
+        replaySaveList.text = names.joinToString("\n")
+        replaySaveName.setText("")
+        hideReplayDialog()
+        for (v in arrayOf(replaySaveWindow, replaySaveList, replaySaveName, replaySaveOk, replaySaveCancel)) {
+            v.visibility = View.VISIBLE
+        }
+        replaySaveName.requestFocus()
+        (getSystemService(INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
+            ?.showSoftInput(replaySaveName, 0)
+    }
+
+    private fun closeReplaySave() {
+        replaySaveOpen = false
+        (getSystemService(INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
+            ?.hideSoftInputFromWindow(replaySaveName.windowToken, 0)
+        for (v in arrayOf(replaySaveWindow, replaySaveList, replaySaveName, replaySaveOk, replaySaveCancel)) {
+            v.visibility = View.GONE
+        }
+    }
+
+    private fun confirmReplaySave() {
+        if (!replaySaveOpen) return
+        val typed = replaySaveName.text.toString()
+        closeReplaySave()
+        saveReplayFile(typed)
+        victoryFx.answer(true)
     }
 
     private fun parseReplayFile(path: String) {
@@ -2276,14 +2352,15 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         }
     }
 
-    private fun saveReplayFile() {
+    private fun saveReplayFile(typedName: String = "") {
         // S22.1: functional replay save. Writes a self-describing text file
         // with the duel's initial decks, starting player and action log.
         // Full playback (Modo Repetición) is a declared follow-up.
         try {
-            val dir = File(repo.packDir(pack.game), "replay").apply { mkdirs() }
+            val dir = replayDir()
             val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
-            val out = File(dir, "replay_$stamp.txt")
+            val taken = dir.list()?.toSet().orEmpty()
+            val out = File(dir, ReplayName.unique(taken, ReplayName.fileName(typedName, stamp)))
             val sb = StringBuilder()
             sb.append("PoC replay v1\n")
             sb.append("game=${pack.game}\n")
@@ -2319,9 +2396,11 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 victoryBg.visibility = View.GONE
                 hideVictoryScreen()
                 hidePrize()
-                replayDialog.visibility = View.VISIBLE
-                replayYes.visibility = View.VISIBLE
-                replayNo.visibility = View.VISIBLE
+                if (!replaySaveOpen) {
+                    replayDialog.visibility = View.VISIBLE
+                    replayYes.visibility = View.VISIBLE
+                    replayNo.visibility = View.VISIBLE
+                }
             }
             VictoryFxPresenter.Phase.BURST -> {
                 victoryLettering.visibility = View.GONE
