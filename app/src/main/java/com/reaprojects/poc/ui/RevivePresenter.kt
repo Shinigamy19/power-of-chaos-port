@@ -77,6 +77,9 @@ object PickPresenter {
     const val TWO_PRONGED_ID = 1005
     val BOOST_IDS = setOf(1015, 1016)
     const val ARMED_NINJA_ID = 468
+    const val REAPER_OF_THE_CARDS_ID = 83
+    /** Crass Clown / Dream Clown: their target is on the OPPONENT's side only. */
+    val RIVAL_ONLY_FLIP_IDS = setOf(94, 119)
     const val MAN_EATER_BUG_ID = 500
 
     fun boostChoice(zone: Int) = 1 + zone

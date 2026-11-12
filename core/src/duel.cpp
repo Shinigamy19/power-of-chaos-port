@@ -593,6 +593,15 @@ ActionError Duel::tribute_summon(std::size_t hand_index, Position position,
     // T4b: a face-up summon (normal or tribute) opens the opponent's
     // OnSummon window; a face-down set is not a summon for trap purposes.
     if (!face_down) maybe_open_summon_window(current_, empty_zone);
+    // "When this card is summoned (excluding Special Summon)": Sonic Bird,
+    // Senju of the Thousand Hands. The controller answers the self window.
+    if (!face_down && effects_ != nullptr) {
+        const CardEffect *summoned = effects_->find(card.id);
+        if (summoned != nullptr && summoned->timing == EffectTiming::OnSummonedSelf) {
+            self_triggers_.push_back({current_, card.id});
+        }
+    }
+    open_next_self_trigger();
     return ActionError::None;
 }
 
@@ -698,10 +707,31 @@ ActionError Duel::change_position(int zone) {
                                                         : Position::Attack;
     slot->position_changed_this_turn = true;
     recompute_terrain();  // Chorus of Sanctuary depends on the position
+    if (effects_ != nullptr) {
+        // Crass Clown (Defense -> Attack) and Dream Clown (Attack -> Defense).
+        const CardEffect *effect = effects_->find(slot->id);
+        const bool to_attack = slot->position == Position::Attack;
+        if (effect != nullptr &&
+            ((to_attack && effect->timing == EffectTiming::OnToAttackSelf) ||
+             (!to_attack && effect->timing == EffectTiming::OnToDefenseSelf))) {
+            log_activation(current_, slot->id, ActivationKind::Flip, zone);
+            if (flip_needs_choice(*effect)) {
+                window_ = TriggerWindow{};
+                window_.timing = EffectTiming::OnFlipSelf;
+                window_.open = true;
+                window_.owner = current_;
+                window_.flip_zone = zone;
+                window_.flip_card_id = slot->id;
+                return ActionError::None;  // choose_flip_target resolves it
+            }
+            resolve_effect(current_, *effect);
+            open_next_self_trigger();
+        }
+    }
     return ActionError::None;
 }
 
-void Duel::destroy_monster(int player, int zone) {
+void Duel::destroy_monster(int player, int zone, bool by_battle) {
     PlayerState &state = players_[player];
     CardInstance destroyed = *state.monster_zones[zone];
     strip_temp_bonus(destroyed);
@@ -720,7 +750,8 @@ void Duel::destroy_monster(int player, int zone) {
     if (effects_ != nullptr) {
         const CardEffect *effect = effects_->find(destroyed.id);
         if (effect != nullptr &&
-            effect->timing == EffectTiming::OnDestroyedSelf) {
+            (effect->timing == EffectTiming::OnDestroyedSelf ||
+             (by_battle && effect->timing == EffectTiming::OnBattleDestroyedSelf))) {
             self_triggers_.push_back({owner, destroyed.id});
         }
     }
@@ -1195,7 +1226,7 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                         const int s2 = pass == 0 ? 1 - owner : owner;
                         for (int z = 0; z < 5; ++z) {
                             const auto &slot = players_[s2].spell_trap_zones[z];
-                            if (slot.has_value() && slot->props.is_spell()) {
+                            if (slot.has_value() && (op.param == 1 ? slot->props.is_trap() : slot->props.is_spell())) {
                                 side = s2;
                                 zone = z;
                                 break;
@@ -1206,12 +1237,73 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 if (zone < 0) break;
                 auto &slot = players_[side].spell_trap_zones[zone];
                 if (!slot.has_value()) break;
-                if (slot->props.is_spell()) {
+                if ((op.param == 1 ? slot->props.is_trap() : slot->props.is_spell())) {
                     players_[side].graveyard.push_back(*slot);
                     slot.reset();
                 } else {
                     slot->face_down = true;
                 }
+                break;
+            }
+            case OpKind::SpecialSummonFromDeckByAttribute:
+            case OpKind::SpecialSummonSameNameFromDeck: {
+                PlayerState &state = players_[owner];
+                // The summon lands face-up in Attack Position (or face-down in
+                // Defense for Nimble Momonga) like an effect summon.
+                auto place = [&](std::vector<CardInstance>::iterator it, bool face_down) {
+                    int zone = -1;
+                    for (int z = 0; z < 5; ++z) {
+                        if (!state.monster_zones[z].has_value()) {
+                            zone = z;
+                            break;
+                        }
+                    }
+                    if (zone < 0) return false;
+                    CardInstance card = *it;
+                    state.deck.erase(it);
+                    card.face_down = face_down;
+                    card.position = face_down ? Position::Defense : Position::Attack;
+                    card.set_this_turn = face_down;
+                    card.summoned_this_turn = true;
+                    card.position_changed_this_turn = false;
+                    card.attacked_this_turn = false;
+                    card.special_summoned = true;
+                    state.monster_zones[zone] = card;
+                    if (!face_down) revived_zone = zone;
+                    return true;
+                };
+                if (op.kind == OpKind::SpecialSummonFromDeckByAttribute) {
+                    const int attribute = op.param / 1000;
+                    const int limit = (op.param % 1000) * 10;
+                    auto best = state.deck.end();
+                    for (auto it = state.deck.begin(); it != state.deck.end(); ++it) {
+                        if (!it->props.is_monster() || it->props.attribute_raw != attribute ||
+                            it->props.atk() > limit) {
+                            continue;
+                        }
+                        if (best == state.deck.end() || it->props.atk() > best->props.atk()) best = it;
+                    }
+                    if (best != state.deck.end()) place(best, false);
+                } else {
+                    while (true) {
+                        auto same = std::find_if(state.deck.begin(), state.deck.end(),
+                                                 [&](const CardInstance &c) {
+                                                     return c.id == effect_source_id_;
+                                                 });
+                        if (same == state.deck.end() || !place(same, op.param == 1)) break;
+                    }
+                }
+                break;
+            }
+            case OpKind::SearchDeckByKind: {
+                PlayerState &state = players_[owner];
+                auto it = std::find_if(state.deck.begin(), state.deck.end(), [&](const CardInstance &c) {
+                    if (op.param == 1) return find_ritual(c.id) != nullptr;
+                    return c.props.is_monster() && c.props.sub_type == SubType::Ritual;
+                });
+                if (it == state.deck.end()) break;
+                state.hand.push_back(*it);
+                state.deck.erase(it);
                 break;
             }
             case OpKind::BoostOwnMonsterAtk:
@@ -2055,14 +2147,19 @@ ActionError Duel::activate_self_trigger() {
     }
     const SelfTrigger trigger = self_triggers_.front();
     const CardEffect *effect = effects_->find(trigger.id);
-    if (effect == nullptr || effect->timing != EffectTiming::OnDestroyedSelf) {
+    if (effect == nullptr ||
+        (effect->timing != EffectTiming::OnDestroyedSelf &&
+         effect->timing != EffectTiming::OnBattleDestroyedSelf &&
+         effect->timing != EffectTiming::OnSummonedSelf)) {
         return ActionError::NoEffect;  // defensive: entry vanished
     }
     // The destroyed card sits in `trigger.player`'s GY and the window has
     // blocked every action since it was queued, so it cannot have left.
     // Effects of this timing run AFTER the destruction completed.
     log_activation(trigger.player, trigger.id, ActivationKind::Self, -1);
+    effect_source_id_ = trigger.id;
     resolve_effect(trigger.player, *effect);
+    effect_source_id_ = 0;
     self_triggers_.erase(self_triggers_.begin());
     window_ = TriggerWindow{};
     // Several monsters destroyed in one action: the window re-opens
@@ -2112,6 +2209,12 @@ ActionError Duel::choose_flip_target(int choice) {
         const int code = choice - 1;
         side = code >= 5 ? 1 - owner : owner;
         zone = code % 5;
+        // Crass Clown / Dream Clown name "1 monster on your opponent's side".
+        if (code >= 0 && code < 10 && side == owner &&
+            (effect->timing == EffectTiming::OnToAttackSelf ||
+             effect->timing == EffectTiming::OnToDefenseSelf)) {
+            return ActionError::InvalidTarget;
+        }
         const bool present =
             code >= 0 && code < 10 &&
             (spell_pick ? players_[side].spell_trap_zones[zone].has_value()
@@ -2292,7 +2395,7 @@ void Duel::battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
     if (target_defense) {
         const int target_def = target_slot->props.def();
         if (attacker_atk > target_def) {
-            destroy_monster(target_player, opponent_zone);
+            destroy_monster(target_player, opponent_zone, true);
         } else if (attacker_atk < target_def && !attacker_gone) {
             // Nobody is destroyed: the ATTACKER's controller pays the gap
             // (user rule: 1500 ATK into 2000 DEF costs 500 life points).
@@ -2303,16 +2406,16 @@ void Duel::battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
     } else {
         const int target_atk = target_slot->props.atk();
         if (attacker_atk > target_atk) {
-            destroy_monster(target_player, opponent_zone);
+            destroy_monster(target_player, opponent_zone, true);
             lose_battle_life(target_player, attacker_atk - target_atk);
             check_life_points(target_player);
         } else if (attacker_atk < target_atk) {
-            destroy_monster(attacker, my_zone);
+            destroy_monster(attacker, my_zone, true);
             lose_battle_life(attacker, target_atk - attacker_atk);
             check_life_points(attacker);
         } else {
-            destroy_monster(target_player, opponent_zone);
-            destroy_monster(attacker, my_zone);
+            destroy_monster(target_player, opponent_zone, true);
+            destroy_monster(attacker, my_zone, true);
         }
     }
 }

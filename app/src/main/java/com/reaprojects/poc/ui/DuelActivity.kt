@@ -2138,10 +2138,11 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             flipPrompt = true
             // Hane-Hane / Man-Eater Bug: the owner points at ANY monster on the
             // field; Armed Ninja points at a spell / trap card instead.
-            val targets = if (state.window.card == PickPresenter.ARMED_NINJA_ID) {
-                FieldPick.spellTraps(state)
-            } else {
-                FieldPick.monsters(state)
+            val targets = when (state.window.card) {
+                PickPresenter.ARMED_NINJA_ID, PickPresenter.REAPER_OF_THE_CARDS_ID ->
+                    FieldPick.spellTraps(state)
+                in PickPresenter.RIVAL_ONLY_FLIP_IDS -> FieldPick.monsters(state, own = false)
+                else -> FieldPick.monsters(state)
             }
             val message = if (state.window.card == PickPresenter.MAN_EATER_BUG_ID) {
                 DialogText.DESIGNATE_TO_DESTROY  // read from the original's footage

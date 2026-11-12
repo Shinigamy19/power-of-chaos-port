@@ -519,7 +519,11 @@ private:
     // (tribute_summon moves its cost inline): tributing is not a
     // destruction, so it never opens a self window — documented scope of
     // the "destroyed" timing.
-    void destroy_monster(int player, int zone);
+    // `by_battle`: the monster dies as a result of battle (it arms the
+    // OnBattleDestroyedSelf effects: Giant Rat, Giant Germ...).
+    void destroy_monster(int player, int zone, bool by_battle = false);
+    // Card whose self trigger is resolving (the "same name" of Giant Germ).
+    std::uint16_t effect_source_id_{0};
     void check_life_points(int player);
     // T4b helpers.
     // Opens an OnSummon window for `summoned_player`'s opponent if any of

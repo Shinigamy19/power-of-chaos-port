@@ -2752,6 +2752,206 @@ TEST(black_illusion_ritual_needs_only_one_level_star) {
     CHECK(hand_index(duel, 0, 9900) == static_cast<std::size_t>(-1));
 }
 
+// ---------------------------------------------------------------------------
+// Monster effect families (handlers 0x55cfe0, 0x55d3e0, 0x5577e0/0x557660,
+// 0x55d1b0): texts are the cards' own.
+// ---------------------------------------------------------------------------
+static CardInstance monster_with(std::uint16_t id, Attribute attribute, int level, int race,
+                                 int atk, int def, SubType sub = SubType::Effect) {
+    CardInstance card;
+    card.id = id;
+    card.props = CardProps::from_values(attribute, level, race, sub, atk, def);
+    return card;
+}
+
+// A duel where `deep` cards sit DEEP in P0's deck (index 20+: never drawn in the
+// first turns) and the rest of the deck is filler.
+static Duel duel_with_deep_cards(std::vector<CardInstance> hand, std::vector<CardInstance> deep,
+                                 std::vector<CardInstance> p1) {
+    std::vector<CardInstance> d0 = std::move(hand);
+    d0.insert(d0.end(), 20 - d0.size(), vanilla(1, 1000, 1000));
+    d0.insert(d0.end(), deep.begin(), deep.end());
+    d0.insert(d0.end(), 40 - d0.size(), vanilla(1, 1000, 1000));
+    p1.insert(p1.end(), 40 - p1.size(), vanilla(2, 1000, 1000));
+    return make_duel(std::move(d0), std::move(p1), &test_table());
+}
+
+// P1's 1600 ATK monster kills P0's `victim` (summoned first) in the second turn.
+static void kill_with_battle(Duel &duel, std::uint16_t victim_id) {
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, victim_id), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9910), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+}
+
+TEST(a_monster_destroyed_in_battle_brings_the_strongest_matching_one_from_the_deck) {
+    const std::tuple<std::uint16_t, Attribute> rats[] = {
+        {1108, Attribute::Earth}, {1110, Attribute::Fire}, {1117, Attribute::Light},
+        {1119, Attribute::Water}, {1120, Attribute::Wind}, {1123, Attribute::Dark}};
+    for (const auto &[id, attribute] : rats) {
+        Duel duel = duel_with_deep_cards(
+            {monster_with(id, attribute, 4, 11, 1400, 1200)},
+            {monster_with(9500, attribute, 4, 11, 1300, 1000), monster_with(9501, attribute, 4, 11, 1500, 1000),
+             monster_with(9502, attribute, 4, 11, 1600, 1000),            // ATK above 1500: not eligible
+             monster_with(9503, attribute == Attribute::Earth ? Attribute::Fire : Attribute::Earth, 4, 11, 1500, 1000)},
+            {vanilla(9910, 1600, 1000)});
+        kill_with_battle(duel, id);
+        auto window = duel.trigger_window();
+        CHECK(window.has_value());
+        if (window.has_value()) CHECK_EQ(window->self_card_id, id);
+        CHECK_EQ(duel.activate_self_trigger(), ActionError::None);
+        const auto &summoned = duel.monster_slot(0, 0);
+        CHECK(summoned.has_value());
+        if (summoned.has_value()) {
+            CHECK_EQ(summoned->id, 9501);                // 1500 ATK of its attribute, the strongest legal
+            CHECK(!summoned->face_down);
+            CHECK(summoned->position == Position::Attack);
+            CHECK(summoned->special_summoned);
+        }
+    }
+}
+
+TEST(giant_germ_burns_500_and_calls_every_copy_from_the_deck_face_up) {
+    Duel duel = duel_with_deep_cards(
+        {monster_with(1114, Attribute::Dark, 2, 3, 1000, 100)},
+        {monster_with(1114, Attribute::Dark, 2, 3, 1000, 100), monster_with(1114, Attribute::Dark, 2, 3, 1000, 100)},
+        {vanilla(9910, 1600, 1000)});
+    kill_with_battle(duel, 1114);
+    CHECK_EQ(duel.player(0).life_points, 8000 - 600);   // the battle damage
+    CHECK_EQ(duel.activate_self_trigger(), ActionError::None);
+    CHECK_EQ(duel.player(1).life_points, 8000 - 500);
+    int copies = 0;
+    for (const auto &slot : duel.player(0).monster_zones) {
+        if (slot.has_value() && slot->id == 1114 && !slot->face_down) ++copies;
+    }
+    CHECK_EQ(copies, 2);
+}
+
+TEST(nimble_momonga_heals_1000_and_calls_its_copies_face_down_in_defense) {
+    Duel duel = duel_with_deep_cards(
+        {monster_with(1115, Attribute::Earth, 2, 11, 1000, 100)},
+        {monster_with(1115, Attribute::Earth, 2, 11, 1000, 100)},
+        {vanilla(9910, 1600, 1000)});
+    kill_with_battle(duel, 1115);
+    CHECK_EQ(duel.activate_self_trigger(), ActionError::None);
+    CHECK_EQ(duel.player(0).life_points, 8000 - 600 + 1000);
+    const auto &copy = duel.monster_slot(0, 0);
+    CHECK(copy.has_value());
+    if (copy.has_value()) {
+        CHECK(copy->face_down);
+        CHECK(copy->position == Position::Defense);
+    }
+}
+
+TEST(a_battle_trigger_can_be_declined_and_does_not_fire_when_destroyed_by_an_effect) {
+    Duel declined = duel_with_deep_cards(
+        {monster_with(1108, Attribute::Earth, 4, 11, 1400, 1200)},
+        {monster_with(9500, Attribute::Earth, 4, 11, 1300, 1000)}, {vanilla(9910, 1600, 1000)});
+    kill_with_battle(declined, 1108);
+    CHECK(declined.trigger_window_open());
+    CHECK_EQ(declined.resolve_trigger_window(), ActionError::None);   // "you may": declined
+    CHECK(!declined.monster_slot(0, 0).has_value());
+    // Dark Hole is not battle: nothing is queued.
+    Duel effect = duel_with_deep_cards(
+        {monster_with(1108, Attribute::Earth, 4, 11, 1400, 1200), spell(kDarkHole)},
+        {monster_with(9500, Attribute::Earth, 4, 11, 1300, 1000)}, {});
+    CHECK_EQ(effect.normal_summon(hand_index(effect, 0, 1108), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(effect.activate_hand_spell(hand_index(effect, 0, kDarkHole)), ActionError::None);
+    CHECK(!effect.trigger_window_open());
+}
+
+TEST(dream_clown_destroys_a_rival_monster_when_it_goes_to_defense_and_crass_clown_bounces_one_to_attack) {
+    // Dream Clown: Attack -> Defense.
+    Duel dream = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {monster_with(119, Attribute::Earth, 3, 15, 1200, 900)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {vanilla(9910, 1000, 1000)}), &test_table());
+    CHECK_EQ(dream.normal_summon(hand_index(dream, 0, 119), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(dream.end_turn(), ActionError::None);
+    CHECK_EQ(dream.normal_summon(hand_index(dream, 1, 9910), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(dream.end_turn(), ActionError::None);
+    CHECK_EQ(dream.change_position(0), ActionError::None);        // to Defense
+    CHECK(!dream.monster_slot(1, 0).has_value());                 // the rival monster is gone
+    // Crass Clown: Defense -> Attack (to Defense first: no effect).
+    Duel crass = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {monster_with(94, Attribute::Dark, 4, 3, 1350, 1400)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {vanilla(9910, 1000, 1000)}), &test_table());
+    CHECK_EQ(crass.normal_summon(hand_index(crass, 0, 94), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(crass.end_turn(), ActionError::None);
+    CHECK_EQ(crass.normal_summon(hand_index(crass, 1, 9910), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(crass.end_turn(), ActionError::None);
+    CHECK_EQ(crass.change_position(0), ActionError::None);        // to Defense: nothing happens
+    CHECK(crass.monster_slot(1, 0).has_value());
+    CHECK_EQ(crass.end_turn(), ActionError::None);
+    CHECK_EQ(crass.end_turn(), ActionError::None);
+    CHECK_EQ(crass.change_position(0), ActionError::None);        // back to Attack
+    CHECK(!crass.monster_slot(1, 0).has_value());                 // returned to the owner's hand
+    CHECK(hand_index(crass, 1, 9910) != static_cast<std::size_t>(-1));
+}
+
+TEST(the_clowns_let_their_owner_pick_only_among_the_opponents_monsters) {
+    std::vector<CardInstance> d0 = {monster_with(119, Attribute::Earth, 3, 15, 1200, 900)};
+    d0.insert(d0.end(), 39, vanilla(1, 1000, 1000));
+    std::vector<CardInstance> d1 = {vanilla(9910, 1000, 1000)};
+    d1.insert(d1.end(), 39, vanilla(2, 1000, 1000));
+    DuelConfig config;
+    config.shuffle_decks = false;
+    config.first_player_skips_draw = true;
+    config.choose_flip_targets = true;
+    Duel duel(std::move(d0), std::move(d1), config, 1234, &test_table());
+    duel.start();
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 119), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9910), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::None);
+    CHECK(duel.trigger_window_open());
+    CHECK_EQ(duel.choose_flip_target(1 + 0), ActionError::InvalidTarget);   // its own side
+    CHECK_EQ(duel.choose_flip_target(1 + 5), ActionError::None);            // the rival's zone 0
+    CHECK(!duel.monster_slot(1, 0).has_value());
+    CHECK(duel.monster_slot(0, 0).has_value());
+}
+
+TEST(reaper_of_the_cards_destroys_a_trap_when_flipped_and_only_flips_back_anything_else) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {monster_with(83, Attribute::Dark, 4, 3, 1380, 1930)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {trap(9950), spell(kPotOfGreed)}), &test_table());
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 83), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kPotOfGreed)), ActionError::None);  // zone 0: a Spell
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, 9950)), ActionError::None);         // zone 1: the Trap
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::None);                                // flip
+    CHECK(duel.player(1).spell_trap_zones[0].has_value());          // the Spell is untouched
+    CHECK(!duel.player(1).spell_trap_zones[1].has_value());         // the Trap is destroyed
+    CHECK_EQ(duel.player(1).graveyard.back().id, 9950);
+}
+
+TEST(sonic_bird_and_senju_search_a_ritual_card_when_summoned) {
+    CardInstance ritual_monster;
+    ritual_monster.id = 700;
+    ritual_monster.props = CardProps::from_values(Attribute::Dark, 6, 15, SubType::Ritual, 1950, 1850);
+    // Sonic Bird -> a Ritual Spell.
+    Duel bird = duel_with_deep_cards(
+        {monster_with(1122, Attribute::Wind, 4, 16, 1400, 1000)}, {spell(675), ritual_monster}, {});
+    CHECK_EQ(bird.normal_summon(hand_index(bird, 0, 1122), Position::Attack, {}), ActionError::None);
+    CHECK(bird.trigger_window_open());
+    CHECK_EQ(bird.activate_self_trigger(), ActionError::None);
+    CHECK(hand_index(bird, 0, 675) != static_cast<std::size_t>(-1));
+    CHECK(hand_index(bird, 0, 700) == static_cast<std::size_t>(-1));
+    // Senju -> a Ritual Monster.
+    Duel senju = duel_with_deep_cards(
+        {monster_with(1109, Attribute::Light, 4, 17, 1400, 1000)}, {spell(675), ritual_monster}, {});
+    CHECK_EQ(senju.normal_summon(hand_index(senju, 0, 1109), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(senju.activate_self_trigger(), ActionError::None);
+    CHECK(hand_index(senju, 0, 700) != static_cast<std::size_t>(-1));
+    // A SET monster is not summoned: no trigger.
+    Duel set = duel_with_deep_cards(
+        {monster_with(1122, Attribute::Wind, 4, 16, 1400, 1000)}, {spell(675)}, {});
+    CHECK_EQ(set.set_monster(hand_index(set, 0, 1122), {}), ActionError::None);
+    CHECK(!set.trigger_window_open());
+}
+
 TEST(an_equip_can_be_put_on_a_rival_monster_and_a_dark_equip_lowers_def) {
     constexpr std::uint16_t kSwordOfDarkDestruction = 301;
     Duel duel = make_duel(

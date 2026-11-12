@@ -49,6 +49,15 @@ enum class EffectTiming : std::uint8_t {
                      // positions)
     OnAttackedSelf,   // Wall of Illusion: the monster was attacked (resolved
                      // by the battle code once the damage step is over)
+    // Monster effects that need no choice from the engine side: they use the
+    // same "self" window as OnDestroyedSelf (the controller activates or
+    // declines it).
+    OnBattleDestroyedSelf,  // "when this card is sent to the Graveyard as a result of battle"
+    OnSummonedSelf,         // "when this card is summoned (excluding Special Summon)"
+    // Position changes (not a flip): resolved at once, or through the flip
+    // window when the owner picks the target (Crass Clown, Dream Clown).
+    OnToAttackSelf,         // changed from Defense to Attack Position
+    OnToDefenseSelf,        // changed from Attack to Defense Position
 };
 
 // The small fixed op vocabulary the engine understands. Each op documents
@@ -255,6 +264,8 @@ enum class OpKind : std::uint8_t {
     //   is destroyed, anything else stays (set again, not activated). Without
     //   a choice the first Spell of the opponent's row is taken, else of the
     //   controller's own. Used by De-Spell and by Armed Ninja's flip.
+    //   `param` 1 makes it the TRAP version (Reaper of the Cards): Traps are
+    //   destroyed, anything else is only flipped and set again.
     DestroyFirstOpponentSpell,
     // ReturnAllSpellTrapsToHand: BOTH spell/trap rows return to their
     //   OWNERS' hands with the face-down/set flags cleared; nothing hits a
@@ -322,6 +333,23 @@ enum class OpKind : std::uint8_t {
     //   Flame 600, Raimei 300 (handler 0x556ad0, shared by the burn spells);
     //   Tremendous Fire hits both (1000 / 500).
     DealDamage,
+    // SpecialSummonFromDeckByAttribute (param = attribute * 1000 + max ATK / 10):
+    //   the highest-ATK monster of that attribute with an ATK of at most
+    //   max ATK is taken from the controller's Deck and Special Summoned
+    //   face-up in Attack Position (Giant Rat EARTH, UFO Turtle FIRE, Shining
+    //   Angel LIGHT, Mother Grizzly WATER, Flying Kamakiri #1 WIND, Mystic
+    //   Tomato DARK; 1500 ATK). The original lets the player SELECT it; the
+    //   port picks the strongest. No shuffle (like SearchDeckByMaxAtk).
+    SpecialSummonFromDeckByAttribute,
+    // SpecialSummonSameNameFromDeck (param 0 = face-up Attack, 1 = face-down
+    //   Defense): every card of the SAME NAME as the card whose trigger is
+    //   resolving is taken from the Deck while zones are free (Giant Germ,
+    //   Nimble Momonga).
+    SpecialSummonSameNameFromDeck,
+    // SearchDeckByKind (param 1 = a Ritual Spell, 2 = a Ritual Monster): the
+    //   first match goes from the Deck to the hand (Sonic Bird, Senju of the
+    //   Thousand Hands).
+    SearchDeckByKind,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;

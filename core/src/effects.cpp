@@ -41,6 +41,41 @@ EffectTable EffectTable::builtin() {
                        {{OpKind::GainLife, 600, EffectTarget::Self}}});
     table.define(341, {EffectTiming::Ignition,       // Dian Keto the Cure Master
                        {{OpKind::GainLife, 1000, EffectTarget::Self}}});
+    // Monsters that bring another one when they die in battle (handler
+    // 0x55cfe0, 1500 ATK or less, one attribute each; Earth 5, Fire 4, Light 1,
+    // Water 3, Wind 6, Dark 2).
+    table.define(1108, {EffectTiming::OnBattleDestroyedSelf,   // Giant Rat
+                        {{OpKind::SpecialSummonFromDeckByAttribute, 5 * 1000 + 150, EffectTarget::Self}}});
+    table.define(1110, {EffectTiming::OnBattleDestroyedSelf,   // UFO Turtle
+                        {{OpKind::SpecialSummonFromDeckByAttribute, 4 * 1000 + 150, EffectTarget::Self}}});
+    table.define(1117, {EffectTiming::OnBattleDestroyedSelf,   // Shining Angel
+                        {{OpKind::SpecialSummonFromDeckByAttribute, 1 * 1000 + 150, EffectTarget::Self}}});
+    table.define(1119, {EffectTiming::OnBattleDestroyedSelf,   // Mother Grizzly
+                        {{OpKind::SpecialSummonFromDeckByAttribute, 3 * 1000 + 150, EffectTarget::Self}}});
+    table.define(1120, {EffectTiming::OnBattleDestroyedSelf,   // Flying Kamakiri #1
+                        {{OpKind::SpecialSummonFromDeckByAttribute, 6 * 1000 + 150, EffectTarget::Self}}});
+    table.define(1123, {EffectTiming::OnBattleDestroyedSelf,   // Mystic Tomato
+                        {{OpKind::SpecialSummonFromDeckByAttribute, 2 * 1000 + 150, EffectTarget::Self}}});
+    // Handler 0x55d3e0: a payoff, then every copy of the same name from the Deck.
+    table.define(1114, {EffectTiming::OnBattleDestroyedSelf,   // Giant Germ
+                        {{OpKind::DealDamage, 500, EffectTarget::Opponent},
+                         {OpKind::SpecialSummonSameNameFromDeck, 0, EffectTarget::Self}}});
+    table.define(1115, {EffectTiming::OnBattleDestroyedSelf,   // Nimble Momonga
+                        {{OpKind::GainLife, 1000, EffectTarget::Self},
+                         {OpKind::SpecialSummonSameNameFromDeck, 1, EffectTarget::Self}}});
+    // Position-change clowns (the owner picks the target when the option is on).
+    table.define(94, {EffectTiming::OnToAttackSelf,            // Crass Clown
+                      {{OpKind::ReturnStrongestOpponentToHand, 0, EffectTarget::Opponent}}});
+    table.define(119, {EffectTiming::OnToDefenseSelf,          // Dream Clown
+                       {{OpKind::DestroyStrongestOpponentMonster, 0, EffectTarget::Opponent}}});
+    // Reaper of the Cards: Armed Ninja's twin for Trap cards.
+    table.define(83, {EffectTiming::OnFlipSelf,                // Reaper of the Cards
+                      {{OpKind::DestroyFirstOpponentSpell, 1, EffectTarget::Opponent}}});
+    // Summon triggers that search the Deck for a ritual card.
+    table.define(1109, {EffectTiming::OnSummonedSelf,          // Senju of the Thousand Hands
+                        {{OpKind::SearchDeckByKind, 2, EffectTarget::Self}}});
+    table.define(1122, {EffectTiming::OnSummonedSelf,          // Sonic Bird
+                        {{OpKind::SearchDeckByKind, 1, EffectTarget::Self}}});
     // Nightmare's Steelcage: no monster attacks for 2 of the opponent's turns
     // (the same lock as Swords of Revealing Light; its own turns are not locked
     // here, a simplification of "all monsters on the field").
