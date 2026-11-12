@@ -102,6 +102,8 @@ data class DuelState(
      * snapshots and fakes, so it defaults to empty rather than failing.
      */
     val fusion: List<Int> = emptyList(),
+    /** True when the duel ended by holding the five Exodia pieces (own scene). */
+    val exodia: Boolean = false,
     /**
      * S21.2: the Fusion Deck CONTENTS `[mine, rival]`, so the fusion
      * chooser can name the results. The rival's row comes back empty from
@@ -164,6 +166,7 @@ data class DuelState(
                 current = int(root["current"]),
                 over = bool(root["over"]),
                 winner = int(root["winner"]),
+                exodia = root["exodia"] as? Boolean ?: false,
                 lp = arr("lp").let { row -> row.map { int(it) } },
                 deck = arr("deck").let { row -> row.map { int(it) } },
                 hand = arr("hand").map { row -> idRow(row as List<*>) },

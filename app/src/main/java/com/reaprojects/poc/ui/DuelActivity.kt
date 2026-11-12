@@ -2067,10 +2067,17 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             // pendingReward is captured the moment the state lands.
             dialogShown = true
             victoryWinner = state.winner
-            mainHandler.postDelayed(
-                { startVictorySequence() },
-                VICTORY_START_DELAY_MS,
-            )
+            if (state.exodia && ::chromeArt.isInitialized) {
+                // Exodia: its own scene first, then the regular end sequence.
+                ExodiaScene.play(this, chromeArt, { id -> fullArt(id) }) {
+                    mainHandler.postDelayed({ startVictorySequence() }, VICTORY_START_DELAY_MS)
+                }
+            } else {
+                mainHandler.postDelayed(
+                    { startVictorySequence() },
+                    VICTORY_START_DELAY_MS,
+                )
+            }
         }
         // S22.1 replay playback: auto-feed recorded actions when it is the
         // player's turn, with a small delay so the duel is watchable.

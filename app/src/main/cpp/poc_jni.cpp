@@ -621,6 +621,8 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
     json += duel.over() ? "true" : "false";
     json += ",\"winner\":";
     json += std::to_string(duel.winner() < 0 ? -1 : (duel.winner() == viewer ? 0 : 1));
+    json += ",\"exodia\":";
+    json += duel.exodia_victory() ? "true" : "false";
 
     json += ",\"lp\":[" + std::to_string(duel.player(viewer).life_points) + "," +
             std::to_string(duel.player(other).life_points) + "]";
