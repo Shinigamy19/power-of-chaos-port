@@ -16,13 +16,21 @@ EffectTable EffectTable::builtin() {
     // Spells (Ignition, activated from hand).
     table.define(1010, {EffectTiming::Ignition,      // Pot of Greed
                         {{OpKind::Draw, 2, EffectTarget::Self}}});
+    // Preconditions below come from the original's handler table (+c slot):
+    // Dark Hole needs a monster on either field (0x552390), Raigeki an
+    // opponent monster (0x5523d0), Monster Reborn a free zone, a monster in
+    // either graveyard and no copy of card 1026 (0x402) on either field
+    // (0x552f00).
     table.define(335, {EffectTiming::Ignition,       // Dark Hole
-                       {{OpKind::DestroyAllMonsters, 0, EffectTarget::Both}}});
+                       {{OpKind::DestroyAllMonsters, 0, EffectTarget::Both}},
+                       EffectRequirement{0, 0, 0, 0, 0, 1, 0, 0}});
     table.define(336, {EffectTiming::Ignition,       // Raigeki
-                       {{OpKind::DestroyOpponentMonsters, 0, EffectTarget::Opponent}}});
+                       {{OpKind::DestroyOpponentMonsters, 0, EffectTarget::Opponent}},
+                       EffectRequirement{0, 1, 0, 0, 0}});
     table.define(1008, {EffectTiming::Ignition,      // Monster Reborn
                         {{OpKind::SpecialSummonFromGraveyard, 0,
-                          EffectTarget::GraveyardMonster}}});
+                          EffectTarget::GraveyardMonster}},
+                        EffectRequirement{0, 0, 0, 0, 1, 0, 1, 1026}});
     table.define(1040, {EffectTiming::Ignition,      // Fusion Sage (see effects.hpp)
                         {{OpKind::SearchDeckById, 1003, EffectTarget::Self}}});
     // Traps (set; trigger windows).

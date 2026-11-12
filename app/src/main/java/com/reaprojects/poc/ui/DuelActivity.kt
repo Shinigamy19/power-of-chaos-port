@@ -1858,7 +1858,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             val items = if (card != null && card.id == FusionOptions.POLYMERIZATION_ID) {
                 FusionPresenter.forPolymerization(state.fusionOptions, state.canAct.setSt)
             } else {
-                PopupPresenter.forHandCard(card, state.canAct)
+                // "Activar" is greyed when the card's precondition does not hold.
+                val ok = state.canAct.handActivatable.getOrNull(index) ?: true
+                PopupPresenter.forHandCard(
+                    card,
+                    if (ok) state.canAct else state.canAct.copy(activateSpell = false),
+                )
             }
             if (items.isNotEmpty()) {
                 showPopup(

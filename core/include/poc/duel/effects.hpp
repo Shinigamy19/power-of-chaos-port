@@ -295,6 +295,11 @@ struct EffectRequirement {
     int opp_spells{0};        // Spell cards (face-up or set) in the opponent's row
     int own_gy_monsters{0};   // monsters in the controller's graveyard
     int own_free_monster_zones{0};  // empty monster zones on the controller's side
+    // Read from the original's per-card precondition handlers (`Yugi_Pc.exe`,
+    // handler table at 0x5aaa38, `+c` slot; see odd/analysis/duel-effect-facets.md).
+    int any_monsters{0};       // monsters on EITHER field (Dark Hole, 0x552390)
+    int any_gy_monsters{0};    // monsters in EITHER graveyard (Monster Reborn's target pool)
+    std::uint16_t forbid_field_card{0};  // no face-up/set copy of this id on either field (0 = none)
 };
 
 struct CardEffect {

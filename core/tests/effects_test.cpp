@@ -211,6 +211,33 @@ TEST(raigeki_clears_only_the_opponents_field) {
     CHECK_EQ(duel.player(0).graveyard.size(), 1u);  // just Raigeki
 }
 
+TEST(dark_hole_raigeki_and_monster_reborn_keep_the_originals_preconditions) {
+    // Handler table (+c slot) of Yugi_Pc.exe: Dark Hole needs a monster on
+    // either field, Raigeki an OPPONENT monster, Monster Reborn a monster in
+    // either graveyard. An unmet precondition refuses the play, card kept.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 36, 1000, 1000),
+                  {spell(kDarkHole), spell(kRaigeki), spell(kMonsterReborn),
+                   vanilla(9170, 1000, 1000)}),
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    const std::size_t dark_hole = hand_index(duel, 0, kDarkHole);
+    CHECK(!duel.can_activate_effect(0, kDarkHole));
+    CHECK_EQ(duel.activate_hand_spell(dark_hole), ActionError::NoEffect);
+    CHECK(!duel.can_activate_effect(0, kMonsterReborn));
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kMonsterReborn)),
+             ActionError::NoEffect);
+    CHECK_EQ(duel.player(0).graveyard.size(), 0u);  // nothing was spent
+    // One monster of the player's own is enough for Dark Hole, but Raigeki
+    // still needs one on the OPPONENT's side.
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9170), Position::Attack, {}),
+             ActionError::None);
+    CHECK(duel.can_activate_effect(0, kDarkHole));
+    CHECK(!duel.can_activate_effect(0, kRaigeki));
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kRaigeki)), ActionError::NoEffect);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kDarkHole)), ActionError::None);
+    CHECK(!duel.monster_slot(0, 0).has_value());  // Dark Hole took its own monster too
+}
+
 TEST(monster_reborn_takes_the_chosen_monster_from_either_graveyard_and_position) {
     // P1's 2000/2000 body kills P0's 9001 (P0 graveyard [9001]); later P0's
     // 2500 attacker kills it (P1 graveyard [id 2]).

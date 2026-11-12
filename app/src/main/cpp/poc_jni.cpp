@@ -788,7 +788,18 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
             ",\"enter_battle\":" + (can.enter_battle ? "true" : "false") +
             ",\"attack\":" + (can.attack ? "true" : "false") +
             ",\"change_pos\":" + (can.change_pos ? "true" : "false") +
-            ",\"end_turn\":" + (can.end_turn ? "true" : "false") + "}}";
+            ",\"end_turn\":" + (can.end_turn ? "true" : "false");
+    // Per hand card: does the original's activation precondition hold right
+    // now (Dark Hole needs a monster, Raigeki an opponent monster...)? The UI
+    // greys "Activar" for the ones that do not.
+    json += ",\"hand_activatable\":[";
+    bool first_card = true;
+    for (const auto &card : duel.player(viewer).hand) {
+        if (!first_card) json += ",";
+        first_card = false;
+        json += duel.can_activate_effect(viewer, card.id) ? "true" : "false";
+    }
+    json += "]}}";
 }
 
 // Historical single-player entry point (S6/T6a): seat-0 view, real ids.

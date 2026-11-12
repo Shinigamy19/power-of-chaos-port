@@ -78,6 +78,8 @@ data class CanAct(
     val attack: Boolean = false,
     val changePos: Boolean = false,
     val endTurn: Boolean = false,
+    /** Per own hand card: the original's activation precondition holds (absent = true). */
+    val handActivatable: List<Boolean> = emptyList(),
 ) {
     companion object {
         val NONE = CanAct()
@@ -211,6 +213,8 @@ data class DuelState(
                     attack = bool(canAct["attack"]),
                     changePos = bool(canAct["change_pos"]),
                     endTurn = bool(canAct["end_turn"]),
+                    handActivatable = (canAct["hand_activatable"] as? List<*>)
+                        ?.map { it as? Boolean ?: true } ?: emptyList(),
                 ),
             )
         }

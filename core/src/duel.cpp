@@ -1015,6 +1015,29 @@ bool Duel::requirement_met(int player, const EffectRequirement &req) const {
         }
         if (gy < req.own_gy_monsters) return false;
     }
+    if (req.any_monsters > 0 &&
+        count_monsters(player) + count_monsters(other) < req.any_monsters) {
+        return false;
+    }
+    if (req.any_gy_monsters > 0) {
+        int gy = 0;
+        for (int side = 0; side < 2; ++side) {
+            for (const auto &card : players_[side].graveyard) {
+                if (card.props.is_monster()) ++gy;
+            }
+        }
+        if (gy < req.any_gy_monsters) return false;
+    }
+    if (req.forbid_field_card != 0) {
+        for (int side = 0; side < 2; ++side) {
+            for (const auto &slot : players_[side].monster_zones) {
+                if (slot.has_value() && slot->id == req.forbid_field_card) return false;
+            }
+            for (const auto &slot : players_[side].spell_trap_zones) {
+                if (slot.has_value() && slot->id == req.forbid_field_card) return false;
+            }
+        }
+    }
     return true;
 }
 
