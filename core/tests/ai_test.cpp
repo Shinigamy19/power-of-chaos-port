@@ -343,6 +343,36 @@ TEST(ai_with_an_exodia_deck_keeps_the_pieces_and_wins_when_the_set_is_complete) 
     }
 }
 
+TEST(ai_vs_ai_duels_with_a_shuffled_exodia_deck_stay_legal_and_sometimes_end_by_exodia) {
+    int exodia_wins = 0;
+    for (std::uint32_t seed = 1; seed <= 80; ++seed) {
+        // P1 shuffles five Exodia pieces into 35 bodies; P0 is a plain deck.
+        std::vector<CardInstance> d2 = {vanilla(16, 200, 300), vanilla(17, 200, 300),
+                                        vanilla(18, 200, 300), vanilla(19, 200, 300),
+                                        vanilla(20, 1000, 1000)};
+        d2.insert(d2.end(), 35, vanilla(9160, 600, 600));
+        DuelConfig config;  // shuffle_decks = true: realistic seeded games
+        Duel duel(uniform_deck(9001, 40, 300, 300), std::move(d2), config, seed, &test_table());
+        duel.start();
+        DuelAI ai0(0, AIConfig{3, seed});
+        DuelAI ai1(1, AIConfig{3, seed + 1000});
+        int steps = 0;
+        while (!duel.over() && steps < 400) {
+            if (duel.current_player() == 0) ai0.run_turn(duel);
+            else ai1.run_turn(duel);
+            ++steps;
+        }
+        CHECK_EQ(ai0.errors(), 0);
+        CHECK_EQ(ai1.errors(), 0);
+        CHECK(duel.over());
+        if (duel.exodia_victory()) {
+            ++exodia_wins;
+            CHECK_EQ(duel.winner(), 1);  // only P1 holds the pieces
+        }
+    }
+    CHECK(exodia_wins > 0);
+}
+
 TEST(ai_level2_never_tribute_summons) {
     // Same hand: level <= 3 skips tribute monsters entirely; the boss
     // stays in hand with zero errors.
