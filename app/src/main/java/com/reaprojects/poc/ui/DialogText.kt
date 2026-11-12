@@ -10,6 +10,18 @@ object DialogText {
     const val FUSION_MATERIALS =
         "Selecciona los 2 monstruos que deseas usar como material de Fusi\u00f3n."
     const val REVIVE_TARGET = "Selecciona en la lista la carta que deseas designar como objetivo."
+
+    /**
+     * Prompts read from `2026-11-12_12-44-46.mp4`, `12-45-56` and `12-48-55`
+     * (verbatim, the original's own typo in "realizado" included).
+     */
+    const val SUMMON_TRAP_PROMPT =
+        "\u00a1Tu adversario realizado una Llamada a un monstruo con \u00e9xito! " +
+            "\u00bfDeseas activar una carta de Juego R\u00e1pido, M\u00e1gica o de Trampa?"
+    const val DESIGNATE_TO_DESTROY = "Designa al monstruo que deseas destruir."
+    const val DESIGNATE_FIRST_OWN = "Designa al primero de tus monstruos."
+    const val DESIGNATE_SECOND_OWN = "Designa al segundo de tus monstruos."
+    const val DESIGNATE_RIVAL_TO_DESTROY = "Designa al monstruo del adversario que deseas destruir."
     const val POSITION = "Selecciona la posici\u00f3n de visualizaci\u00f3n de la carta."
 
     /**

@@ -1513,12 +1513,16 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 PickPresenter.ownMonsters("ttp1:$trapZone:", st.mon, label = label)
             else -> emptyList()
         }
-        if (rows.isEmpty()) controller.activateTrap(trapZone) else askPick(rows)
+        when {
+            rows.isEmpty() -> controller.activateTrap(trapZone)
+            cardId == PickPresenter.TWO_PRONGED_ID -> askPick(rows, DialogText.DESIGNATE_FIRST_OWN)
+            else -> askPick(rows)
+        }
     }
 
-    private fun askPick(rows: List<PopupItem>) {
+    private fun askPick(rows: List<PopupItem>, message: String = DialogText.REVIVE_TARGET) {
         popupMonsterZone = -1
-        originalDialog.showMessage(DialogText.REVIVE_TARGET) {
+        originalDialog.showMessage(message) {
             showPopup(FrameRect(300f, 240f, 480f, 360f), rows)
         }
     }
@@ -1532,11 +1536,17 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             return true
         }
         PickPresenter.numbers(id, "ttp1:")?.let { (trapZone, a) ->
-            askPick(PickPresenter.ownMonsters("ttp2:$trapZone:$a:", st.mon, skip = setOf(a), label = label))
+            askPick(
+                PickPresenter.ownMonsters("ttp2:$trapZone:$a:", st.mon, skip = setOf(a), label = label),
+                DialogText.DESIGNATE_SECOND_OWN,
+            )
             return true
         }
         PickPresenter.numbers(id, "ttp2:")?.let { (trapZone, a, b) ->
-            askPick(PickPresenter.rivalMonsters("ttp3:$trapZone:$a:$b:", st.mon, label))
+            askPick(
+                PickPresenter.rivalMonsters("ttp3:$trapZone:$a:$b:", st.mon, label),
+                DialogText.DESIGNATE_RIVAL_TO_DESTROY,
+            )
             return true
         }
         PickPresenter.numbers(id, "ttp3:")?.let { (trapZone, a, b, c) ->
@@ -2082,6 +2092,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
     /** Auto-shown trap window popup (owner 0) - same zones as the old bar. */
     private var flipPrompt = false
+    private var summonPrompt = false
 
     private fun showWindowPopup(state: DuelState) {
         if (state.window.kind == DuelController.KIND_FLIP_WINDOW) {
@@ -2097,7 +2108,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 FlipTargetPresenter.targets(state.mon) { id -> catalogById[id]?.name ?: "#$id" }
             }
             popupMonsterZone = -1
-            originalDialog.showMessage(DialogText.REVIVE_TARGET) {
+            val message = if (state.window.card == MAN_EATER_BUG_ID) {
+                DialogText.DESIGNATE_TO_DESTROY  // read from the original's footage
+            } else {
+                DialogText.REVIVE_TARGET
+            }
+            originalDialog.showMessage(message) {
                 showPopup(FrameRect(300f, 240f, 480f, 360f), rows)
             }
             return
@@ -2109,6 +2125,17 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             PopupPresenter.forWindow(state.window.zones) { zone ->
                 state.st[0].getOrNull(zone)?.let { catalogById[it.id]?.name } ?: "Trampa"
             }
+        }
+        if (state.window.kind == KIND_SUMMON_WINDOW) {
+            // The original first asks yes/no, then lets the player pick the trap.
+            if (summonPrompt) return  // already asking: states republish while it is open
+            summonPrompt = true
+            originalDialog.showConfirm(
+                DialogText.SUMMON_TRAP_PROMPT,
+                onYes = { showPopup(FrameRect(300f, 240f, 480f, 360f), items) },
+                onNo = { controller.resolveWindow() },
+            )
+            return
         }
         showPopup(FrameRect(300f, 240f, 480f, 360f), items)
     }
@@ -2282,6 +2309,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         }
         if (!(state.window.open && state.window.kind == DuelController.KIND_FLIP_WINDOW)) {
             flipPrompt = false
+        }
+        if (!(state.window.open && state.window.kind == KIND_SUMMON_WINDOW)) {
+            summonPrompt = false
         }
         if (replayMode) {
             // Auto-play: do not show the interactive window popup; the
@@ -3619,6 +3649,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         private const val REPLAY_MATTE = 0xFFB541FF.toInt()
 
         const val EXTRA_AI_LEVEL = "ai_level"
+        private const val KIND_SUMMON_WINDOW = "summon"
+        private const val MAN_EATER_BUG_ID = 500
         const val EXTRA_FULL_DECK = "full_deck"
 
         /**
