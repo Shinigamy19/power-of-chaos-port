@@ -63,6 +63,8 @@ class DuelController(
     private val demo: Boolean = false,
     private val demoGame: String = "",
     private val demoStepCap: Int = DemoRunner.DEFAULT_STEP_CAP,
+    /** Called once when a live duel ends: true when the player won (draws and losses are false). */
+    private val onResult: (Boolean) -> Unit = {},
 ) : DuelSession {
 
     /**
@@ -79,6 +81,7 @@ class DuelController(
     @Volatile
     private var handle = 0L
     private var rewardGranted = false
+    private var resultReported = false
 
     override fun start() = executor.execute {
         handle = if (playerDeckIds != null) {
@@ -183,6 +186,7 @@ class DuelController(
             when {
                 state.over -> {
                     publish(state)
+                    reportResult(state)
                     grantRewardIfNeeded(state)
                     return
                 }
@@ -238,6 +242,12 @@ class DuelController(
             publish(finalState)
             grantRewardIfNeeded(finalState)
         }
+    }
+
+    private fun reportResult(state: DuelState) {
+        if (resultReported || demo) return
+        resultReported = true
+        onResult(state.winner == PLAYER)
     }
 
     private fun grantRewardIfNeeded(state: DuelState) {

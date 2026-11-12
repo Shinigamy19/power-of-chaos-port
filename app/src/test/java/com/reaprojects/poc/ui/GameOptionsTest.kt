@@ -6,10 +6,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Per-game option plumbing (S5/S10): AI difficulty 1..9 (default 5)
- * persisted per game, and the original Joey "Full Deck" toggle. The
- * storage is a map-backed fake of SharedPreferences so the logic runs on
- * the JVM; GameSelectActivity only supplies the Android-backed lambdas.
+ * Per-game option plumbing: the original Joey "Full Deck" toggle, and the
+ * fixed engine level (the user never chooses a difficulty). The storage is
+ * a map-backed fake of SharedPreferences so the logic runs on the JVM.
  */
 class GameOptionsTest {
 
@@ -24,27 +23,9 @@ class GameOptionsTest {
     )
 
     @Test
-    fun `defaults are difficulty 5 and full deck off`() {
-        assertEquals(5, options.level("yugi"))
+    fun `defaults are the fixed level and full deck off`() {
         assertFalse(options.fullDeck())
-        assertEquals(GameLaunch("yugi", 5, false), options.launchFor("yugi"))
-    }
-
-    @Test
-    fun `levels persist per game independently`() {
-        options.setLevel("yugi", 8)
-        options.setLevel("joey", 1)
-        assertEquals(8, options.level("yugi"))
-        assertEquals(1, options.level("joey"))
-        assertEquals("other games keep the default", 5, options.level("kaiba"))
-    }
-
-    @Test
-    fun `levels clamp to the 1 to 9 range`() {
-        options.setLevel("yugi", 42)
-        assertEquals(9, options.level("yugi"))
-        ints["ai_level_yugi"] = 0  // hostile persisted value
-        assertEquals(1, options.level("yugi"))
+        assertEquals(GameLaunch("yugi", GameOptions.AI_LEVEL, false), options.launchFor("yugi"))
     }
 
     @Test
@@ -56,11 +37,9 @@ class GameOptionsTest {
     }
 
     @Test
-    fun `launch carries the chosen level for the game`() {
-        options.setLevel("kaiba", 7)
-        val launch = options.launchFor("kaiba")
-        assertEquals("kaiba", launch.game)
-        assertEquals(7, launch.aiLevel)
-        assertFalse(launch.fullDeck)
+    fun `every game launches at the same level`() {
+        for (game in listOf("yugi", "kaiba", "joey")) {
+            assertEquals(GameOptions.AI_LEVEL, options.launchFor(game).aiLevel)
+        }
     }
 }

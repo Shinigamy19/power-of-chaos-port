@@ -31,7 +31,9 @@ import com.reaprojects.poc.audio.SoundBank
 import com.reaprojects.poc.data.CatalogCard
 import com.reaprojects.poc.data.CollectionStore
 import com.reaprojects.poc.data.PackMissingException
+import com.reaprojects.poc.data.OpponentProgressStore
 import com.reaprojects.poc.data.PackRepository
+import com.reaprojects.poc.duel.OpponentPicker
 import com.reaprojects.poc.deck.DeckStore
 import com.reaprojects.poc.deck.DeckValidator
 import com.reaprojects.poc.deck.PlayerDeckPlan
@@ -476,7 +478,23 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             // player.ydc (validated for this pool at load time); only packs
             // without one fall back to a random bundle deck as before.
             val playerDeck = pack.playerDeck ?: repo.opponentDeck(pack, random)
-            val aiDeck = repo.opponentDeck(pack, random)
+            // The opponent climbs like the original's: its DECK follows the
+            // streaks and the collection percentage (OpponentChooser); replays
+            // and the demo keep the seeded random deck so they stay repeatable.
+            val progressStore = OpponentProgressStore.forApp(this)
+            val progressNow = progressStore.load(game)
+            val aiDeck = if (replayMode || demoMode) {
+                repo.opponentDeck(pack, random)
+            } else {
+                OpponentPicker.pick(
+                    repo, pack, game, collection.copiesById(),
+                    PackRepository.unionMasks(
+                        Games.ALL.mapNotNull { (id, _) -> runCatching { repo.load(id) }.getOrNull() }
+                            .map { PackRepository.poolsMasks(it.poolsBin) },
+                    ),
+                    progressNow, fullDeck, random,
+                )
+            }
             controller = DuelController(
                 engine = NativeEngine,
                 playerDeckYdc = playerDeck,
@@ -499,6 +517,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 deliver = { runnable -> mainHandler.post(runnable) },
                 listener = this,
                 demo = demoMode,
+                onResult = { won ->
+                    if (!replayMode) progressStore.record(game, won, fullDeck)
+                },
                 demoGame = game,
             )
         }

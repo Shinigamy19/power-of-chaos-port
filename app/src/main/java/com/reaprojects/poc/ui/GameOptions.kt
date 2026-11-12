@@ -6,12 +6,14 @@ import android.content.Context
 data class GameLaunch(val game: String, val aiLevel: Int, val fullDeck: Boolean)
 
 /**
- * Per-game duel options (S5 difficulty, S10 Joey "Full Deck"): AI
- * difficulty 1..9 (default 5) persisted per game, plus the original
- * "Full Deck (cartas de los 3 juegos)" toggle which exists for Joey only.
+ * Per-game duel options: the original Joey "Full Deck (cartas de los 3
+ * juegos)" toggle, which exists for Joey only. The AI difficulty is NOT an
+ * option: in the original the user never picks it, the opponent's deck
+ * climbs with the player's streaks ([com.reaprojects.poc.duel.OpponentChooser]),
+ * so every launch carries the same fixed engine level.
  *
  * The storage is injected as lambdas so the logic is JVM-testable;
- * GameSelectActivity supplies SharedPreferences-backed lambdas.
+ * the activities supply SharedPreferences-backed lambdas.
  */
 class GameOptions(
     private val readInt: (String) -> Int?,
@@ -20,28 +22,19 @@ class GameOptions(
     private val writeBoolean: (String, Boolean) -> Unit,
 ) {
 
-    fun level(game: String): Int =
-        (readInt(levelKey(game)) ?: DEFAULT_LEVEL).coerceIn(MIN_LEVEL, MAX_LEVEL)
-
-    fun setLevel(game: String, level: Int) =
-        writeInt(levelKey(game), level.coerceIn(MIN_LEVEL, MAX_LEVEL))
-
     fun fullDeck(): Boolean = readBoolean(FULL_DECK_KEY) ?: false
 
     fun setFullDeck(enabled: Boolean) = writeBoolean(FULL_DECK_KEY, enabled)
 
     /** Launch options for [game]; "Full Deck" applies to Joey only. */
     fun launchFor(game: String): GameLaunch =
-        GameLaunch(game, level(game), game == "joey" && fullDeck())
-
-    private fun levelKey(game: String) = "ai_level_$game"
+        GameLaunch(game, AI_LEVEL, game == "joey" && fullDeck())
 
     companion object {
         const val PREFS_NAME = "poc_options"
         const val FULL_DECK_KEY = "full_deck"
-        const val DEFAULT_LEVEL = 5
-        const val MIN_LEVEL = 1
-        const val MAX_LEVEL = 9
+        /** The one engine level every duel runs at (never chosen by the user). */
+        const val AI_LEVEL = 5
     }
 }
 
@@ -54,7 +47,7 @@ fun Context.gameOptions(): GameOptions {
     val prefs = getSharedPreferences(GameOptions.PREFS_NAME, Context.MODE_PRIVATE)
     return GameOptions(
         readInt = { key ->
-            if (prefs.contains(key)) prefs.getInt(key, GameOptions.DEFAULT_LEVEL) else null
+            if (prefs.contains(key)) prefs.getInt(key, 0) else null
         },
         writeInt = { key, value -> prefs.edit().putInt(key, value).apply() },
         readBoolean = { key ->

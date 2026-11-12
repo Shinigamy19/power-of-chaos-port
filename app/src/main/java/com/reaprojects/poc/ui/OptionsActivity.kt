@@ -28,6 +28,8 @@ import java.io.File
  *    highest depth, there is nothing to choose. Immersive mode is always on.
  *  - The labels the original baked into the panel are wiped with the
  *    parchment around them ([wipedBase]) and drawn again as [PlateView]s.
+ *  - There is no difficulty control: the original never lets the user pick
+ *    it (the opponent's deck climbs with the streaks, see OpponentChooser).
  *  - A hint line lists the keyboard map ([PcInputPresenter]).
  *  - SOUND slider (`op_sound`, anchors decoded at x=222 and x=557, y=417):
  *    tapping OR dragging the track stores the volume in the `poc_audio`
@@ -153,27 +155,8 @@ class OptionsActivity : PortActivity() {
             setOnClickListener { finish() }
         }
 
-        // S11.1/T82-followup: the port-only controls the old dialog owned
-        // (AI difficulty 1..9 and Joey's Full Deck) are re-integrated as a
-        // compact text row inside the plate.
+        // Joey's Full Deck (a port-only row, the original keeps it elsewhere).
         val gameOptions = gameOptions()
-        val levelRow = PlateView(this, "IA: ${gameOptions.level(game)}").apply { flatColor = INK }
-        frameContainer.addView(levelRow, frameParams(222f, 443f, 120f, 26f))
-        fun refreshLevel() { levelRow.label = "IA: ${gameOptions.level(game)}" }
-        fun stepper(text: String, description: String, left: Float, delta: Int) {
-            val view = PlateView(this, text).apply {
-                flatColor = INK
-                contentDescription = description
-                setOnClickListener {
-                    gameOptions.setLevel(game, gameOptions.level(game) + delta)
-                    refreshLevel()
-                }
-            }
-            frameContainer.addView(view, frameParams(left, 443f, 34f, 26f))
-        }
-        stepper("-", "Bajar dificultad", 346f, -1)
-        stepper("+", "Subir dificultad", 384f, 1)
-
         if (game == "joey") {
             fun deckLabel() = "Full Deck: ${if (gameOptions.fullDeck()) "SI" else "NO"}"
             val fullDeck = PlateView(this, deckLabel()).apply {

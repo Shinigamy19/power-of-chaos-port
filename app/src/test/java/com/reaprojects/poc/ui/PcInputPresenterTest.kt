@@ -57,4 +57,11 @@ class PcInputPresenterTest {
         assertEquals(800f, PcInputPresenter.moved(790f, 40f, 800f), 0.001f)
         assertEquals(110f, PcInputPresenter.moved(100f, 10f, 800f), 0.001f)
     }
+
+    @Test
+    fun `the hand clicks with the tip of its index finger`() {
+        val (left, top) = CursorOverlay.originFor(100f, 200f)
+        assertEquals(100f - 7f * CursorOverlay.SIZE / 64f, left, 0.001f)
+        assertEquals(200f - 14f * CursorOverlay.SIZE / 64f, top, 0.001f)
+    }
 }

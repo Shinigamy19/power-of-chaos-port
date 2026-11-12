@@ -583,8 +583,7 @@ class TitleActivity : PortActivity() {
     // -------------------------------------------------------- Opciones
 
     /**
-     * Opciones dialog (S11.1): AI difficulty SeekBar 1..9 persisted per
-     * game, the original Joey-only "Full Deck" toggle and the master
+     * Opciones dialog (S11.1): the original Joey-only "Full Deck" toggle and the master
      * mute note wired to the SAME `poc_audio`/`muted` key the duel screen
      * persists (S7/T7).
      */
@@ -593,26 +592,6 @@ class TitleActivity : PortActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(12), dp(24), dp(12))
         }
-
-        val levelLabel = TextView(this).apply {
-            text = "Dificultad IA: ${options.level(game)}"
-            textSize = 16f
-            gravity = Gravity.CENTER
-        }
-        content.addView(levelLabel)
-        content.addView(SeekBar(this).apply {
-            max = GameOptions.MAX_LEVEL - GameOptions.MIN_LEVEL
-            progress = options.level(game) - GameOptions.MIN_LEVEL
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-                    options.setLevel(game, progress + GameOptions.MIN_LEVEL)
-                    levelLabel.text = "Dificultad IA: ${options.level(game)}"
-                }
-
-                override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
-                override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
-            })
-        })
 
         // S10 "Full Deck": the original option exists for Joey only.
         if (game == "joey") {

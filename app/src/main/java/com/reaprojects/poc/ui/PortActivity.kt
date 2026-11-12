@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.PointerIcon
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -22,6 +23,7 @@ import android.widget.ImageView
 open class PortActivity : Activity() {
 
     private var cursor: ImageView? = null
+    private var hand: CursorOverlay.Hand? = null
     private var cursorX = 0f
     private var cursorY = 0f
     private var synthesizing = false
@@ -31,18 +33,32 @@ open class PortActivity : Activity() {
         super.onResume()
         val decor = window.decorView as? ViewGroup ?: return
         if (cursor == null || cursor?.parent !== decor) {
-            cursor = CursorOverlay.create(this).also { decor.addView(it) }
+            hand = CursorOverlay.loadHand(this)
+            cursor = CursorOverlay.create(this, hand).also { decor.addView(it) }
             decor.post {
                 cursorX = decor.width / 2f
                 cursorY = decor.height / 2f
+                if (CursorOverlay.isPcViewEnabled(this)) showCursorAt(cursorX, cursorY)
             }
         }
-        if (!CursorOverlay.isPcViewEnabled(this)) cursor?.visibility = View.GONE
+        val pc = CursorOverlay.isPcViewEnabled(this)
+        if (!pc) cursor?.visibility = View.GONE
+        // The system pointer would sit next to our hand: hide it in Modo PC.
+        decor.pointerIcon = if (pc) {
+            PointerIcon.getSystemIcon(this, PointerIcon.TYPE_NULL)
+        } else {
+            null
+        }
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (!synthesizing) {
-            if (CursorOverlay.isPcViewEnabled(this)) showCursorAt(ev.x, ev.y) else hideCursor()
+            if (CursorOverlay.isPcViewEnabled(this)) {
+                showCursorAt(ev.x, ev.y)
+                showPressed(ev.actionMasked == MotionEvent.ACTION_DOWN || ev.actionMasked == MotionEvent.ACTION_MOVE)
+            } else {
+                hideCursor()
+            }
         }
         return super.dispatchTouchEvent(ev)
     }
@@ -85,10 +101,17 @@ open class PortActivity : Activity() {
         cursorX = x
         cursorY = y
         cursor?.let {
-            it.translationX = x
-            it.translationY = y
+            val (left, top) = CursorOverlay.originFor(x, y)
+            it.translationX = left
+            it.translationY = top
             it.visibility = View.VISIBLE
         }
+    }
+
+    /** The hand closes while a button or finger is down. */
+    private fun showPressed(down: Boolean) {
+        val h = hand ?: return
+        cursor?.setImageBitmap(if (down) h.press else h.open)
     }
 
     private fun hideCursor() {
@@ -106,6 +129,7 @@ open class PortActivity : Activity() {
         if (phase == MotionEvent.ACTION_DOWN) pressDownTime = now
         val ev = MotionEvent.obtain(pressDownTime, now, phase, cursorX, cursorY, 0)
         ev.source = InputDevice.SOURCE_TOUCHSCREEN
+        showPressed(phase == MotionEvent.ACTION_DOWN)
         synthesizing = true
         try {
             window.decorView.dispatchTouchEvent(ev)
