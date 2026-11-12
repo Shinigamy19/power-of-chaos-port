@@ -3438,6 +3438,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         mainHandler.removeCallbacks(battleFxTick)
         cutInOverlay.show(model)
         mainHandler.postDelayed(cutInHider, model.durationMs)
+        // A cut-in that shows up mid-battle (the flip of the defender, the damage reaction) must not
+        // stop the battle timeline: its clock keeps running, so the next tick draws the right frame
+        // and the last one clears the field. Without this the number stayed on the target forever.
+        if (battleFx.dueInMs() != null) mainHandler.post(battleFxTick)
     }
 
     /** Hide timer: fade out, release the detail hold, flush pending work. */
@@ -3599,11 +3603,16 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
         if (fxAttackFrom >= 0) {
             val victimDamage = damage.firstOrNull { it.side == 1 }
+            // The attacker's controller pays when its ATK is below the target's: the original
+            // (`06-06-53`, Summoned Skull) still drops the number on the TARGET zone, sword first,
+            // number ~1.4 s later, the cut-in 1.5 s after that.
+            val attackerDamage = damage.firstOrNull { it.side == 0 }
             val victimGone = destroyed.any { it.side == 1 }
-            if (victimDamage == null && !victimGone) return
+            val attackerGone = destroyed.any { it.side == 0 }
+            if (victimDamage == null && attackerDamage == null && !victimGone && !attackerGone) return
             val alive = state?.mon?.get(0)?.getOrNull(fxAttackFrom) != null
             fxAttackFrom = -1
-            battleFx.resolve(victimDamage?.amount ?: 0, victimGone, alive)
+            battleFx.resolve(victimDamage?.amount ?: attackerDamage?.amount ?: 0, victimGone, alive)
             mainHandler.removeCallbacks(battleFxTick)
             mainHandler.post(battleFxTick)
             return

@@ -189,4 +189,25 @@ class BattleFxPresenterTest {
         )
         assertNull("expired without a tick", fx.tick())
     }
+
+    @Test
+    fun `an attack that costs the attacker life still shows its number and always ends`() {
+        // `06-06-53`: Summoned Skull into a stronger monster, the number drops on the TARGET zone.
+        fx.onAttack(attackerPlayer = 0, fromZone = 0, toZone = 1, attackerId = 42)
+        advance(2_000L) // the flip / window took a while before the outcome arrived
+        fx.resolve(damage = 50, victimDestroyed = false, attackerAlive = true)
+        var sawNumber = false
+        var frames = 0
+        // Drive it like the Activity ticker: tick, then wait for the next boundary.
+        while (frames < 2_000) {
+            val frame = fx.tick() ?: break
+            if (frame.number != null) sawNumber = true
+            val due = fx.dueInMs() ?: break
+            advance(due.coerceAtLeast(1L))
+            frames++
+        }
+        assertTrue("the number was shown", sawNumber)
+        assertNull("the timeline ends and leaves nothing drawn", fx.tick())
+        assertNull(fx.dueInMs())
+    }
 }
