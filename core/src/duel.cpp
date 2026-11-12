@@ -1224,6 +1224,13 @@ ActionError Duel::attack(int my_zone, int opponent_zone) {
         !players_[target_player].monster_zones[opponent_zone].has_value()) {
         return ActionError::InvalidTarget;
     }
+    // A direct attack is only legal against an empty monster row: with any
+    // defender on the field the attacker must name a monster.
+    if (opponent_zone == -1) {
+        for (const auto &defender : players_[target_player].monster_zones) {
+            if (defender.has_value()) return ActionError::InvalidTarget;
+        }
+    }
 
     // T4b: a set spell/trap of the DEFENDER with an OnAttackDeclared effect
     // interrupts the attack before any damage.

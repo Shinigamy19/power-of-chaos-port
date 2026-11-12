@@ -262,6 +262,26 @@ TEST(duel_direct_attack_can_win_the_duel) {
     CHECK_EQ(duel.player(1).life_points, -500);
 }
 
+// Rule: a direct attack is only legal while the defender controls no
+// monster; with one on the field the attacker must pick a monster target.
+TEST(duel_direct_attack_is_rejected_while_the_defender_has_a_monster) {
+    Duel duel = make_duel(deck_with(uniform_deck(1, 37, 2000, 1000),
+                                    {vanilla(9081, 2000, 1000)}),
+                          deck_with(uniform_deck(2, 37, 1500, 1500),
+                                    {vanilla(9082, 1500, 1500)}));
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9082), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9081), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::InvalidTarget);
+    CHECK_EQ(duel.player(1).life_points, 8000);
+    // The rejected attack burned nothing: the legal target still works.
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+}
+
 TEST(duel_monster_cannot_attack_twice_or_out_of_battle_phase) {
     Duel duel = make_duel(uniform_deck(1, 38, 2000, 1000),
                           uniform_deck(2, 40, 1000, 1000));
