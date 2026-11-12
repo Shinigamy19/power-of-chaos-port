@@ -156,7 +156,9 @@ EffectTable EffectTable::builtin() {
     // T4 batch 5 (real master-catalog ids 1005 / 1009 / 1080 / 1147). The
     // first, second and fourth need a precondition: the card refuses to
     // activate (and stays in hand) until it holds.
-    table.define(1005, {EffectTiming::Ignition,  // Two-Pronged Attack
+    // Two-Pronged Attack is a TRAP card (catalog type Trap): it is activated
+    // from the field in the opponent's attack window like Mirror Force.
+    table.define(1005, {EffectTiming::OnAttackDeclared,  // Two-Pronged Attack
                         {{OpKind::DestroyOwnWeakestMonsters, 2, EffectTarget::Self},
                          {OpKind::DestroyStrongestOpponentMonster, 0,
                           EffectTarget::Opponent}},
@@ -173,10 +175,13 @@ EffectTable EffectTable::builtin() {
                          EffectTarget::Opponent}}});
     // Reinforcements / Castle Walls: one handler (0x55a4e0); +500 ATK / DEF
     // to a chosen own monster until the end of the turn.
-    table.define(1015, {EffectTiming::Ignition,  // Reinforcements
+    // Reinforcements / Castle Walls are TRAP cards too: set face-down, then
+    // activated when the owner's monster is attacked (the original's AI fires
+    // them on that event, 0x57f090).
+    table.define(1015, {EffectTiming::OnAttackDeclared,  // Reinforcements
                         {{OpKind::BoostOwnMonsterAtk, 500, EffectTarget::Self}},
                         EffectRequirement{1}});
-    table.define(1016, {EffectTiming::Ignition,  // Castle Walls
+    table.define(1016, {EffectTiming::OnAttackDeclared,  // Castle Walls
                         {{OpKind::BoostOwnMonsterDef, 500, EffectTarget::Self}},
                         EffectRequirement{1}});
     // Spellbinding Circle: stays face-up and locks the attacker (see the op).

@@ -130,7 +130,7 @@ class DuelController(
 
     override fun changePos(zone: Int) = submit(KIND_CHANGE_POS, zone, 0)
 
-    override fun activateTrap(zone: Int) = submit(KIND_ACTIVATE_TRAP, zone, 0)
+    override fun activateTrap(zone: Int, choice: Int) = submit(KIND_ACTIVATE_TRAP, zone, choice)
 
     override fun resolveWindow() = submit(KIND_RESOLVE_WINDOW, 0, 0)
 

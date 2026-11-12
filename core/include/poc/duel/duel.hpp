@@ -358,7 +358,11 @@ public:
     // attacker is still marked attacked_this_turn (the attack was
     // declared; PINNED). Without a cancel the pending attack resumes
     // exactly as before.
-    ActionError activate_set_trap(int zone);
+    // `choice` carries the activator's pick for the traps that select
+    // targets (Reinforcements / Castle Walls: 1 + own zone; Two-Pronged
+    // Attack: 1 + a + 5 * b + 25 * c). 0 = the engine default. An invalid
+    // pick is refused with InvalidTarget and the window stays open.
+    ActionError activate_set_trap(int zone, int choice = 0);
     // Close the open window with no activation. A pending attack resumes
     // automatically (and resolves or fizzles) in both this path and after
     // an activation.

@@ -33,6 +33,8 @@ constexpr std::uint16_t kTwoProngedAttack = 1005;    // T4 batch 5
 constexpr std::uint16_t kDeSpell = 1009;
 constexpr std::uint16_t kGiantTrunade = 1080;
 constexpr std::uint16_t kBackupSoldier = 1147;
+constexpr std::uint16_t kReinforcements = 1015;       // D6 trap: +500 ATK of the attacked monster
+constexpr std::uint16_t kCastleWalls = 1016;          // D6 trap: +500 DEF of the attacked monster
 constexpr std::uint16_t kRemoveTrap = 1004;           // D6: needs a face-up Trap somewhere
 constexpr std::uint16_t kFissure = 1001;              // D6: destroys their weakest face-up monster
 constexpr std::uint16_t kRedMedicine = 338;           // D6: +500 LP
@@ -668,6 +670,7 @@ int DuelAI::respond_window(Duel &duel) {
     // per timing the chosen zone is IDENTICAL to the previous
     // first-candidate check (pinned by the unchanged T4b/T4b-2 tests).
     int zone = -1;
+    int choice = 0;  // target pick for Reinforcements / Castle Walls
     if (config_.level > kMaxLevelDumbWindows) {
         for (int z : duel.pending_triggers()) {
             const auto &slot = duel.player(seat_).spell_trap_zones[z];
@@ -698,6 +701,28 @@ int DuelAI::respond_window(Duel &duel) {
                     gate = our_strongest > 0 &&
                            (our_strongest <= kRingWeakOwnAtk ||
                             attacker_atk > our_strongest);
+                } else if (slot->id == kTwoProngedAttack) {
+                    gate = false;  // costs own monsters: the AI never fires it
+                } else if (slot->id == kReinforcements || slot->id == kCastleWalls) {
+                    // Original 0x57f090: only when the attacked monster is ours
+                    // and the +500 flips the battle (the attacker leads by less
+                    // than 500 over the stat that decides it).
+                    const auto &attacker =
+                        duel.monster_slot(info->attack_player, info->attack_zone);
+                    const auto &target = info->attack_target >= 0
+                                             ? duel.monster_slot(seat_, info->attack_target)
+                                             : std::optional<CardInstance>{};
+                    if (attacker.has_value() && target.has_value()) {
+                        const bool defending =
+                            target->face_down || target->position == Position::Defense;
+                        const bool wants_atk = slot->id == kReinforcements;
+                        if (wants_atk != defending) {
+                            const int stat = wants_atk ? target->props.atk() : target->props.def();
+                            const int lead = attacker->props.atk() - stat;
+                            gate = lead >= 0 && lead < 500;
+                            if (gate) choice = 1 + info->attack_target;
+                        }
+                    }
                 } else if (slot->id == kMagicCylinder) {
                     // T4b-5 Magic Cylinder policy (see ai.hpp): level >= 4
                     // AND the attack is THREATENING - a direct attack with
@@ -751,7 +776,7 @@ int DuelAI::respond_window(Duel &duel) {
     const bool activate = zone >= 0;
 
     if (activate) {
-        const ActionError error = duel.activate_set_trap(zone);
+        const ActionError error = duel.activate_set_trap(zone, choice);
         note(error);
         ++actions;
         // Defensive close ONLY on a failed activation: a successful one

@@ -80,7 +80,8 @@ class PvpHostSession(
 
     override fun changePos(zone: Int) = localIntent(DuelController.KIND_CHANGE_POS, zone, 0)
 
-    override fun activateTrap(zone: Int) = localIntent(DuelController.KIND_ACTIVATE_TRAP, zone, 0)
+    override fun activateTrap(zone: Int, choice: Int) =
+        localIntent(DuelController.KIND_ACTIVATE_TRAP, zone, choice)
 
     override fun resolveWindow() = localIntent(DuelController.KIND_RESOLVE_WINDOW, 0, 0)
 

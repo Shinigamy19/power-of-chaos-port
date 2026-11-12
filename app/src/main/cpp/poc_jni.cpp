@@ -77,7 +77,7 @@
 // "attack"         own monster zone     target zone, -1 = direct attack
 // "change_pos"     own monster zone     -   (T4b-3: a face-down target is
 //                                           FLIP-summoned when legal)
-// "activate_trap"  window owner's s/t zone (player-owned window)
+// "activate_trap"  window owner's s/t zone  choice (Reinforcements/Castle Walls/Two-Pronged picks)
 // "activate_self"  -                    -    (T120: OnDestroyedSelf window)
 // "flip_target"    choice               -    (OnFlipSelf window; see Duel::choose_flip_target)
 // "resolve_window" -                    -
@@ -883,7 +883,7 @@ Java_com_reaprojects_poc_engine_NativeEngine_action(JNIEnv *env, jobject /* this
     } else if (k == "change_pos") {
         error = duel.change_position(a);
     } else if (k == "activate_trap") {
-        error = duel.activate_set_trap(a);
+        error = duel.activate_set_trap(a, static_cast<int>(b));
     } else if (k == "activate_self") {
         // T120: the window owner activates the queued destroyed-card effect.
         error = duel.activate_self_trigger();

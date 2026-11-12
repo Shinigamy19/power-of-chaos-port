@@ -1464,7 +1464,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 exitModes()
             }
             else -> if (item.id.startsWith("${PopupPresenter.ACTION_ACTIVATE_TRAP}:")) {
-                controller.activateTrap(item.id.substringAfterLast(':').toInt())
+                activateTrapFromWindow(item.id.substringAfterLast(':').toInt())
             } else if (RevivePresenter.parsePick(item.id) != null) {
                 // Monster Reborn, step 2: the position of the picked monster.
                 val (index, side) = RevivePresenter.parsePick(item.id)!!
@@ -1496,6 +1496,26 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
      * either graveyard to revive, then its position (the original's two
      * prompts); every other spell activates straight away.
      */
+    /**
+     * A trap picked in the attack window. Reinforcements and Castle Walls ask
+     * which own monster gets the bonus; Two-Pronged Attack asks for the three
+     * monsters; every other trap activates at once.
+     */
+    private fun activateTrapFromWindow(trapZone: Int) {
+        val st = state
+        val cardId = st?.st?.getOrNull(0)?.getOrNull(trapZone)?.id
+        val label = { id: Int -> catalogById[id]?.name ?: "#$id" }
+        val rows = when {
+            st == null -> emptyList()
+            cardId in PickPresenter.BOOST_IDS ->
+                PickPresenter.ownMonsters("tboost:$trapZone:", st.mon, label = label)
+            cardId == PickPresenter.TWO_PRONGED_ID ->
+                PickPresenter.ownMonsters("ttp1:$trapZone:", st.mon, label = label)
+            else -> emptyList()
+        }
+        if (rows.isEmpty()) controller.activateTrap(trapZone) else askPick(rows)
+    }
+
     private fun askPick(rows: List<PopupItem>) {
         popupMonsterZone = -1
         originalDialog.showMessage(DialogText.REVIVE_TARGET) {
@@ -1507,24 +1527,24 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private fun handlePickRow(id: String): Boolean {
         val st = state ?: return false
         val label = { cardId: Int -> catalogById[cardId]?.name ?: "#$cardId" }
-        PickPresenter.numbers(id, "boost:")?.let { (zone) ->
-            controller.activateSpell(selectedHandIndex, PickPresenter.boostChoice(zone))
+        PickPresenter.numbers(id, "tboost:")?.let { (trapZone, zone) ->
+            controller.activateTrap(trapZone, PickPresenter.boostChoice(zone))
+            return true
+        }
+        PickPresenter.numbers(id, "ttp1:")?.let { (trapZone, a) ->
+            askPick(PickPresenter.ownMonsters("ttp2:$trapZone:$a:", st.mon, skip = setOf(a), label = label))
+            return true
+        }
+        PickPresenter.numbers(id, "ttp2:")?.let { (trapZone, a, b) ->
+            askPick(PickPresenter.rivalMonsters("ttp3:$trapZone:$a:$b:", st.mon, label))
+            return true
+        }
+        PickPresenter.numbers(id, "ttp3:")?.let { (trapZone, a, b, c) ->
+            controller.activateTrap(trapZone, PickPresenter.twoProngedChoice(a, b, c))
             return true
         }
         PickPresenter.numbers(id, "despell:")?.let { (side, zone) ->
             controller.activateSpell(selectedHandIndex, PickPresenter.spellChoice(side, zone))
-            return true
-        }
-        PickPresenter.numbers(id, "tp1:")?.let { (a) ->
-            askPick(PickPresenter.ownMonsters("tp2:$a:", st.mon, skip = setOf(a), label = label))
-            return true
-        }
-        PickPresenter.numbers(id, "tp2:")?.let { (a, b) ->
-            askPick(PickPresenter.rivalMonsters("tp3:$a:$b:", st.mon, label))
-            return true
-        }
-        PickPresenter.numbers(id, "tp3:")?.let { (a, b, c) ->
-            controller.activateSpell(selectedHandIndex, PickPresenter.twoProngedChoice(a, b, c))
             return true
         }
         return false
@@ -1550,11 +1570,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         if (st != null && cardId != null) {
             val label = { id: Int -> catalogById[id]?.name ?: "#$id" }
             val rows = when {
-                cardId in PickPresenter.BOOST_IDS -> PickPresenter.ownMonsters("boost:", st.mon, label = label)
                 cardId == PickPresenter.DE_SPELL_ID || cardId == PickPresenter.REMOVE_TRAP_ID ->
                     PickPresenter.spellRows("despell:", st.st, label)
-                cardId == PickPresenter.TWO_PRONGED_ID ->
-                    PickPresenter.ownMonsters("tp1:", st.mon, label = label)
                 else -> emptyList()
             }
             if (rows.isNotEmpty()) {
@@ -2508,12 +2525,13 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 controller.setMonster(a, trib.toIntArray())
             }
             "set_st" -> controller.setSpellTrap(a)
-            "activate_spell" -> controller.activateSpell(a)
+            "activate_spell" -> controller.activateSpell(a, b)
             "enter_battle" -> controller.enterBattle()
             "enter_main2" -> controller.enterMain2()
             "attack" -> controller.attack(a, b)
             "change_pos" -> controller.changePos(a)
-            "activate_trap" -> controller.activateTrap(a)
+            "activate_trap" -> controller.activateTrap(a, b)
+            "flip_target" -> controller.chooseFlipTarget(a)
             "resolve_window" -> controller.resolveWindow()
             "end_turn" -> controller.endTurn()
             "fusion_summon" -> {

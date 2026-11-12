@@ -1342,14 +1342,15 @@ std::vector<int> Duel::pending_triggers() const {
         const auto &slot = state.spell_trap_zones[z];
         if (!slot.has_value() || !slot->face_down) continue;
         const CardEffect *effect = effects_->find(slot->id);
-        if (effect != nullptr && effect->timing == window_.timing) {
+        if (effect != nullptr && effect->timing == window_.timing &&
+            requirement_met(window_.owner, effect->requirement)) {
             zones.push_back(z);
         }
     }
     return zones;
 }
 
-ActionError Duel::activate_set_trap(int zone) {
+ActionError Duel::activate_set_trap(int zone, int choice) {
     if (over_) return ActionError::DuelOver;
     // "Owner-only" is structural: `zone` indexes the window owner's row,
     // so only the owner's cards can be reached. No window -> wrong timing.
@@ -1364,13 +1365,46 @@ ActionError Duel::activate_set_trap(int zone) {
     if (effect == nullptr || effect->timing != window_.timing) {
         return ActionError::NoEffect;  // no entry, or timing mismatch
     }
+    // Preconditions of trap effects (Two-Pronged Attack needs two own
+    // monsters and a rival one): refused before anything is spent.
+    if (!requirement_met(window_.owner, effect->requirement)) {
+        return ActionError::NoEffect;
+    }
+    const OpKind first_kind = effect->ops.empty() ? OpKind::Draw : effect->ops.front().kind;
+    const bool boosts = first_kind == OpKind::BoostOwnMonsterAtk ||
+                        first_kind == OpKind::BoostOwnMonsterDef;
+    const bool two_pronged = first_kind == OpKind::DestroyOwnWeakestMonsters;
+    if (choice != 0 && (boosts || two_pronged)) {
+        const int owner_side = window_.owner;
+        const int code = choice - 1;
+        if (boosts) {
+            if (code < 0 || code >= 5 ||
+                !players_[owner_side].monster_zones[code].has_value()) {
+                return ActionError::InvalidTarget;
+            }
+        } else {
+            const int a = code % 5;
+            const int b = (code / 5) % 5;
+            const int c = code / 25;
+            if (code < 0 || code >= 125 || a == b ||
+                !players_[owner_side].monster_zones[a].has_value() ||
+                !players_[owner_side].monster_zones[b].has_value() ||
+                !players_[1 - owner_side].monster_zones[c].has_value()) {
+                return ActionError::InvalidTarget;
+            }
+        }
+    }
 
     const bool persistent =
         !effect->ops.empty() && effect->ops.front().kind == OpKind::LockAttackerWhileFaceUp;
     CardInstance trap = *slot;
     if (!persistent) state.spell_trap_zones[zone].reset();
     log_activation(window_.owner, trap.id, ActivationKind::Trap, zone);
+    effect_choice_ = (boosts || two_pronged) ? choice : 0;
+    choice_two_pronged_ = two_pronged;
     resolve_effect(window_.owner, *effect);  // reads window_ summon context
+    effect_choice_ = 0;
+    choice_two_pronged_ = false;
     if (persistent) {
         // Spellbinding Circle stays face-up, bound to the attacker it locked.
         slot->face_down = false;

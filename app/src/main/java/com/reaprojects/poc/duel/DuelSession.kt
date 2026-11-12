@@ -62,7 +62,8 @@ interface DuelSession {
 
     fun changePos(zone: Int)
 
-    fun activateTrap(zone: Int)
+    /** [choice]: the target pick of Reinforcements, Castle Walls and Two-Pronged Attack. */
+    fun activateTrap(zone: Int, choice: Int = 0)
 
     fun resolveWindow()
 

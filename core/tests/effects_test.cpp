@@ -791,89 +791,6 @@ TEST(torrential_tribute_destroys_every_monster_when_the_opponent_summons) {
 
 // ------------------------------------------------------------- T4 batch 5
 
-TEST(two_pronged_attack_is_refused_without_two_own_monsters) {
-    Duel duel = make_duel(
-        deck_with(uniform_deck(1, 37, 1000, 1000),
-                  {spell(kTwoProngedAttack), vanilla(9101, 1000, 1000),
-                   vanilla(9102, 1100, 1000)}),
-        deck_with(uniform_deck(2, 39, 1000, 1000), {vanilla(9250, 2400, 2000)}),
-        &test_table());
-    CHECK(!duel.can_activate_effect(0, kTwoProngedAttack));
-    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9101), Position::Attack, {}),
-             ActionError::None);
-    CHECK_EQ(duel.end_turn(), ActionError::None);
-    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9250), Position::Attack, {}),
-             ActionError::None);
-    CHECK_EQ(duel.end_turn(), ActionError::None);
-    // One own monster only: the activation is refused and nothing moves.
-    const std::size_t hand_before = duel.player(0).hand.size();
-    CHECK(!duel.can_activate_effect(0, kTwoProngedAttack));
-    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kTwoProngedAttack)),
-             ActionError::NoEffect);
-    CHECK_EQ(duel.player(0).hand.size(), hand_before);
-    CHECK(duel.player(0).graveyard.empty());
-    CHECK(duel.monster_slot(0, 0).has_value());
-    CHECK(duel.monster_slot(1, 0).has_value());
-    CHECK(duel.activations().empty());
-}
-
-TEST(two_pronged_attack_is_refused_against_an_empty_opposing_field) {
-    Duel duel = make_duel(
-        deck_with(uniform_deck(1, 36, 1000, 1000),
-                  {spell(kTwoProngedAttack), vanilla(9101, 1000, 1000),
-                   vanilla(9102, 1100, 1000)}),
-        uniform_deck(2, 40, 1000, 1000), &test_table());
-    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9101), Position::Attack, {}),
-             ActionError::None);
-    CHECK_EQ(duel.end_turn(), ActionError::None);
-    CHECK_EQ(duel.end_turn(), ActionError::None);
-    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9102), Position::Attack, {}),
-             ActionError::None);
-    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kTwoProngedAttack)),
-             ActionError::NoEffect);
-    CHECK(duel.monster_slot(0, 0).has_value());
-    CHECK(duel.monster_slot(0, 1).has_value());
-}
-
-TEST(two_pronged_attack_destroys_the_two_weakest_own_and_the_strongest_opposing) {
-    Duel duel = make_duel(
-        deck_with(uniform_deck(1, 35, 1000, 1000),
-                  {spell(kTwoProngedAttack), vanilla(9101, 1000, 1000),
-                   vanilla(9102, 1100, 1000), vanilla(9103, 1900, 1000)}),
-        deck_with(uniform_deck(2, 38, 1000, 1000),
-                  {vanilla(9250, 2400, 2000), vanilla(9251, 1500, 1200)}),
-        &test_table());
-    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9101), Position::Attack, {}),
-             ActionError::None);
-    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0
-    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9250), Position::Attack, {}),
-             ActionError::None);
-    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
-    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9102), Position::Attack, {}),
-             ActionError::None);
-    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0
-    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9251), Position::Attack, {}),
-             ActionError::None);
-    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 P1
-    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9103), Position::Attack, {}),
-             ActionError::None);                   // T5 P0: 1000/1100/1900
-    CHECK(duel.can_activate_effect(0, kTwoProngedAttack));
-    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kTwoProngedAttack)),
-             ActionError::None);
-    check_last_activation(duel, 1, 0, kTwoProngedAttack, Duel::ActivationKind::Spell, -1);
-    // The two weakest own monsters died, the 1900 survives.
-    CHECK(!duel.monster_slot(0, 0).has_value());
-    CHECK(!duel.monster_slot(0, 1).has_value());
-    CHECK(duel.monster_slot(0, 2).has_value());
-    CHECK_EQ(duel.monster_slot(0, 2)->id, 9103);
-    CHECK_EQ(duel.player(0).graveyard.size(), 3u);  // two monsters + the spell
-    // The strongest opposing monster died, the 1500 survives.
-    CHECK(!duel.monster_slot(1, 0).has_value());
-    CHECK(duel.monster_slot(1, 1).has_value());
-    CHECK_EQ(duel.monster_slot(1, 1)->id, 9251);
-    CHECK_EQ(duel.player(1).graveyard.size(), 1u);
-}
-
 TEST(de_spell_is_refused_when_the_opponent_has_no_spell_card_on_the_field) {
     Duel duel = make_duel(
         deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kDeSpell)}),
@@ -2027,35 +1944,6 @@ TEST(man_eater_bug_flip_without_the_option_still_resolves_at_once) {
     CHECK(!duel.monster_slot(0, 0).has_value());
 }
 
-// Reinforcements / Castle Walls (shared handler 0x55a4e0): +500 ATK / DEF to
-// the own monster the player picked (choice = 1 + own zone), undone when the
-// turn ends.
-TEST(reinforcements_and_castle_walls_boost_the_chosen_monster_until_the_turn_ends) {
-    for (const std::uint16_t id : {std::uint16_t{1015}, std::uint16_t{1016}}) {
-        const bool atk = id == 1015;
-        Duel duel = make_duel(
-            deck_with(uniform_deck(1, 37, 1000, 1000),
-                      {spell(id), vanilla(9800, 1000, 900), vanilla(9801, 1200, 1100)}),
-            uniform_deck(2, 38, 1000, 1000), &test_table());
-        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9800), Position::Attack, {}),
-                 ActionError::None);
-        CHECK_EQ(duel.end_turn(), ActionError::None);
-        CHECK_EQ(duel.end_turn(), ActionError::None);
-        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9801), Position::Attack, {}),
-                 ActionError::None);
-        const std::size_t card = hand_index(duel, 0, id);
-        CHECK_EQ(duel.activate_hand_spell(card, 1 + 4), ActionError::InvalidTarget);  // empty zone
-        CHECK_EQ(duel.activate_hand_spell(card, 1 + 0), ActionError::None);           // the 1000/900 one
-        const auto &boosted = duel.monster_slot(0, 0);
-        CHECK_EQ(boosted->props.atk(), atk ? 1500 : 1000);
-        CHECK_EQ(boosted->props.def(), atk ? 900 : 1400);
-        CHECK_EQ(duel.monster_slot(0, 1)->props.atk(), 1200);  // the other one is untouched
-        CHECK_EQ(duel.end_turn(), ActionError::None);
-        CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1000);  // back to normal
-        CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 900);
-    }
-}
-
 // De-Spell (filter 0x550490 scans BOTH rows): any Spell on either side makes
 // it playable and the player picks (choice = 1 + side * 5 + zone); a set card
 // that is not a Spell is only flipped and set again.
@@ -2121,37 +2009,6 @@ TEST(wall_of_illusion_bounces_the_attacker_after_normal_damage) {
     }
     CHECK(back);                                        // ...into its owner's hand
     CHECK(duel.monster_slot(1, 0).has_value());        // the wall stays
-}
-
-// Two-Pronged Attack: the player gives up two chosen own monsters and picks
-// the rival monster (choice = 1 + a + 5 * b + 25 * c).
-TEST(two_pronged_attack_destroys_the_three_monsters_the_player_picked) {
-    constexpr std::uint16_t kTwoPronged = 1005;
-    Duel duel = make_duel(
-        deck_with(uniform_deck(1, 37, 1000, 1000),
-                  {spell(kTwoPronged), vanilla(9830, 1000, 900), vanilla(9831, 1200, 1100),
-                   vanilla(9832, 1100, 1000)}),
-        deck_with(uniform_deck(2, 38, 1000, 1000),
-                  {vanilla(9840, 1500, 1000), vanilla(9841, 1700, 1000)}),
-        &test_table());
-    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9830), Position::Attack, {}), ActionError::None);
-    CHECK_EQ(duel.end_turn(), ActionError::None);
-    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9840), Position::Attack, {}), ActionError::None);
-    CHECK_EQ(duel.end_turn(), ActionError::None);
-    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9831), Position::Attack, {}), ActionError::None);
-    CHECK_EQ(duel.end_turn(), ActionError::None);
-    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9841), Position::Attack, {}), ActionError::None);
-    CHECK_EQ(duel.end_turn(), ActionError::None);
-    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9832), Position::Attack, {}), ActionError::None);
-    const std::size_t card = hand_index(duel, 0, kTwoPronged);
-    CHECK_EQ(duel.activate_hand_spell(card, 1 + 1 + 5 * 1 + 25 * 0), ActionError::InvalidTarget);  // a == b
-    CHECK_EQ(duel.activate_hand_spell(card, 1 + 1 + 5 * 2 + 25 * 4), ActionError::InvalidTarget);  // empty rival zone
-    CHECK_EQ(duel.activate_hand_spell(card, 1 + 1 + 5 * 2 + 25 * 0), ActionError::None);
-    CHECK(duel.monster_slot(0, 0).has_value());    // the weakest own monster survives
-    CHECK(!duel.monster_slot(0, 1).has_value());
-    CHECK(!duel.monster_slot(0, 2).has_value());
-    CHECK(!duel.monster_slot(1, 0).has_value());   // the picked rival monster
-    CHECK(duel.monster_slot(1, 1).has_value());    // not the strongest default
 }
 
 // Spellbinding Circle (348) stays face-up on the field and locks the monster
@@ -2235,6 +2092,111 @@ TEST(the_stern_mystic_flip_is_logged_without_changing_the_board) {
     CHECK_EQ(duel.change_position(0), ActionError::None);
     CHECK(!duel.trigger_window_open());  // no choice needed
     check_last_activation(duel, 1, 0, 1048, Duel::ActivationKind::Flip, 0);
+}
+
+// Reinforcements (1015), Castle Walls (1016) and Two-Pronged Attack (1005) are
+// TRAP cards in the catalog: they are set and activated in the opponent's
+// attack window, never from the hand.
+static Duel attack_window_duel(std::vector<CardInstance> p0_extras, std::vector<CardInstance> p1_extras) {
+    std::vector<CardInstance> d0 = std::move(p0_extras);
+    d0.insert(d0.end(), 40 - d0.size(), vanilla(1, 1000, 1000));
+    std::vector<CardInstance> d1 = std::move(p1_extras);
+    d1.insert(d1.end(), 40 - d1.size(), vanilla(2, 1000, 1000));
+    return make_duel(std::move(d0), std::move(d1), &test_table());
+}
+
+TEST(reinforcements_adds_500_atk_to_the_attacked_monster_for_the_battle_only) {
+    constexpr std::uint16_t kReinforcements = 1015;
+    Duel duel = attack_window_duel({vanilla(9800, 1200, 1000)},
+                                   {vanilla(9801, 1000, 1000), trap(kReinforcements)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9800), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9801), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kReinforcements)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);                // T5 P0
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);                  // 1200 into 1000
+    CHECK(duel.trigger_window_open());
+    CHECK(!duel.pending_triggers().empty());
+    CHECK_EQ(duel.activate_set_trap(0, 1 + 4), ActionError::InvalidTarget);  // empty zone
+    CHECK(duel.trigger_window_open());                                        // still open
+    CHECK_EQ(duel.activate_set_trap(0, 1 + 0), ActionError::None);
+    CHECK_EQ(duel.monster_slot(1, 0)->props.atk(), 1500);            // boosted while the turn lasts
+    CHECK(!duel.monster_slot(0, 0).has_value());                     // 1500 beat the 1200 attacker
+    CHECK_EQ(duel.player(0).life_points, 8000 - 300);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.monster_slot(1, 0)->props.atk(), 1000);            // back to normal
+}
+
+TEST(castle_walls_adds_500_def_to_the_attacked_monster) {
+    constexpr std::uint16_t kCastleWalls = 1016;
+    Duel duel = attack_window_duel({vanilla(9800, 1200, 1000)},
+                                   {vanilla(9801, 1000, 1000), trap(kCastleWalls)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9800), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_monster(hand_index(duel, 1, 9801), {}), ActionError::None);  // face-down, DEF 1000
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kCastleWalls)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK_EQ(duel.activate_set_trap(0, 1 + 0), ActionError::None);
+    CHECK_EQ(duel.monster_slot(1, 0)->props.def(), 1500);
+    CHECK(duel.monster_slot(1, 0).has_value());                      // 1200 < 1500: it survives...
+    CHECK(duel.monster_slot(0, 0).has_value());
+    CHECK_EQ(duel.player(0).life_points, 8000 - 300);                // ...and the attacker pays the gap
+}
+
+TEST(two_pronged_attack_is_a_trap_that_needs_two_own_monsters_and_a_rival_one) {
+    constexpr std::uint16_t kTwoPronged = 1005;
+    Duel duel = attack_window_duel({vanilla(9830, 1500, 1000)},
+                                   {vanilla(9840, 1000, 900), trap(kTwoPronged)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9830), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9840), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kTwoPronged)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK(duel.trigger_window_open());
+    CHECK(duel.pending_triggers().empty());                          // only ONE own monster
+    CHECK_EQ(duel.activate_set_trap(0), ActionError::NoEffect);
+    CHECK(duel.trigger_window_open());                               // nothing was spent
+    CHECK(duel.player(1).spell_trap_zones[0].has_value());
+}
+
+TEST(two_pronged_attack_destroys_the_three_monsters_the_player_picked) {
+    constexpr std::uint16_t kTwoPronged = 1005;
+    Duel duel = attack_window_duel({vanilla(9830, 1500, 1000), vanilla(9831, 1700, 1000)},
+                                   {vanilla(9840, 1000, 900), vanilla(9841, 1100, 900),
+                                    trap(kTwoPronged)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9830), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9840), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kTwoPronged)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9831), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9841), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);                // T5 P0: 1500 at zone 0, 1700 at zone 1
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK(!duel.pending_triggers().empty());
+    // a == b and an empty rival zone are refused.
+    CHECK_EQ(duel.activate_set_trap(0, 1 + 0 + 5 * 0 + 25 * 0), ActionError::InvalidTarget);
+    CHECK_EQ(duel.activate_set_trap(0, 1 + 0 + 5 * 1 + 25 * 4), ActionError::InvalidTarget);
+    // Give up both own monsters and take the rival's 1700 (zone 1), not the attacker.
+    CHECK_EQ(duel.activate_set_trap(0, 1 + 0 + 5 * 1 + 25 * 1), ActionError::None);
+    CHECK(!duel.monster_slot(1, 0).has_value());
+    CHECK(!duel.monster_slot(1, 1).has_value());
+    CHECK(!duel.monster_slot(0, 1).has_value());                     // the picked rival monster died
+    CHECK(duel.monster_slot(0, 0).has_value());                      // the attacker survives
+    CHECK_EQ(duel.player(1).life_points, 8000);                      // the attack fizzled (target gone)
 }
 
 TEST(man_eater_bug_set_dies_to_the_attack_and_its_flip_still_takes_the_attacker) {

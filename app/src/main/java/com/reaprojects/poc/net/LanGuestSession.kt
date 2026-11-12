@@ -61,7 +61,7 @@ class LanGuestSession(
 
     override fun changePos(zone: Int) = act(DuelController.KIND_CHANGE_POS, zone, 0)
 
-    override fun activateTrap(zone: Int) = act(DuelController.KIND_ACTIVATE_TRAP, zone, 0)
+    override fun activateTrap(zone: Int, choice: Int) = act(DuelController.KIND_ACTIVATE_TRAP, zone, choice)
 
     override fun resolveWindow() = act(DuelController.KIND_RESOLVE_WINDOW, 0, 0)
 
