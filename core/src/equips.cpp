@@ -1,0 +1,54 @@
+#include "poc/duel/equips.hpp"
+
+namespace poc::duel {
+
+namespace {
+
+constexpr int kAny = 0;
+constexpr int kNoAttr = -1;
+
+// Race numbers: 1 Dragon, 2 Zombie, 3 Fiend, 7 Machine, 9 Dinosaur, 10 Insect,
+// 11 Beast, 12 Beast-Warrior, 13 Plant, 14 Aqua, 15 Warrior, 16 Winged Beast,
+// 17 Fairy, 18 Spellcaster, 19 Thunder. Attributes: 1 Light, 2 Dark, 3 Water,
+// 4 Fire, 6 Wind.
+constexpr EquipRule kEquips[] = {
+    {300, 15, kNoAttr, 300, 300},   // Legendary Sword
+    {301, kAny, 2, 400, -200},      // Sword of Dark Destruction
+    {302, 3, kNoAttr, 300, 300},    // Dark Energy
+    {304, 10, kNoAttr, 300, 300},   // Laser Cannon Armor
+    {306, kAny, 1, 400, -200},      // Elf's Light
+    {307, 11, kNoAttr, 300, 300},   // Beast Fangs
+    {308, kAny, 3, 400, -200},      // Steel Shell
+    {309, 13, kNoAttr, 300, 300},   // Vile Germs
+    {311, 17, kNoAttr, 300, 300},   // Silver Bow and Arrow
+    {314, 1, kNoAttr, 300, 300},    // Dragon Treasure
+    {315, 19, kNoAttr, 300, 300},   // Electro-Whip
+    {318, 12, kNoAttr, 300, 300},   // Mystical Moon
+    {321, 2, kNoAttr, 300, 300},    // Violet Crystal
+    {322, 18, kNoAttr, 300, 300},   // Book of Secret Arts
+    {324, 7, kNoAttr, 300, 300},    // Machine Conversion Factory
+    {325, 9, kNoAttr, 300, 300},    // Raise Body Heat
+    {326, 16, kNoAttr, 300, 300},   // Follow Wind
+    {327, 14, kNoAttr, 300, 300},   // Power of Kaishin
+    {653, kAny, 4, 700, 0},         // Salamandra
+    {1012, kAny, 4, 400, -200},     // Burning Spear
+    {1013, kAny, 6, 400, -200},     // Gust Fan
+};
+
+}  // namespace
+
+const EquipRule *find_equip(std::uint16_t card_id) {
+    for (const EquipRule &rule : kEquips) {
+        if (rule.id == card_id) return &rule;
+    }
+    return nullptr;
+}
+
+bool equip_accepts(const EquipRule &rule, const CardProps &props) {
+    if (!props.is_monster()) return false;
+    if (rule.race != kAny && props.type_code != rule.race) return false;
+    if (rule.attribute != kNoAttr && props.attribute_raw != rule.attribute) return false;
+    return true;
+}
+
+}  // namespace poc::duel

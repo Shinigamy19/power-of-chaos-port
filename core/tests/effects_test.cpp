@@ -4,6 +4,7 @@
 
 #include "poc/duel/duel.hpp"
 #include "poc/duel/effects.hpp"
+#include "poc/duel/equips.hpp"
 #include "poc/duel/terrain.hpp"
 #include "test_support.hpp"
 
@@ -2326,6 +2327,75 @@ TEST(skelengel_draws_a_card_when_it_is_flipped) {
     const std::size_t hand_before = duel.player(0).hand.size();
     CHECK_EQ(duel.change_position(0), ActionError::None);
     CHECK_EQ(duel.player(0).hand.size(), hand_before + 1);
+}
+
+// Equip spells (values from FUN_005460a0, targets from FUN_0054fc80).
+TEST(the_equip_table_matches_the_original) {
+    CHECK_EQ(find_equip(300)->race, 15);              // Legendary Sword: Warrior
+    CHECK_EQ(find_equip(300)->atk, 300);
+    CHECK_EQ(find_equip(300)->def, 300);
+    CHECK_EQ(find_equip(301)->attribute, 2);          // Sword of Dark Destruction: Dark
+    CHECK_EQ(find_equip(301)->atk, 400);
+    CHECK_EQ(find_equip(301)->def, -200);
+    CHECK_EQ(find_equip(653)->attribute, 4);          // Salamandra: Fire, +700 ATK only
+    CHECK_EQ(find_equip(653)->atk, 700);
+    CHECK_EQ(find_equip(653)->def, 0);
+    CHECK(find_equip(1013) != nullptr);               // Gust Fan
+    CHECK(find_equip(335) == nullptr);                // Dark Hole is not an equip
+    CHECK(find_equip(303) == nullptr);                // Axe of Despair: extra clause, not ported
+}
+
+TEST(an_equip_attaches_to_a_matching_monster_and_leaves_with_it) {
+    constexpr std::uint16_t kLegendarySword = 300;
+    constexpr std::uint16_t kDarkEnergy = 302;
+    // vanilla() builds a Warrior (race 15), DARK monster.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 36, 1000, 1000),
+                  {spell(kLegendarySword), spell(kDarkEnergy), vanilla(9900, 1000, 800), spell(kDarkHole)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {vanilla(9910, 1200, 900)}),
+        &test_table());
+    const std::size_t sword = hand_index(duel, 0, kLegendarySword);
+    const std::size_t energy = hand_index(duel, 0, kDarkEnergy);
+    CHECK(!duel.can_activate_effect(0, kLegendarySword));  // nothing to equip yet
+    CHECK_EQ(duel.activate_hand_spell(sword), ActionError::NoEffect);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK(duel.can_activate_effect(0, kLegendarySword));
+    CHECK(!duel.can_activate_effect(0, kDarkEnergy));      // Fiend only: no Fiend around
+    CHECK_EQ(duel.activate_hand_spell(energy), ActionError::NoEffect);
+    CHECK_EQ(duel.equip_targets(0, kLegendarySword), std::vector<int>{1});  // own zone 0
+    CHECK_EQ(duel.activate_hand_spell(sword, 1 + 4), ActionError::InvalidTarget);  // not a target
+    CHECK_EQ(duel.activate_hand_spell(sword), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1300);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1100);
+    const auto &equip = duel.player(0).spell_trap_zones[0];
+    CHECK(equip.has_value());                              // the card stays on the field...
+    CHECK(!equip->face_down);                              // ...face-up
+    // Dark Hole destroys the monster; the equip goes with it and no stat leaks.
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kDarkHole)), ActionError::None);
+    CHECK(!duel.monster_slot(0, 0).has_value());
+    CHECK(!duel.player(0).spell_trap_zones[0].has_value());
+    bool in_graveyard = false;
+    for (const auto &card : duel.player(0).graveyard) {
+        if (card.id == kLegendarySword) in_graveyard = true;
+        if (card.props.is_monster()) CHECK_EQ(card.props.atk(), 1000);  // printed stats
+    }
+    CHECK(in_graveyard);
+}
+
+TEST(an_equip_can_be_put_on_a_rival_monster_and_a_dark_equip_lowers_def) {
+    constexpr std::uint16_t kSwordOfDarkDestruction = 301;
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kSwordOfDarkDestruction)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {vanilla(9910, 1200, 900)}),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9910), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    // The only DARK monster is the rival's: side 1, zone 0 -> code 1 + 5 + 0.
+    CHECK_EQ(duel.equip_targets(0, kSwordOfDarkDestruction), std::vector<int>{6});
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kSwordOfDarkDestruction)), ActionError::None);
+    CHECK_EQ(duel.monster_slot(1, 0)->props.atk(), 1600);
+    CHECK_EQ(duel.monster_slot(1, 0)->props.def(), 700);
 }
 
 TEST(a_new_field_spell_replaces_the_old_one_and_a_leaving_monster_keeps_its_printed_stats) {

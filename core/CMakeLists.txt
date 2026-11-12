@@ -13,6 +13,7 @@ add_library(poc_core STATIC
     src/collection.cpp
     src/duel.cpp
     src/effects.cpp
+    src/equips.cpp
     src/fusion.cpp
     src/terrain.cpp
     src/ydc.cpp

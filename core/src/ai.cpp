@@ -1,4 +1,5 @@
 #include "poc/duel/ai.hpp"
+#include "poc/duel/equips.hpp"
 #include "poc/duel/terrain.hpp"
 
 #include <algorithm>
@@ -206,6 +207,10 @@ int DuelAI::main_phase(Duel &duel) {
     actions += fusion_summon(duel);
     if (duel.over() || duel.trigger_window_open()) return actions;
     actions += summon_or_set_monster(duel);
+    if (duel.over() || duel.trigger_window_open()) return actions;
+    // A second pass: equip spells and field cards want the monster that was
+    // just summoned (the first pass runs before the summon, like the originals).
+    actions += activate_spells(duel);
     return actions;
 }
 
@@ -267,11 +272,28 @@ int DuelAI::activate_spells(Duel &duel) {
         const int bodies_mine = monster_count(duel, seat_);
         const int bodies_opp = monster_count(duel, 1 - seat_);
         std::size_t index = hand.size();
+        int index_choice = 0;
         for (std::size_t i = 0; i < hand.size(); ++i) {
             const CardInstance &card = hand[i];
             if (!card.props.is_spell()) continue;
             bool activate = false;
-            if (is_field_spell(card.id)) {
+            int choice = 0;
+            if (const EquipRule *equip = find_equip(card.id)) {
+                // Equip spells: the OWN monster that gains the most (strongest
+                // first); never worth it on a net loss or onto the rival.
+                if (equip->atk + equip->def > 0) {
+                    int best_atk = -1;
+                    for (const int code : duel.equip_targets(seat_, card.id)) {
+                        if (code > 5) continue;  // rival side
+                        const auto &slot = duel.monster_slot(seat_, code - 1);
+                        if (slot.has_value() && slot->props.atk() > best_atk) {
+                            best_atk = slot->props.atk();
+                            choice = code;
+                        }
+                    }
+                    activate = choice != 0;
+                }
+            } else if (is_field_spell(card.id)) {
                 // Field spells: worth it when the terrain favours our face-up
                 // monsters more than the rival's, and it is not already ours.
                 int ours = 0;
@@ -428,11 +450,12 @@ int DuelAI::activate_spells(Duel &duel) {
             }
             if (activate) {
                 index = i;
+                index_choice = choice;
                 break;
             }
         }
         if (index == hand.size()) break;  // nothing worth activating
-        const ActionError activated = duel.activate_hand_spell(index);
+        const ActionError activated = duel.activate_hand_spell(index, index_choice);
         note(activated);
         // T4 batch 5: a refused activation keeps the card in hand, so the
         // scan would pick it again forever - stop instead.

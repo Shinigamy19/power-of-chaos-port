@@ -1577,6 +1577,20 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 return
             }
         }
+        // Equip spells: the engine lists the legal monsters (either field).
+        val equipTargets = st?.canAct?.handTargets?.getOrNull(selectedHandIndex).orEmpty()
+        if (st != null && equipTargets.isNotEmpty()) {
+            val hand = selectedHandIndex
+            val refs = equipTargets.map { code ->
+                DuelFrame.ZoneRef((code - 1) / 5, (code - 1) % 5, monsterRow = true)
+            }
+            startFieldPick(
+                FieldPick.Request(
+                    DialogText.DESIGNATE_TARGET, refs, cancelable = true, windowBound = false,
+                ) { ref -> controller.activateSpell(hand, PickPresenter.sideZoneChoice(ref.player, ref.zone)) },
+            )
+            return
+        }
         if (st != null && cardId != null) {
             val hand = selectedHandIndex
             val request = when (cardId) {

@@ -1,4 +1,5 @@
 #include "poc/duel/duel.hpp"
+#include "poc/duel/equips.hpp"
 #include "poc/duel/terrain.hpp"
 
 #include <algorithm>
@@ -120,6 +121,16 @@ void Duel::clear_turn_flags(PlayerState &state) {
 }
 
 void Duel::strip_temp_bonus(CardInstance &card) {
+    if (card.equip_atk != 0) {
+        card.props.atk_stored = static_cast<std::uint16_t>(
+            std::max(0, static_cast<int>(card.props.atk_stored) - card.equip_atk / 10));
+        card.equip_atk = 0;
+    }
+    if (card.equip_def != 0) {
+        card.props.def_stored = static_cast<std::uint16_t>(
+            std::max(0, static_cast<int>(card.props.def_stored) - card.equip_def / 10));
+        card.equip_def = 0;
+    }
     if (card.terrain_atk != 0) {
         card.props.atk_stored = static_cast<std::uint16_t>(
             std::max(0, static_cast<int>(card.props.atk_stored) - card.terrain_atk / 10));
@@ -147,12 +158,25 @@ void Duel::sweep_circles() {
     for (int p = 0; p < 2; ++p) {
         for (auto &slot : players_[p].spell_trap_zones) {
             if (!slot.has_value() || slot->bound_zone < 0 || slot->face_down) continue;
+            if (slot->bind_kind == 2) {
+                // An equip spell leaves with the monster it was attached to.
+                const auto &host = players_[slot->bound_side].monster_zones[slot->bound_zone];
+                if (!host.has_value() || host->face_down) {
+                    CardInstance gone = *slot;
+                    gone.bound_side = gone.bound_zone = -1;
+                    gone.bind_kind = 0;
+                    players_[p].graveyard.push_back(gone);
+                    slot.reset();
+                }
+                continue;
+            }
             const auto &target = players_[slot->bound_side].monster_zones[slot->bound_zone];
             if (target.has_value() && target->circle_locked) {
                 bound[slot->bound_side][slot->bound_zone] = true;
             } else {
                 CardInstance gone = *slot;
                 gone.bound_side = gone.bound_zone = -1;
+                gone.bind_kind = 0;
                 players_[p].graveyard.push_back(gone);
                 slot.reset();
             }
@@ -167,6 +191,53 @@ void Duel::sweep_circles() {
         }
     }
     recompute_terrain();
+}
+
+void Duel::recompute_equips() {
+    for (auto &side : players_) {
+        for (auto &slot : side.monster_zones) {
+            if (!slot.has_value()) continue;
+            if (slot->equip_atk != 0) {
+                slot->props.atk_stored = static_cast<std::uint16_t>(std::max(
+                    0, static_cast<int>(slot->props.atk_stored) - slot->equip_atk / 10));
+                slot->equip_atk = 0;
+            }
+            if (slot->equip_def != 0) {
+                slot->props.def_stored = static_cast<std::uint16_t>(std::max(
+                    0, static_cast<int>(slot->props.def_stored) - slot->equip_def / 10));
+                slot->equip_def = 0;
+            }
+        }
+    }
+    for (const auto &side : players_) {
+        for (const auto &slot : side.spell_trap_zones) {
+            if (!slot.has_value() || slot->bind_kind != 2 || slot->bound_zone < 0) continue;
+            const EquipRule *rule = find_equip(slot->id);
+            auto &host = players_[slot->bound_side].monster_zones[slot->bound_zone];
+            if (rule == nullptr || !host.has_value() || host->face_down) continue;
+            if (!equip_accepts(*rule, host->props)) continue;
+            const int atk_before = static_cast<int>(host->props.atk_stored);
+            const int def_before = static_cast<int>(host->props.def_stored);
+            const int atk_after = std::max(0, atk_before + rule->atk / 10);
+            const int def_after = std::max(0, def_before + rule->def / 10);
+            host->props.atk_stored = static_cast<std::uint16_t>(atk_after);
+            host->props.def_stored = static_cast<std::uint16_t>(def_after);
+            host->equip_atk += (atk_after - atk_before) * 10;
+            host->equip_def += (def_after - def_before) * 10;
+        }
+    }
+}
+
+void Duel::rebind_equips(int from_side, int from_zone, int to_side, int to_zone) {
+    for (auto &side : players_) {
+        for (auto &slot : side.spell_trap_zones) {
+            if (slot.has_value() && slot->bind_kind == 2 && slot->bound_side == from_side &&
+                slot->bound_zone == from_zone) {
+                slot->bound_side = to_side;
+                slot->bound_zone = to_zone;
+            }
+        }
+    }
 }
 
 void Duel::recompute_terrain() {
@@ -211,6 +282,7 @@ void Duel::recompute_terrain() {
             slot->terrain_def = (def_after - def_before) * 10;
         }
     }
+    recompute_equips();
 }
 
 void Duel::lose_battle_life(int player, int amount) {
@@ -289,6 +361,7 @@ void Duel::return_borrowed_monsters(int player) {
         // No free zone at home: the monster is sent to its owner's graveyard.
         if (free_zone >= 0) {
             home.monster_zones[free_zone] = card;
+            rebind_equips(player, z, owner, free_zone);
             log_control_change(player, owner, card.id);
         } else {
             home.graveyard.push_back(card);
@@ -414,6 +487,8 @@ ActionError Duel::set_spell_trap(std::size_t hand_index) {
     placed.face_down = true;
     placed.position = Position::Defense;
     placed.set_this_turn = true;  // trap timing rule (T4b)
+    placed.bind_kind = 0;         // a card back from the field carries no binding
+    placed.bound_side = placed.bound_zone = -1;
     state.spell_trap_zones[empty_zone] = placed;
     return ActionError::None;
 }
@@ -918,6 +993,7 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 taken.position_changed_this_turn = false;
                 players_[side].monster_zones[best].reset();
                 players_[owner].monster_zones[free_zone] = taken;
+                rebind_equips(side, best, owner, free_zone);
                 log_control_change(side, owner, taken.id);
                 break;
             }
@@ -1056,6 +1132,7 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 if (!slot.has_value() || slot->face_down || !slot->props.is_trap()) break;
                 CardInstance gone = *slot;
                 gone.bound_side = gone.bound_zone = -1;
+                gone.bind_kind = 0;
                 players_[side].graveyard.push_back(gone);
                 slot.reset();
                 sweep_circles();
@@ -1247,6 +1324,42 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
         open_next_self_trigger();
         return ActionError::None;
     }
+    if (find_equip(card.id) != nullptr) {
+        // An equip spell goes face-up into a free spell/trap zone, bound to
+        // the monster it equips (any face-up monster of either field that
+        // matches its type or attribute; see equips.hpp).
+        const std::vector<int> targets = equip_targets(current_, card.id);
+        if (targets.empty()) return ActionError::NoEffect;
+        int code = choice;
+        if (code == 0) {
+            code = targets.front();  // own monsters come first
+        } else if (std::find(targets.begin(), targets.end(), code) == targets.end()) {
+            return ActionError::InvalidTarget;
+        }
+        int free_zone = -1;
+        for (int z = 0; z < 5; ++z) {
+            if (!state.spell_trap_zones[z].has_value()) {
+                free_zone = z;
+                break;
+            }
+        }
+        if (free_zone < 0) return ActionError::ZoneFull;
+        const int rel = (code - 1) / 5;
+        const int host_side = rel == 0 ? current_ : 1 - current_;
+        const int host_zone = (code - 1) % 5;
+        state.hand.erase(state.hand.begin() + static_cast<long>(hand_index));
+        log_activation(current_, card.id, ActivationKind::Spell, -1);
+        CardInstance placed = card;
+        placed.face_down = false;
+        placed.set_this_turn = false;
+        placed.bind_kind = 2;
+        placed.bound_side = host_side;
+        placed.bound_zone = host_zone;
+        state.spell_trap_zones[free_zone] = placed;
+        recompute_terrain();  // also applies the equip
+        open_next_self_trigger();
+        return ActionError::None;
+    }
     const CardEffect *effect =
         effects_ != nullptr ? effects_->find(card.id) : nullptr;
     if (effect == nullptr || effect->timing != EffectTiming::Ignition) {
@@ -1424,7 +1537,24 @@ bool Duel::requirement_met(int player, const EffectRequirement &req) const {
     return true;
 }
 
+std::vector<int> Duel::equip_targets(int player, std::uint16_t card_id) const {
+    std::vector<int> codes;
+    const EquipRule *rule = find_equip(card_id);
+    if (rule == nullptr) return codes;
+    for (int rel = 0; rel < 2; ++rel) {
+        const int side = rel == 0 ? player : 1 - player;
+        for (int z = 0; z < 5; ++z) {
+            const auto &slot = players_[side].monster_zones[z];
+            if (slot.has_value() && !slot->face_down && equip_accepts(*rule, slot->props)) {
+                codes.push_back(1 + rel * 5 + z);
+            }
+        }
+    }
+    return codes;
+}
+
 bool Duel::can_activate_effect(int player, std::uint16_t card_id) const {
+    if (find_equip(card_id) != nullptr) return !equip_targets(player, card_id).empty();
     if (effects_ == nullptr) return true;
     const CardEffect *effect = effects_->find(card_id);
     if (effect == nullptr) return true;
@@ -1507,6 +1637,7 @@ ActionError Duel::activate_set_trap(int zone, int choice) {
         slot->face_down = false;
         slot->bound_side = window_.attack_player;
         slot->bound_zone = window_.attack_zone;
+        slot->bind_kind = 1;
     } else {
         state.graveyard.push_back(trap);
     }

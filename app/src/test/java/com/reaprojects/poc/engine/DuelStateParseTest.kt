@@ -48,6 +48,13 @@ class DuelStateParseTest {
     }
 
     @Test
+    fun `equip targets default to empty and parse per hand card`() {
+        assertEquals(emptyList<List<Int>>(), DuelState.parse(sample).canAct.handTargets)
+        val withTargets = sample.replace("\"end_turn\":true}", "\"end_turn\":true,\"hand_targets\":[[1,6],[]]}")
+        assertEquals(listOf(listOf(1, 6), emptyList<Int>()), DuelState.parse(withTargets).canAct.handTargets)
+    }
+
+    @Test
     fun `parses every documented field`() {
         val s = DuelState.parse(sample)
         assertEquals("battle", s.phase)

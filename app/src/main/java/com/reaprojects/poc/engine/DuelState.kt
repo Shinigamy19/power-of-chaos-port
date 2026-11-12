@@ -80,6 +80,11 @@ data class CanAct(
     val endTurn: Boolean = false,
     /** Per own hand card: the original's activation precondition holds (absent = true). */
     val handActivatable: List<Boolean> = emptyList(),
+    /**
+     * Per own hand card: the legal targets of an equip spell, encoded
+     * `1 + side * 5 + zone` (side 0 = own); empty for every other card.
+     */
+    val handTargets: List<List<Int>> = emptyList(),
 ) {
     companion object {
         val NONE = CanAct()
@@ -219,6 +224,9 @@ data class DuelState(
                     endTurn = bool(canAct["end_turn"]),
                     handActivatable = (canAct["hand_activatable"] as? List<*>)
                         ?.map { it as? Boolean ?: true } ?: emptyList(),
+                    handTargets = (canAct["hand_targets"] as? List<*>)?.map { row ->
+                        (row as? List<*>)?.mapNotNull { (it as? Number)?.toInt() } ?: emptyList()
+                    } ?: emptyList(),
                 ),
             )
         }

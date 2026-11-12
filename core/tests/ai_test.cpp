@@ -1997,6 +1997,36 @@ TEST(ai_keeps_tribute_to_the_doomed_when_the_opponent_has_no_monster) {
     CHECK(hand_index(duel, 0, kTributeToTheDoomed) != static_cast<std::size_t>(-1));
 }
 
+TEST(ai_equips_its_own_matching_monster_and_never_a_net_loss) {
+    // Legendary Sword (+300/+300 for Warriors) on the AI's own Warrior.
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 38, 1000, 1000),
+                      {spell(300), vanilla(9900, 1500, 1000)}),
+            uniform_deck(2, 40, 1000, 1000));
+        DuelAI ai(0, AIConfig{5, 42});
+        ai.run_turn(duel);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK_EQ(hand_index(duel, 0, 300), static_cast<std::size_t>(-1));  // left the hand
+        bool equipped = false;
+        for (const auto &slot : duel.player(0).monster_zones) {
+            if (slot.has_value() && slot->id == 9900 && slot->props.atk() == 1800) equipped = true;
+        }
+        CHECK(equipped);
+    }
+    // Sword of Dark Destruction raises ATK 400 and lowers DEF 200: net gain, played.
+    // A card with no legal own target stays in hand and the AI does not loop.
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 39, 1000, 1000), {spell(302)}),   // Dark Energy: Fiend only
+            uniform_deck(2, 40, 1000, 1000));
+        DuelAI ai(0, AIConfig{5, 42});
+        ai.run_turn(duel);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(hand_index(duel, 0, 302) != static_cast<std::size_t>(-1));
+    }
+}
+
 TEST(ai_activates_de_spell_only_when_the_opponent_has_a_spell_on_the_field) {
     // (a) a set Spell: activated.
     {

@@ -824,6 +824,23 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
         first_card = false;
         json += duel.can_activate_effect(viewer, card.id) ? "true" : "false";
     }
+    json += "]";
+    // Per hand card: the legal targets of an equip spell (1 + side * 5 + zone,
+    // side 0 = the viewer's field), [] for any other card. The UI turns them
+    // into a field pick and answers with the chosen code.
+    json += ",\"hand_targets\":[";
+    bool first_target_card = true;
+    for (const auto &card : duel.player(viewer).hand) {
+        if (!first_target_card) json += ",";
+        first_target_card = false;
+        json += "[";
+        const std::vector<int> codes = duel.equip_targets(viewer, card.id);
+        for (std::size_t i = 0; i < codes.size(); ++i) {
+            if (i > 0) json += ",";
+            json += std::to_string(codes[i]);
+        }
+        json += "]";
+    }
     json += "]}}";
 }
 

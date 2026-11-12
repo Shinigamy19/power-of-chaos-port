@@ -60,6 +60,13 @@ struct CardInstance {
     bool circle_locked{false};
     int bound_side{-1};
     int bound_zone{-1};
+    // What a face-up spell/trap card bound to a monster is: 1 = Spellbinding
+    // Circle, 2 = an equip spell; 0 = not bound.
+    int bind_kind{0};
+    // Equips: the ATK / DEF the attached equip spells currently add to this
+    // monster (real points). Recomputed with the terrain.
+    int equip_atk{0};
+    int equip_def{0};
     // Field spells: the ATK / DEF the active terrain currently adds to this
     // face-up monster (real points; 0 = none). Undone when the card leaves
     // the field or the terrain changes.
@@ -348,6 +355,14 @@ public:
     // An invalid choice is refused with InvalidTarget before anything is
     // spent. Other spells ignore it.
     ActionError activate_hand_spell(std::size_t hand_index, int choice = 0);
+
+    // Equip spells (Legendary Sword...): the legal targets for `card_id` as
+    // seen by `player`, encoded 1 + side * 5 + zone (side 0 = `player`'s own
+    // field, 1 = the rival's). Only face-up monsters that match the card's
+    // type or attribute qualify; empty for a card that is not a ported equip
+    // (or when no monster qualifies). Pass the same code as `choice` to
+    // activate_hand_spell; 0 picks the first own target, else the first rival.
+    std::vector<int> equip_targets(int player, std::uint16_t card_id) const;
     // True while an OnSummon/OnAttackDeclared window is waiting; all turn,
     // phase, summon and attack actions return WindowOpen until it closes.
     bool trigger_window_open() const { return window_.open; }
@@ -540,6 +555,11 @@ private:
     // Applies (or removes) the active field card's ATK / DEF change on every
     // face-up monster of both sides. Idempotent.
     void recompute_terrain();
+    // Points the bound equip spells add to the monsters (called by the above).
+    void recompute_equips();
+    // A monster moved from (from_side, from_zone) to (to_side, to_zone): the
+    // equip spells bound to it follow it.
+    void rebind_equips(int from_side, int from_zone, int to_side, int to_zone);
     // Side whose field card was played last: it decides which terrain is
     // active when both players hold one (-1 = none yet).
     int active_field_player_{-1};
