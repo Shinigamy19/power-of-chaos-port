@@ -294,6 +294,27 @@ TEST(ai_level5_tribute_summons_with_lowest_atk_bodies) {
     CHECK(graveyard_has(duel, 0, 9120));  // second-lowest body
 }
 
+TEST(ai_never_plays_exodia_pieces_so_it_can_win_by_holding_them) {
+    for (int level : {1, 5}) {
+        // Hand: four pieces + the 100-atk filler; the pieces would be the
+        // strongest/first bodies otherwise (level 1 takes the first playable).
+        Duel duel = make_duel(
+            deck_with(uniform_deck(9001, 35, 0, 0),
+                      {vanilla(16, 900, 900), vanilla(17, 900, 900),
+                       vanilla(18, 900, 900), vanilla(19, 900, 900),
+                       vanilla(9140, 100, 100)}),
+            uniform_deck(9002, 40, 500, 500));
+        DuelAI ai(0, AIConfig{level, 42});
+        ai.run_turn(duel);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(field_has(duel, 0, 9140));  // the only legal body
+        for (std::uint16_t piece = 16; piece <= 19; ++piece) {
+            CHECK(!field_has(duel, 0, piece));
+        }
+        CHECK_EQ(duel.player(0).hand.size(), 4u);  // pieces never left the hand
+    }
+}
+
 TEST(ai_level2_never_tribute_summons) {
     // Same hand: level <= 3 skips tribute monsters entirely; the boss
     // stays in hand with zero errors.

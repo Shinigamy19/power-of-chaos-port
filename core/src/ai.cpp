@@ -66,6 +66,13 @@ constexpr int kMinLevelCylinder = 4;          // T4b-5: Cylinder gate is >= 4
 constexpr int kCylinderMinDirectAtk = 500;    // T4b-5: direct atk >= this threatens
 constexpr int kMinLevelFusion = 3;            // S21.3: same gate as ignition spells
 
+// The five Forbidden One pieces (catalog ids 16..20) are a win condition,
+// never bodies: the AI keeps them in hand (the original's Exodia deck wins
+// by holding all five, see Duel::draw_or_lose).
+bool is_exodia_piece(const CardInstance &card) {
+    return card.id >= 16 && card.id <= 20;
+}
+
 int required_tributes(const CardInstance &card) {
     const int level = card.props.level;
     return level <= 4 ? 0 : (level <= 6 ? 1 : 2);
@@ -436,6 +443,7 @@ int DuelAI::summon_or_set_monster(Duel &duel) {
         for (std::size_t i = 0; i < me.hand.size(); ++i) {
             const CardInstance &card = me.hand[i];
             if (!card.props.is_monster()) continue;
+            if (is_exodia_piece(card)) continue;
             if (required_tributes(card) > 0) continue;
             chosen_index = i;
             selected = true;
@@ -448,6 +456,7 @@ int DuelAI::summon_or_set_monster(Duel &duel) {
         for (std::size_t i = 0; i < me.hand.size(); ++i) {
             const CardInstance &card = me.hand[i];
             if (!card.props.is_monster()) continue;
+            if (is_exodia_piece(card)) continue;
             const int needed = required_tributes(card);
             const bool playable = needed == 0 ? free > 0 : bodies >= needed;
             if (!playable) continue;
