@@ -479,10 +479,26 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
             }
             case OpKind::SpecialSummonFromGraveyard: {
                 PlayerState &state = players_[owner];
-                auto it = std::find_if(
-                    state.graveyard.begin(), state.graveyard.end(),
-                    [](const CardInstance &c) { return c.props.is_monster(); });
-                if (it == state.graveyard.end()) break;  // no monster: no-op
+                // The activator may pick ANY monster of either graveyard and
+                // its position (the original's list + position prompts); the
+                // default stays the first own monster in attack position.
+                const int code = effect_choice_ - 1;
+                const bool chosen = effect_choice_ != 0;
+                PlayerState &source =
+                    chosen && (code & 2) != 0 ? players_[1 - owner] : state;
+                auto it = source.graveyard.end();
+                if (chosen) {
+                    const std::size_t index = static_cast<std::size_t>(code >> 2);
+                    if (index < source.graveyard.size() &&
+                        source.graveyard[index].props.is_monster()) {
+                        it = source.graveyard.begin() + static_cast<long>(index);
+                    }
+                } else {
+                    it = std::find_if(
+                        state.graveyard.begin(), state.graveyard.end(),
+                        [](const CardInstance &c) { return c.props.is_monster(); });
+                }
+                if (it == source.graveyard.end()) break;  // no monster: no-op
                 int zone = -1;
                 for (int z = 0; z < 5; ++z) {
                     if (!state.monster_zones[z].has_value()) {
@@ -492,9 +508,10 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 }
                 if (zone < 0) break;  // field full: no-op
                 CardInstance revived = *it;
-                state.graveyard.erase(it);
+                source.graveyard.erase(it);
                 revived.face_down = false;
-                revived.position = Position::Attack;
+                revived.position = chosen && (code & 1) != 0 ? Position::Defense
+                                                             : Position::Attack;
                 revived.set_this_turn = false;
                 revived.summoned_this_turn = true;  // no position change this turn
                 revived.position_changed_this_turn = false;
@@ -918,7 +935,7 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
     return revived_zone;
 }
 
-ActionError Duel::activate_hand_spell(std::size_t hand_index) {
+ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
     if (over_) return ActionError::DuelOver;
     if (window_.open) return ActionError::WindowOpen;
     if (phase_ != Phase::Main1 && phase_ != Phase::Main2) {
@@ -939,9 +956,23 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index) {
         return ActionError::NoEffect;
     }
 
+    const bool revives = !effect->ops.empty() &&
+                         effect->ops.front().kind == OpKind::SpecialSummonFromGraveyard;
+    if (revives && choice != 0) {
+        const int code = choice - 1;
+        const int side = (code & 2) != 0 ? 1 - current_ : current_;
+        const std::size_t index = static_cast<std::size_t>(code >> 2);
+        const auto &grave = players_[side].graveyard;
+        if (index >= grave.size() || !grave[index].props.is_monster()) {
+            return ActionError::InvalidTarget;
+        }
+    }
+
     state.hand.erase(state.hand.begin() + static_cast<long>(hand_index));
     log_activation(current_, card.id, ActivationKind::Spell, -1);
+    effect_choice_ = revives ? choice : 0;
     const int revived_zone = resolve_effect(current_, *effect);
+    effect_choice_ = 0;
     state.graveyard.push_back(card);  // the used spell goes to its GY
     // A special summon (e.g. Monster Reborn) can open the opponent's
     // OnSummon window after the activation has fully resolved.

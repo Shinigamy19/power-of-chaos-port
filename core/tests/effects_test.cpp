@@ -211,6 +211,46 @@ TEST(raigeki_clears_only_the_opponents_field) {
     CHECK_EQ(duel.player(0).graveyard.size(), 1u);  // just Raigeki
 }
 
+TEST(monster_reborn_takes_the_chosen_monster_from_either_graveyard_and_position) {
+    // P1's 2000/2000 body kills P0's 9001 (P0 graveyard [9001]); later P0's
+    // 2500 attacker kills it (P1 graveyard [id 2]).
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 35, 1000, 1000),
+                  {spell(kMonsterReborn), vanilla(9001, 1000, 1000),
+                   vanilla(9003, 2500, 1000)}),
+        uniform_deck(2, 34, 2000, 2000), &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9001), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 2), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);  // 9001 dies
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9003), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);  // P1's body dies
+    CHECK_EQ(duel.player(1).graveyard.size(), 1u);
+    CHECK_EQ(duel.enter_main2(), ActionError::None);
+    const std::size_t reborn = hand_index(duel, 0, kMonsterReborn);
+    // An out-of-range pick is refused and nothing is spent.
+    CHECK_EQ(duel.activate_hand_spell(reborn, 1 + (5 << 2)), ActionError::InvalidTarget);
+    CHECK_EQ(duel.player(1).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+    // Pick the OPPONENT's graveyard monster, in DEFENSE position.
+    CHECK_EQ(duel.activate_hand_spell(reborn, 1 + (0 << 2) + 2 + 1), ActionError::None);
+    CHECK(duel.player(1).graveyard.empty());
+    const int zone = duel.monster_slot(0, 1).has_value() ? 1 : 0;
+    CHECK(duel.monster_slot(0, zone).has_value());
+    CHECK_EQ(duel.monster_slot(0, zone)->id, 2);
+    CHECK(duel.monster_slot(0, zone)->position == Position::Defense);
+    CHECK(!duel.monster_slot(0, zone)->face_down);
+    CHECK(duel.monster_slot(0, zone)->special_summoned);
+}
+
 TEST(monster_reborn_revives_first_graveyard_monster_in_attack_position) {
     // GY accumulates 9001 then 9002; the revival must take the FRONT of the
     // graveyard (9001) — the documented first-slot simplification.

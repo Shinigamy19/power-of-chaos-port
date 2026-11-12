@@ -311,7 +311,13 @@ public:
     // effect resolves immediately; the card then goes to the owner's
     // graveyard. Returns NoEffect when the card has no Ignition entry (or
     // the table is null) and WindowOpen while a trigger window is open.
-    ActionError activate_hand_spell(std::size_t hand_index);
+    // `choice` carries the activator's target for spells that pick one
+    // (Monster Reborn): 0 = the engine default (first monster of the
+    // activator's own graveyard, attack position); otherwise
+    // 1 + (gy_index << 2) + (opponent_graveyard << 1) + defense_position.
+    // An invalid choice is refused with InvalidTarget before anything is
+    // spent. Other spells ignore it.
+    ActionError activate_hand_spell(std::size_t hand_index, int choice = 0);
     // True while an OnSummon/OnAttackDeclared window is waiting; all turn,
     // phase, summon and attack actions return WindowOpen until it closes.
     bool trigger_window_open() const { return window_.open; }
@@ -458,6 +464,7 @@ private:
     bool over_{false};
     int winner_{-1};
     bool exodia_victory_{false};
+    int effect_choice_{0};  // see activate_hand_spell
     std::mt19937 rng_;
     const EffectTable *effects_{nullptr};
     // S21.2: the fusion recipes (non-owning, same contract as effects_).

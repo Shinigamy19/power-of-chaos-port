@@ -1341,7 +1341,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             PopupPresenter.ACTION_SUMMON -> onSummonClicked()
             PopupPresenter.ACTION_SET_MONSTER -> onSetMonsterClicked()
             PopupPresenter.ACTION_SET_ST -> controller.setSpellTrap(selectedHandIndex)
-            PopupPresenter.ACTION_ACTIVATE -> controller.activateSpell(selectedHandIndex)
+            PopupPresenter.ACTION_ACTIVATE -> onActivateClicked()
             PopupPresenter.ACTION_ATTACK -> onAttackClicked()
             PopupPresenter.ACTION_CHANGE -> {
                 changeMode = true
@@ -1376,6 +1376,13 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             }
             else -> if (item.id.startsWith("${PopupPresenter.ACTION_ACTIVATE_TRAP}:")) {
                 controller.activateTrap(item.id.substringAfterLast(':').toInt())
+            } else if (RevivePresenter.parsePick(item.id) != null) {
+                // Monster Reborn, step 2: the position of the picked monster.
+                val (index, side) = RevivePresenter.parsePick(item.id)!!
+                popupMonsterZone = -1
+                showPopup(FrameRect(300f, 240f, 480f, 360f), RevivePresenter.positions(index, side))
+            } else if (RevivePresenter.parsePosition(item.id) != null) {
+                controller.activateSpell(selectedHandIndex, RevivePresenter.parsePosition(item.id)!!)
             } else {
                 // S21.2/S21.6: a chooser row carries the result and the
                 // engine's suggested materials; it now opens the manual
@@ -1384,6 +1391,29 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 if (fusion != null) startFusionSelection(fusion.first, fusion.second)
             }
         }
+    }
+
+    /**
+     * "Activar" on a hand spell. Monster Reborn first asks which monster of
+     * either graveyard to revive, then its position (the original's two
+     * prompts); every other spell activates straight away.
+     */
+    private fun onActivateClicked() {
+        val st = state
+        val cardId = st?.hand?.getOrNull(0)?.getOrNull(selectedHandIndex)
+        if (st != null && cardId == RevivePresenter.MONSTER_REBORN_ID) {
+            val rows = RevivePresenter.targets(
+                st.gy,
+                isMonster = { id -> catalogById[id]?.let { PopupPresenter.isMonster(it) } == true },
+                label = { id -> catalogById[id]?.name ?: "#$id" },
+            )
+            if (rows.isNotEmpty()) {
+                popupMonsterZone = -1
+                showPopup(FrameRect(300f, 240f, 480f, 360f), rows)
+                return
+            }
+        }
+        controller.activateSpell(selectedHandIndex)
     }
 
     // ------------------------------------------------------ fusion (S21.6)

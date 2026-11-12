@@ -851,7 +851,7 @@ Java_com_reaprojects_poc_engine_NativeEngine_action(JNIEnv *env, jobject /* this
     } else if (k == "set_st") {
         error = duel.set_spell_trap(static_cast<std::size_t>(a));
     } else if (k == "activate_spell") {
-        error = duel.activate_hand_spell(static_cast<std::size_t>(a));
+        error = duel.activate_hand_spell(static_cast<std::size_t>(a), static_cast<int>(b));
     } else if (k == "enter_battle") {
         error = duel.enter_battle();
     } else if (k == "enter_main2") {

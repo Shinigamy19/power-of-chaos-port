@@ -1,0 +1,61 @@
+package com.reaprojects.poc.ui
+
+/**
+ * Monster Reborn asks two things in the original (footage
+ * `2026-11-12_06-0*.mp4`): which monster of EITHER graveyard to revive
+ * (a list), then its position. The choice travels to the engine as one int:
+ * `1 + (gy_index shl 2) + (opponent_graveyard shl 1) + defense`
+ * (see `Duel::activate_hand_spell`).
+ */
+object RevivePresenter {
+    const val MONSTER_REBORN_ID = 1008
+    const val ACTION_PICK = "revive"
+    const val ACTION_POSITION = "revive_pos"
+
+    /** Engine encoding of a pick: [side] 0 = own graveyard, 1 = the rival's. */
+    fun code(index: Int, side: Int, defense: Boolean): Int =
+        1 + (index shl 2) + (side shl 1) + (if (defense) 1 else 0)
+
+    /**
+     * One row per monster in the graveyards (own first); [gy] is
+     * `[own, rival]` in ENGINE order, so the row's index is the engine's.
+     */
+    fun targets(
+        gy: List<List<Int>>,
+        isMonster: (Int) -> Boolean,
+        label: (Int) -> String,
+    ): List<PopupItem> {
+        val rows = mutableListOf<PopupItem>()
+        for (side in 0..1) {
+            gy.getOrNull(side).orEmpty().forEachIndexed { index, id ->
+                if (isMonster(id)) {
+                    val owner = if (side == 0) "tuyo" else "rival"
+                    rows += PopupItem("$ACTION_PICK:$index:$side", "${label(id)} ($owner)", true)
+                }
+            }
+        }
+        return rows
+    }
+
+    /** The position prompt for a picked target: attack, then defense. */
+    fun positions(index: Int, side: Int): List<PopupItem> = listOf(
+        PopupItem("$ACTION_POSITION:${code(index, side, false)}", "Posición de ataque", true),
+        PopupItem("$ACTION_POSITION:${code(index, side, true)}", "Posición de defensa", true),
+    )
+
+    /** `revive:<index>:<side>` -> (index, side), or null for any other id. */
+    fun parsePick(id: String): Pair<Int, Int>? {
+        val parts = id.split(':')
+        if (parts.size != 3 || parts[0] != ACTION_PICK) return null
+        val index = parts[1].toIntOrNull() ?: return null
+        val side = parts[2].toIntOrNull() ?: return null
+        return index to side
+    }
+
+    /** `revive_pos:<code>` -> the engine choice, or null for any other id. */
+    fun parsePosition(id: String): Int? {
+        val parts = id.split(':')
+        if (parts.size != 2 || parts[0] != ACTION_POSITION) return null
+        return parts[1].toIntOrNull()
+    }
+}

@@ -113,7 +113,7 @@ class DuelController(
 
     override fun setSpellTrap(handIndex: Int) = submit(KIND_SET_ST, handIndex, 0)
 
-    override fun activateSpell(handIndex: Int) = submit(KIND_ACTIVATE_SPELL, handIndex, 0)
+    override fun activateSpell(handIndex: Int, choice: Int) = submit(KIND_ACTIVATE_SPELL, handIndex, choice)
 
     override fun enterBattle() = submit(KIND_ENTER_BATTLE, 0, 0)
 
