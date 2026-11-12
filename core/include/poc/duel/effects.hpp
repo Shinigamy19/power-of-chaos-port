@@ -379,6 +379,11 @@ enum class OpKind : std::uint8_t {
     //   monster of the opponent (the turn player); `choice` = 1 + its zone,
     //   otherwise the first face-up one.
     ChangeRivalPosition,
+    // EquipRivalMonster: Relinquished / Thousand-Eyes Restrict. Once per turn, while no
+    //   monster is equipped, the source takes 1 rival monster (`choice` = 1 + its zone)
+    //   as an equip: the source's ATK/DEF become the equipped monster's (0 when it is
+    //   face-down; stat routine 0x546470, bind kind 5), see Duel::held_monster.
+    EquipRivalMonster,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;

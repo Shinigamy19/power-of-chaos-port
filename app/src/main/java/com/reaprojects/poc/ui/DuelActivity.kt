@@ -1618,6 +1618,18 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private fun onActivateMonsterClicked(zone: Int) {
         val st = state ?: return
         val count = st.canAct.monsterActivatable[zone] ?: return
+        if (st.mon.getOrNull(0)?.getOrNull(zone)?.id in PickPresenter.EQUIP_RIVAL_IDS) {
+            // Relinquished / Restrict: choose the rival monster to take as an equip.
+            val targets = FieldPick.monsters(st, own = false)
+            if (targets.isNotEmpty()) {
+                startFieldPick(
+                    FieldPick.Request(DialogText.DESIGNATE_TARGET, targets, cancelable = true, windowBound = false) { ref ->
+                        controller.activateMonster(zone, 1 + ref.zone)
+                    },
+                )
+            }
+            return
+        }
         if (count == 0 && st.canAct.rescuePool.isNotEmpty()) {
             // A rescue monster: choose which destroyed monster comes back.
             popupMonsterZone = -1

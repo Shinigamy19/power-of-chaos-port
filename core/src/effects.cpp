@@ -100,6 +100,18 @@ EffectTable EffectTable::builtin() {
                        {{OpKind::LockOpponentMonster, 0, EffectTarget::Opponent}}});
     table.define(1332, {EffectTiming::OnSummonedSelf,          // Invitation to a Dark Sleep
                         {{OpKind::LockOpponentMonster, 0, EffectTarget::Opponent}}});
+    // Relinquished / Thousand-Eyes Restrict: take a rival monster as an equip (handler
+    // 0x5587f0, filter 0x54fc20 = a monster of the opponent, any position).
+    {
+        EffectRequirement rival_monster;
+        rival_monster.opp_monsters = 1;
+        table.define(730, {EffectTiming::OnFieldIgnition,      // Relinquished
+                           {{OpKind::EquipRivalMonster, 0, EffectTarget::Opponent}},
+                           rival_monster});
+        table.define(1334, {EffectTiming::OnFieldIgnition,     // Thousand-Eyes Restrict
+                            {{OpKind::EquipRivalMonster, 0, EffectTarget::Opponent}},
+                            rival_monster});
+    }
     // The Standby Phase effect of the two spirits (their summon is in spirits.hpp).
     table.define(1517, {EffectTiming::OnOpponentStandby,       // Aqua Spirit
                         {{OpKind::ChangeRivalPosition, 0, EffectTarget::Opponent}}});

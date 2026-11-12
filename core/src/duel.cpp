@@ -115,6 +115,7 @@ void Duel::clear_turn_flags(PlayerState &state) {
         slot->attacked_this_turn = false;
         slot->set_this_turn = false;
         slot->flip_summoned_this_turn = false;
+        slot->effect_used_this_turn = false;
     }
     // Spell/trap timing: end_turn already cleared the flag of the player
     // whose turn ended (see there); this keeps the older per-player reset as
@@ -204,6 +205,16 @@ void Duel::sweep_circles() {
             }
         }
     }
+    // A held monster goes to its graveyard when its source leaves the field or turns face-down.
+    for (auto it = held_.begin(); it != held_.end();) {
+        const auto &source = players_[it->side].monster_zones[it->zone];
+        if (source.has_value() && !source->face_down && source->id == it->source_id) {
+            ++it;
+            continue;
+        }
+        players_[it->owner].graveyard.push_back(it->card);
+        it = held_.erase(it);
+    }
     // Monsters that lock another one while they stay face-up.
     bool held[2][5] = {};
     for (int p = 0; p < 2; ++p) {
@@ -224,6 +235,42 @@ void Duel::sweep_circles() {
         }
     }
     recompute_terrain();
+}
+
+const Duel::HeldMonster *Duel::held_of(int side, int zone) const {
+    for (const HeldMonster &held : held_) {
+        if (held.side == side && held.zone == zone) return &held;
+    }
+    return nullptr;
+}
+
+const CardInstance *Duel::held_monster(int side, int zone) const {
+    const HeldMonster *held = held_of(side, zone);
+    return held != nullptr ? &held->card : nullptr;
+}
+
+bool Duel::relinquished_guard(int side, int zone) {
+    const auto &source = players_[side].monster_zones[zone];
+    if (!source.has_value() || source->face_down || source->id != 730) return false;
+    for (auto it = held_.begin(); it != held_.end(); ++it) {
+        if (it->side != side || it->zone != zone) continue;
+        players_[it->owner].graveyard.push_back(it->card);  // the equipped monster dies instead
+        held_.erase(it);
+        recompute_terrain();  // Relinquished is 0/0 again
+        return true;
+    }
+    return false;
+}
+
+bool Duel::restrict_blocks(const CardInstance &card) const {
+    int restricts = 0;
+    for (const auto &side : players_) {
+        for (const auto &slot : side.monster_zones) {
+            if (slot.has_value() && !slot->face_down && slot->id == 1334) ++restricts;
+        }
+    }
+    if (!card.face_down && card.id == 1334) --restricts;
+    return restricts > 0;
 }
 
 std::vector<std::uint16_t> Duel::rescue_candidates(int player) const {
@@ -270,6 +317,18 @@ void Duel::recompute_equips() {
                 slot->equip_def = 0;
             }
         }
+    }
+    // Relinquished / Thousand-Eyes Restrict take the ATK/DEF of the monster they hold (0 when
+    // it is face-down); their own printed 0/0 plus that bonus is exactly the copy.
+    for (const HeldMonster &held : held_) {
+        auto &source = players_[held.side].monster_zones[held.zone];
+        if (!source.has_value() || source->face_down) continue;
+        const int atk = held.card.face_down ? 0 : held.card.props.atk();
+        const int def = held.card.face_down ? 0 : held.card.props.def();
+        source->props.atk_stored = static_cast<std::uint16_t>(source->props.atk_stored + atk / 10);
+        source->props.def_stored = static_cast<std::uint16_t>(source->props.def_stored + def / 10);
+        source->equip_atk += atk;
+        source->equip_def += def;
     }
     for (const auto &side : players_) {
         for (const auto &slot : side.spell_trap_zones) {
@@ -445,11 +504,25 @@ ActionError Duel::activate_monster_effect(int zone, int choice) {
         if (op.kind == OpKind::OfferOwnMonsters) count = op.param;
     }
     const bool rescue = !effect->ops.empty() && effect->ops.front().kind == OpKind::RescueBattleDead;
+    const bool equip_rival = !effect->ops.empty() && effect->ops.front().kind == OpKind::EquipRivalMonster;
+    if (equip_rival) {
+        // Once per turn, and only while nothing is equipped (precondition 0x5529b0).
+        if (source->effect_used_this_turn || held_of(current_, zone) != nullptr) {
+            return ActionError::NoEffect;
+        }
+        if (choice != 0) {
+            const int target = choice - 1;
+            if (target < 0 || target >= 5 ||
+                !players_[1 - current_].monster_zones[target].has_value()) {
+                return ActionError::InvalidTarget;
+            }
+        }
+    }
     if (rescue && choice != 0 &&
         static_cast<std::size_t>(choice) > rescue_candidates(current_).size()) {
         return ActionError::InvalidTarget;
     }
-    if (choice != 0 && !rescue) {
+    if (choice != 0 && !rescue && !equip_rival) {
         const std::uint32_t mask = static_cast<std::uint32_t>(choice - 1);
         int present = 0;
         int bits = 0;
@@ -482,6 +555,10 @@ std::vector<std::pair<int, int>> Duel::monster_activatable(int player) const {
         const CardEffect *effect = effects_->find(slot->id);
         if (effect == nullptr || effect->timing != EffectTiming::OnFieldIgnition) continue;
         if (!requirement_met(player, effect->requirement)) continue;
+        if (!effect->ops.empty() && effect->ops.front().kind == OpKind::EquipRivalMonster &&
+            (slot->effect_used_this_turn || held_of(player, z) != nullptr)) {
+            continue;
+        }
         int count = 0;
         for (const Operation &op : effect->ops) {
             if (op.kind == OpKind::OfferOwnMonsters) count = op.param;
@@ -805,6 +882,7 @@ ActionError Duel::change_position(int zone) {
     auto &slot = state.monster_zones[zone];
     if (!slot.has_value()) return ActionError::InvalidTarget;
     if (slot->circle_locked) return ActionError::CannotChangeYet;  // Spellbinding Circle
+    if (restrict_blocks(*slot)) return ActionError::CannotChangeYet;  // Thousand-Eyes Restrict
     if (slot->face_down) {
         // --- T4b-3: FLIP SUMMON (the face-down branch used to reject
         // with CannotChangeYet). Era-2003 legality: no flip the turn the
@@ -1489,6 +1567,35 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                     }
                 }
                 if (best >= 0) apply_monster_lock(owner, side, best);
+                break;
+            }
+            case OpKind::EquipRivalMonster: {
+                if (effect_zone_ < 0) break;
+                auto &source = players_[owner].monster_zones[effect_zone_];
+                if (!source.has_value() || source->face_down || source->effect_used_this_turn ||
+                    held_of(owner, effect_zone_) != nullptr) {
+                    break;
+                }
+                const int side = 1 - owner;
+                int zone = effect_choice_ != 0 ? effect_choice_ - 1 : -1;
+                for (int z = 0; z < 5 && zone < 0; ++z) {
+                    if (players_[side].monster_zones[z].has_value()) zone = z;
+                }
+                if (zone < 0 || zone >= 5 || !players_[side].monster_zones[zone].has_value()) break;
+                CardInstance taken = *players_[side].monster_zones[zone];
+                strip_temp_bonus(taken);
+                // Its printed points: undo the equips and the terrain that were on it.
+                taken.props.atk_stored = static_cast<std::uint16_t>(std::max(
+                    0, static_cast<int>(taken.props.atk_stored) - (taken.equip_atk + taken.terrain_atk) / 10));
+                taken.props.def_stored = static_cast<std::uint16_t>(std::max(
+                    0, static_cast<int>(taken.props.def_stored) - (taken.equip_def + taken.terrain_def) / 10));
+                taken.equip_atk = taken.equip_def = taken.terrain_atk = taken.terrain_def = 0;
+                const int taken_owner = taken.original_owner >= 0 ? taken.original_owner : side;
+                taken.original_owner = -1;
+                players_[side].monster_zones[zone].reset();
+                held_.push_back({owner, effect_zone_, source->id, taken_owner, taken});
+                source->effect_used_this_turn = true;
+                sweep_circles();  // equips of the taken monster leave; stats are recomputed
                 break;
             }
             case OpKind::ChangeRivalPosition: {
@@ -2711,7 +2818,9 @@ void Duel::battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
     if (target_defense) {
         const int target_def = target_slot->props.def();
         if (attacker_atk > target_def) {
-            destroy_monster(target_player, opponent_zone, true);
+            if (!relinquished_guard(target_player, opponent_zone)) {
+                destroy_monster(target_player, opponent_zone, true);
+            }
         } else if (attacker_atk < target_def && !attacker_gone) {
             // Nobody is destroyed: the ATTACKER's controller pays the gap
             // (user rule: 1500 ATK into 2000 DEF costs 500 life points).
@@ -2722,8 +2831,18 @@ void Duel::battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
     } else {
         const int target_atk = target_slot->props.atk();
         if (attacker_atk > target_atk) {
-            destroy_monster(target_player, opponent_zone, true);
+            // Relinquished holding a monster: that monster dies instead and the damage is also
+            // inflicted on the attacker's controller (text; the exe routine was not read).
+            const bool reflects = held_of(target_player, opponent_zone) != nullptr &&
+                                  target_slot->id == 730;
+            if (!relinquished_guard(target_player, opponent_zone)) {
+                destroy_monster(target_player, opponent_zone, true);
+            }
             lose_battle_life(target_player, attacker_atk - target_atk);
+            if (reflects) {
+                players_[attacker].life_points -= attacker_atk - target_atk;
+                check_life_points(attacker);
+            }
             check_life_points(target_player);
         } else if (attacker_atk < target_atk) {
             destroy_monster(attacker, my_zone, true);
@@ -2755,6 +2874,7 @@ ActionError Duel::attack(int my_zone, int opponent_zone) {
     if (!attacker_slot.has_value()) return ActionError::InvalidTarget;
     if (attacker_slot->circle_locked) return ActionError::AttackLocked;  // Spellbinding Circle
     if (attacker_slot->attack_locked) return ActionError::AttackLocked;  // Dark-Eyes Illusionist
+    if (restrict_blocks(*attacker_slot)) return ActionError::AttackLocked;  // Thousand-Eyes Restrict
     if (attacker_slot->face_down) return ActionError::CannotAttackFaceDown;
     if (attacker_slot->position == Position::Defense) {
         return ActionError::CannotAttackDefense;

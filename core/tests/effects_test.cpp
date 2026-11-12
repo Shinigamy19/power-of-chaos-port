@@ -4022,3 +4022,89 @@ TEST(a_spirit_lets_its_controller_change_a_rival_position_in_the_rivals_standby_
     CHECK(duel.monster_slot(1, 0)->position == Position::Defense);
     CHECK(!duel.trigger_window_open());
 }
+
+// Relinquished (730) / Thousand-Eyes Restrict (1334): a rival monster as an equip.
+static Duel relinquished_duel(std::vector<CardInstance> own, std::vector<CardInstance> rival) {
+    own.insert(own.end(), 40 - own.size(), spell(9990));
+    rival.insert(rival.end(), 40 - rival.size(), spell(9991));
+    return make_duel(std::move(own), std::move(rival), &test_table());
+}
+
+static void equip_setup(Duel &duel) {
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9901), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 730), Position::Attack, {}), ActionError::None);
+}
+
+TEST(relinquished_copies_the_stats_of_the_rival_monster_it_takes_once_per_turn) {
+    Duel duel = relinquished_duel({monster_with(730, Attribute::Dark, 1, 5, 0, 0)},
+                                  {vanilla(9901, 1800, 1000), vanilla(9906, 2000, 900)});
+    equip_setup(duel);
+    CHECK_EQ(duel.monster_activatable(0), (std::vector<std::pair<int, int>>{{0, 0}}));
+    CHECK_EQ(duel.activate_monster_effect(0, 1 + 3), ActionError::InvalidTarget);  // empty zone
+    CHECK_EQ(duel.activate_monster_effect(0, 1 + 0), ActionError::None);
+    CHECK(!duel.monster_slot(1, 0).has_value());                 // the monster left the rival field
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1800);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1000);
+    CHECK(duel.held_monster(0, 0) != nullptr);
+    CHECK(duel.monster_activatable(0).empty());                  // only 1 monster at a time, once per turn
+    CHECK_EQ(duel.activate_monster_effect(0), ActionError::NoEffect);
+}
+
+TEST(relinquished_takes_zero_points_from_a_face_down_monster) {
+    Duel duel = relinquished_duel({monster_with(730, Attribute::Dark, 1, 5, 0, 0)},
+                                  {vanilla(9901, 1800, 1000)});
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_monster(hand_index(duel, 1, 9901), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 730), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_monster_effect(0, 1 + 0), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 0);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 0);
+}
+
+TEST(a_stronger_attacker_destroys_the_equipped_monster_instead_and_the_damage_is_reflected) {
+    Duel duel = relinquished_duel({monster_with(730, Attribute::Dark, 1, 5, 0, 0)},
+                                  {vanilla(9901, 1800, 1000), vanilla(9906, 2000, 900)});
+    equip_setup(duel);
+    CHECK_EQ(duel.activate_monster_effect(0, 1 + 0), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9906), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);              // 2000 into the copied 1800
+    CHECK(duel.monster_slot(0, 0).has_value());                  // Relinquished survives
+    CHECK(duel.held_monster(0, 0) == nullptr);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 0);           // nothing is copied any more
+    CHECK_EQ(duel.player(1).graveyard.back().id, 9901);          // the equipped monster died
+    CHECK_EQ(duel.player(0).life_points, 8000 - 200);
+    CHECK_EQ(duel.player(1).life_points, 8000 - 200);            // reflected
+}
+
+TEST(the_equipped_monster_goes_to_its_graveyard_when_relinquished_leaves_the_field) {
+    constexpr std::uint16_t kRaigeki = 336;
+    Duel duel = relinquished_duel({monster_with(730, Attribute::Dark, 1, 5, 0, 0)},
+                                  {vanilla(9901, 1800, 1000), spell(kRaigeki)});
+    equip_setup(duel);
+    CHECK_EQ(duel.activate_monster_effect(0, 1 + 0), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 1, kRaigeki)), ActionError::None);
+    CHECK(!duel.monster_slot(0, 0).has_value());
+    CHECK(duel.held_monster(0, 0) == nullptr);
+    bool in_graveyard = false;
+    for (const auto &card : duel.player(1).graveyard) in_graveyard = in_graveyard || card.id == 9901;
+    CHECK(in_graveyard);
+}
+
+TEST(thousand_eyes_restrict_stops_the_other_monsters_from_attacking_or_changing_position) {
+    Duel duel = relinquished_duel({monster_with(1334, Attribute::Dark, 1, 5, 0, 0), vanilla(9907, 1500, 1000)},
+                                  {vanilla(9901, 1800, 1000)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9907), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 1334), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::CannotChangeYet);  // another monster
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::AttackLocked);          // the vanilla monster
+    CHECK_EQ(duel.attack(1, -1), ActionError::None);                  // Restrict itself may attack
+}

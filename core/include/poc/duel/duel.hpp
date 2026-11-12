@@ -83,6 +83,9 @@ struct CardInstance {
     bool attack_locked{false};
     int lock_side{-1};
     int lock_zone{-1};
+    // Relinquished / Thousand-Eyes Restrict: the once-per-turn effect was used (the original
+    // rearms a flag on every face-up copy at each turn start, 0x54bab0).
+    bool effect_used_this_turn{false};
 };
 
 struct PlayerState {
@@ -450,6 +453,8 @@ public:
     // still in `player`'s graveyard, oldest first; `activate_monster_effect`'s
     // choice 1 + i names one of them (0 = the last).
     std::vector<std::uint16_t> rescue_candidates(int player) const;
+    // The rival monster the source in (side, zone) holds as an equip, or nullptr.
+    const CardInstance *held_monster(int side, int zone) const;
 
     // Answer the OPEN OnFlipSelf window (config.choose_flip_targets): the
     // window owner names the monster the flip effect hits. `choice` is
@@ -552,6 +557,20 @@ private:
     // (the pool of the rescue monsters); cleared when a turn begins.
     std::vector<std::uint16_t> battle_dead_[2];
     void apply_monster_lock(int owner, int side, int zone);
+    // Relinquished / Thousand-Eyes Restrict: the rival monster a source holds as an equip.
+    struct HeldMonster {
+        int side;                 // side of the source
+        int zone;                 // zone of the source
+        std::uint16_t source_id;  // the source card (a different card in the zone drops the hold)
+        int owner;                // whose graveyard the held monster belongs to
+        CardInstance card;
+    };
+    std::vector<HeldMonster> held_;
+    const HeldMonster *held_of(int side, int zone) const;
+    // Relinquished: a battle that would destroy it destroys the equipped monster instead.
+    bool relinquished_guard(int side, int zone);
+    // Thousand-Eyes Restrict: no OTHER monster can attack or change position.
+    bool restrict_blocks(const CardInstance &card) const;
     void check_life_points(int player);
     // T4b helpers.
     // Opens an OnSummon window for `summoned_player`'s opponent if any of

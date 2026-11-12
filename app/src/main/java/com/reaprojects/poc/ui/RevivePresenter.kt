@@ -85,6 +85,9 @@ object PickPresenter {
     /** Invitation to a Dark Sleep: on summon, the owner designates a rival monster. */
     const val INVITATION_TO_A_DARK_SLEEP_ID = 1332
 
+    /** Relinquished / Thousand-Eyes Restrict: the owner points at the rival monster to equip. */
+    val EQUIP_RIVAL_IDS = setOf(730, 1334)
+
     fun boostChoice(zone: Int) = 1 + zone
     fun rivalMonsterChoice(zone: Int) = 1 + zone
     fun sideZoneChoice(player: Int, zone: Int) = 1 + player * 5 + zone
