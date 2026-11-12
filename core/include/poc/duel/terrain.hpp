@@ -19,7 +19,24 @@ namespace poc::duel {
 bool is_field_spell(std::uint16_t card_id);
 
 // Points added to ATK and DEF of a monster of `race` while `field_card_id` is
-// the active field card (0 when the card does not touch that race).
+// the active field card (0 when the card does not touch that race). Only the
+// six race terrains above; see terrain_effect for the attribute ones.
 int terrain_delta(std::uint16_t field_card_id, int race);
+
+// What the active field card does to one monster, ATK and DEF apart.
+struct TerrainEffect {
+    int atk{0};
+    int def{0};
+};
+
+// All field cards of the original: the six race terrains (+-200 to both), the
+// six ATTRIBUTE terrains (+500 ATK, -400 DEF: Gaia Power 1125 Earth,
+// Umiiruka 1126 Water, Molten Destruction 1127 Fire, Rising Air Current 1128
+// Wind, Luminous Spark 1129 Light, Mystic Plasma Zone 1130 Dark; table
+// 0x59e388 of the exe, indexes 8..13 of FUN_00542ce0) and Chorus of
+// Sanctuary 1069 (+500 DEF to Defense Position monsters, index 7).
+// `attribute` is CardProps::attribute_raw.
+TerrainEffect terrain_effect(std::uint16_t field_card_id, int race, int attribute,
+                             bool defense_position);
 
 }  // namespace poc::duel

@@ -41,6 +41,28 @@ EffectTable EffectTable::builtin() {
                        {{OpKind::GainLife, 600, EffectTarget::Self}}});
     table.define(341, {EffectTiming::Ignition,       // Dian Keto the Cure Master
                        {{OpKind::GainLife, 1000, EffectTarget::Self}}});
+    // More healing (shared handlers 0x556990 / 0x556a30; amounts from the text).
+    table.define(1006, {EffectTiming::Ignition,      // Blue Medicine
+                        {{OpKind::GainLife, 400, EffectTarget::Self}}});
+    table.define(340, {EffectTiming::Ignition,       // Soul of the Pure
+                       {{OpKind::GainLife, 800, EffectTarget::Self}}});
+    table.define(1315, {EffectTiming::Ignition,      // Rain of Mercy
+                        {{OpKind::GainLife, 1000, EffectTarget::Both}}});
+    // Direct damage (handler 0x556ad0 shared by the burn spells).
+    table.define(342, {EffectTiming::Ignition,       // Sparks
+                       {{OpKind::DealDamage, 200, EffectTarget::Opponent}}});
+    table.define(343, {EffectTiming::Ignition,       // Hinotama
+                       {{OpKind::DealDamage, 500, EffectTarget::Opponent}}});
+    table.define(344, {EffectTiming::Ignition,       // Final Flame
+                       {{OpKind::DealDamage, 600, EffectTarget::Opponent}}});
+    table.define(1007, {EffectTiming::Ignition,      // Raimei
+                        {{OpKind::DealDamage, 300, EffectTarget::Opponent}}});
+    table.define(346, {EffectTiming::Ignition,       // Tremendous Fire
+                       {{OpKind::DealDamage, 1000, EffectTarget::Opponent},
+                        {OpKind::DealDamage, 500, EffectTarget::Self}}});
+    // Skelengel: flip, draw 1 (the text says "you can"; the port always draws).
+    table.define(539, {EffectTiming::OnFlipSelf,     // Skelengel
+                       {{OpKind::Draw, 1, EffectTarget::Self}}});
     // Waboku: an attack-window trap (the original's handler 0x55b710 shares
     // the Mirror Force AI logic); damage to its owner is 0 this turn.
     table.define(1055, {EffectTiming::OnAttackDeclared,  // Waboku

@@ -36,6 +36,13 @@ constexpr std::uint16_t kGiantTrunade = 1080;
 constexpr std::uint16_t kBackupSoldier = 1147;
 constexpr std::uint16_t kReinforcements = 1015;       // D6 trap: +500 ATK of the attacked monster
 constexpr std::uint16_t kCastleWalls = 1016;          // D6 trap: +500 DEF of the attacked monster
+constexpr std::uint16_t kBlueMedicine = 1006;         // D6: +400 LP
+constexpr std::uint16_t kSoulOfThePure = 340;         // D6: +800 LP
+constexpr std::uint16_t kSparks = 342;                // D6: burn spells
+constexpr std::uint16_t kHinotama = 343;
+constexpr std::uint16_t kFinalFlame = 344;
+constexpr std::uint16_t kRaimei = 1007;
+constexpr std::uint16_t kTremendousFire = 346;
 constexpr std::uint16_t kRemoveTrap = 1004;           // D6: needs a face-up Trap somewhere
 constexpr std::uint16_t kFissure = 1001;              // D6: destroys their weakest face-up monster
 constexpr std::uint16_t kRedMedicine = 338;           // D6: +500 LP
@@ -272,7 +279,10 @@ int DuelAI::activate_spells(Duel &duel) {
                 for (int side = 0; side < 2; ++side) {
                     for (const auto &slot : duel.player(side == 0 ? seat_ : 1 - seat_).monster_zones) {
                         if (!slot.has_value() || slot->face_down) continue;
-                        (side == 0 ? ours : theirs) += terrain_delta(card.id, slot->props.type_code);
+                        const TerrainEffect effect = terrain_effect(
+                            card.id, slot->props.type_code, slot->props.attribute_raw,
+                            slot->position == Position::Defense);
+                        (side == 0 ? ours : theirs) += effect.atk + effect.def;
                     }
                 }
                 const auto &current = duel.player(seat_).field_zone;
@@ -364,13 +374,27 @@ int DuelAI::activate_spells(Duel &duel) {
                     break;
                 case kRedMedicine:
                 case kGoblinsRemedy:
-                case kDianKeto: {
+                case kDianKeto:
+                case kBlueMedicine:
+                case kSoulOfThePure: {
                     // Heal only when the whole gain is not wasted.
                     const int gain = card.id == kRedMedicine ? 500
-                                     : card.id == kGoblinsRemedy ? 600 : 1000;
+                                     : card.id == kGoblinsRemedy ? 600
+                                     : card.id == kBlueMedicine ? 400
+                                     : card.id == kSoulOfThePure ? 800 : 1000;
                     activate = duel.player(seat_).life_points + gain <= 8000;
                     break;
                 }
+                case kSparks:
+                case kHinotama:
+                case kFinalFlame:
+                case kRaimei:
+                    activate = true;  // free damage
+                    break;
+                case kTremendousFire:
+                    // Costs 500 of our own life: only with a comfortable margin.
+                    activate = duel.player(seat_).life_points > 1500;
+                    break;
                 case kGiantTrunade:
                     // T4 batch 5: bounce their back row when they hold >= 2
                     // and we hold none (it returns OUR row too).

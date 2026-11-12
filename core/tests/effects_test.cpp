@@ -1,4 +1,5 @@
 #include <cstdint>
+#include <tuple>
 #include <vector>
 
 #include "poc/duel/duel.hpp"
@@ -2232,6 +2233,99 @@ TEST(a_field_spell_changes_the_atk_and_def_of_matching_face_up_monsters_on_both_
     CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9901), Position::Attack, {}), ActionError::None);
     CHECK_EQ(duel.monster_slot(0, 1)->props.atk(), 800);
     CHECK_EQ(duel.monster_slot(0, 1)->props.def(), 600);
+}
+
+// Field cards of the other packs: the attribute terrains (+500 ATK, -400 DEF,
+// exe table 0x59e388) and Chorus of Sanctuary (+500 DEF in Defense Position).
+TEST(the_attribute_terrains_and_chorus_of_sanctuary_match_the_original) {
+    const std::pair<std::uint16_t, int> terrains[] = {
+        {1125, 5}, {1126, 3}, {1127, 4}, {1128, 6}, {1129, 1}, {1130, 2}};
+    for (const auto &[id, attribute] : terrains) {
+        CHECK(is_field_spell(id));
+        const TerrainEffect hit = terrain_effect(id, 10, attribute, false);
+        CHECK_EQ(hit.atk, 500);
+        CHECK_EQ(hit.def, -400);
+        const TerrainEffect miss = terrain_effect(id, 10, attribute == 5 ? 3 : 5, false);
+        CHECK_EQ(miss.atk, 0);
+        CHECK_EQ(miss.def, 0);
+    }
+    CHECK(is_field_spell(1069));
+    CHECK_EQ(terrain_effect(1069, 10, 5, true).def, 500);
+    CHECK_EQ(terrain_effect(1069, 10, 5, true).atk, 0);
+    CHECK_EQ(terrain_effect(1069, 10, 5, false).def, 0);  // Attack Position: nothing
+}
+
+TEST(umiiruka_and_chorus_of_sanctuary_change_the_board_as_their_text_says) {
+    constexpr std::uint16_t kUmiiruka = 1126;
+    constexpr std::uint16_t kChorus = 1069;
+    auto water = [](std::uint16_t id) {
+        CardInstance card;
+        card.id = id;
+        card.props = CardProps::from_values(Attribute::Water, 4, 8, SubType::Normal, 1500, 1200);
+        return card;
+    };
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1000, 1000), {spell(kUmiiruka), spell(kChorus), water(9900)}),
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kUmiiruka)), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 2000);  // +500 ATK
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 800);   // -400 DEF
+    // Chorus replaces it: Attack Position gets nothing, Defense Position +500 DEF.
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kChorus)), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1500);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1200);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::None);  // to Defense
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1700);
+}
+
+// Burn and healing spells of the other packs (handlers 0x556ad0 / 0x556990 /
+// 0x556a30; amounts from the cards' text).
+TEST(burn_spells_hit_the_opponent_and_tremendous_fire_hits_both) {
+    const std::tuple<std::uint16_t, int, int> burns[] = {
+        {342, 200, 0}, {343, 500, 0}, {344, 600, 0}, {1007, 300, 0}, {346, 1000, 500}};
+    for (const auto &[id, opponent, own] : burns) {
+        Duel duel = make_duel(deck_with(uniform_deck(1, 39, 1000, 1000), {spell(id)}),
+                              uniform_deck(2, 40, 1000, 1000), &test_table());
+        CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, id)), ActionError::None);
+        CHECK_EQ(duel.player(1).life_points, 8000 - opponent);
+        CHECK_EQ(duel.player(0).life_points, 8000 - own);
+    }
+}
+
+TEST(burn_can_end_the_duel) {
+    Duel duel = make_duel(deck_with(uniform_deck(1, 39, 1000, 1000), {spell(343)}),
+                          uniform_deck(2, 40, 1000, 1000), &test_table());
+    duel.set_life_points(1, 400);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 343)), ActionError::None);
+    CHECK(duel.over());
+    CHECK_EQ(duel.winner(), 0);
+}
+
+TEST(more_healing_spells_and_rain_of_mercy_heal_the_right_players) {
+    const std::tuple<std::uint16_t, int, int> heals[] = {
+        {1006, 400, 0}, {340, 800, 0}, {1315, 1000, 1000}};
+    for (const auto &[id, own, opponent] : heals) {
+        Duel duel = make_duel(deck_with(uniform_deck(1, 39, 1000, 1000), {spell(id)}),
+                              uniform_deck(2, 40, 1000, 1000), &test_table());
+        CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, id)), ActionError::None);
+        CHECK_EQ(duel.player(0).life_points, 8000 + own);
+        CHECK_EQ(duel.player(1).life_points, 8000 + opponent);
+    }
+}
+
+TEST(skelengel_draws_a_card_when_it_is_flipped) {
+    std::vector<CardInstance> d1 = {vanilla(539, 400, 200)};
+    d1.insert(d1.end(), 39, vanilla(1, 1000, 1000));
+    Duel duel = make_duel(std::move(d1), uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 539), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    const std::size_t hand_before = duel.player(0).hand.size();
+    CHECK_EQ(duel.change_position(0), ActionError::None);
+    CHECK_EQ(duel.player(0).hand.size(), hand_before + 1);
 }
 
 TEST(a_new_field_spell_replaces_the_old_one_and_a_leaving_monster_keeps_its_printed_stats) {

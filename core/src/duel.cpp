@@ -197,12 +197,14 @@ void Duel::recompute_terrain() {
             // Only face-up monsters feel the terrain (the original returns
             // before the terrain step for a face-down card).
             if (active == 0 || slot->face_down) continue;
-            const int delta = terrain_delta(active, slot->props.type_code);
-            if (delta == 0) continue;
+            const TerrainEffect effect = terrain_effect(
+                active, slot->props.type_code, slot->props.attribute_raw,
+                slot->position == Position::Defense);
+            if (effect.atk == 0 && effect.def == 0) continue;
             const int atk_before = static_cast<int>(slot->props.atk_stored);
             const int def_before = static_cast<int>(slot->props.def_stored);
-            const int atk_after = std::max(0, atk_before + delta / 10);
-            const int def_after = std::max(0, def_before + delta / 10);
+            const int atk_after = std::max(0, atk_before + effect.atk / 10);
+            const int def_after = std::max(0, def_before + effect.def / 10);
             slot->props.atk_stored = static_cast<std::uint16_t>(atk_after);
             slot->props.def_stored = static_cast<std::uint16_t>(def_after);
             slot->terrain_atk = (atk_after - atk_before) * 10;
@@ -474,6 +476,7 @@ ActionError Duel::change_position(int zone) {
     slot->position = slot->position == Position::Attack ? Position::Defense
                                                         : Position::Attack;
     slot->position_changed_this_turn = true;
+    recompute_terrain();  // Chorus of Sanctuary depends on the position
     return ActionError::None;
 }
 
@@ -802,7 +805,21 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 break;
             }
             case OpKind::GainLife: {
-                players_[owner].life_points += op.param;
+                for (int p2 = 0; p2 < 2; ++p2) {
+                    const bool hit = op.target == EffectTarget::Both ||
+                                     (op.target == EffectTarget::Opponent ? p2 != owner : p2 == owner);
+                    if (hit) players_[p2].life_points += op.param;
+                }
+                break;
+            }
+            case OpKind::DealDamage: {
+                for (int p2 = 0; p2 < 2; ++p2) {
+                    const bool hit = op.target == EffectTarget::Both ||
+                                     (op.target == EffectTarget::Opponent ? p2 != owner : p2 == owner);
+                    if (!hit) continue;
+                    players_[p2].life_points -= op.param;
+                    check_life_points(p2);
+                }
                 break;
             }
             case OpKind::ShieldBattleDamageThisTurn: {

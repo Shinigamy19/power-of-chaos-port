@@ -22,13 +22,51 @@ constexpr Terrain kTerrains[] = {
 
 constexpr int kStep = 200;
 
+// Attribute terrains (table 0x59e388): id -> the attribute it raises.
+struct AttributeTerrain {
+    std::uint16_t id;
+    int attribute;  // CardProps::attribute_raw
+};
+constexpr AttributeTerrain kAttributeTerrains[] = {
+    {1125, 5},  // Gaia Power: Earth
+    {1126, 3},  // Umiiruka: Water
+    {1127, 4},  // Molten Destruction: Fire
+    {1128, 6},  // Rising Air Current: Wind
+    {1129, 1},  // Luminous Spark: Light
+    {1130, 2},  // Mystic Plasma Zone: Dark
+};
+constexpr int kChorusOfSanctuary = 1069;
+
 }  // namespace
 
 bool is_field_spell(std::uint16_t card_id) {
     for (const Terrain &terrain : kTerrains) {
         if (terrain.id == card_id) return true;
     }
-    return false;
+    for (const AttributeTerrain &terrain : kAttributeTerrains) {
+        if (terrain.id == card_id) return true;
+    }
+    return card_id == kChorusOfSanctuary;
+}
+
+TerrainEffect terrain_effect(std::uint16_t field_card_id, int race, int attribute,
+                             bool defense_position) {
+    TerrainEffect out;
+    if (field_card_id == kChorusOfSanctuary) {
+        if (defense_position) out.def = 500;
+        return out;
+    }
+    for (const AttributeTerrain &terrain : kAttributeTerrains) {
+        if (terrain.id == field_card_id) {
+            if (terrain.attribute == attribute) {
+                out.atk = 500;
+                out.def = -400;
+            }
+            return out;
+        }
+    }
+    out.atk = out.def = terrain_delta(field_card_id, race);
+    return out;
 }
 
 int terrain_delta(std::uint16_t field_card_id, int race) {

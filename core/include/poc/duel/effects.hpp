@@ -283,7 +283,8 @@ enum class OpKind : std::uint8_t {
     // GainLife: the controller gains `param` life points (Red Medicine 500,
     //   Goblin's Secret Remedy 600, Dian Keto the Cure Master 1000; amounts
     //   from the cards' own text, the original handler 0x556a30 only drives
-    //   the LP counter animation).
+    //   the LP counter animation). The target picks the player: Self (default),
+    //   Opponent or Both (Rain of Mercy).
     GainLife,
     // ShieldBattleDamageThisTurn: until the controller's next turn begins,
     //   battle damage that would be dealt to the controller is brought to 0
@@ -316,6 +317,11 @@ enum class OpKind : std::uint8_t {
     //   flipped face-up and set again. No state changes; the flip activation
     //   is still logged so the UI can show it.
     RevealAllFaceDown,
+    // DealDamage (param = points): direct damage to the player named by the
+    //   target (Opponent / Self / Both). Sparks 200, Hinotama 500, Final
+    //   Flame 600, Raimei 300 (handler 0x556ad0, shared by the burn spells);
+    //   Tremendous Fire hits both (1000 / 500).
+    DealDamage,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;
