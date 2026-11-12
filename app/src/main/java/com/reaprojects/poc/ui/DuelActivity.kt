@@ -2170,13 +2170,17 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         letteringReady = art != null
         if (art != null) victoryLettering.setImageBitmap(art)
         // S22 victory screen layers, in `bust_up/win.txt` order.
-        victoryBg.setImageBitmap(chromeArt.loadColorKey("bust_up/win/win04#"))
+        victoryBg.setImageBitmap(chromeArt.loadColorKey(VictoryArt.background(victoryWinner)))
         victoryBust.setImageBitmap(chromeArt.loadColorKey("bust_up/win/win00#"))
         victoryEyes.setImageBitmap(chromeArt.loadColorKey("bust_up/win/win_e_1"))
         // win03s is an RGBA overlay (alpha <= 105): it must keep its alpha.
-        victoryLetter.setImageBitmap(chromeArt.load("bust_up/win/win03s"))
-        // The bubble measured on the capture: `lose_f02#s` at (346,35).
-        victoryBubble.setImageBitmap(chromeArt.loadColorKey("bust_up/win/lose_f02#s"))
+        victoryLetter.setImageBitmap(chromeArt.load(VictoryArt.letter(victoryWinner)))
+        // The CPU's line at (346,35): one of three at random (a draw has one).
+        val pick = java.util.Random().nextInt(VictoryArt.bubbleCount(victoryWinner))
+        // Kaiba's draw line is `draw_f02` (Yugi's is `draw_f00`): fall back to it.
+        val bubble = chromeArt.loadColorKey(VictoryArt.bubble(victoryWinner, pick))
+            ?: chromeArt.loadColorKey("bust_up/win/draw_f02#s")
+        victoryBubble.setImageBitmap(bubble)
         victoryMouthArt[1] = chromeArt.loadColorKey("bust_up/win/win_m_0")
         victoryMouthArt[2] = chromeArt.loadColorKey("bust_up/win/win_m_1")
         // Prize assets.
