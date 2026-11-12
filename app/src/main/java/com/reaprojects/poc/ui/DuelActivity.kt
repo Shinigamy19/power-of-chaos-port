@@ -1423,7 +1423,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 // Monster Reborn, step 2: the position of the picked monster.
                 val (index, side) = RevivePresenter.parsePick(item.id)!!
                 popupMonsterZone = -1
-                showPopup(FrameRect(300f, 240f, 480f, 360f), RevivePresenter.positions(index, side))
+                originalDialog.showMessage(DialogText.POSITION) {
+                    showPopup(FrameRect(300f, 240f, 480f, 360f), RevivePresenter.positions(index, side))
+                }
             } else if (RevivePresenter.parsePosition(item.id) != null) {
                 controller.activateSpell(selectedHandIndex, RevivePresenter.parsePosition(item.id)!!)
             } else {
@@ -1452,7 +1454,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             )
             if (rows.isNotEmpty()) {
                 popupMonsterZone = -1
-                showPopup(FrameRect(300f, 240f, 480f, 360f), rows)
+                originalDialog.showMessage(DialogText.REVIVE_TARGET) {
+                    showPopup(FrameRect(300f, 240f, 480f, 360f), rows)
+                }
                 return
             }
         }
@@ -1468,6 +1472,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
      * playable set pre-fills the selection.
      */
     private fun startFusionSelection(resultId: Int, refs: IntArray) {
+        originalDialog.showMessage(DialogText.FUSION_MATERIALS) {}
         val picks = mutableListOf<FusionMaterial>()
         var slot = 0
         while (slot + 1 < refs.size) {
@@ -2053,7 +2058,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         }
         if (items.isEmpty()) return
         popupMonsterZone = -1
-        showPopup(FrameRect(300f, 240f, 480f, 360f), items)
+        originalDialog.showMessage(DialogText.FUSION_TARGET) {
+            showPopup(FrameRect(300f, 240f, 480f, 360f), items)
+        }
     }
 
 

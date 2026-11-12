@@ -45,6 +45,11 @@ class OriginalDialog(
         scaleType = ImageView.ScaleType.FIT_XY
         visibility = View.GONE
     }
+    private val ok = hit(context)
+    private val okArt = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.FIT_XY
+        visibility = View.GONE
+    }
     private var onYes: () -> Unit = {}
     private var onNo: () -> Unit = {}
 
@@ -55,6 +60,12 @@ class OriginalDialog(
         container.addView(noArt, layout(LEFT + WIDTH / 2f + 60f - 55f, TOP + HEIGHT - 58f, 111f, 33f))
         container.addView(yes, layout(LEFT + WIDTH / 2f - 60f - 55f, TOP + HEIGHT - 58f, 111f, 33f))
         container.addView(no, layout(LEFT + WIDTH / 2f + 60f - 55f, TOP + HEIGHT - 58f, 111f, 33f))
+        container.addView(okArt, layout(LEFT + WIDTH / 2f - 55f, TOP + HEIGHT - 58f, 111f, 33f))
+        container.addView(ok, layout(LEFT + WIDTH / 2f - 55f, TOP + HEIGHT - 58f, 111f, 33f))
+        ok.setOnClickListener {
+            hide()
+            onYes()
+        }
         yes.setOnClickListener {
             hide()
             onYes()
@@ -89,8 +100,20 @@ class OriginalDialog(
         }
     }
 
+    /** A message with a single OK button (the selection prompts of the original). */
+    fun showMessage(message: String, onOk: () -> Unit) {
+        this.onYes = onOk
+        frame.setImageBitmap(composeFrame())
+        text.text = message
+        okArt.setImageBitmap(key("duel/dialog/ok_s_n") ?: key("duel/dialog/ok_e_n"))
+        for (v in arrayOf(frame, text, okArt, ok)) {
+            v.visibility = View.VISIBLE
+            v.bringToFront()
+        }
+    }
+
     fun hide() {
-        for (v in arrayOf(frame, text, yesArt, noArt, yes, no)) v.visibility = View.GONE
+        for (v in arrayOf(frame, text, yesArt, noArt, yes, no, okArt, ok)) v.visibility = View.GONE
     }
 
     /** Edges + side tiles + fill, composed once per show at native size. */
