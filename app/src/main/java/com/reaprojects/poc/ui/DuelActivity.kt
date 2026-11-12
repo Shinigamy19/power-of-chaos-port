@@ -332,6 +332,18 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             }
             index++
         }
+        // Over one of the player's face-up monsters, when it can attack: "¡Ataque!".
+        if (::frameContainer.isInitialized && frameContainer.scaleX > 0f && frameContainer.scaleY > 0f) {
+            val at = IntArray(2)
+            frameContainer.getLocationOnScreen(at)
+            val fx = (x - at[0]) / frameContainer.scaleX
+            val fy = (y - at[1]) / frameContainer.scaleY
+            val ref = DuelFrame.hitZone(fx, fy)
+            if (ref != null && ref.player == 0 && ref.monsterRow) {
+                val monster = st.mon[0].getOrNull(ref.zone)
+                if (monster != null && !monster.down && (st.canAct.attack || st.canAct.enterBattle)) return "atk"
+            }
+        }
         return null
     }
 
