@@ -1050,6 +1050,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         frameContainer.addView(victoryMouth, frameLayout(256f, 232f, 24f, 24f))
 
         setContentView(root)
+        // Coming from the janken screen: blinds dissolve (no-op otherwise).
+        root.post { BlindsTransition.play(this) }
         // Full-bleed per-axis scale (L38), applied ONCE per laid-out size
         // (L35 ANR rule: no invalidate->layout->invalidate cycle - setting
         // scale/translation never requests layout, and the size guard

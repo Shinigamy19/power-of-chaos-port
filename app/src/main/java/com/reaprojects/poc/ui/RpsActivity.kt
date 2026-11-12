@@ -527,8 +527,12 @@ class RpsActivity : PortActivity() {
     private fun advanceToDuel() {
         if (startingPlayer < 0) return
         mainHandler.removeCallbacks(advance)
+        // The original dissolves this screen into the board with blinds: hand
+        // a snapshot to the duel, which paints it over itself and fades it.
+        BlindsTransition.hold(BlindsTransition.capture(root))
         DuelActivity.start(this, game, aiLevel, fullDeck, startingPlayer)
         finish()
+        overridePendingTransition(0, 0)
     }
 
     // --------------------------------------------------------- transform
