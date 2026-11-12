@@ -59,6 +59,7 @@ void Duel::start() {
     // every caller (JNI included) gets the same contract: only 1 selects
     // seat 1.
     current_ = config_.starting_player == 1 ? 1 : 0;
+    opening_turn_ = true;
     begin_turn();
 }
 
@@ -123,6 +124,7 @@ ActionError Duel::end_turn() {
         return ActionError::WrongPhase;
     }
     phase_ = Phase::End;
+    opening_turn_ = false;  // the opener's no-attack turn is over
     return_borrowed_monsters(current_);  // T4 batch 6: Change of Heart ends
     current_ = 1 - current_;
     begin_turn();
@@ -1173,8 +1175,9 @@ void Duel::resolve_attack_damage(int attacker, int my_zone, int opponent_zone) {
         if (attacker_atk > target_def) {
             destroy_monster(target_player, opponent_zone);
         } else if (attacker_atk < target_def) {
-            destroy_monster(attacker, my_zone);
-            target_side.life_points -= (target_def - attacker_atk);
+            // Nobody is destroyed: the ATTACKER's controller pays the gap
+            // (user rule: 1500 ATK into 2000 DEF costs 500 life points).
+            attacker_side.life_points -= (target_def - attacker_atk);
             check_life_points(attacker);
         }
         // Equal: the defender survives and no damage is dealt.
@@ -1203,6 +1206,9 @@ ActionError Duel::attack(int my_zone, int opponent_zone) {
     // any zone/monster legality; a rejection consumes nothing (no
     // `attacked` flag, no defender window, no damage).
     if (attack_locked_turns_[current_] > 0) return ActionError::AttackLocked;
+    // The player who opens the duel never attacks on that first turn (it
+    // could hit the life points directly); the second player already can.
+    if (opening_turn_) return ActionError::AttackLocked;
     if (my_zone < 0 || my_zone >= 5) return ActionError::InvalidTarget;
 
     PlayerState &attacker_side = players_[current_];

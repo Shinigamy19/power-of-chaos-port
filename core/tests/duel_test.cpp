@@ -137,6 +137,9 @@ TEST(duel_set_monster_is_face_down_defense_and_cannot_attack) {
     CHECK(slot.has_value());
     CHECK(slot->face_down);
     CHECK(slot->position == Position::Defense);
+    // The opener cannot attack on turn 1 at all, so reach their turn 3.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
     CHECK_EQ(duel.enter_battle(), ActionError::None);
     CHECK_EQ(duel.attack(0, -1), ActionError::CannotAttackFaceDown);
 }
@@ -262,6 +265,54 @@ TEST(duel_direct_attack_can_win_the_duel) {
     CHECK_EQ(duel.player(1).life_points, -500);
 }
 
+// Rule (user, verbatim): attacking a defense-position monster with LESS
+// attack than its defense costs the attacker's controller the difference
+// ("si atacas con un monstruo de 1500 de ATK a uno de 2000 de DEF te haces
+// 500 de dano"); nobody is destroyed.
+TEST(duel_attacking_a_stronger_defense_monster_hurts_the_attacker_by_the_difference) {
+    Duel duel = make_duel(deck_with(uniform_deck(1, 37, 1500, 1000),
+                                    {vanilla(9083, 1500, 1000)}),
+                          deck_with(uniform_deck(2, 37, 1000, 2000),
+                                    {vanilla(9084, 1000, 2000)}));
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9084), Position::Defense, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9083), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK(duel.monster_slot(0, 0).has_value());   // the attacker survives
+    CHECK(duel.monster_slot(1, 0).has_value());   // the defender survives
+    CHECK_EQ(duel.player(0).life_points, 8000 - 500);
+    CHECK_EQ(duel.player(1).life_points, 8000);
+}
+
+// Rule (user): the player who OPENS the duel never attacks on that first
+// turn (it could hit the life points directly); the second player already
+// can on their first turn, and the opener can from their second turn.
+TEST(duel_the_opening_player_cannot_attack_on_the_first_turn) {
+    Duel duel = make_duel(deck_with(uniform_deck(1, 37, 2000, 1000),
+                                    {vanilla(9085, 2000, 1000)}),
+                          deck_with(uniform_deck(2, 37, 1500, 1500),
+                                    {vanilla(9086, 1500, 1500)}));
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9085), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::AttackLocked);
+    CHECK_EQ(duel.player(1).life_points, 8000);
+    // The second player's first turn: attacking is allowed.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9086), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    // The opener's second turn: attacking is allowed too.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::None);
+}
+
 // Rule: a direct attack is only legal while the defender controls no
 // monster; with one on the field the attacker must pick a monster target.
 TEST(duel_direct_attack_is_rejected_while_the_defender_has_a_monster) {
@@ -288,6 +339,9 @@ TEST(duel_monster_cannot_attack_twice_or_out_of_battle_phase) {
     CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 1), Position::Attack, {}),
              ActionError::None);
     CHECK_EQ(duel.attack(0, -1), ActionError::WrongPhase);
+    // The opener cannot attack on turn 1 at all, so reach their turn 3.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
     CHECK_EQ(duel.enter_battle(), ActionError::None);
     CHECK_EQ(duel.attack(0, -1), ActionError::None);
     CHECK_EQ(duel.attack(0, -1), ActionError::AlreadyAttacked);

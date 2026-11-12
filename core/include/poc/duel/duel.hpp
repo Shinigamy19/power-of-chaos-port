@@ -298,6 +298,11 @@ public:
         return attack_locked_turns_[player];
     }
 
+    // True during the opener's very first turn: attack() rejects with
+    // AttackLocked for the player to move (the second player's first turn
+    // is free). The AI pre-checks it like an attack lock.
+    bool opening_turn() const { return opening_turn_; }
+
     // --- T4b: effects and trigger windows ---
     // Activate a normal spell from hand (Main1/Main2 only). Its Ignition
     // effect resolves immediately; the card then goes to the owner's
@@ -445,6 +450,7 @@ private:
     int current_{0};
     Phase phase_{Phase::Draw};
     bool first_turn_{true};
+    bool opening_turn_{false};  // the opener's first turn: no attacks
     bool over_{false};
     int winner_{-1};
     std::mt19937 rng_;

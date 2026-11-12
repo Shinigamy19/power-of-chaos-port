@@ -149,7 +149,7 @@ int DuelAI::run_turn(Duel &duel) {
         // T4b-2 pre-check: under an attack lock (Swords) the Battle phase
         // is pointless — the engine would reject with AttackLocked — so
         // the turn ends right after Main1 and that error never happens.
-        if (duel.attack_locked_turns(static_cast<int>(seat_)) > 0) {
+        if (duel.attack_locked_turns(static_cast<int>(seat_)) > 0 || duel.opening_turn()) {
             note(duel.end_turn());
             ++actions;
             return actions;
@@ -520,7 +520,7 @@ int DuelAI::battle_phase(Duel &duel) {
     // T4b-2 defensive pre-check: a lock can only be set in a Main Phase,
     // so it should never be active here — but re-check it anyway so no
     // AttackLocked rejection can be generated under any circumstance.
-    if (duel.attack_locked_turns(static_cast<int>(seat_)) > 0) return actions;
+    if (duel.attack_locked_turns(static_cast<int>(seat_)) > 0 || duel.opening_turn()) return actions;
     while (!duel.over() && !duel.trigger_window_open()) {
         // Next attacker: face-up, attack position, has not attacked.
         int zone = -1;
