@@ -393,6 +393,18 @@ void Duel::maybe_open_summon_window(int summoned_player, int summoned_zone) {
         if (!slot.has_value() || !slot->face_down) continue;
         const CardEffect *effect = effects_->find(slot->id);
         if (effect != nullptr && effect->timing == EffectTiming::OnSummon) {
+            // Trap Hole's own text (shown in the original): it only answers a
+            // monster with 1000 ATK or more that was NOT Special Summoned.
+            const bool trap_hole_like =
+                !effect->ops.empty() &&
+                effect->ops.front().kind == OpKind::DestroySummonedMonster;
+            if (trap_hole_like) {
+                const auto &summoned = players_[summoned_player].monster_zones[summoned_zone];
+                if (!summoned.has_value() || summoned->special_summoned ||
+                    summoned->props.atk() < 1000) {
+                    continue;
+                }
+            }
             window_.timing = EffectTiming::OnSummon;
             window_.open = true;
             window_.owner = owner;

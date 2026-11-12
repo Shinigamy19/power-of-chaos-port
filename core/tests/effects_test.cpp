@@ -1308,6 +1308,27 @@ TEST(confiscation_real_id_discards_one_card_from_the_opponent) {
 
 // ------------------------------------------------------------- trap hole
 
+TEST(trap_hole_only_answers_a_summon_of_1000_attack_or_more) {
+    auto summon_with_atk = [](int atk) {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 39, 1000, 1000), {trap(kTrapHole)}),
+            deck_with(uniform_deck(2, 39, 1000, 1000),
+                      {vanilla(9002, atk, 1000)}),
+            &test_table());
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kTrapHole)),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9002), Position::Attack, {}),
+                 ActionError::None);
+        return duel.trigger_window_open();
+    };
+    // The card text: "Si el ATK de un monstruo llamado por tu adversario
+    // (excluyendo Llamada Especial) es 1000 puntos o mas, ..."
+    CHECK(!summon_with_atk(900));
+    CHECK(summon_with_atk(1000));
+    CHECK(summon_with_atk(1700));
+}
+
 TEST(trap_hole_window_lifecycle_just_set_then_legal_next_cycle) {
     Duel duel = make_duel(
         deck_with(uniform_deck(1, 37, 1000, 1000),
