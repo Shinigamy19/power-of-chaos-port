@@ -25,18 +25,33 @@ import android.view.animation.LinearInterpolator
  * Pure timing so the cadence is pinned by tests.
  */
 object ExodiaTimeline {
+    /**
+     * The original's phase ladder (read from `Yugi_Pc.exe`, the Exodia
+     * callback at 0x43bff0: a frame counter compared against cumulative
+     * thresholds, 10 ms per unit): phases start at 0, 316, 444, 508, 572,
+     * 644, 836, 1028 and the scene ends at 1060. Each `exodia_?` clip is
+     * triggered on the first frame of its phase.
+     */
+    val CUES = arrayOf(
+        0L to 'a', 3160L to 'b', 5080L to 'c', 5720L to 'd', 8360L to 'e',
+    )
+
+    /** Cue letters whose start lies in `(previousMs, ms]`. */
+    fun cuesBetween(previousMs: Long, ms: Long): List<Char> =
+        CUES.filter { (at, _) -> at > previousMs && at <= ms }.map { it.second }
+
     /** When each piece pops in: head, left arm, left leg, right leg, right arm. */
-    val POP_AT = longArrayOf(500L, 2000L, 2500L, 3000L, 3500L)
-    const val REVEAL_FROM = 4500L
-    const val REVEAL_TO = 5000L
-    const val CARDS_OUT_FROM = 6000L
-    const val CARDS_OUT_TO = 6500L
-    const val ART_IN_FROM = 6000L
-    const val ART_IN_TO = 6750L
-    const val OPEN_AT = 8500L
-    const val BALL_GROW_TO = 9250L
-    const val WHITE_HOLD_TO = 10000L
-    const val SLIT_TO = 10600L
+    val POP_AT = longArrayOf(400L, 1860L, 2360L, 2860L, 3360L)
+    const val REVEAL_FROM = 4440L
+    const val REVEAL_TO = 4960L
+    const val CARDS_OUT_FROM = 5400L
+    const val CARDS_OUT_TO = 5900L
+    const val ART_IN_FROM = 5800L
+    const val ART_IN_TO = 6600L
+    const val OPEN_AT = 8360L
+    const val BALL_GROW_TO = 8860L
+    const val WHITE_HOLD_TO = 9400L
+    const val SLIT_TO = 10280L
     const val TOTAL_MS = SLIT_TO
     const val MAX_DIM = 0.45f
     const val DIM_IN_TO = 600L
@@ -101,6 +116,7 @@ object ExodiaScene {
         activity: Activity,
         chrome: ChromeArt,
         cardArt: (Int) -> Bitmap?,
+        onCue: (Char) -> Unit = {},
         onEnd: () -> Unit,
     ) {
         val decor = activity.window.decorView as? ViewGroup ?: run { onEnd(); return }
@@ -120,7 +136,13 @@ object ExodiaScene {
         android.animation.ValueAnimator.ofInt(0, ExodiaTimeline.TOTAL_MS.toInt()).apply {
             duration = ExodiaTimeline.TOTAL_MS
             interpolator = LinearInterpolator()
-            addUpdateListener { view.ms = (it.animatedValue as Int).toLong() }
+            var last = -1L
+            addUpdateListener {
+                val now = (it.animatedValue as Int).toLong()
+                ExodiaTimeline.cuesBetween(last, now).forEach(onCue)
+                last = now
+                view.ms = now
+            }
             addListener(object : android.animation.AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: android.animation.Animator) {
                     decor.removeView(view)

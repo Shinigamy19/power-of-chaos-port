@@ -59,6 +59,11 @@ class AudioDirector(
         }
     }
 
+    /** One Exodia scene clip (`a`..`e`), at full volume. */
+    fun playExodiaCue(letter: Char) {
+        playSfx(bank.exodiaCue(letter), 1.0f)
+    }
+
     /** Duel begin: start chime, then the BGM. */
     fun onDuelBegin() {
         playSfx(bank.startCue(), 1.0f)

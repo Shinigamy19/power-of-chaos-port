@@ -42,8 +42,10 @@ import java.util.Random
  * joey ships `m_win/m_lose/m_get` + `m_duel1/m_duel2/m_duel3`.
  *
  * Character voice lines (`yugi_01..72`, `ka01..69`, `joey_01..74`) and the
- * exodia/fusion/reborn/special-card cues are intentionally NOT mapped: the
+ * fusion/reborn/special-card cues are intentionally NOT mapped: the
  * filenames carry no event semantics, so any mapping would be guesswork.
+ * The Exodia clips are the exception: `Yugi_Pc.exe` plays `exodia_a..e` on
+ * the first frame of five phases of its scene (see `ExodiaTimeline.CUES`).
  */
 class SoundBank(
     /** The bundle's audio root: `<pack>/<game>/audio/<game>/`. */
@@ -73,6 +75,9 @@ class SoundBank(
 
     /** The duel-start chime, or null. */
     fun startCue(): File? = resolve(Mapping.DUEL_START_CUE)
+
+    /** One of the five Exodia scene clips (`exodia_a..e`), or null. */
+    fun exodiaCue(letter: Char): File? = resolve("internal/exodia_$letter.wav")
 
     /** The reward ("card obtained") jingle, or null. */
     fun rewardCue(): File? = resolve(Mapping.rewardJingle(game))

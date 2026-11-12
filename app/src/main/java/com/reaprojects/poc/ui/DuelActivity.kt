@@ -2099,7 +2099,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             victoryWinner = state.winner
             if (state.exodia && ::chromeArt.isInitialized) {
                 // Exodia: its own scene first, then the regular end sequence.
-                ExodiaScene.play(this, chromeArt, { id -> fullArt(id) }) {
+                ExodiaScene.play(this, chromeArt, { id -> fullArt(id) }, onCue = { audioDirector.playExodiaCue(it) }) {
                     mainHandler.postDelayed({ startVictorySequence() }, VICTORY_START_DELAY_MS)
                 }
             } else {
