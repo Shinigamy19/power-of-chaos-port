@@ -106,6 +106,8 @@ data class DuelState(
     val fusion: List<Int> = emptyList(),
     /** True when the duel ended by holding the five Exodia pieces (own scene). */
     val exodia: Boolean = false,
+    /** Field zone card ids `[own, rival]` (Forest, Umi...); 0 = empty. */
+    val field: List<Int> = emptyList(),
     /**
      * S21.2: the Fusion Deck CONTENTS `[mine, rival]`, so the fusion
      * chooser can name the results. The rival's row comes back empty from
@@ -169,6 +171,8 @@ data class DuelState(
                 over = bool(root["over"]),
                 winner = int(root["winner"]),
                 exodia = root["exodia"] as? Boolean ?: false,
+                field = (root["field"] as? List<*>)?.map { (it as? Number)?.toInt() ?: 0 }
+                    ?: emptyList(),
                 lp = arr("lp").let { row -> row.map { int(it) } },
                 deck = arr("deck").let { row -> row.map { int(it) } },
                 hand = arr("hand").map { row -> idRow(row as List<*>) },

@@ -3,6 +3,7 @@
 
 #include "poc/duel/duel.hpp"
 #include "poc/duel/effects.hpp"
+#include "poc/duel/terrain.hpp"
 #include "test_support.hpp"
 
 using namespace poc::duel;
@@ -2174,6 +2175,96 @@ TEST(two_pronged_attack_destroys_the_three_monsters_the_player_picked) {
     CHECK(!duel.monster_slot(0, 1).has_value());                     // the picked rival monster died
     CHECK(duel.monster_slot(0, 0).has_value());                      // the attacker survives
     CHECK_EQ(duel.player(1).life_points, 8000);                      // the attack fizzled (target gone)
+}
+
+// Field spells (Forest 329, Wasteland 330, Mountain 331, Sogen 332, Umi 333,
+// Yami 334). The deltas are the exe's table (0x59e268), which matches the
+// cards' text; a monster is built with `type_code` to pick its race.
+static CardInstance monster_of_race(std::uint16_t id, int race, int atk, int def) {
+    CardInstance card;
+    card.id = id;
+    card.props = CardProps::from_values(Attribute::Dark, 4, race, SubType::Normal, atk, def);
+    return card;
+}
+
+TEST(the_terrain_table_matches_the_original_and_the_card_texts) {
+    CHECK(is_field_spell(329) && is_field_spell(334));
+    CHECK(!is_field_spell(335));  // Dark Hole
+    // Forest: Insect 10, Beast 11, Beast-Warrior 12, Plant 13.
+    for (const int race : {10, 11, 12, 13}) CHECK_EQ(terrain_delta(329, race), 200);
+    CHECK_EQ(terrain_delta(329, 1), 0);
+    // Umi: raises Sea Serpent, Fish, Aqua, Thunder; lowers Pyro and Machine.
+    for (const int race : {5, 8, 14, 19}) CHECK_EQ(terrain_delta(333, race), 200);
+    for (const int race : {4, 7}) CHECK_EQ(terrain_delta(333, race), -200);
+    // Yami: raises Fiend and Spellcaster, lowers Fairy.
+    CHECK_EQ(terrain_delta(334, 3), 200);
+    CHECK_EQ(terrain_delta(334, 18), 200);
+    CHECK_EQ(terrain_delta(334, 17), -200);
+    // Mountain / Wasteland / Sogen.
+    CHECK_EQ(terrain_delta(331, 16), 200);
+    CHECK_EQ(terrain_delta(330, 9), 200);
+    CHECK_EQ(terrain_delta(332, 15), 200);
+}
+
+TEST(a_field_spell_changes_the_atk_and_def_of_matching_face_up_monsters_on_both_sides) {
+    constexpr std::uint16_t kYami = 334;
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 36, 1000, 1000),
+                  {spell(kYami), monster_of_race(9900, 3, 1000, 800),    // Fiend: +200
+                   monster_of_race(9901, 17, 1000, 800)}),               // Fairy: -200
+        deck_with(uniform_deck(2, 39, 1000, 1000),
+                  {monster_of_race(9910, 18, 1200, 900)}),               // Spellcaster: +200
+        &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9910), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1000);                 // nothing before the field card
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kYami)), ActionError::None);
+    CHECK(duel.player(0).field_zone.has_value());
+    CHECK_EQ(duel.player(0).field_zone->id, kYami);
+    CHECK(!duel.player(0).field_zone->face_down);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1200);                 // own Fiend
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1000);
+    CHECK_EQ(duel.monster_slot(1, 0)->props.atk(), 1400);                 // the RIVAL's Spellcaster too
+    CHECK_EQ(duel.monster_slot(1, 0)->props.def(), 1100);
+    // A Fairy summoned afterwards feels the lowering at once.
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9901), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 1)->props.atk(), 800);
+    CHECK_EQ(duel.monster_slot(0, 1)->props.def(), 600);
+}
+
+TEST(a_new_field_spell_replaces_the_old_one_and_a_leaving_monster_keeps_its_printed_stats) {
+    constexpr std::uint16_t kForest = 329;
+    constexpr std::uint16_t kMountain = 331;
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 36, 1000, 1000),
+                  {spell(kForest), spell(kMountain), monster_of_race(9900, 11, 1000, 800)}),  // Beast
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kForest)), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1200);
+    // Mountain replaces Forest (it goes to the graveyard) and no longer helps a Beast.
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kMountain)), ActionError::None);
+    CHECK_EQ(duel.player(0).field_zone->id, kMountain);
+    CHECK_EQ(duel.player(0).graveyard.back().id, kForest);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1000);
+    CHECK_EQ(duel.monster_slot(0, 0)->terrain_atk, 0);
+}
+
+TEST(a_face_down_monster_ignores_the_terrain_until_it_flips) {
+    constexpr std::uint16_t kSogen = 332;
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1000, 1000),
+                  {spell(kSogen), monster_of_race(9900, 15, 1000, 800)}),   // Warrior
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 9900), {}), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kSogen)), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1000);   // face-down: untouched
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::None);   // flip summon
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1200);
 }
 
 TEST(man_eater_bug_set_dies_to_the_attack_and_its_flip_still_takes_the_attacker) {

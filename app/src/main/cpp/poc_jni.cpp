@@ -25,6 +25,7 @@
 //                                              special-summoned by an effect
 //   [...]],
 //  "st":[[{"id","down":bool}|null x5],[...]],   // spell/trap rows
+//  "field":[own_id, rival_id]                   // field zone cards, 0 = empty
 //  "gy":[[ids...],[ids...]],
 //  "window":{"open":bool,"owner":-1|0|1,
 //            "kind":"none"|"summon"|"attack"|"self","card":id|0,
@@ -712,6 +713,15 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
         json += "]";
         if (p == 1) json += "]";
     }
+
+    // The field zone of each side (the active Forest/Mountain/... card), 0 = empty.
+    json += ",\"field\":[";
+    for (int p = 0; p < 2; ++p) {
+        if (p > 0) json += ",";
+        const auto &field = duel.player(p == 0 ? viewer : other).field_zone;
+        json += std::to_string(field.has_value() ? field->id : 0);
+    }
+    json += "]";
 
     for (int p = 0; p < 2; ++p) {
         json += p == 0 ? ",\"gy\":[" : ",";

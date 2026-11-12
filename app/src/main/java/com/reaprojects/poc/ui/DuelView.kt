@@ -468,6 +468,13 @@ class DuelView(
                 }
             }
         }
+        // The field zones: the active Forest / Mountain / Umi... of each side.
+        for (side in 0..1) {
+            val id = state.field.getOrNull(side) ?: 0
+            if (id > 0) {
+                drawCard(canvas, if (side == 0) DuelFrame.MY_FIELD else DuelFrame.OPP_FIELD, id, false, rotate = false)
+            }
+        }
         // T32: battle motion on top of the settled field (displaced
         // attacker, impact sprite, red damage digits, explosion frames).
         drawBattleFx(canvas, state)

@@ -60,6 +60,11 @@ struct CardInstance {
     bool circle_locked{false};
     int bound_side{-1};
     int bound_zone{-1};
+    // Field spells: the ATK / DEF the active terrain currently adds to this
+    // face-up monster (real points; 0 = none). Undone when the card leaves
+    // the field or the terrain changes.
+    int terrain_atk{0};
+    int terrain_def{0};
 };
 
 struct PlayerState {
@@ -69,6 +74,10 @@ struct PlayerState {
     std::vector<CardInstance> graveyard;
     std::array<std::optional<CardInstance>, 5> monster_zones;
     std::array<std::optional<CardInstance>, 5> spell_trap_zones;
+    // The field zone (slot 10 of the original's board): the active Forest /
+    // Wasteland / Mountain / Sogen / Umi / Yami of this player, always
+    // face-up. Its effect reaches the monsters of BOTH sides.
+    std::optional<CardInstance> field_zone;
     bool normal_summoned_this_turn{false};
     // S19.7: the Fusion Deck, kept apart from `deck` exactly as the game
     // states it (dlg_textspa.bin #465: "las cartas de tu Fusion Deck no
@@ -526,8 +535,14 @@ private:
     // Undo a Reinforcements/Castle Walls bonus before the card moves.
     static void strip_temp_bonus(CardInstance &card);
     // Sends Circles whose monster left the field to the graveyard and
-    // unlocks monsters whose Circle is gone.
+    // unlocks monsters whose Circle is gone; also refreshes the terrain.
     void sweep_circles();
+    // Applies (or removes) the active field card's ATK / DEF change on every
+    // face-up monster of both sides. Idempotent.
+    void recompute_terrain();
+    // Side whose field card was played last: it decides which terrain is
+    // active when both players hold one (-1 = none yet).
+    int active_field_player_{-1};
     void battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
                                 int attacker_atk, bool flipped);
     void lose_battle_life(int player, int amount);

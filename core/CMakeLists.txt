@@ -14,6 +14,7 @@ add_library(poc_core STATIC
     src/duel.cpp
     src/effects.cpp
     src/fusion.cpp
+    src/terrain.cpp
     src/ydc.cpp
 )
 target_include_directories(poc_core PUBLIC include)

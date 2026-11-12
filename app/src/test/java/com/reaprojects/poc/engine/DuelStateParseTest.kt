@@ -41,6 +41,13 @@ class DuelStateParseTest {
     """.trimIndent()
 
     @Test
+    fun `the field zones default to empty and parse as own then rival`() {
+        assertEquals(emptyList<Int>(), DuelState.parse(sample).field)
+        val withField = sample.replace("\"gy\":[[4,6],[8]],", "\"gy\":[[4,6],[8]], \"field\":[334,0],")
+        assertEquals(listOf(334, 0), DuelState.parse(withField).field)
+    }
+
+    @Test
     fun `parses every documented field`() {
         val s = DuelState.parse(sample)
         assertEquals("battle", s.phase)

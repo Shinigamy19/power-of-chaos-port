@@ -1,4 +1,5 @@
 #include "poc/duel/ai.hpp"
+#include "poc/duel/terrain.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -263,7 +264,20 @@ int DuelAI::activate_spells(Duel &duel) {
             const CardInstance &card = hand[i];
             if (!card.props.is_spell()) continue;
             bool activate = false;
-            switch (card.id) {
+            if (is_field_spell(card.id)) {
+                // Field spells: worth it when the terrain favours our face-up
+                // monsters more than the rival's, and it is not already ours.
+                int ours = 0;
+                int theirs = 0;
+                for (int side = 0; side < 2; ++side) {
+                    for (const auto &slot : duel.player(side == 0 ? seat_ : 1 - seat_).monster_zones) {
+                        if (!slot.has_value() || slot->face_down) continue;
+                        (side == 0 ? ours : theirs) += terrain_delta(card.id, slot->props.type_code);
+                    }
+                }
+                const auto &current = duel.player(seat_).field_zone;
+                activate = ours > theirs && !(current.has_value() && current->id == card.id);
+            } else switch (card.id) {
                 case kPotOfGreed:
                     activate = true;  // always
                     break;

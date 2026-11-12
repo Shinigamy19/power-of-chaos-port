@@ -1,4 +1,5 @@
 #include "poc/duel/duel.hpp"
+#include "poc/duel/terrain.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -119,6 +120,16 @@ void Duel::clear_turn_flags(PlayerState &state) {
 }
 
 void Duel::strip_temp_bonus(CardInstance &card) {
+    if (card.terrain_atk != 0) {
+        card.props.atk_stored = static_cast<std::uint16_t>(
+            std::max(0, static_cast<int>(card.props.atk_stored) - card.terrain_atk / 10));
+        card.terrain_atk = 0;
+    }
+    if (card.terrain_def != 0) {
+        card.props.def_stored = static_cast<std::uint16_t>(
+            std::max(0, static_cast<int>(card.props.def_stored) - card.terrain_def / 10));
+        card.terrain_def = 0;
+    }
     if (card.temp_atk != 0) {
         card.props.atk_stored = static_cast<std::uint16_t>(
             std::max(0, static_cast<int>(card.props.atk_stored) - card.temp_atk / 10));
@@ -153,6 +164,49 @@ void Duel::sweep_circles() {
             if (slot.has_value() && slot->circle_locked && !bound[p][z]) {
                 slot->circle_locked = false;
             }
+        }
+    }
+    recompute_terrain();
+}
+
+void Duel::recompute_terrain() {
+    // The active field card: the last one played if it is still on the board,
+    // otherwise whichever side still holds one.
+    std::uint16_t active = 0;
+    if (active_field_player_ >= 0 && players_[active_field_player_].field_zone.has_value()) {
+        active = players_[active_field_player_].field_zone->id;
+    } else {
+        for (int p = 0; p < 2 && active == 0; ++p) {
+            if (players_[p].field_zone.has_value()) active = players_[p].field_zone->id;
+        }
+    }
+    for (auto &side : players_) {
+        for (auto &slot : side.monster_zones) {
+            if (!slot.has_value()) continue;
+            // Undo the previous change (cards that carry none are untouched).
+            if (slot->terrain_atk != 0) {
+                slot->props.atk_stored = static_cast<std::uint16_t>(std::max(
+                    0, static_cast<int>(slot->props.atk_stored) - slot->terrain_atk / 10));
+                slot->terrain_atk = 0;
+            }
+            if (slot->terrain_def != 0) {
+                slot->props.def_stored = static_cast<std::uint16_t>(std::max(
+                    0, static_cast<int>(slot->props.def_stored) - slot->terrain_def / 10));
+                slot->terrain_def = 0;
+            }
+            // Only face-up monsters feel the terrain (the original returns
+            // before the terrain step for a face-down card).
+            if (active == 0 || slot->face_down) continue;
+            const int delta = terrain_delta(active, slot->props.type_code);
+            if (delta == 0) continue;
+            const int atk_before = static_cast<int>(slot->props.atk_stored);
+            const int def_before = static_cast<int>(slot->props.def_stored);
+            const int atk_after = std::max(0, atk_before + delta / 10);
+            const int def_after = std::max(0, def_before + delta / 10);
+            slot->props.atk_stored = static_cast<std::uint16_t>(atk_after);
+            slot->props.def_stored = static_cast<std::uint16_t>(def_after);
+            slot->terrain_atk = (atk_after - atk_before) * 10;
+            slot->terrain_def = (def_after - def_before) * 10;
         }
     }
 }
@@ -286,6 +340,7 @@ ActionError Duel::tribute_summon(std::size_t hand_index, Position position,
 
     for (int zone : tribute_zones) {
         CardInstance tributed = *state.monster_zones[zone];
+        strip_temp_bonus(tributed);
         // T4 batch 6: a controlled monster belongs to its owner's graveyard.
         const int grave_owner =
             tributed.original_owner >= 0 ? tributed.original_owner : current_;
@@ -315,6 +370,7 @@ ActionError Duel::tribute_summon(std::size_t hand_index, Position position,
     card.set_this_turn = face_down;
     state.monster_zones[empty_zone] = card;
     state.normal_summoned_this_turn = true;
+    recompute_terrain();  // the new monster feels the terrain before any trap looks at it
     // T4b: a face-up summon (normal or tribute) opens the opponent's
     // OnSummon window; a face-down set is not a summon for trap purposes.
     if (!face_down) maybe_open_summon_window(current_, empty_zone);
@@ -386,6 +442,7 @@ ActionError Duel::change_position(int zone) {
         slot->face_down = false;
         slot->position = Position::Attack;  // flip summons into attack
         slot->position_changed_this_turn = true;
+        recompute_terrain();
         // The OnFlipSelf effect resolves IMMEDIATELY - no response window
         // (documented simplification: effects in this engine never have a
         // chain, era PoC included). Setting a monster never resolves one.
@@ -486,6 +543,7 @@ void Duel::maybe_open_summon_window(int summoned_player, int summoned_zone) {
 }
 
 void Duel::open_next_self_trigger() {
+    recompute_terrain();
     // Queue drains only while idle: one window at a time, and never after
     // the duel ended (a self search cannot matter once the game is over).
     if (over_ || window_.open || self_triggers_.empty()) return;
@@ -1156,6 +1214,22 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
     if (hand_index >= state.hand.size()) return ActionError::HandIndexOutOfRange;
     const CardInstance card = state.hand[hand_index];
     if (!card.props.is_spell()) return ActionError::InvalidCardType;
+    if (is_field_spell(card.id)) {
+        // A field spell goes face-up into the player's field zone; a card
+        // already there is replaced (it goes to the graveyard). Its effect
+        // is the terrain step of the stat routine, not a table entry.
+        state.hand.erase(state.hand.begin() + static_cast<long>(hand_index));
+        log_activation(current_, card.id, ActivationKind::Spell, -1);
+        if (state.field_zone.has_value()) state.graveyard.push_back(*state.field_zone);
+        CardInstance placed = card;
+        placed.face_down = false;
+        placed.set_this_turn = false;
+        state.field_zone = placed;
+        active_field_player_ = current_;
+        recompute_terrain();
+        open_next_self_trigger();
+        return ActionError::None;
+    }
     const CardEffect *effect =
         effects_ != nullptr ? effects_->find(card.id) : nullptr;
     if (effect == nullptr || effect->timing != EffectTiming::Ignition) {
@@ -1633,6 +1707,7 @@ void Duel::resolve_attack_damage(int attacker, int my_zone, int opponent_zone) {
         flipped = true;
         target_slot->face_down = false;
         target_slot->position = Position::Defense;
+        recompute_terrain();  // its DEF counts the terrain in the battle that follows
         if (effects_ != nullptr) {
             const CardEffect *flip = effects_->find(target_slot->id);
             if (flip != nullptr && flip->timing == EffectTiming::OnFlipSelf) {

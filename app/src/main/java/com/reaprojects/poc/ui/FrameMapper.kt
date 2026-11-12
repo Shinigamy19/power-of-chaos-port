@@ -502,6 +502,14 @@ object DuelFrame {
     val MY_GY = FrameRect(265f, 424f, 315f, 496f)
 
     /**
+     * The field zones (slot 10 of the original's board), measured on the empty
+     * squares of the playmat: the rival's left of its monster row, ours right
+     * of ours.
+     */
+    val OPP_FIELD = FrameRect(266f, 203f, 316f, 275f)
+    val MY_FIELD = FrameRect(735f, 325f, 785f, 397f)
+
+    /**
      * T31: the old per-pile text anchors are GONE - the count labels now
      * come from the composed pile chassis rule: centred on the 60-wide
      * composition with top at slot.bottom + 7 (duel_fonts glyphs), so the
