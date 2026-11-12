@@ -217,6 +217,47 @@ TEST(fissure_destroys_the_lowest_atk_face_up_monster_and_needs_one) {
     CHECK(!duel.monster_slot(1, 1).has_value());  // 1200 destroyed
 }
 
+// Healing spells: amounts are the cards' own text (the original's shared
+// handler 0x556a30 only runs the LP counter animation).
+TEST(red_medicine_goblins_remedy_and_dian_keto_heal_500_600_and_1000) {
+    for (const auto &[id, amount] : {std::pair<std::uint16_t, int>{338, 500},
+                                     {339, 600},
+                                     {341, 1000}}) {
+        Duel duel = make_duel(deck_with(uniform_deck(1, 37, 1000, 1000), {spell(id)}),
+                              uniform_deck(2, 38, 1000, 1000), &test_table());
+        CHECK_EQ(duel.player(0).life_points, 8000);
+        CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, id)), ActionError::None);
+        CHECK_EQ(duel.player(0).life_points, 8000 + amount);
+        CHECK_EQ(duel.player(1).life_points, 8000);
+        CHECK_EQ(duel.player(0).graveyard.back().id, id);
+    }
+}
+
+// Waboku: damage to its owner from the opponent's monsters is 0 for the whole
+// turn it was activated in; monsters can still be destroyed by the battle.
+TEST(waboku_brings_battle_damage_to_zero_for_the_turn) {
+    constexpr std::uint16_t kWaboku = 1055;
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1000, 1000), {vanilla(9700, 1800, 1000)}),
+        deck_with(uniform_deck(2, 38, 1000, 1000), {trap(kWaboku), vanilla(9701, 1000, 1000)}),
+        &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9700), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kWaboku)), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9701), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0 passes
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 P1: its trap is no longer "just set"
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);  // 1800 into the 1000 attacker
+    CHECK(duel.trigger_window_open());
+    CHECK_EQ(duel.activate_set_trap(0), ActionError::None);
+    CHECK(!duel.monster_slot(1, 0).has_value());  // the monster still dies
+    CHECK_EQ(duel.player(1).life_points, 8000);   // but no damage
+}
+
 TEST(raigeki_clears_only_the_opponents_field) {
     Duel duel = make_duel(
         deck_with(uniform_deck(1, 37, 1000, 1000),

@@ -33,6 +33,18 @@ EffectTable EffectTable::builtin() {
                         {{OpKind::DestroyLowestAtkOpponentFaceUp, 0,
                           EffectTarget::Opponent}},
                         EffectRequirement{0, 0, 0, 0, 0, 0, 0, 0, 1}});
+    // Healing spells (handler 0x556a30 is shared by Red Medicine and Dian Keto;
+    // the amounts are the cards' own text: 500 / 600 / 1000).
+    table.define(338, {EffectTiming::Ignition,       // Red Medicine
+                       {{OpKind::GainLife, 500, EffectTarget::Self}}});
+    table.define(339, {EffectTiming::Ignition,       // Goblin's Secret Remedy
+                       {{OpKind::GainLife, 600, EffectTarget::Self}}});
+    table.define(341, {EffectTiming::Ignition,       // Dian Keto the Cure Master
+                       {{OpKind::GainLife, 1000, EffectTarget::Self}}});
+    // Waboku: an attack-window trap (the original's handler 0x55b710 shares
+    // the Mirror Force AI logic); damage to its owner is 0 this turn.
+    table.define(1055, {EffectTiming::OnAttackDeclared,  // Waboku
+                        {{OpKind::ShieldBattleDamageThisTurn, 0, EffectTarget::Self}}});
     table.define(1008, {EffectTiming::Ignition,      // Monster Reborn
                         {{OpKind::SpecialSummonFromGraveyard, 0,
                           EffectTarget::GraveyardMonster}},

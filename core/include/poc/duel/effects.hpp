@@ -273,6 +273,16 @@ enum class OpKind : std::uint8_t {
     //   handler 0x559cf0 resolves it with no player choice. Needs
     //   EffectRequirement::opp_face_up_monsters.
     DestroyLowestAtkOpponentFaceUp,
+    // GainLife: the controller gains `param` life points (Red Medicine 500,
+    //   Goblin's Secret Remedy 600, Dian Keto the Cure Master 1000; amounts
+    //   from the cards' own text, the original handler 0x556a30 only drives
+    //   the LP counter animation).
+    GainLife,
+    // ShieldBattleDamageThisTurn: until the controller's next turn begins,
+    //   battle damage that would be dealt to the controller is brought to 0
+    //   (Waboku: "any damage caused by an opponent's monster is brought to 0
+    //   during the turn this card is activated"). Destruction still applies.
+    ShieldBattleDamageThisTurn,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;

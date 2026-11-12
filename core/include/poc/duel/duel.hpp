@@ -497,6 +497,9 @@ private:
     int winner_{-1};
     bool exodia_victory_{false};
     int effect_choice_{0};  // see activate_hand_spell
+    // Waboku: battle damage to this player is 0 until the turn changes.
+    bool battle_damage_shield_[2]{false, false};
+    void lose_battle_life(int player, int amount);
     std::mt19937 rng_;
     const EffectTable *effects_{nullptr};
     // S21.2: the fusion recipes (non-owning, same contract as effects_).

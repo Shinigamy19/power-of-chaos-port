@@ -120,7 +120,13 @@ void Duel::clear_turn_flags(PlayerState &state) {
     }
 }
 
+void Duel::lose_battle_life(int player, int amount) {
+    if (battle_damage_shield_[player]) return;  // Waboku
+    players_[player].life_points -= amount;
+}
+
 void Duel::begin_turn() {
+    battle_damage_shield_[0] = battle_damage_shield_[1] = false;
     // T4b-2 attack lock: the LOCKED player's own turn consumes the count.
     // The pending flag marks a lock whose first locked turn has not begun
     // yet — that first begin clears it WITHOUT a decrement, so the full
@@ -673,6 +679,14 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                     }
                 }
                 if (best >= 0) destroy_monster(side, best);  // normal funnel
+                break;
+            }
+            case OpKind::GainLife: {
+                players_[owner].life_points += op.param;
+                break;
+            }
+            case OpKind::ShieldBattleDamageThisTurn: {
+                battle_damage_shield_[owner] = true;
                 break;
             }
             case OpKind::DestroyLowestAtkOpponentFaceUp: {
@@ -1318,7 +1332,7 @@ void Duel::resolve_attack_damage(int attacker, int my_zone, int opponent_zone) {
     const int attacker_atk = attacker_slot->props.atk();
 
     if (opponent_zone == -1) {
-        players_[target_player].life_points -= attacker_atk;
+        lose_battle_life(target_player, attacker_atk);
         check_life_points(target_player);
         return;
     }
@@ -1412,7 +1426,7 @@ void Duel::battle_after_flip(int attacker, int my_zone, int opponent_zone,
         } else if (attacker_atk < target_def && !attacker_gone) {
             // Nobody is destroyed: the ATTACKER's controller pays the gap
             // (user rule: 1500 ATK into 2000 DEF costs 500 life points).
-            attacker_side.life_points -= (target_def - attacker_atk);
+            lose_battle_life(attacker, target_def - attacker_atk);
             check_life_points(attacker);
         }
         // Equal: the defender survives and no damage is dealt.
@@ -1420,11 +1434,11 @@ void Duel::battle_after_flip(int attacker, int my_zone, int opponent_zone,
         const int target_atk = target_slot->props.atk();
         if (attacker_atk > target_atk) {
             destroy_monster(target_player, opponent_zone);
-            target_side.life_points -= (attacker_atk - target_atk);
+            lose_battle_life(target_player, attacker_atk - target_atk);
             check_life_points(target_player);
         } else if (attacker_atk < target_atk) {
             destroy_monster(attacker, my_zone);
-            attacker_side.life_points -= (target_atk - attacker_atk);
+            lose_battle_life(attacker, target_atk - attacker_atk);
             check_life_points(attacker);
         } else {
             destroy_monster(target_player, opponent_zone);
