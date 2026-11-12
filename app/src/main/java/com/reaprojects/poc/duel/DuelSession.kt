@@ -69,6 +69,9 @@ interface DuelSession {
     /** T120: activate the queued destroyed-card effect (Sangan, Witch). */
     fun activateSelf()
 
+    /** Answer a "flip" window: `1 + side * 5 + zone` (side 0 = own field), 0 = default. */
+    fun chooseFlipTarget(choice: Int)
+
     fun endTurn()
 
     /**

@@ -1896,6 +1896,96 @@ TEST(attack_into_a_set_flip_monster_flips_resolves_then_battles_and_queues) {
     CHECK_EQ(duel.player(0).graveyard.size(), 1u);            // Sangan stays
 }
 
+// --- Flip targets chosen by the player (config.choose_flip_targets) ---
+// Original handlers 0x557660 (Man-Eater Bug) / 0x5577e0 (Hane-Hane) share the
+// filter 0x5505b0, which accepts ANY monster on the field: the flipped
+// monster's owner picks. choice = 1 + side * 5 + zone (0 own side, 1 rival's).
+static Duel flip_choice_duel(std::vector<CardInstance> d1, std::vector<CardInstance> d2) {
+    DuelConfig config;
+    config.shuffle_decks = false;
+    config.first_player_skips_draw = true;
+    config.choose_flip_targets = true;
+    Duel duel(std::move(d1), std::move(d2), config, 1234, &test_table());
+    duel.start();
+    return duel;
+}
+
+TEST(man_eater_bug_flipped_by_an_attack_waits_for_the_owner_to_pick_then_finishes_the_battle) {
+    std::vector<CardInstance> d1 = {vanilla(9660, 1600, 1000), vanilla(9661, 1400, 1000)};
+    d1.insert(d1.end(), 38, vanilla(1, 1000, 1000));
+    std::vector<CardInstance> d2 = {vanilla(kManEaterBug, 450, 600)};
+    d2.insert(d2.end(), 39, vanilla(2, 1000, 1000));
+    Duel duel = flip_choice_duel(std::move(d1), std::move(d2));
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9660), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_monster(hand_index(duel, 1, kManEaterBug), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9661), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    // The Bug flipped; its owner (P1) must pick before the battle goes on.
+    auto info = duel.trigger_window();
+    CHECK(info.has_value());
+    if (info.has_value()) {
+        CHECK(info->timing == EffectTiming::OnFlipSelf);
+        CHECK_EQ(info->owner, 1);
+        CHECK_EQ(info->flip_zone, 0);
+    }
+    CHECK(duel.monster_slot(0, 0).has_value());  // nothing resolved yet
+    CHECK_EQ(duel.end_turn(), ActionError::WindowOpen);
+    CHECK_EQ(duel.choose_flip_target(1 + 5 + 3), ActionError::InvalidTarget);  // empty zone
+    CHECK(duel.trigger_window_open());                                          // still open
+    CHECK_EQ(duel.choose_flip_target(1 + 5 + 1), ActionError::None);            // the 1400
+    CHECK(!duel.trigger_window_open());
+    CHECK(!duel.monster_slot(0, 1).has_value());  // the picked monster died
+    CHECK(duel.monster_slot(0, 0).has_value());   // the attacker survived the effect...
+    CHECK(!duel.monster_slot(1, 0).has_value());  // ...and then destroyed the Bug (DEF 600)
+    CHECK_EQ(duel.player(1).life_points, 8000);   // defense: no damage
+    CHECK(duel.monster_slot(0, 0)->attacked_this_turn);
+}
+
+TEST(hane_hane_flip_summoned_returns_the_monster_the_player_picked) {
+    std::vector<CardInstance> d1 = {vanilla(9660, 1600, 1000)};
+    d1.insert(d1.end(), 39, vanilla(1, 1000, 1000));
+    std::vector<CardInstance> d2 = {vanilla(kHaneHane, 450, 500), vanilla(9670, 1200, 1000)};
+    d2.insert(d2.end(), 38, vanilla(2, 1000, 1000));
+    Duel duel = flip_choice_duel(std::move(d1), std::move(d2));
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9660), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_monster(hand_index(duel, 1, kHaneHane), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // P0 passes
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9670), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::None);  // flip summon Hane-Hane
+    CHECK(duel.trigger_window_open());
+    CHECK_EQ(duel.choose_flip_target(1 + 0 + 1), ActionError::None);  // own 1200 (side 0, zone 1)
+    CHECK(!duel.monster_slot(1, 1).has_value());
+    CHECK(duel.monster_slot(1, 0).has_value());  // Hane-Hane stays
+    CHECK(duel.monster_slot(0, 0).has_value());  // rival untouched
+    bool in_hand = false;
+    for (const auto &card : duel.player(1).hand) {
+        if (card.id == 9670) in_hand = true;
+    }
+    CHECK(in_hand);
+}
+
+TEST(man_eater_bug_flip_without_the_option_still_resolves_at_once) {
+    // choose_flip_targets off (default): no window, strongest rival destroyed.
+    std::vector<CardInstance> d1 = {vanilla(9660, 1600, 1000)};
+    d1.insert(d1.end(), 39, vanilla(1, 1000, 1000));
+    std::vector<CardInstance> d2 = {vanilla(kManEaterBug, 450, 600)};
+    d2.insert(d2.end(), 39, vanilla(2, 1000, 1000));
+    Duel duel = make_duel(std::move(d1), std::move(d2), &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9660), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_monster(hand_index(duel, 1, kManEaterBug), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK(!duel.trigger_window_open());
+    CHECK(!duel.monster_slot(0, 0).has_value());
+}
+
 TEST(man_eater_bug_set_dies_to_the_attack_and_its_flip_still_takes_the_attacker) {
     // Original footage: the lone attacker (1600) hits the set Bug (DEF 600);
     // the Bug flips in defense, its effect destroys the attacker, and the

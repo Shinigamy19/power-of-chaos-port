@@ -79,6 +79,7 @@
 //                                           FLIP-summoned when legal)
 // "activate_trap"  window owner's s/t zone (player-owned window)
 // "activate_self"  -                    -    (T120: OnDestroyedSelf window)
+// "flip_target"    choice               -    (OnFlipSelf window; see Duel::choose_flip_target)
 // "resolve_window" -                    -
 // "end_turn"       -                    -
 // Returns 0 (ActionErrors::None) on success, the ActionError ordinal
@@ -400,6 +401,8 @@ jlong start_duel(const std::vector<std::uint8_t> &player_raw,
         // T11b/S11.6: RPS winner decides who opens; the core normalizes
         // anything other than 1 to seat 0.
         config.starting_player = static_cast<int>(starting_player);
+        // Hane-Hane / Man-Eater Bug: the flip owner picks the target.
+        config.choose_flip_targets = true;
         handle->duel = std::make_unique<Duel>(
             deck_from_ids(catalog_copy, player_parsed.main_ids),
             deck_from_ids(catalog_copy, ai_parsed.main_ids),
@@ -590,6 +593,7 @@ Java_com_reaprojects_poc_engine_NativeEngine_createPvpDuel(JNIEnv *env, jobject 
         DuelConfig config;
         config.shuffle_decks = true;
         config.starting_player = static_cast<int>(starting_player);
+        config.choose_flip_targets = true;  // the flip owner picks the target
         handle->duel = std::make_unique<Duel>(
             deck_from_ids(catalog_copy, ids0), deck_from_ids(catalog_copy, ids1), config,
             static_cast<std::uint32_t>(seed), handle->effects.get());
@@ -731,6 +735,8 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
             // T120: a destroyed-card trigger (Sangan, Witch) has no s/t zone
             // to pick; the window names the card instead.
             case poc::duel::EffectTiming::OnDestroyedSelf: kind = "self"; break;
+            // A flip effect waiting for its owner to pick the target.
+            case poc::duel::EffectTiming::OnFlipSelf: kind = "flip"; break;
             default: break;
         }
         json += "\"open\":true,\"owner\":" + std::to_string(window->owner == viewer ? 0 : 1) +
@@ -878,6 +884,9 @@ Java_com_reaprojects_poc_engine_NativeEngine_action(JNIEnv *env, jobject /* this
     } else if (k == "activate_self") {
         // T120: the window owner activates the queued destroyed-card effect.
         error = duel.activate_self_trigger();
+    } else if (k == "flip_target") {
+        // 1 + side * 5 + zone (side 0 = the window owner's field), 0 = default.
+        error = duel.choose_flip_target(a);
     } else if (k == "resolve_window") {
         error = duel.resolve_trigger_window();
     } else if (k == "end_turn") {

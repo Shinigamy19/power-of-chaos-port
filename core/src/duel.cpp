@@ -335,6 +335,14 @@ ActionError Duel::change_position(int zone) {
             if (effect != nullptr &&
                 effect->timing == EffectTiming::OnFlipSelf) {
                 log_activation(current_, slot->id, ActivationKind::Flip, zone);
+                if (flip_needs_choice(*effect)) {
+                    window_ = TriggerWindow{};
+                    window_.timing = EffectTiming::OnFlipSelf;
+                    window_.open = true;
+                    window_.owner = current_;
+                    window_.flip_zone = zone;
+                    return ActionError::None;  // choose_flip_target resolves it
+                }
                 resolve_effect(current_, *effect);
             }
         }
@@ -703,14 +711,7 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                     }
                 }
                 if (best < 0) break;  // no monster: no-op
-                PlayerState &target = players_[side];
-                CardInstance bounced = *target.monster_zones[best];
-                // T4 batch 6: a controlled monster returns to its OWNER's hand.
-                const int hand_owner =
-                    bounced.original_owner >= 0 ? bounced.original_owner : side;
-                bounced.original_owner = -1;
-                players_[hand_owner].hand.push_back(bounced);
-                target.monster_zones[best].reset();
+                return_monster_to_hand(side, best);
                 break;
             }
             case OpKind::ReturnFirstSpellFromGyToHand: {
@@ -1227,10 +1228,58 @@ std::optional<Duel::TriggerWindowInfo> Duel::trigger_window() const {
     info.attack_player = window_.attack_player;
     info.attack_zone = window_.attack_zone;
     info.attack_target = window_.attack_target;
+    info.flip_zone = window_.flip_zone;
     if (window_.timing == EffectTiming::OnDestroyedSelf && !self_triggers_.empty()) {
         info.self_card_id = self_triggers_.front().id;
     }
     return info;
+}
+
+ActionError Duel::choose_flip_target(int choice) {
+    if (over_) return ActionError::DuelOver;
+    if (!window_.open || window_.timing != EffectTiming::OnFlipSelf) {
+        return ActionError::WrongPhase;
+    }
+    const int owner = window_.owner;
+    const int flip_zone = window_.flip_zone;
+    const auto &flipped = players_[owner].monster_zones[flip_zone];
+    const CardEffect *effect = flipped.has_value() && effects_ != nullptr
+                                   ? effects_->find(flipped->id)
+                                   : nullptr;
+    if (effect == nullptr || !flip_needs_choice(*effect)) {
+        // Defensive: the flipped monster vanished; just close the window.
+        window_ = TriggerWindow{};
+        return ActionError::NoEffect;
+    }
+    int side = 1 - owner;
+    int zone = -1;
+    if (choice != 0) {
+        const int code = choice - 1;
+        side = code >= 5 ? 1 - owner : owner;
+        zone = code % 5;
+        if (code < 0 || code >= 10 ||
+            !players_[side].monster_zones[zone].has_value()) {
+            return ActionError::InvalidTarget;  // window stays open
+        }
+    }
+    const bool in_battle = window_.flip_in_battle;
+    const int attacker = window_.attack_player;
+    const int my_zone = window_.attack_zone;
+    const int opponent_zone = window_.attack_target;
+    const int attacker_atk = window_.flip_attacker_atk;
+    window_ = TriggerWindow{};
+    if (choice == 0) {
+        resolve_effect(owner, *effect);
+    } else if (effect->ops.front().kind == OpKind::DestroyStrongestOpponentMonster) {
+        destroy_monster(side, zone);
+    } else {
+        return_monster_to_hand(side, zone);
+    }
+    if (in_battle) {
+        battle_after_flip(attacker, my_zone, opponent_zone, attacker_atk, true);
+    }
+    open_next_self_trigger();
+    return ActionError::None;
 }
 
 bool Duel::has_effect(std::uint16_t id, EffectTiming timing) const {
@@ -1283,8 +1332,9 @@ void Duel::resolve_attack_damage(int attacker, int my_zone, int opponent_zone) {
     // applies the defense rules (ATK vs DEF). (A direct attack never reaches
     // this branch; resume_pending_attack shares this path by design, so an
     // attack delayed by a trigger window flips the target at damage time.)
-    bool attacker_gone = false;
+    bool flipped = false;
     if (target_slot->face_down) {
+        flipped = true;
         target_slot->face_down = false;
         target_slot->position = Position::Defense;
         if (effects_ != nullptr) {
@@ -1292,9 +1342,53 @@ void Duel::resolve_attack_damage(int attacker, int my_zone, int opponent_zone) {
             if (flip != nullptr && flip->timing == EffectTiming::OnFlipSelf) {
                 log_activation(target_player, target_slot->id, ActivationKind::Flip,
                                opponent_zone);
+                if (flip_needs_choice(*flip)) {
+                    // The flipped monster's owner picks the victim first; the
+                    // battle finishes from choose_flip_target.
+                    window_ = TriggerWindow{};
+                    window_.timing = EffectTiming::OnFlipSelf;
+                    window_.open = true;
+                    window_.owner = target_player;
+                    window_.flip_zone = opponent_zone;
+                    window_.flip_in_battle = true;
+                    window_.attack_player = attacker;
+                    window_.attack_zone = my_zone;
+                    window_.attack_target = opponent_zone;
+                    window_.flip_attacker_atk = attacker_atk;
+                    return;
+                }
                 resolve_effect(target_player, *flip);
             }
         }
+    }
+    battle_after_flip(attacker, my_zone, opponent_zone, attacker_atk, flipped);
+}
+
+void Duel::return_monster_to_hand(int side, int zone) {
+    PlayerState &target = players_[side];
+    CardInstance bounced = *target.monster_zones[zone];
+    // T4 batch 6: a controlled monster returns to its OWNER's hand.
+    const int hand_owner = bounced.original_owner >= 0 ? bounced.original_owner : side;
+    bounced.original_owner = -1;
+    players_[hand_owner].hand.push_back(bounced);
+    target.monster_zones[zone].reset();
+}
+
+bool Duel::flip_needs_choice(const CardEffect &effect) const {
+    if (!config_.choose_flip_targets || effect.ops.size() != 1) return false;
+    const OpKind kind = effect.ops.front().kind;
+    return kind == OpKind::DestroyStrongestOpponentMonster ||
+           kind == OpKind::ReturnStrongestOpponentToHand;
+}
+
+void Duel::battle_after_flip(int attacker, int my_zone, int opponent_zone,
+                             int attacker_atk, bool flipped) {
+    PlayerState &attacker_side = players_[attacker];
+    const int target_player = 1 - attacker;
+    PlayerState &target_side = players_[target_player];
+    auto &target_slot = target_side.monster_zones[opponent_zone];
+    bool attacker_gone = false;
+    if (flipped) {
         // The flip effect may remove a combatant (Man-Eater Bug destroys
         // the attacker, Hane-Hane returns it to the hand). A missing target
         // fizzles the battle; a missing attacker does not stop the flipped
@@ -1302,7 +1396,7 @@ void Duel::resolve_attack_damage(int attacker, int my_zone, int opponent_zone) {
         // the effect queued drains when the caller's action finishes
         // (open_next_self_trigger, unchanged funnel).
         if (over_) return;
-        if (!target_side.monster_zones[opponent_zone].has_value()) return;
+        if (!target_slot.has_value()) return;
         // Original: the battle result still applies to the flipped monster
         // even when its effect removed the attacker (Man-Eater Bug dies to
         // the attack AND takes the attacker with it).

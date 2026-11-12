@@ -88,3 +88,40 @@ object TakeControlPresenter {
         return parts[1].toIntOrNull()?.let { 1 + it }
     }
 }
+
+/**
+ * Hane-Hane and Man-Eater Bug: when the monster flips, its owner picks ANY
+ * monster on the field (the original's filter 0x5505b0 accepts both sides).
+ * The pick travels as `1 + side * 5 + zone`, side 0 = the picker's own field
+ * (see `Duel::choose_flip_target`).
+ */
+object FlipTargetPresenter {
+    const val ACTION_FLIP = "flip"
+
+    /** Rows for `mon = [own, rival]`; the rival's face-down cards stay unnamed. */
+    fun targets(
+        mon: List<List<com.reaprojects.poc.engine.ZoneMonster?>>,
+        label: (Int) -> String,
+    ): List<PopupItem> {
+        val rows = mutableListOf<PopupItem>()
+        for (side in 0..1) {
+            mon.getOrNull(side).orEmpty().forEachIndexed { zone, monster ->
+                if (monster != null) {
+                    val name = if (side == 1 && monster.down) "Carta boca abajo" else label(monster.id)
+                    val owner = if (side == 0) "tuyo" else "rival"
+                    rows += PopupItem("$ACTION_FLIP:$side:$zone", "$name ($owner)", true)
+                }
+            }
+        }
+        return rows
+    }
+
+    /** Engine choice for a row id, or null for any other id. */
+    fun parse(id: String): Int? {
+        val parts = id.split(':')
+        if (parts.size != 3 || parts[0] != ACTION_FLIP) return null
+        val side = parts[1].toIntOrNull() ?: return null
+        val zone = parts[2].toIntOrNull() ?: return null
+        return 1 + side * 5 + zone
+    }
+}

@@ -81,6 +81,12 @@ struct DuelConfig {
     // The skip-draw rule above applies to whoever STARTS, so with seat 1
     // starting it is seat 1 that skips its opening draw.
     int starting_player{0};
+    // Hane-Hane / Man-Eater Bug: the original lets the flipped monster's
+    // owner pick ANY monster on the field (handler filter 0x5505b0). With
+    // this on, such a flip opens an OnFlipSelf window and waits for
+    // choose_flip_target; off (default) keeps the immediate auto-pick of the
+    // rival's strongest monster, which the AI and the older tests rely on.
+    bool choose_flip_targets{false};
 };
 
 enum class ActionError : std::uint8_t {
@@ -360,6 +366,15 @@ public:
     // WrongPhase when no window is open at all.
     ActionError activate_self_trigger();
 
+    // Answer the OPEN OnFlipSelf window (config.choose_flip_targets): the
+    // window owner names the monster the flip effect hits. `choice` is
+    // 1 + side * 5 + zone with side 0 = the owner's own field and 1 = the
+    // rival's (any face state, the flipped monster itself included); 0 takes
+    // the engine default (the rival's strongest). An empty or out-of-range
+    // pick is refused with InvalidTarget and the window stays open. After
+    // resolving, a battle that was waiting on the flip finishes.
+    ActionError choose_flip_target(int choice);
+
     // --- T5: read-only view of the open trigger window (AI + tests) ---
     // `trigger_window_open` and `pending_triggers` expose neither the
     // window KIND (OnSummon vs OnAttackDeclared need different AI
@@ -380,6 +395,8 @@ public:
         // T120: OnDestroyedSelf: the card whose effect may be activated
         // (front of the self-trigger queue); 0 for every other timing.
         std::uint16_t self_card_id{0};
+        // OnFlipSelf: zone of the flipped monster on the OWNER's field.
+        int flip_zone{-1};
     };
     std::optional<TriggerWindowInfo> trigger_window() const;
 
@@ -404,7 +421,22 @@ private:
         int attack_player{-1};    // OnAttackDeclared: attacking player
         int attack_zone{-1};      // OnAttackDeclared: attacker's monster zone
         int attack_target{-1};    // OnAttackDeclared: target zone or -1
+        int flip_zone{-1};        // OnFlipSelf: the flipped monster's zone (owner's field)
+        bool flip_in_battle{false};  // OnFlipSelf: a battle waits to finish
+        int flip_attacker_atk{0};    // OnFlipSelf: the attacker's ATK when it struck
     };
+
+    // True when `effect` is a flip effect whose target the player picks
+    // (a single Destroy/Return-strongest op) and the config enables it.
+    bool flip_needs_choice(const CardEffect &effect) const;
+    // Returns the monster in (side, zone) to its OWNER's hand and clears the
+    // zone (not a destruction: no trigger). Shared by the auto and chosen
+    // Return-to-hand flip effects.
+    void return_monster_to_hand(int side, int zone);
+    // The battle against `opponent_zone` after the defender (if it was set)
+    // has flipped and its flip effect has resolved or been skipped.
+    void battle_after_flip(int attacker, int my_zone, int opponent_zone,
+                           int attacker_atk, bool flipped);
 
     void begin_turn();
     void draw_or_lose(int player, bool check_exodia = true);

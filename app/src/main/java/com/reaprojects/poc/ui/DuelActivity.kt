@@ -1474,6 +1474,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 }
             } else if (RevivePresenter.parsePosition(item.id) != null) {
                 controller.activateSpell(selectedHandIndex, RevivePresenter.parsePosition(item.id)!!)
+            } else if (FlipTargetPresenter.parse(item.id) != null) {
+                controller.chooseFlipTarget(FlipTargetPresenter.parse(item.id)!!)
             } else if (TakeControlPresenter.parse(item.id) != null) {
                 // Change of Heart: the rival monster the player picked.
                 controller.activateSpell(selectedHandIndex, TakeControlPresenter.parse(item.id)!!)
@@ -2011,7 +2013,20 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     }
 
     /** Auto-shown trap window popup (owner 0) - same zones as the old bar. */
+    private var flipPrompt = false
+
     private fun showWindowPopup(state: DuelState) {
+        if (state.window.kind == DuelController.KIND_FLIP_WINDOW) {
+            if (flipPrompt) return  // already asking: states republish while it is open
+            flipPrompt = true
+            // Hane-Hane / Man-Eater Bug: the owner picks ANY monster on the field.
+            val rows = FlipTargetPresenter.targets(state.mon) { id -> catalogById[id]?.name ?: "#$id" }
+            popupMonsterZone = -1
+            originalDialog.showMessage(DialogText.REVIVE_TARGET) {
+                showPopup(FrameRect(300f, 240f, 480f, 360f), rows)
+            }
+            return
+        }
         val items = if (state.window.kind == DuelController.KIND_SELF_WINDOW) {
             // T120: destroyed-card trigger (Sangan, Witch): name the card.
             PopupPresenter.forSelfWindow(catalogById[state.window.card]?.name ?: "Efecto")
@@ -2190,12 +2205,16 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 startFusionFx(zone, pendingFusion)
             }
         }
+        if (!(state.window.open && state.window.kind == DuelController.KIND_FLIP_WINDOW)) {
+            flipPrompt = false
+        }
         if (replayMode) {
             // Auto-play: do not show the interactive window popup; the
             // recorded action (resolve_window / activate_trap) drives it.
             if (!state.window.open || state.window.owner != 0) dismissPopup()
         } else if (!demoMode && state.window.open && state.window.owner == 0 &&
-            (state.window.zones.isNotEmpty() || state.window.kind == DuelController.KIND_SELF_WINDOW)) {
+            (state.window.zones.isNotEmpty() || state.window.kind == DuelController.KIND_SELF_WINDOW ||
+                state.window.kind == DuelController.KIND_FLIP_WINDOW)) {
             showWindowPopup(state)
         } else if (!state.window.open || state.window.owner != 0) {
             dismissPopup()

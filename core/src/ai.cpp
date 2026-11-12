@@ -598,6 +598,13 @@ int DuelAI::respond_window(Duel &duel) {
     }
     int actions = 0;
 
+    // A flip effect that needs a target (Hane-Hane, Man-Eater Bug): the AI
+    // takes the engine default, the rival's strongest monster.
+    if (info->timing == EffectTiming::OnFlipSelf) {
+        note(duel.choose_flip_target(0));
+        return 1;
+    }
+
     // T4b-2: OnDestroyedSelf windows (Sangan/Witch) name the trigger
     // themselves — the card is in the GY, there is no zone candidate — and
     // are ALWAYS activated, at EVERY level (the search costs nothing).

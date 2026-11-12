@@ -86,6 +86,9 @@ class PvpHostSession(
 
     override fun activateSelf() = localIntent(DuelController.KIND_ACTIVATE_SELF, 0, 0)
 
+    override fun chooseFlipTarget(choice: Int) =
+        localIntent(DuelController.KIND_FLIP_TARGET, choice, 0)
+
     override fun endTurn() = localIntent(DuelController.KIND_END_TURN, 0, 0)
 
     override fun shutdown() {
@@ -140,7 +143,9 @@ class PvpHostSession(
     private fun settleAndPublish() {
         repeat(MAX_SETTLE_STEPS) {
             val state = engine.state(handle)
-            if (state.window.open && state.window.zones.isEmpty()) {
+            if (state.window.open && state.window.zones.isEmpty() &&
+                state.window.kind != DuelController.KIND_FLIP_WINDOW
+            ) {
                 engine.action(handle, DuelController.KIND_RESOLVE_WINDOW, 0, 0)
                 return@repeat
             }

@@ -136,6 +136,8 @@ class DuelController(
 
     override fun activateSelf() = submit(KIND_ACTIVATE_SELF, 0, 0)
 
+    override fun chooseFlipTarget(choice: Int) = submit(KIND_FLIP_TARGET, choice, 0)
+
     override fun endTurn() = submit(KIND_END_TURN, 0, 0)
 
     /** S22.1: serialised action log for replay capture. */
@@ -194,7 +196,8 @@ class DuelController(
                     engine.aiRespondWindow(handle)
                 }
                 state.window.open && state.window.zones.isEmpty() &&
-                    state.window.kind != KIND_SELF_WINDOW -> {
+                    state.window.kind != KIND_SELF_WINDOW &&
+                    state.window.kind != KIND_FLIP_WINDOW -> {
                     // Nothing could activate: auto-close instead of deadlocking.
                     // T120: a "self" window has no zones but IS answerable (the
                     // player activates or skips the destroyed-card effect).
@@ -294,6 +297,8 @@ class DuelController(
         const val KIND_RESOLVE_WINDOW = "resolve_window"
         const val KIND_ACTIVATE_SELF = "activate_self"
         const val KIND_SELF_WINDOW = "self"
+        const val KIND_FLIP_WINDOW = "flip"
+        const val KIND_FLIP_TARGET = "flip_target"
         const val KIND_END_TURN = "end_turn"
         // S21.2: not an `action()` kind - it labels the fusion rejection for
         // Listener.onIllegal (the summon uses EngineBridge.fusionSummon).
