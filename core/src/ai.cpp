@@ -33,6 +33,10 @@ constexpr std::uint16_t kTwoProngedAttack = 1005;    // T4 batch 5
 constexpr std::uint16_t kDeSpell = 1009;
 constexpr std::uint16_t kGiantTrunade = 1080;
 constexpr std::uint16_t kBackupSoldier = 1147;
+constexpr std::uint16_t kFissure = 1001;              // D6: destroys their weakest face-up monster
+constexpr std::uint16_t kRedMedicine = 338;           // D6: +500 LP
+constexpr std::uint16_t kGoblinsRemedy = 339;         // D6: +600 LP
+constexpr std::uint16_t kDianKeto = 341;              // D6: +1000 LP
 constexpr std::uint16_t kChangeOfHeart = 1027;       // T4 batch 6
 constexpr int kChangeOfHeartMargin = 500;            // theirs must beat ours by this       // gated spell
 constexpr std::uint16_t kRingOfDestruction = 939;     // window policy
@@ -314,11 +318,31 @@ int DuelAI::activate_spells(Duel &duel) {
                                max_field_atk(duel, 1 - seat_) >
                                    max_field_atk(duel, seat_);
                     break;
-                case kDeSpell:
-                    // T4 batch 5: fires whenever the opponent has a Spell on
-                    // the field; the engine's requirement is the gate.
+                case kDeSpell: {
+                    // T4 batch 5: fires whenever the OPPONENT has a Spell on
+                    // the field (the engine requirement now accepts a Spell on
+                    // either side, so the AI checks the rival's row itself).
+                    bool opponent_spell = false;
+                    for (const auto &slot : duel.player(1 - seat_).spell_trap_zones) {
+                        if (slot.has_value() && slot->props.is_spell()) opponent_spell = true;
+                    }
+                    activate = opponent_spell && duel.can_activate_effect(seat_, card.id);
+                    break;
+                }
+                case kFissure:
+                    // Handler 0x559cf0: the AI plays it whenever the rival has
+                    // a face-up monster (the engine requirement is the gate).
                     activate = duel.can_activate_effect(seat_, card.id);
                     break;
+                case kRedMedicine:
+                case kGoblinsRemedy:
+                case kDianKeto: {
+                    // Heal only when the whole gain is not wasted.
+                    const int gain = card.id == kRedMedicine ? 500
+                                     : card.id == kGoblinsRemedy ? 600 : 1000;
+                    activate = duel.player(seat_).life_points + gain <= 8000;
+                    break;
+                }
                 case kGiantTrunade:
                     // T4 batch 5: bounce their back row when they hold >= 2
                     // and we hold none (it returns OUR row too).

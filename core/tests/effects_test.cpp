@@ -2027,6 +2027,133 @@ TEST(man_eater_bug_flip_without_the_option_still_resolves_at_once) {
     CHECK(!duel.monster_slot(0, 0).has_value());
 }
 
+// Reinforcements / Castle Walls (shared handler 0x55a4e0): +500 ATK / DEF to
+// the own monster the player picked (choice = 1 + own zone), undone when the
+// turn ends.
+TEST(reinforcements_and_castle_walls_boost_the_chosen_monster_until_the_turn_ends) {
+    for (const std::uint16_t id : {std::uint16_t{1015}, std::uint16_t{1016}}) {
+        const bool atk = id == 1015;
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 37, 1000, 1000),
+                      {spell(id), vanilla(9800, 1000, 900), vanilla(9801, 1200, 1100)}),
+            uniform_deck(2, 38, 1000, 1000), &test_table());
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9800), Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9801), Position::Attack, {}),
+                 ActionError::None);
+        const std::size_t card = hand_index(duel, 0, id);
+        CHECK_EQ(duel.activate_hand_spell(card, 1 + 4), ActionError::InvalidTarget);  // empty zone
+        CHECK_EQ(duel.activate_hand_spell(card, 1 + 0), ActionError::None);           // the 1000/900 one
+        const auto &boosted = duel.monster_slot(0, 0);
+        CHECK_EQ(boosted->props.atk(), atk ? 1500 : 1000);
+        CHECK_EQ(boosted->props.def(), atk ? 900 : 1400);
+        CHECK_EQ(duel.monster_slot(0, 1)->props.atk(), 1200);  // the other one is untouched
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1000);  // back to normal
+        CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 900);
+    }
+}
+
+// De-Spell (filter 0x550490 scans BOTH rows): any Spell on either side makes
+// it playable and the player picks (choice = 1 + side * 5 + zone); a set card
+// that is not a Spell is only flipped and set again.
+TEST(de_spell_takes_the_chosen_spell_from_either_side_and_spares_a_set_trap) {
+    constexpr std::uint16_t kPot = 1010;
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1000, 1000),
+                  {spell(kDeSpell), spell(kPot), trap(9810)}),
+        uniform_deck(2, 38, 1000, 1000), &test_table());
+    CHECK(!duel.can_activate_effect(0, kDeSpell));  // no Spell anywhere
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kPot)), ActionError::None);    // zone 0
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 9810)), ActionError::None);    // zone 1
+    CHECK(duel.can_activate_effect(0, kDeSpell));  // an OWN Spell is enough
+    const std::size_t de_spell = hand_index(duel, 0, kDeSpell);
+    CHECK_EQ(duel.activate_hand_spell(de_spell, 1 + 5 + 0), ActionError::InvalidTarget);  // rival row empty
+    CHECK_EQ(duel.activate_hand_spell(de_spell, 1 + 1), ActionError::None);  // the set trap
+    CHECK(duel.player(0).spell_trap_zones[1].has_value());  // spared
+    CHECK(duel.player(0).spell_trap_zones[1]->face_down);   // and set again
+    CHECK(duel.player(0).spell_trap_zones[0].has_value());  // the Spell was not picked
+}
+
+// Armed Ninja shares De-Spell's handler set (0x557350) as a FLIP effect, so
+// its owner picks the card when it flips.
+TEST(armed_ninja_flip_destroys_the_spell_its_owner_picked) {
+    std::vector<CardInstance> d1 = {vanilla(468, 300, 300)};
+    d1.insert(d1.end(), 39, vanilla(1, 1000, 1000));
+    std::vector<CardInstance> d2 = {spell(1010)};
+    d2.insert(d2.end(), 39, vanilla(2, 1000, 1000));
+    Duel duel = flip_choice_duel(std::move(d1), std::move(d2));
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 468), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, 1010)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::None);  // flip summon
+    auto info = duel.trigger_window();
+    CHECK(info.has_value());
+    if (info.has_value()) CHECK_EQ(info->flip_card_id, 468);
+    CHECK_EQ(duel.choose_flip_target(1 + 5 + 3), ActionError::InvalidTarget);  // empty slot
+    CHECK_EQ(duel.choose_flip_target(1 + 5 + 0), ActionError::None);
+    CHECK(!duel.player(1).spell_trap_zones[0].has_value());
+    CHECK_EQ(duel.player(1).graveyard.back().id, 1010);
+}
+
+// Wall of Illusion: the attacker goes back to its owner's hand AFTER the
+// damage was calculated normally (card text).
+TEST(wall_of_illusion_bounces_the_attacker_after_normal_damage) {
+    std::vector<CardInstance> d1 = {vanilla(9820, 1600, 1000)};
+    d1.insert(d1.end(), 39, vanilla(1, 1000, 1000));
+    std::vector<CardInstance> d2 = {vanilla(1049, 0, 1850)};
+    d2.insert(d2.end(), 39, vanilla(2, 1000, 1000));
+    Duel duel = make_duel(std::move(d1), std::move(d2), &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9820), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_monster(hand_index(duel, 1, 1049), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK_EQ(duel.player(0).life_points, 8000 - 250);  // 1600 into 1850 DEF: normal damage
+    CHECK(!duel.monster_slot(0, 0).has_value());       // then it left the field...
+    bool back = false;
+    for (const auto &card : duel.player(0).hand) {
+        if (card.id == 9820) back = true;
+    }
+    CHECK(back);                                        // ...into its owner's hand
+    CHECK(duel.monster_slot(1, 0).has_value());        // the wall stays
+}
+
+// Two-Pronged Attack: the player gives up two chosen own monsters and picks
+// the rival monster (choice = 1 + a + 5 * b + 25 * c).
+TEST(two_pronged_attack_destroys_the_three_monsters_the_player_picked) {
+    constexpr std::uint16_t kTwoPronged = 1005;
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1000, 1000),
+                  {spell(kTwoPronged), vanilla(9830, 1000, 900), vanilla(9831, 1200, 1100),
+                   vanilla(9832, 1100, 1000)}),
+        deck_with(uniform_deck(2, 38, 1000, 1000),
+                  {vanilla(9840, 1500, 1000), vanilla(9841, 1700, 1000)}),
+        &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9830), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9840), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9831), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9841), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9832), Position::Attack, {}), ActionError::None);
+    const std::size_t card = hand_index(duel, 0, kTwoPronged);
+    CHECK_EQ(duel.activate_hand_spell(card, 1 + 1 + 5 * 1 + 25 * 0), ActionError::InvalidTarget);  // a == b
+    CHECK_EQ(duel.activate_hand_spell(card, 1 + 1 + 5 * 2 + 25 * 4), ActionError::InvalidTarget);  // empty rival zone
+    CHECK_EQ(duel.activate_hand_spell(card, 1 + 1 + 5 * 2 + 25 * 0), ActionError::None);
+    CHECK(duel.monster_slot(0, 0).has_value());    // the weakest own monster survives
+    CHECK(!duel.monster_slot(0, 1).has_value());
+    CHECK(!duel.monster_slot(0, 2).has_value());
+    CHECK(!duel.monster_slot(1, 0).has_value());   // the picked rival monster
+    CHECK(duel.monster_slot(1, 1).has_value());    // not the strongest default
+}
+
 TEST(man_eater_bug_set_dies_to_the_attack_and_its_flip_still_takes_the_attacker) {
     // Original footage: the lone attacker (1600) hits the set Bug (DEF 600);
     // the Bug flips in defense, its effect destroys the attacker, and the

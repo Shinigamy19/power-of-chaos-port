@@ -120,6 +120,19 @@ void Duel::clear_turn_flags(PlayerState &state) {
     }
 }
 
+void Duel::strip_temp_bonus(CardInstance &card) {
+    if (card.temp_atk != 0) {
+        card.props.atk_stored = static_cast<std::uint16_t>(
+            std::max(0, static_cast<int>(card.props.atk_stored) - card.temp_atk / 10));
+        card.temp_atk = 0;
+    }
+    if (card.temp_def != 0) {
+        card.props.def_stored = static_cast<std::uint16_t>(
+            std::max(0, static_cast<int>(card.props.def_stored) - card.temp_def / 10));
+        card.temp_def = 0;
+    }
+}
+
 void Duel::lose_battle_life(int player, int amount) {
     if (battle_damage_shield_[player]) return;  // Waboku
     players_[player].life_points -= amount;
@@ -157,6 +170,11 @@ ActionError Duel::end_turn() {
     }
     phase_ = Phase::End;
     opening_turn_ = false;  // the opener's no-attack turn is over
+    for (auto &side : players_) {  // Reinforcements / Castle Walls end here
+        for (auto &slot : side.monster_zones) {
+            if (slot.has_value()) strip_temp_bonus(*slot);
+        }
+    }
     return_borrowed_monsters(current_);  // T4 batch 6: Change of Heart ends
     current_ = 1 - current_;
     begin_turn();
@@ -347,6 +365,7 @@ ActionError Duel::change_position(int zone) {
                     window_.open = true;
                     window_.owner = current_;
                     window_.flip_zone = zone;
+                    window_.flip_card_id = slot->id;
                     return ActionError::None;  // choose_flip_target resolves it
                 }
                 resolve_effect(current_, *effect);
@@ -369,6 +388,7 @@ ActionError Duel::change_position(int zone) {
 void Duel::destroy_monster(int player, int zone) {
     PlayerState &state = players_[player];
     CardInstance destroyed = *state.monster_zones[zone];
+    strip_temp_bonus(destroyed);
     // T4 batch 6: a controlled monster goes to its OWNER's graveyard and its
     // destroyed-trigger belongs to the owner too.
     const int owner = destroyed.original_owner >= 0 ? destroyed.original_owner : player;
@@ -522,6 +542,7 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 }
                 if (zone < 0) break;  // field full: no-op
                 CardInstance revived = *it;
+                strip_temp_bonus(revived);
                 source.graveyard.erase(it);
                 revived.face_down = false;
                 revived.position = chosen && (code & 1) != 0 ? Position::Defense
@@ -669,13 +690,18 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 const int side = 1 - owner;
                 int best = -1;
                 int best_atk = -1;
-                for (int z = 0; z < 5; ++z) {
-                    const auto &slot = players_[side].monster_zones[z];
-                    if (!slot.has_value()) continue;
-                    const int atk = slot->props.atk();
-                    if (atk > best_atk) {
-                        best_atk = atk;
-                        best = z;
+                if (effect_choice_ != 0 && choice_two_pronged_) {
+                    best = ((effect_choice_ - 1) / 25) % 5;  // Two-Pronged's rival pick
+                    if (!players_[side].monster_zones[best].has_value()) best = -1;
+                } else {
+                    for (int z = 0; z < 5; ++z) {
+                        const auto &slot = players_[side].monster_zones[z];
+                        if (!slot.has_value()) continue;
+                        const int atk = slot->props.atk();
+                        if (atk > best_atk) {
+                            best_atk = atk;
+                            best = z;
+                        }
                     }
                 }
                 if (best >= 0) destroy_monster(side, best);  // normal funnel
@@ -787,6 +813,18 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
             case OpKind::DestroyOwnWeakestMonsters: {
                 // T4 batch 5: the controller's N weakest bodies (any
                 // position; strict < keeps the LOWEST zone on ties).
+                if (effect_choice_ != 0 && choice_two_pronged_) {
+                    // Chosen: 1 + a + 5 * b + 25 * c (validated by the caller).
+                    const int code = effect_choice_ - 1;
+                    const int a = code % 5;
+                    const int b = (code / 5) % 5;
+                    for (const int z : {a, b}) {
+                        if (players_[owner].monster_zones[z].has_value()) {
+                            destroy_monster(owner, z);
+                        }
+                    }
+                    break;
+                }
                 for (int n = 0; n < static_cast<int>(op.param); ++n) {
                     int worst = -1;
                     int worst_atk = 0;
@@ -805,18 +843,72 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 break;
             }
             case OpKind::DestroyFirstOpponentSpell: {
-                // First SPELL in the opponent's row (face-up or set); traps
-                // are skipped. No-op when there is none.
-                PlayerState &target = players_[1 - owner];
-                for (int z = 0; z < 5; ++z) {
-                    auto &slot = target.spell_trap_zones[z];
-                    if (!slot.has_value() || !slot->props.is_spell()) continue;
-                    target.graveyard.push_back(*slot);
+                // De-Spell / Armed Ninja. Chosen: 1 + side * 5 + zone (side 0
+                // = the controller's own row; validated by the caller). Not
+                // chosen: the first Spell of the opponent's row, else of the
+                // controller's own. A Spell goes to its graveyard; any other
+                // card is flipped and set again, not activated.
+                int side = -1;
+                int zone = -1;
+                if (effect_choice_ != 0) {
+                    const int code = effect_choice_ - 1;
+                    side = code >= 5 ? 1 - owner : owner;
+                    zone = code % 5;
+                } else {
+                    for (int pass = 0; pass < 2 && zone < 0; ++pass) {
+                        const int s2 = pass == 0 ? 1 - owner : owner;
+                        for (int z = 0; z < 5; ++z) {
+                            const auto &slot = players_[s2].spell_trap_zones[z];
+                            if (slot.has_value() && slot->props.is_spell()) {
+                                side = s2;
+                                zone = z;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (zone < 0) break;
+                auto &slot = players_[side].spell_trap_zones[zone];
+                if (!slot.has_value()) break;
+                if (slot->props.is_spell()) {
+                    players_[side].graveyard.push_back(*slot);
                     slot.reset();
-                    break;
+                } else {
+                    slot->face_down = true;
                 }
                 break;
             }
+            case OpKind::BoostOwnMonsterAtk:
+            case OpKind::BoostOwnMonsterDef: {
+                int zone = -1;
+                if (effect_choice_ != 0) {
+                    zone = effect_choice_ - 1;
+                } else {
+                    int best = -1;
+                    for (int z = 0; z < 5; ++z) {
+                        const auto &slot = players_[owner].monster_zones[z];
+                        if (slot.has_value() && slot->props.atk() > best) {
+                            best = slot->props.atk();
+                            zone = z;
+                        }
+                    }
+                }
+                if (zone < 0 || zone >= 5) break;
+                auto &slot = players_[owner].monster_zones[zone];
+                if (!slot.has_value()) break;
+                if (op.kind == OpKind::BoostOwnMonsterAtk) {
+                    slot->props.atk_stored = static_cast<std::uint16_t>(
+                        slot->props.atk_stored + op.param / 10);
+                    slot->temp_atk += op.param;
+                } else {
+                    slot->props.def_stored = static_cast<std::uint16_t>(
+                        slot->props.def_stored + op.param / 10);
+                    slot->temp_def += op.param;
+                }
+                break;
+            }
+            case OpKind::ReturnAttackerToHand:
+                break;  // resolved by battle_after_flip once damage is done
             case OpKind::ReturnAllSpellTrapsToHand: {
                 // Both rows go back to their OWNERS' hands, flags cleared.
                 for (int p = 0; p < 2; ++p) {
@@ -1021,11 +1113,47 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
         }
     }
 
+    const OpKind first_kind =
+        effect->ops.empty() ? OpKind::Draw : effect->ops.front().kind;
+    const bool boosts = first_kind == OpKind::BoostOwnMonsterAtk ||
+                        first_kind == OpKind::BoostOwnMonsterDef;
+    const bool picks_spell = first_kind == OpKind::DestroyFirstOpponentSpell;
+    const bool two_pronged = first_kind == OpKind::DestroyOwnWeakestMonsters;
+    if (choice != 0) {
+        const int code = choice - 1;
+        if (boosts) {
+            if (code < 0 || code >= 5 ||
+                !players_[current_].monster_zones[code].has_value()) {
+                return ActionError::InvalidTarget;
+            }
+        } else if (picks_spell) {
+            if (code < 0 || code >= 10) return ActionError::InvalidTarget;
+            const int side = code >= 5 ? 1 - current_ : current_;
+            if (!players_[side].spell_trap_zones[code % 5].has_value()) {
+                return ActionError::InvalidTarget;
+            }
+        } else if (two_pronged) {
+            const int a = code % 5;
+            const int b = (code / 5) % 5;
+            const int c = code / 25;
+            if (code < 0 || code >= 125 || a == b ||
+                !players_[current_].monster_zones[a].has_value() ||
+                !players_[current_].monster_zones[b].has_value() ||
+                !players_[1 - current_].monster_zones[c].has_value()) {
+                return ActionError::InvalidTarget;
+            }
+        }
+    }
+
     state.hand.erase(state.hand.begin() + static_cast<long>(hand_index));
     log_activation(current_, card.id, ActivationKind::Spell, -1);
-    effect_choice_ = (revives || takes_control) ? choice : 0;
+    effect_choice_ = (revives || takes_control || boosts || picks_spell || two_pronged)
+                         ? choice
+                         : 0;
+    choice_two_pronged_ = two_pronged;
     const int revived_zone = resolve_effect(current_, *effect);
     effect_choice_ = 0;
+    choice_two_pronged_ = false;
     state.graveyard.push_back(card);  // the used spell goes to its GY
     // A special summon (e.g. Monster Reborn) can open the opponent's
     // OnSummon window after the activation has fully resolved.
@@ -1080,6 +1208,15 @@ bool Duel::requirement_met(int player, const EffectRequirement &req) const {
             }
         }
         if (gy < req.any_gy_monsters) return false;
+    }
+    if (req.any_spells > 0) {
+        int spells = 0;
+        for (const auto &side : players_) {
+            for (const auto &slot : side.spell_trap_zones) {
+                if (slot.has_value() && slot->props.is_spell()) ++spells;
+            }
+        }
+        if (spells < req.any_spells) return false;
     }
     if (req.opp_face_up_monsters > 0) {
         int up = 0;
@@ -1243,6 +1380,7 @@ std::optional<Duel::TriggerWindowInfo> Duel::trigger_window() const {
     info.attack_zone = window_.attack_zone;
     info.attack_target = window_.attack_target;
     info.flip_zone = window_.flip_zone;
+    info.flip_card_id = window_.flip_card_id;
     if (window_.timing == EffectTiming::OnDestroyedSelf && !self_triggers_.empty()) {
         info.self_card_id = self_triggers_.front().id;
     }
@@ -1265,16 +1403,18 @@ ActionError Duel::choose_flip_target(int choice) {
         window_ = TriggerWindow{};
         return ActionError::NoEffect;
     }
+    const bool spell_pick = effect->ops.front().kind == OpKind::DestroyFirstOpponentSpell;
     int side = 1 - owner;
     int zone = -1;
     if (choice != 0) {
         const int code = choice - 1;
         side = code >= 5 ? 1 - owner : owner;
         zone = code % 5;
-        if (code < 0 || code >= 10 ||
-            !players_[side].monster_zones[zone].has_value()) {
-            return ActionError::InvalidTarget;  // window stays open
-        }
+        const bool present =
+            code >= 0 && code < 10 &&
+            (spell_pick ? players_[side].spell_trap_zones[zone].has_value()
+                        : players_[side].monster_zones[zone].has_value());
+        if (!present) return ActionError::InvalidTarget;  // window stays open
     }
     const bool in_battle = window_.flip_in_battle;
     const int attacker = window_.attack_player;
@@ -1284,6 +1424,10 @@ ActionError Duel::choose_flip_target(int choice) {
     window_ = TriggerWindow{};
     if (choice == 0) {
         resolve_effect(owner, *effect);
+    } else if (spell_pick) {
+        effect_choice_ = choice;
+        resolve_effect(owner, *effect);
+        effect_choice_ = 0;
     } else if (effect->ops.front().kind == OpKind::DestroyStrongestOpponentMonster) {
         destroy_monster(side, zone);
     } else {
@@ -1365,6 +1509,7 @@ void Duel::resolve_attack_damage(int attacker, int my_zone, int opponent_zone) {
                     window_.owner = target_player;
                     window_.flip_zone = opponent_zone;
                     window_.flip_in_battle = true;
+                    window_.flip_card_id = target_slot->id;
                     window_.attack_player = attacker;
                     window_.attack_zone = my_zone;
                     window_.attack_target = opponent_zone;
@@ -1381,6 +1526,7 @@ void Duel::resolve_attack_damage(int attacker, int my_zone, int opponent_zone) {
 void Duel::return_monster_to_hand(int side, int zone) {
     PlayerState &target = players_[side];
     CardInstance bounced = *target.monster_zones[zone];
+    strip_temp_bonus(bounced);
     // T4 batch 6: a controlled monster returns to its OWNER's hand.
     const int hand_owner = bounced.original_owner >= 0 ? bounced.original_owner : side;
     bounced.original_owner = -1;
@@ -1392,11 +1538,31 @@ bool Duel::flip_needs_choice(const CardEffect &effect) const {
     if (!config_.choose_flip_targets || effect.ops.size() != 1) return false;
     const OpKind kind = effect.ops.front().kind;
     return kind == OpKind::DestroyStrongestOpponentMonster ||
-           kind == OpKind::ReturnStrongestOpponentToHand;
+           kind == OpKind::ReturnStrongestOpponentToHand ||
+           kind == OpKind::DestroyFirstOpponentSpell;  // Armed Ninja
 }
 
 void Duel::battle_after_flip(int attacker, int my_zone, int opponent_zone,
                              int attacker_atk, bool flipped) {
+    // Wall of Illusion (OnAttackedSelf, first op ReturnAttackerToHand): the
+    // attacker goes back to its owner's hand once the damage was calculated
+    // normally.
+    bool wall = false;
+    const auto &defender = players_[1 - attacker].monster_zones[opponent_zone];
+    if (defender.has_value() && effects_ != nullptr) {
+        const CardEffect *effect = effects_->find(defender->id);
+        wall = effect != nullptr && effect->timing == EffectTiming::OnAttackedSelf &&
+               !effect->ops.empty() &&
+               effect->ops.front().kind == OpKind::ReturnAttackerToHand;
+    }
+    battle_after_flip_core(attacker, my_zone, opponent_zone, attacker_atk, flipped);
+    if (wall && !over_ && players_[attacker].monster_zones[my_zone].has_value()) {
+        return_monster_to_hand(attacker, my_zone);
+    }
+}
+
+void Duel::battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
+                                  int attacker_atk, bool flipped) {
     PlayerState &attacker_side = players_[attacker];
     const int target_player = 1 - attacker;
     PlayerState &target_side = players_[target_player];

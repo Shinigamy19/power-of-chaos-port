@@ -47,6 +47,8 @@ enum class EffectTiming : std::uint8_t {
                      // positions)
     OnFlipSelf,       // T4b-3 addition (appended; existing values keep their
                      // positions)
+    OnAttackedSelf,   // Wall of Illusion: the monster was attacked (resolved
+                     // by the battle code once the damage step is over)
 };
 
 // The small fixed op vocabulary the engine understands. Each op documents
@@ -248,6 +250,11 @@ enum class OpKind : std::uint8_t {
     //   original targets any Spell on either field and, on a face-down
     //   non-spell, flips and re-sets it - the auto-target only picks real
     //   Spells, so that branch cannot happen.
+    //   UPDATE (D6): with a player choice (1 + side * 5 + zone, side 0 = the
+    //   controller's own row) ANY card of either row can be picked: a Spell
+    //   is destroyed, anything else stays (set again, not activated). Without
+    //   a choice the first Spell of the opponent's row is taken, else of the
+    //   controller's own. Used by De-Spell and by Armed Ninja's flip.
     DestroyFirstOpponentSpell,
     // ReturnAllSpellTrapsToHand: BOTH spell/trap rows return to their
     //   OWNERS' hands with the face-down/set flags cleared; nothing hits a
@@ -283,6 +290,17 @@ enum class OpKind : std::uint8_t {
     //   (Waboku: "any damage caused by an opponent's monster is brought to 0
     //   during the turn this card is activated"). Destruction still applies.
     ShieldBattleDamageThisTurn,
+    // BoostOwnMonsterAtk / BoostOwnMonsterDef (param = amount): a monster of
+    //   the controller gets +param ATK / DEF until the end of the turn
+    //   (Reinforcements / Castle Walls, shared handler 0x55a4e0 in the
+    //   original). The activator picks it: choice = 1 + own zone; 0 = the
+    //   strongest own monster.
+    BoostOwnMonsterAtk,
+    BoostOwnMonsterDef,
+    // ReturnAttackerToHand: Wall of Illusion (timing OnAttackedSelf): the
+    //   monster that attacked it goes back to its owner's hand AFTER the
+    //   battle damage was calculated normally.
+    ReturnAttackerToHand,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;
@@ -317,6 +335,7 @@ struct EffectRequirement {
     int any_gy_monsters{0};    // monsters in EITHER graveyard (Monster Reborn's target pool)
     std::uint16_t forbid_field_card{0};  // no face-up/set copy of this id on either field (0 = none)
     int opp_face_up_monsters{0};  // face-up monsters on the OPPONENT's field (Fissure, 0x5509f0)
+    int any_spells{0};            // Spell cards on EITHER side's row (De-Spell, filter 0x550490)
 };
 
 struct CardEffect {

@@ -161,10 +161,28 @@ EffectTable EffectTable::builtin() {
                          {OpKind::DestroyStrongestOpponentMonster, 0,
                           EffectTarget::Opponent}},
                         EffectRequirement{2, 1, 0, 0}});
+    // De-Spell: filter 0x550490 scans BOTH rows for a Spell, so the card
+    // needs one on either side (any_spells) and the player picks it.
     table.define(1009, {EffectTiming::Ignition,  // De-Spell
                         {{OpKind::DestroyFirstOpponentSpell, 0,
                           EffectTarget::Opponent}},
-                        EffectRequirement{0, 0, 1, 0}});
+                        EffectRequirement{0, 0, 0, 0, 0, 0, 0, 0, 0, 1}});
+    // Armed Ninja: a flip monster sharing De-Spell's handler set (0x557350).
+    table.define(468, {EffectTiming::OnFlipSelf,  // Armed Ninja
+                       {{OpKind::DestroyFirstOpponentSpell, 0,
+                         EffectTarget::Opponent}}});
+    // Reinforcements / Castle Walls: one handler (0x55a4e0); +500 ATK / DEF
+    // to a chosen own monster until the end of the turn.
+    table.define(1015, {EffectTiming::Ignition,  // Reinforcements
+                        {{OpKind::BoostOwnMonsterAtk, 500, EffectTarget::Self}},
+                        EffectRequirement{1}});
+    table.define(1016, {EffectTiming::Ignition,  // Castle Walls
+                        {{OpKind::BoostOwnMonsterDef, 500, EffectTarget::Self}},
+                        EffectRequirement{1}});
+    // Wall of Illusion: the attacker returns to its owner's hand after the
+    // damage was calculated normally.
+    table.define(1049, {EffectTiming::OnAttackedSelf,  // Wall of Illusion
+                        {{OpKind::ReturnAttackerToHand, 0, EffectTarget::Opponent}}});
     table.define(1080, {EffectTiming::Ignition,  // Giant Trunade
                         {{OpKind::ReturnAllSpellTrapsToHand, 0,
                           EffectTarget::Both}}});

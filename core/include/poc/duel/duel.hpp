@@ -49,6 +49,11 @@ struct CardInstance {
     // player controls it. Whatever sends the card to a graveyard or a hand
     // routes it to this owner, and the turn end gives it back.
     int original_owner{-1};
+    // Reinforcements / Castle Walls: the temporary bonus currently applied
+    // to props (real points, undone when the turn ends or the card leaves
+    // the field).
+    int temp_atk{0};
+    int temp_def{0};
 };
 
 struct PlayerState {
@@ -317,6 +322,10 @@ public:
     // effect resolves immediately; the card then goes to the owner's
     // graveyard. Returns NoEffect when the card has no Ignition entry (or
     // the table is null) and WindowOpen while a trigger window is open.
+    // Targeted spells (D6): Change of Heart choice = 1 + rival zone;
+    // Reinforcements / Castle Walls choice = 1 + own zone; De-Spell choice =
+    // 1 + side * 5 + zone of a spell/trap row card; Two-Pronged Attack
+    // choice = 1 + a + 5 * b + 25 * c (own zones a != b, rival zone c).
     // `choice` carries the activator's target for spells that pick one
     // (Monster Reborn): 0 = the engine default (first monster of the
     // activator's own graveyard, attack position); otherwise
@@ -397,6 +406,8 @@ public:
         std::uint16_t self_card_id{0};
         // OnFlipSelf: zone of the flipped monster on the OWNER's field.
         int flip_zone{-1};
+        // OnFlipSelf: id of the flipped monster (the UI picks its list by it).
+        std::uint16_t flip_card_id{0};
     };
     std::optional<TriggerWindowInfo> trigger_window() const;
 
@@ -422,6 +433,7 @@ private:
         int attack_zone{-1};      // OnAttackDeclared: attacker's monster zone
         int attack_target{-1};    // OnAttackDeclared: target zone or -1
         int flip_zone{-1};        // OnFlipSelf: the flipped monster's zone (owner's field)
+    std::uint16_t flip_card_id{0};  // OnFlipSelf: the flipped monster's id
         bool flip_in_battle{false};  // OnFlipSelf: a battle waits to finish
         int flip_attacker_atk{0};    // OnFlipSelf: the attacker's ATK when it struck
     };
@@ -499,6 +511,12 @@ private:
     int effect_choice_{0};  // see activate_hand_spell
     // Waboku: battle damage to this player is 0 until the turn changes.
     bool battle_damage_shield_[2]{false, false};
+    // Two-Pronged Attack: effect_choice_ carries its three picks.
+    bool choice_two_pronged_{false};
+    // Undo a Reinforcements/Castle Walls bonus before the card moves.
+    static void strip_temp_bonus(CardInstance &card);
+    void battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
+                                int attacker_atk, bool flipped);
     void lose_battle_life(int player, int amount);
     std::mt19937 rng_;
     const EffectTable *effects_{nullptr};
