@@ -59,3 +59,32 @@ object RevivePresenter {
         return parts[1].toIntOrNull()
     }
 }
+
+/**
+ * Change of Heart asks which rival monster to take (the original runs the
+ * card's target filter over the rival's slots and lists the matches). The
+ * choice travels to the engine as `1 + rival_zone`
+ * (see `Duel::activate_hand_spell`), so it needs no new LAN message.
+ */
+object TakeControlPresenter {
+    const val CHANGE_OF_HEART_ID = 1027
+    const val ACTION_TAKE = "take"
+
+    /** One row per rival monster, in zone order; face-down ones are unnamed. */
+    fun targets(
+        rivalMonsters: List<com.reaprojects.poc.engine.ZoneMonster?>,
+        label: (Int) -> String,
+    ): List<PopupItem> = rivalMonsters.mapIndexedNotNull { zone, monster ->
+        monster?.let {
+            val name = if (it.down) "Carta boca abajo" else label(it.id)
+            PopupItem("$ACTION_TAKE:$zone", name, true)
+        }
+    }
+
+    /** Engine choice for a row id, or null for any other id. */
+    fun parse(id: String): Int? {
+        val parts = id.split(':')
+        if (parts.size != 2 || parts[0] != ACTION_TAKE) return null
+        return parts[1].toIntOrNull()?.let { 1 + it }
+    }
+}

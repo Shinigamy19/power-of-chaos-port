@@ -715,13 +715,22 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 const int side = 1 - owner;
                 int best = -1;
                 int best_atk = -1;
-                for (int z = 0; z < 5; ++z) {
-                    const auto &slot = players_[side].monster_zones[z];
-                    if (!slot.has_value()) continue;
-                    const int atk = slot->props.atk();
-                    if (atk > best_atk) {
-                        best_atk = atk;
+                if (effect_choice_ != 0) {
+                    // The activator picked the monster (validated in
+                    // activate_hand_spell): choice = 1 + opponent zone.
+                    const int z = effect_choice_ - 1;
+                    if (z >= 0 && z < 5 && players_[side].monster_zones[z].has_value()) {
                         best = z;
+                    }
+                } else {
+                    for (int z = 0; z < 5; ++z) {
+                        const auto &slot = players_[side].monster_zones[z];
+                        if (!slot.has_value()) continue;
+                        const int atk = slot->props.atk();
+                        if (atk > best_atk) {
+                            best_atk = atk;
+                            best = z;
+                        }
                     }
                 }
                 int free_zone = -1;
@@ -968,9 +977,20 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
         }
     }
 
+    const bool takes_control =
+        !effect->ops.empty() &&
+        effect->ops.front().kind == OpKind::TakeControlOfStrongestOpponentMonster;
+    if (takes_control && choice != 0) {
+        const int zone = choice - 1;
+        if (zone < 0 || zone >= 5 ||
+            !players_[1 - current_].monster_zones[zone].has_value()) {
+            return ActionError::InvalidTarget;
+        }
+    }
+
     state.hand.erase(state.hand.begin() + static_cast<long>(hand_index));
     log_activation(current_, card.id, ActivationKind::Spell, -1);
-    effect_choice_ = revives ? choice : 0;
+    effect_choice_ = (revives || takes_control) ? choice : 0;
     const int revived_zone = resolve_effect(current_, *effect);
     effect_choice_ = 0;
     state.graveyard.push_back(card);  // the used spell goes to its GY

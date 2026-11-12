@@ -957,6 +957,23 @@ static Duel change_of_heart_duel() {
     return duel;
 }
 
+// The original lets the activator pick which rival monster Change of Heart
+// takes (its target filter, handler table +8, runs over the rival's slots);
+// choice = 1 + the rival's zone. 0 keeps the strongest-first default.
+TEST(change_of_heart_takes_the_monster_the_player_chose) {
+    Duel duel = change_of_heart_duel();
+    const std::size_t coh = hand_index(duel, 0, kChangeOfHeart);
+    CHECK_EQ(duel.activate_hand_spell(coh, 1 + 4), ActionError::InvalidTarget);  // empty zone
+    CHECK_EQ(duel.activate_hand_spell(coh, 1 + 1), ActionError::None);          // zone 1
+    CHECK(!duel.player(1).monster_zones[1].has_value());
+    CHECK(duel.player(1).monster_zones[0].has_value());  // zone 0 untouched
+    bool found = false;
+    for (const auto &slot : duel.player(0).monster_zones) {
+        if (slot.has_value() && slot->id == 9251) found = true;
+    }
+    CHECK(found);
+}
+
 TEST(a_borrowed_monster_that_dies_before_the_turn_ends_is_not_logged_as_returned) {
     Duel duel = change_of_heart_duel();
     CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kChangeOfHeart)),

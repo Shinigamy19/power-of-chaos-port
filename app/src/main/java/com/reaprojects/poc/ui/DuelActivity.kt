@@ -1474,6 +1474,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 }
             } else if (RevivePresenter.parsePosition(item.id) != null) {
                 controller.activateSpell(selectedHandIndex, RevivePresenter.parsePosition(item.id)!!)
+            } else if (TakeControlPresenter.parse(item.id) != null) {
+                // Change of Heart: the rival monster the player picked.
+                controller.activateSpell(selectedHandIndex, TakeControlPresenter.parse(item.id)!!)
             } else {
                 // S21.2/S21.6: a chooser row carries the result and the
                 // engine's suggested materials; it now opens the manual
@@ -1496,6 +1499,19 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             val rows = RevivePresenter.targets(
                 st.gy,
                 isMonster = { id -> catalogById[id]?.let { PopupPresenter.isMonster(it) } == true },
+                label = { id -> catalogById[id]?.name ?: "#$id" },
+            )
+            if (rows.isNotEmpty()) {
+                popupMonsterZone = -1
+                originalDialog.showMessage(DialogText.REVIVE_TARGET) {
+                    showPopup(FrameRect(300f, 240f, 480f, 360f), rows)
+                }
+                return
+            }
+        }
+        if (st != null && cardId == TakeControlPresenter.CHANGE_OF_HEART_ID) {
+            val rows = TakeControlPresenter.targets(
+                st.mon.getOrNull(1).orEmpty(),
                 label = { id -> catalogById[id]?.name ?: "#$id" },
             )
             if (rows.isNotEmpty()) {
