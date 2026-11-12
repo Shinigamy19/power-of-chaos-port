@@ -131,7 +131,6 @@ class RpsActivity : PortActivity() {
         }
         playJankenBgm()
         buildUi()
-        mainHandler.postDelayed(blink, EYE_PERIOD_MS)
         mainHandler.postDelayed(tick, TICK_MS)
     }
 
@@ -343,6 +342,16 @@ class RpsActivity : PortActivity() {
         }
     }
 
+    /**
+     * The original keeps the rival's eyes still; when you pick, ONE random
+     * eye of the visible ones lights up (the rival's choice), not all.
+     */
+    private fun lightRandomEye() {
+        val visible = eyeViews.filter { it.translationX >= 0f && it.translationX + RpsCarousel.TILE <= 800f }
+        val lit = visible.randomOrNull(kotlin.random.Random(System.nanoTime())) ?: return
+        chrome.load("janken/jya_eye_2")?.let(lit::setImageBitmap)
+    }
+
     private fun onTileHover(index: Int, ev: android.view.MotionEvent): Boolean {
         if (phase != Phase.PICK) return false
         when (ev.actionMasked) {
@@ -395,6 +404,7 @@ class RpsActivity : PortActivity() {
             }
             is RpsPresenter.Outcome.Decided -> {
                 carousel.stop()
+                lightRandomEye()
                 showReveal(hand, outcome)
             }
         }
