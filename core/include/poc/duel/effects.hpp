@@ -292,6 +292,8 @@ enum class OpKind : std::uint8_t {
     //   SIMPLIFICATION: the original lets you choose the monster. Needs a
     //   free own zone (EffectRequirement::own_free_monster_zones).
     TakeControlOfStrongestOpponentMonster,
+    //   param != 0 restricts the targets to FACE-UP monsters of that type code (Electromagnetic
+    //   Bagworm: 7 = Machine, handler 0x5607a0 / filter 0x545c40).
     // DestroyLowestAtkOpponentFaceUp: the opponent's FACE-UP monster with the
     //   LOWEST ATK is destroyed (set monsters never qualify; ties go to the
     //   lowest zone; no-op without one). Fissure (card 1001); the original's
@@ -395,6 +397,11 @@ enum class OpKind : std::uint8_t {
     //   first). The original lets each player pick the monster and the position (handler
     //   0x55d7a0, actions 0xe / 0xdf); the port takes the strongest, face-up in Attack.
     ReviveBothGraveyards,
+    // DiscardEachOtherHand: Rigras Leever. The controller, then the opponent, each discards
+    //   a card from the OTHER's hand, only when the chooser still holds cards (handler
+    //   0x560880 checks the chooser's own hand size, then raises action 0x53e830). The
+    //   original lets the chooser pick the card; the port discards at random.
+    DiscardEachOtherHand,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;

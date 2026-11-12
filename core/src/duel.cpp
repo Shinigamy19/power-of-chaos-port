@@ -966,7 +966,7 @@ ActionError Duel::change_position(int zone) {
             if (effect != nullptr &&
                 effect->timing == EffectTiming::OnFlipSelf) {
                 log_activation(current_, slot->id, ActivationKind::Flip, zone);
-                if (flip_needs_choice(*effect)) {
+                if (flip_needs_choice(*effect, current_)) {
                     window_ = TriggerWindow{};
                     window_.timing = EffectTiming::OnFlipSelf;
                     window_.open = true;
@@ -1002,7 +1002,7 @@ ActionError Duel::change_position(int zone) {
             ((to_attack && effect->timing == EffectTiming::OnToAttackSelf) ||
              (!to_attack && effect->timing == EffectTiming::OnToDefenseSelf))) {
             log_activation(current_, slot->id, ActivationKind::Flip, zone);
-            if (flip_needs_choice(*effect)) {
+            if (flip_needs_choice(*effect, current_)) {
                 window_ = TriggerWindow{};
                 window_.timing = EffectTiming::OnFlipSelf;
                 window_.open = true;
@@ -1443,6 +1443,8 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                     for (int z = 0; z < 5; ++z) {
                         const auto &slot = players_[side].monster_zones[z];
                         if (!slot.has_value()) continue;
+                        // param != 0: only face-up monsters of that type (Bagworm: Machine).
+                        if (op.param != 0 && (slot->face_down || slot->props.type_code != op.param)) continue;
                         const int atk = slot->props.atk();
                         if (atk > best_atk) {
                             best_atk = atk;
@@ -1636,6 +1638,20 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                     }
                 }
                 if (best >= 0) apply_monster_lock(owner, side, best);
+                break;
+            }
+            case OpKind::DiscardEachOtherHand: {
+                for (int turn = 0; turn < 2; ++turn) {
+                    const int chooser = turn == 0 ? owner : 1 - owner;
+                    const int victim = 1 - chooser;
+                    PlayerState &target = players_[victim];
+                    if (players_[chooser].hand.empty() || target.hand.empty()) continue;
+                    std::uniform_int_distribution<std::size_t> pick(0, target.hand.size() - 1);
+                    const std::size_t index = pick(rng_);
+                    target.graveyard.push_back(target.hand[index]);
+                    target.hand.erase(target.hand.begin() + static_cast<long>(index));
+                    thorn_discard(victim, 1);
+                }
                 break;
             }
             case OpKind::ReviveBothGraveyards: {
@@ -2724,7 +2740,7 @@ ActionError Duel::choose_flip_target(int choice) {
     const CardEffect *effect = flipped.has_value() && effects_ != nullptr
                                    ? effects_->find(flipped->id)
                                    : nullptr;
-    if (effect == nullptr || !flip_needs_choice(*effect)) {
+    if (effect == nullptr || !flip_needs_choice(*effect, owner)) {
         // Defensive: the flipped monster vanished; just close the window.
         window_ = TriggerWindow{};
         return ActionError::NoEffect;
@@ -2745,6 +2761,14 @@ ActionError Duel::choose_flip_target(int choice) {
         // Dark-Eyes Illusionist (filter 0x54fc20): only the opponent's monsters.
         if (effect->ops.front().kind == OpKind::LockOpponentMonster && side == owner) {
             return ActionError::InvalidTarget;
+        }
+        // Electromagnetic Bagworm (0x5607a0): a FACE-UP Machine of the opponent.
+        if (effect->ops.front().kind == OpKind::TakeControlOfStrongestOpponentMonster) {
+            const auto &target = players_[side].monster_zones[code >= 0 && code < 10 ? zone : 0];
+            if (side == owner || !target.has_value() || target->face_down ||
+                target->props.type_code != effect->ops.front().param) {
+                return ActionError::InvalidTarget;
+            }
         }
         const bool present =
             code >= 0 && code < 10 &&
@@ -2768,6 +2792,10 @@ ActionError Duel::choose_flip_target(int choice) {
         destroy_monster(side, zone);
     } else if (effect->ops.front().kind == OpKind::LockOpponentMonster) {
         apply_monster_lock(owner, side, zone);
+    } else if (effect->ops.front().kind == OpKind::TakeControlOfStrongestOpponentMonster) {
+        effect_choice_ = 1 + zone;  // the take-control op reads the picked rival zone
+        resolve_effect(owner, *effect);
+        effect_choice_ = 0;
     } else {
         return_monster_to_hand(side, zone);
     }
@@ -2840,7 +2868,7 @@ void Duel::resolve_attack_damage(int attacker, int my_zone, int opponent_zone) {
             if (flip != nullptr && flip->timing == EffectTiming::OnFlipSelf) {
                 log_activation(target_player, target_slot->id, ActivationKind::Flip,
                                opponent_zone);
-                if (flip_needs_choice(*flip)) {
+                if (flip_needs_choice(*flip, target_player)) {
                     // The flipped monster's owner picks the victim first; the
                     // battle finishes from choose_flip_target.
                     window_ = TriggerWindow{};
@@ -2880,9 +2908,19 @@ void Duel::return_monster_to_hand(int side, int zone) {
     sweep_circles();
 }
 
-bool Duel::flip_needs_choice(const CardEffect &effect) const {
+bool Duel::flip_needs_choice(const CardEffect &effect, int owner) const {
     if (!config_.choose_flip_targets || effect.ops.size() != 1) return false;
     const OpKind kind = effect.ops.front().kind;
+    if (kind == OpKind::TakeControlOfStrongestOpponentMonster) {
+        // Electromagnetic Bagworm: the owner picks a face-up Machine of the rival, if any.
+        if (owner < 0) return true;
+        for (const auto &slot : players_[1 - owner].monster_zones) {
+            if (slot.has_value() && !slot->face_down && slot->props.type_code == effect.ops.front().param) {
+                return true;
+            }
+        }
+        return false;
+    }
     return kind == OpKind::DestroyStrongestOpponentMonster ||
            kind == OpKind::ReturnStrongestOpponentToHand ||
            kind == OpKind::LockOpponentMonster ||  // Dark-Eyes Illusionist

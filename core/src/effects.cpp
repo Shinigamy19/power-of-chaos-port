@@ -105,6 +105,10 @@ EffectTable EffectTable::builtin() {
                         {{OpKind::BoostSelfOnFlip, 0, EffectTarget::Self}}});
     table.define(1307, {EffectTiming::OnFlipSelf,              // Bubonic Vermin
                         {{OpKind::SpecialSummonSameNameFromDeck, 3, EffectTarget::Self}}});
+    table.define(1255, {EffectTiming::OnFlipSelf,              // Electromagnetic Bagworm
+                        {{OpKind::TakeControlOfStrongestOpponentMonster, 7, EffectTarget::Opponent}}});
+    table.define(1256, {EffectTiming::OnFlipSelf,              // Rigras Leever
+                        {{OpKind::DiscardEachOtherHand, 0, EffectTarget::Both}}});
     table.define(1116, {EffectTiming::OnDestroyedSelf,         // Spear Cretin (only once flipped)
                         {{OpKind::ReviveBothGraveyards, 0, EffectTarget::Both}}});
     table.define(1112, {EffectTiming::OnFieldIgnition,         // Karate Man

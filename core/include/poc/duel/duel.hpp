@@ -528,7 +528,7 @@ private:
 
     // True when `effect` is a flip effect whose target the player picks
     // (a single Destroy/Return-strongest op) and the config enables it.
-    bool flip_needs_choice(const CardEffect &effect) const;
+    bool flip_needs_choice(const CardEffect &effect, int owner = -1) const;
     // Returns the monster in (side, zone) to its OWNER's hand and clears the
     // zone (not a destruction: no trigger). Shared by the auto and chosen
     // Return-to-hand flip effects.

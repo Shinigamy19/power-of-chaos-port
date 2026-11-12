@@ -79,8 +79,11 @@ object PickPresenter {
     const val ARMED_NINJA_ID = 468
     const val REAPER_OF_THE_CARDS_ID = 83
     /** Crass Clown / Dream Clown: their target is on the OPPONENT's side only. */
-    val RIVAL_ONLY_FLIP_IDS = setOf(94, 119, 729)  // + Dark-Eyes Illusionist (filter 0x54fc20)
+    val RIVAL_ONLY_FLIP_IDS = setOf(94, 119, 729, 1255)  // + Dark-Eyes Illusionist, Electromagnetic Bagworm
     const val MAN_EATER_BUG_ID = 500
+
+    /** Electromagnetic Bagworm: only a face-up Machine of the rival can be taken. */
+    const val ELECTROMAGNETIC_BAGWORM_ID = 1255
 
     /** Invitation to a Dark Sleep: on summon, the owner designates a rival monster. */
     const val INVITATION_TO_A_DARK_SLEEP_ID = 1332

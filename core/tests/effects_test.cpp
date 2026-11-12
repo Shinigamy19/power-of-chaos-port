@@ -4216,3 +4216,43 @@ TEST(spear_cretin_destroyed_without_ever_being_flipped_does_nothing) {
     CHECK(!duel.monster_slot(0, 0).has_value());
     CHECK(!duel.trigger_window_open());
 }
+
+TEST(electromagnetic_bagworm_flip_takes_the_strongest_face_up_machine) {
+    // Race 7 = Machine; the Warrior (race 3) is stronger but is not a Machine.
+    CardInstance machine = monster_with(9920, Attribute::Earth, 4, 7, 1400, 1000);
+    CardInstance warrior = monster_with(9921, Attribute::Earth, 4, 3, 2000, 1000);
+    Duel duel = relinquished_duel({monster_with(1255, Attribute::Earth, 3, 2, 200, 1400)}, {machine, warrior});
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 1255), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9921), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9920), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::None);  // flip
+    bool took_machine = false;
+    bool took_warrior = false;
+    for (int z = 0; z < 5; ++z) {
+        const auto &slot = duel.monster_slot(0, z);
+        if (slot.has_value() && slot->id == 9920) took_machine = true;
+        if (slot.has_value() && slot->id == 9921) took_warrior = true;
+    }
+    CHECK(took_machine);
+    CHECK(!took_warrior);
+}
+
+TEST(rigras_leever_flip_makes_each_player_discard_a_card_from_the_other_hand) {
+    Duel duel = relinquished_duel({monster_with(1256, Attribute::Earth, 3, 2, 1600, 100)}, {});
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 1256), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    const std::size_t mine = duel.player(0).hand.size();
+    const std::size_t theirs = duel.player(1).hand.size();
+    const std::size_t my_graveyard = duel.player(0).graveyard.size();
+    const std::size_t their_graveyard = duel.player(1).graveyard.size();
+    CHECK_EQ(duel.change_position(0), ActionError::None);  // flip
+    CHECK_EQ(duel.player(0).hand.size(), mine - 1);
+    CHECK_EQ(duel.player(1).hand.size(), theirs - 1);
+    CHECK_EQ(duel.player(0).graveyard.size(), my_graveyard + 1);
+    CHECK_EQ(duel.player(1).graveyard.size(), their_graveyard + 1);
+}

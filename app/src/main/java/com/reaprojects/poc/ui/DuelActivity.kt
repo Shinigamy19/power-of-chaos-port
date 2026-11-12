@@ -2277,6 +2277,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             val targets = when (state.window.card) {
                 PickPresenter.ARMED_NINJA_ID, PickPresenter.REAPER_OF_THE_CARDS_ID ->
                     FieldPick.spellTraps(state)
+                PickPresenter.ELECTROMAGNETIC_BAGWORM_ID -> FieldPick.monsters(state, own = false).filter { ref ->
+                    val monster = state.mon[1].getOrNull(ref.zone)
+                    monster != null && !monster.down && catalogById[monster.id]?.typeCode == "Machine"
+                }
                 in PickPresenter.RIVAL_ONLY_FLIP_IDS -> FieldPick.monsters(state, own = false)
                 else -> FieldPick.monsters(state)
             }
