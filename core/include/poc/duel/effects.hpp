@@ -267,6 +267,12 @@ enum class OpKind : std::uint8_t {
     //   SIMPLIFICATION: the original lets you choose the monster. Needs a
     //   free own zone (EffectRequirement::own_free_monster_zones).
     TakeControlOfStrongestOpponentMonster,
+    // DestroyLowestAtkOpponentFaceUp: the opponent's FACE-UP monster with the
+    //   LOWEST ATK is destroyed (set monsters never qualify; ties go to the
+    //   lowest zone; no-op without one). Fissure (card 1001); the original's
+    //   handler 0x559cf0 resolves it with no player choice. Needs
+    //   EffectRequirement::opp_face_up_monsters.
+    DestroyLowestAtkOpponentFaceUp,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;
@@ -300,6 +306,7 @@ struct EffectRequirement {
     int any_monsters{0};       // monsters on EITHER field (Dark Hole, 0x552390)
     int any_gy_monsters{0};    // monsters in EITHER graveyard (Monster Reborn's target pool)
     std::uint16_t forbid_field_card{0};  // no face-up/set copy of this id on either field (0 = none)
+    int opp_face_up_monsters{0};  // face-up monsters on the OPPONENT's field (Fissure, 0x5509f0)
 };
 
 struct CardEffect {

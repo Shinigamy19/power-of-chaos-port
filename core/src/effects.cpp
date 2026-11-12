@@ -27,6 +27,12 @@ EffectTable EffectTable::builtin() {
     table.define(336, {EffectTiming::Ignition,       // Raigeki
                        {{OpKind::DestroyOpponentMonsters, 0, EffectTarget::Opponent}},
                        EffectRequirement{0, 1, 0, 0, 0}});
+    // Fissure: handler 0x559cf0, filter 0x5509f0 (a face-up rival monster
+    // must exist); it takes the lowest-ATK one with no player choice.
+    table.define(1001, {EffectTiming::Ignition,      // Fissure
+                        {{OpKind::DestroyLowestAtkOpponentFaceUp, 0,
+                          EffectTarget::Opponent}},
+                        EffectRequirement{0, 0, 0, 0, 0, 0, 0, 0, 1}});
     table.define(1008, {EffectTiming::Ignition,      // Monster Reborn
                         {{OpKind::SpecialSummonFromGraveyard, 0,
                           EffectTarget::GraveyardMonster}},

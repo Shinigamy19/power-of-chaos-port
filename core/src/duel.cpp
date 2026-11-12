@@ -667,6 +667,24 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 if (best >= 0) destroy_monster(side, best);  // normal funnel
                 break;
             }
+            case OpKind::DestroyLowestAtkOpponentFaceUp: {
+                // Fissure: face-up only, LOWEST atk, strict < keeps the
+                // lowest zone on ties; no-op without a face-up monster.
+                const int side = 1 - owner;
+                int lowest = -1;
+                int lowest_atk = 0;
+                for (int z = 0; z < 5; ++z) {
+                    const auto &slot = players_[side].monster_zones[z];
+                    if (!slot.has_value() || slot->face_down) continue;
+                    const int atk = slot->props.atk();
+                    if (lowest < 0 || atk < lowest_atk) {
+                        lowest_atk = atk;
+                        lowest = z;
+                    }
+                }
+                if (lowest >= 0) destroy_monster(side, lowest);
+                break;
+            }
             case OpKind::ReturnStrongestOpponentToHand: {
                 // Same pick as above (strongest incl. set, ties to the
                 // lowest zone); the card goes to its OWNER's hand (owner
@@ -1047,6 +1065,13 @@ bool Duel::requirement_met(int player, const EffectRequirement &req) const {
             }
         }
         if (gy < req.any_gy_monsters) return false;
+    }
+    if (req.opp_face_up_monsters > 0) {
+        int up = 0;
+        for (const auto &slot : players_[other].monster_zones) {
+            if (slot.has_value() && !slot->face_down) ++up;
+        }
+        if (up < req.opp_face_up_monsters) return false;
     }
     if (req.forbid_field_card != 0) {
         for (int side = 0; side < 2; ++side) {

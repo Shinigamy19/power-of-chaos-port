@@ -191,6 +191,32 @@ TEST(dark_hole_clears_monsters_on_both_fields) {
     CHECK_EQ(duel.player(0).graveyard.size(), 2u);  // monster + Dark Hole
 }
 
+// Fissure (card 1001): original handler 0x559cf0 destroys the rival's
+// face-up monster with the LOWEST ATK without asking; its filter (0x5509f0)
+// refuses the activation when the rival has no face-up monster.
+TEST(fissure_destroys_the_lowest_atk_face_up_monster_and_needs_one) {
+    constexpr std::uint16_t kFissure = 1001;
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1000, 1000), {spell(kFissure)}),
+        deck_with(uniform_deck(2, 38, 1000, 1000),
+                  {vanilla(9300, 1800, 1000), vanilla(9301, 1200, 1000)}),
+        &test_table());
+    CHECK(!duel.can_activate_effect(0, kFissure));  // empty rival field
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kFissure)), ActionError::NoEffect);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9300), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9301), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK(duel.can_activate_effect(0, kFissure));
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kFissure)), ActionError::None);
+    CHECK(duel.monster_slot(1, 0).has_value());   // 1800 survives
+    CHECK(!duel.monster_slot(1, 1).has_value());  // 1200 destroyed
+}
+
 TEST(raigeki_clears_only_the_opponents_field) {
     Duel duel = make_duel(
         deck_with(uniform_deck(1, 37, 1000, 1000),
