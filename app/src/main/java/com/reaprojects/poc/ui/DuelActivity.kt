@@ -350,6 +350,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     /** Opening deal (null = not dealing): when it began, uptime ms. */
     private var dealStart: Long? = null
     private var dealOwnLanded = Int.MAX_VALUE
+    private var dealSounded = 0
     private var dealOwnFlight = -1f
     private val dealTick = object : Runnable {
         override fun run() {
@@ -362,6 +363,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             duelView.oppDealFlight = DealTimeline.flight(ms, rival)
             val ownMs = DealTimeline.ownClock(ms, rival)
             dealOwnLanded = if (ownMs < 0) 0 else DealTimeline.landed(ownMs, own)
+            // One `card_move` per card that lands (0.32 s clip, 0.4 s per card).
+            val landedNow = duelView.oppDealLanded + dealOwnLanded
+            if (landedNow in (dealSounded + 1)..(rival + own)) audioDirector.playCue("internal/card_move.wav")
+            dealSounded = minOf(landedNow, rival + own)
             dealOwnFlight = DealTimeline.flight(ownMs, own)
             duelView.invalidate()
             st?.let { applyDealToHandStrip() }
@@ -376,6 +381,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     /** Hides the hands now and deals them after the lettering. */
     private fun beginDeal() {
         dealStart = null
+        dealSounded = 0
         duelView.oppDealLanded = 0
         duelView.oppDealFlight = -1f
         dealOwnLanded = 0
@@ -3187,6 +3193,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             }
         }
         if (!armed) return
+        audioDirector.playCue("internal/card_open.wav")  // the card turning over
         mainHandler.removeCallbacks(cardFlipTick)
         mainHandler.removeCallbacks(fusionFxTick)
         mainHandler.removeCallbacks(destroyFxTick)
