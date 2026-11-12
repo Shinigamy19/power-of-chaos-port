@@ -1139,16 +1139,17 @@ void Duel::resolve_attack_damage(int attacker, int my_zone, int opponent_zone) {
     PlayerState &target_side = players_[target_player];
     auto &target_slot = target_side.monster_zones[opponent_zone];
 
-    // T4b-3 era-2003 flip-on-attack: attacking a SET monster flips it
-    // face-up into ATTACK position BEFORE any stat comparison and resolves
-    // its OnFlipSelf effect right away (same inline resolution as a flip
-    // summon, no window). The battle below then compares ATK vs ATK -
-    // whatever the card's real DEF says. (A direct attack never reaches
+    // Flip-on-attack (verified against the original's footage): attacking a
+    // SET monster flips it face-up in DEFENSE position BEFORE any stat
+    // comparison and resolves its OnFlipSelf effect right away (same inline
+    // resolution as a flip summon, no window). The battle below then
+    // applies the defense rules (ATK vs DEF). (A direct attack never reaches
     // this branch; resume_pending_attack shares this path by design, so an
     // attack delayed by a trigger window flips the target at damage time.)
+    bool attacker_gone = false;
     if (target_slot->face_down) {
         target_slot->face_down = false;
-        target_slot->position = Position::Attack;
+        target_slot->position = Position::Defense;
         if (effects_ != nullptr) {
             const CardEffect *flip = effects_->find(target_slot->id);
             if (flip != nullptr && flip->timing == EffectTiming::OnFlipSelf) {
@@ -1158,14 +1159,17 @@ void Duel::resolve_attack_damage(int attacker, int my_zone, int opponent_zone) {
             }
         }
         // The flip effect may remove a combatant (Man-Eater Bug destroys
-        // the attacker, Hane-Hane returns it to the hand): re-read BOTH
-        // slots before touching stats. A missing combatant fizzles the
-        // battle with NO damage - the flip effect itself already resolved
-        // and any self-trigger it queued drains when the caller's action
-        // finishes (open_next_self_trigger, unchanged funnel).
+        // the attacker, Hane-Hane returns it to the hand). A missing target
+        // fizzles the battle; a missing attacker does not stop the flipped
+        // monster from taking the hit (attacker_gone, below). Any self-trigger
+        // the effect queued drains when the caller's action finishes
+        // (open_next_self_trigger, unchanged funnel).
         if (over_) return;
-        if (!attacker_side.monster_zones[my_zone].has_value()) return;
         if (!target_side.monster_zones[opponent_zone].has_value()) return;
+        // Original: the battle result still applies to the flipped monster
+        // even when its effect removed the attacker (Man-Eater Bug dies to
+        // the attack AND takes the attacker with it).
+        attacker_gone = !attacker_side.monster_zones[my_zone].has_value();
     }
 
     const bool target_defense =
@@ -1174,7 +1178,7 @@ void Duel::resolve_attack_damage(int attacker, int my_zone, int opponent_zone) {
         const int target_def = target_slot->props.def();
         if (attacker_atk > target_def) {
             destroy_monster(target_player, opponent_zone);
-        } else if (attacker_atk < target_def) {
+        } else if (attacker_atk < target_def && !attacker_gone) {
             // Nobody is destroyed: the ATTACKER's controller pays the gap
             // (user rule: 1500 ATK into 2000 DEF costs 500 life points).
             attacker_side.life_points -= (target_def - attacker_atk);

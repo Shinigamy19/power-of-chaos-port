@@ -64,6 +64,7 @@ Duel make_duel(std::vector<CardInstance> extras,
     extras.insert(extras.end(), deck.begin(), deck.end());
     DuelConfig config;
     config.shuffle_decks = false;
+    config.first_player_skips_draw = true;  // fixtures assume a 5-card opener hand
     Duel duel(extras, std::vector<CardInstance>(40, monster(2, 1000, 1000)),
               config, 1234);
     duel.set_fusion_table(&table());

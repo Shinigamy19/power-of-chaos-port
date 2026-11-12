@@ -72,7 +72,7 @@ struct DuelConfig {
     // Assumption (documented in the ODD log): the first player skips their
     // opening draw, matching the movie-era Power of Chaos presentation.
     // Kept as a rule flag so evidence can flip it without API changes.
-    bool first_player_skips_draw{true};
+    bool first_player_skips_draw{false};  // original: the opener draws too
     // Deterministic decks for tests and simulations (order = top first).
     bool shuffle_decks{true};
     // T11b / S11.6: the rock-paper-scissors winner decides who opens the

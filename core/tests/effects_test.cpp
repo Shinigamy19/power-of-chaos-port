@@ -114,6 +114,7 @@ Duel make_duel(std::vector<CardInstance> d1, std::vector<CardInstance> d2,
                const EffectTable *effects, std::uint32_t seed = 1234) {
     DuelConfig config;
     config.shuffle_decks = false;  // deterministic: extras lead the deck
+    config.first_player_skips_draw = true;  // fixtures assume a 5-card opener hand
     Duel duel(std::move(d1), std::move(d2), config, seed, effects);
     duel.start();
     return duel;
@@ -1731,12 +1732,12 @@ TEST(attack_into_a_set_flip_monster_flips_resolves_then_battles_and_queues) {
     CHECK_EQ(duel.attack(1, 0), ActionError::None);
     // T74: the attacked set Bug's flip effect is logged for its controller.
     check_last_activation(duel, 1, 1, kManEaterBug, Duel::ActivationKind::Flip, 0);
-    // The flipped Bug died in battle to 1400 > 450, and the damage used
-    // the REAL ATK (the old DEF rule would have dealt none: 600 def).
+    // The flipped Bug sits in DEFENSE (600 DEF) and dies to the 1400
+    // attacker; defense deals no life point damage.
     CHECK(!duel.monster_slot(1, 0).has_value());
     CHECK_EQ(duel.player(1).graveyard.size(), 1u);
     CHECK_EQ(duel.player(1).graveyard[0].id, kManEaterBug);
-    CHECK_EQ(duel.player(1).life_points, 8000 - 950);         // 1400 - 450
+    CHECK_EQ(duel.player(1).life_points, 8000);
     // Sangan was destroyed by the FLIP effect BEFORE the damage step
     // (it was the strongest body; the 1400 attacker survived it).
     CHECK(!duel.monster_slot(0, 0).has_value());
@@ -1762,6 +1763,31 @@ TEST(attack_into_a_set_flip_monster_flips_resolves_then_battles_and_queues) {
     CHECK_EQ(duel.player(0).hand.size(), hand_before + 1);    // the search
     CHECK_EQ(duel.player(0).deck.size(), deck_before - 1);
     CHECK_EQ(duel.player(0).graveyard.size(), 1u);            // Sangan stays
+}
+
+TEST(man_eater_bug_set_dies_to_the_attack_and_its_flip_still_takes_the_attacker) {
+    // Original footage: the lone attacker (1600) hits the set Bug (DEF 600);
+    // the Bug flips in defense, its effect destroys the attacker, and the
+    // Bug is destroyed by the attack too - both end in the graveyard.
+    std::vector<CardInstance> d1 = {vanilla(9660, 1600, 1000)};
+    d1.insert(d1.end(), 39, vanilla(1, 1000, 1000));
+    std::vector<CardInstance> d2 = {vanilla(kManEaterBug, 450, 600)};
+    d2.insert(d2.end(), 39, vanilla(2, 1000, 1000));
+    Duel duel = make_duel(std::move(d1), std::move(d2), &test_table());
+    CHECK_EQ(duel.normal_summon(0, Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_monster(0, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // P1 passes (turn 3 is P0's)
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK(!duel.monster_slot(0, 0).has_value());  // attacker destroyed by the flip
+    CHECK(!duel.monster_slot(1, 0).has_value());  // Bug destroyed by the attack
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(1).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(0).life_points, 8000);
+    CHECK_EQ(duel.player(1).life_points, 8000);
 }
 
 // ------------------------------------------- T4b-4: era spells/traps batch 2

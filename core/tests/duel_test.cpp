@@ -41,6 +41,7 @@ Duel make_duel(std::vector<CardInstance> d1, std::vector<CardInstance> d2,
                uint32_t seed = 1234) {
     DuelConfig config;
     config.shuffle_decks = false;  // deterministic: extras lead the deck
+    config.first_player_skips_draw = true;  // fixtures assume a 5-card opener hand
     Duel duel(std::move(d1), std::move(d2), config, seed);
     duel.start();
     return duel;
@@ -395,7 +396,7 @@ TEST(flip_summon_is_legal_once_and_never_the_turn_the_monster_was_set) {
 // T4b-3: attacking a SET monster flips it face-up into ATTACK position and
 // the battle then compares ATK vs ATK (era 2003), whatever the target's
 // real DEF says. One fresh deterministic duel per battle outcome.
-TEST(attack_on_a_face_down_target_flips_it_and_compares_attack_vs_attack) {
+TEST(attack_on_a_face_down_target_flips_it_in_defense_and_applies_the_defense_rules) {
     auto battle = [](int attacker_atk, int target_atk, int target_def,
                      std::uint16_t attacker_id, std::uint16_t target_id) {
         Duel duel = make_duel(
@@ -414,51 +415,62 @@ TEST(attack_on_a_face_down_target_flips_it_and_compares_attack_vs_attack) {
         CHECK_EQ(duel.attack(0, 0), ActionError::None);
         return duel;
     };
-    // (a) attacker wins: 2000 vs set 1500/500 -> destroyed AND the
-    // difference in ATK reaches life points (the old DEF rule dealt none).
+    // (a) attacker wins: 2000 vs set 1500/500 -> the set monster flips in
+    // DEFENSE and its 500 DEF loses: destroyed, NO life points lost.
     {
         Duel duel = battle(2000, 1500, 500, 9201, 9211);
         CHECK(!duel.monster_slot(1, 0).has_value());      // target destroyed
-        CHECK_EQ(duel.player(1).life_points, 8000 - 500);  // 2000 - 1500
+        CHECK_EQ(duel.player(1).life_points, 8000);        // defense: no damage
         CHECK(duel.monster_slot(0, 0).has_value());        // attacker alive
         CHECK(duel.monster_slot(0, 0)->attacked_this_turn);
+        CHECK_EQ(duel.player(0).life_points, 8000);
         CHECK_EQ(duel.player(0).graveyard.size(), 0u);
         CHECK_EQ(duel.player(1).graveyard.size(), 1u);
     }
-    // (b) attacker loses: 1000 vs set 2400/2000 -> attacker destroyed with
-    // the ATK difference (1400, not the DEF difference 1000) and the
-    // target SURVIVES flipped face-up in attack position.
+    // (b) attacker loses: 1000 vs set 2400/2000 -> nobody is destroyed, the
+    // attacker's controller pays the DEF gap (1000) and the target stays
+    // flipped face-up in DEFENSE.
     {
         Duel duel = battle(1000, 2400, 2000, 9202, 9212);
-        CHECK(!duel.monster_slot(0, 0).has_value());      // attacker destroyed
-        CHECK_EQ(duel.player(0).life_points, 8000 - 1400);
-        CHECK(duel.monster_slot(1, 0).has_value());       // target survived
-        CHECK(!duel.monster_slot(1, 0)->face_down);       // FLIPPED face-up
-        CHECK(duel.monster_slot(1, 0)->position == Position::Attack);
+        CHECK(duel.monster_slot(0, 0).has_value());        // attacker alive
+        CHECK_EQ(duel.player(0).life_points, 8000 - 1000);  // 2000 - 1000
+        CHECK(duel.monster_slot(1, 0).has_value());        // target survived
+        CHECK(!duel.monster_slot(1, 0)->face_down);        // FLIPPED face-up
+        CHECK(duel.monster_slot(1, 0)->position == Position::Defense);
         CHECK_EQ(duel.monster_slot(1, 0)->id, 9212);
         CHECK_EQ(duel.player(1).life_points, 8000);
     }
-    // (c) equal ATK: BOTH are destroyed and no damage is dealt (the old
-    // DEF rule would have killed only the attacker and dealt 500).
+    // (c) ATK equal to DEF: nothing happens (1500 vs set 1000/1500).
     {
-        Duel duel = battle(1500, 1500, 2000, 9203, 9213);
-        CHECK(!duel.monster_slot(0, 0).has_value());
-        CHECK(!duel.monster_slot(1, 0).has_value());
+        Duel duel = battle(1500, 1000, 1500, 9203, 9213);
+        CHECK(duel.monster_slot(0, 0).has_value());
+        CHECK(duel.monster_slot(1, 0).has_value());
         CHECK_EQ(duel.player(0).life_points, 8000);
         CHECK_EQ(duel.player(1).life_points, 8000);
-        CHECK_EQ(duel.player(0).graveyard.size(), 1u);
-        CHECK_EQ(duel.player(1).graveyard.size(), 1u);
+        CHECK_EQ(duel.player(0).graveyard.size(), 0u);
+        CHECK_EQ(duel.player(1).graveyard.size(), 0u);
     }
-    // (d) the destruction DIRECTION flips: 1800 vs set 1000/2500 -> the
-    // target dies for 800 (the old DEF rule destroyed the attacker for
-    // 700 instead).
+    // (d) the target's ATK is irrelevant in defense: 1800 vs set 3000/1000
+    // -> destroyed, no damage to anyone.
     {
-        Duel duel = battle(1800, 1000, 2500, 9204, 9214);
-        CHECK(!duel.monster_slot(1, 0).has_value());      // target destroyed
-        CHECK_EQ(duel.player(1).life_points, 8000 - 800);  // 1800 - 1000
-        CHECK(duel.monster_slot(0, 0).has_value());        // attacker alive
+        Duel duel = battle(1800, 3000, 1000, 9204, 9214);
+        CHECK(!duel.monster_slot(1, 0).has_value());
+        CHECK_EQ(duel.player(1).life_points, 8000);
+        CHECK(duel.monster_slot(0, 0).has_value());
         CHECK_EQ(duel.player(0).life_points, 8000);
     }
+}
+
+TEST(the_opening_player_draws_on_the_first_turn_by_default) {
+    DuelConfig config;
+    config.shuffle_decks = false;
+    Duel duel(uniform_deck(1, 40, 1000, 1000), uniform_deck(2, 40, 1000, 1000),
+              config, 1234);
+    duel.start();
+    CHECK_EQ(duel.current_player(), 0);
+    CHECK_EQ(duel.player(0).hand.size(), 6u);  // 5 + the opener's draw
+    CHECK_EQ(duel.player(0).deck.size(), 34u);
+    CHECK_EQ(duel.player(1).hand.size(), 5u);
 }
 
 // ------------------------------------------------ T4b-3: Main Phase 2
@@ -538,6 +550,7 @@ TEST(flip_summon_is_also_legal_in_main_phase_2) {
 TEST(duel_starting_player_seat_one_opens_the_duel_and_skips_their_draw) {
     DuelConfig config;
     config.shuffle_decks = false;  // deterministic
+    config.first_player_skips_draw = true;  // fixtures assume a 5-card opener hand
     config.starting_player = 1;
     Duel duel(uniform_deck(1, 40, 1000, 1000),
               uniform_deck(2, 40, 1000, 1000), config, 1234);
@@ -562,6 +575,7 @@ TEST(duel_starting_player_seat_one_opens_the_duel_and_skips_their_draw) {
 TEST(duel_starting_player_values_other_than_seat_one_start_seat_zero) {
     DuelConfig config;
     config.shuffle_decks = false;
+    config.first_player_skips_draw = true;  // fixtures assume a 5-card opener hand
     config.starting_player = 5;  // normalized: only 1 selects seat 1
     Duel duel(uniform_deck(1, 40, 1000, 1000),
               uniform_deck(2, 40, 1000, 1000), config, 1234);
@@ -585,9 +599,9 @@ TEST(fusion_deck_stays_out_of_the_main_deck_and_survives_start) {
     duel.start();
 
     // Nothing was drawn out of it and it was not shuffled into the deck:
-    // 40 main cards minus the opening hand of five.
-    CHECK_EQ(duel.player(0).deck.size(), 35u);
-    CHECK_EQ(duel.player(0).hand.size(), 5u);
+    // 40 main cards minus the opening hand of five and the opener's draw.
+    CHECK_EQ(duel.player(0).deck.size(), 34u);
+    CHECK_EQ(duel.player(0).hand.size(), 6u);
     CHECK_EQ(duel.player(0).fusion_deck.size(), 3u);
     CHECK_EQ(duel.player(0).fusion_deck[0].id, static_cast<uint16_t>(408));
     CHECK_EQ(duel.player(0).fusion_deck[1].id, static_cast<uint16_t>(409));
@@ -607,6 +621,7 @@ TEST(fusion_deck_stays_out_of_the_main_deck_and_survives_start) {
 TEST(fusion_deck_is_installed_per_seat) {
     DuelConfig config;
     config.shuffle_decks = false;
+    config.first_player_skips_draw = true;  // fixtures assume a 5-card opener hand
     Duel duel(uniform_deck(1, 40, 1000, 1000),
               uniform_deck(2, 40, 1000, 1000), config, 1234);
     duel.set_fusion_deck(0, {vanilla(408, 2800, 2800)});
@@ -620,6 +635,7 @@ TEST(fusion_deck_is_installed_per_seat) {
 TEST(fusion_deck_rejects_an_out_of_range_seat) {
     DuelConfig config;
     config.shuffle_decks = false;
+    config.first_player_skips_draw = true;  // fixtures assume a 5-card opener hand
     Duel duel(uniform_deck(1, 40, 1000, 1000),
               uniform_deck(2, 40, 1000, 1000), config, 1234);
     // A seat index outside 0..1 is ignored instead of writing out of bounds

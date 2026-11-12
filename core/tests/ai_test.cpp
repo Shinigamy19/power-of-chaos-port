@@ -135,6 +135,7 @@ Duel make_duel(std::vector<CardInstance> d1, std::vector<CardInstance> d2,
                std::uint32_t seed = 1234) {
     DuelConfig config;
     config.shuffle_decks = false;  // deterministic: extras lead the deck
+    config.first_player_skips_draw = true;  // fixtures assume a 5-card opener hand
     Duel duel(std::move(d1), std::move(d2), config, seed, &test_table());
     duel.start();
     return duel;
@@ -156,6 +157,7 @@ Duel make_fusion_duel(std::vector<CardInstance> extras,
     extras.insert(extras.end(), deck.begin(), deck.end());
     DuelConfig config;
     config.shuffle_decks = false;  // deterministic: extras lead the hand
+    config.first_player_skips_draw = true;  // fixtures assume a 5-card opener hand
     Duel duel(extras, uniform_deck(2, 40, 1000, 1000), config, 1234,
               &test_table());
     duel.set_fusion_table(&fusion_table());
@@ -1576,7 +1578,7 @@ TEST(ai_magic_cylinder_declines_below_level4_or_a_won_battle) {
         CHECK(duel.player(1).spell_trap_zones[0].has_value());  // Cylinder
         CHECK_EQ(duel.player(1).spell_trap_zones[0]->id, kMagicCylinder);
         CHECK_EQ(duel.player(0).life_points, 8000);  // battle ran instead
-        CHECK_EQ(duel.player(1).life_points, 8000 - 1100);  // 2000 - 900
+        CHECK_EQ(duel.player(1).life_points, 8000);  // defense: no damage
         CHECK(!duel.monster_slot(1, 0).has_value());  // our body died
         CHECK_EQ(duel.player(1).graveyard.size(), 1u);
         CHECK_EQ(duel.player(1).graveyard[0].id, 9370);
@@ -1584,8 +1586,8 @@ TEST(ai_magic_cylinder_declines_below_level4_or_a_won_battle) {
     }
     // (b) level 5 but the AI's target would WIN the battle (2500 def vs a
     // 2000 attacker, pre-flip evaluation): not threatening - decline and
-    // keep the trap set. (The engine then flips the body and its REAL 1000
-    // ATK loses the battle - the documented pre-flip AI evaluation.)
+    // keep the trap set. (The engine then flips the body in DEFENSE: its
+    // 2500 DEF holds and the attacker's controller pays the gap.)
     {
         std::vector<CardInstance> d2 = {trap(kMagicCylinder),
                                         vanilla(9380, 1000, 2500)};
@@ -1612,9 +1614,9 @@ TEST(ai_magic_cylinder_declines_below_level4_or_a_won_battle) {
         CHECK(!duel.trigger_window_open());
         CHECK(duel.player(1).spell_trap_zones[0].has_value());  // Cylinder
         CHECK_EQ(duel.player(1).spell_trap_zones[0]->id, kMagicCylinder);
-        CHECK_EQ(duel.player(0).life_points, 8000);  // battle loss, no burn
-        CHECK_EQ(duel.player(1).life_points, 8000 - 1000);  // 2000 - 1000
-        CHECK(!duel.monster_slot(1, 0).has_value());  // flipped body died
+        CHECK_EQ(duel.player(0).life_points, 8000 - 500);  // 2500 - 2000
+        CHECK_EQ(duel.player(1).life_points, 8000);
+        CHECK(duel.monster_slot(1, 0).has_value());  // flipped body survived
     }
 }
 
