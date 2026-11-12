@@ -76,6 +76,13 @@ class DuelStateParseTest {
     }
 
     @Test
+    fun `rescue pool defaults to empty and parses the ids of the monsters destroyed in battle`() {
+        assertEquals(emptyList<Int>(), DuelState.parse(sample).canAct.rescuePool)
+        val withPool = sample.replace("\"end_turn\":true}", "\"end_turn\":true,\"rescue_pool\":[10,20]}")
+        assertEquals(listOf(10, 20), DuelState.parse(withPool).canAct.rescuePool)
+    }
+
+    @Test
     fun `parses every documented field`() {
         val s = DuelState.parse(sample)
         assertEquals("battle", s.phase)

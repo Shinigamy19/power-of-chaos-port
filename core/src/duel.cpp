@@ -225,6 +225,19 @@ void Duel::sweep_circles() {
     recompute_terrain();
 }
 
+std::vector<std::uint16_t> Duel::rescue_candidates(int player) const {
+    std::vector<std::uint16_t> out;
+    std::vector<std::uint16_t> grave;
+    for (const auto &card : players_[player].graveyard) grave.push_back(card.id);
+    for (const std::uint16_t id : battle_dead_[player]) {
+        const auto it = std::find(grave.begin(), grave.end(), id);
+        if (it == grave.end()) continue;
+        grave.erase(it);
+        out.push_back(id);
+    }
+    return out;
+}
+
 void Duel::apply_monster_lock(int owner, int side, int zone) {
     if (!players_[side].monster_zones[zone].has_value() || effects_ == nullptr) return;
     for (auto &source : players_[owner].monster_zones) {
@@ -430,7 +443,12 @@ ActionError Duel::activate_monster_effect(int zone, int choice) {
     for (const Operation &op : effect->ops) {
         if (op.kind == OpKind::OfferOwnMonsters) count = op.param;
     }
-    if (choice != 0) {
+    const bool rescue = !effect->ops.empty() && effect->ops.front().kind == OpKind::RescueBattleDead;
+    if (rescue && choice != 0 &&
+        static_cast<std::size_t>(choice) > rescue_candidates(current_).size()) {
+        return ActionError::InvalidTarget;
+    }
+    if (choice != 0 && !rescue) {
         const std::uint32_t mask = static_cast<std::uint32_t>(choice - 1);
         int present = 0;
         int bits = 0;
@@ -1429,9 +1447,9 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
             }
             case OpKind::LockOpponentMonster: {
                 const int side = 1 - owner;
-                int best = -1;
+                int best = effect_choice_ != 0 ? effect_choice_ - 1 : -1;
                 int best_atk = -1;
-                for (int z = 0; z < 5; ++z) {
+                for (int z = 0; z < 5 && best < 0; ++z) {
                     const auto &slot = players_[side].monster_zones[z];
                     if (slot.has_value() && slot->props.atk() > best_atk) {
                         best_atk = slot->props.atk();
@@ -1444,14 +1462,17 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
             case OpKind::RescueBattleDead: {
                 PlayerState &state = players_[owner];
                 if (effect_zone_ < 0 || !state.monster_zones[effect_zone_].has_value()) break;
-                // The monster to bring back: the last one destroyed in battle that
-                // is still in the graveyard.
-                auto grave = state.graveyard.end();
-                for (auto id = battle_dead_[owner].rbegin();
-                     id != battle_dead_[owner].rend() && grave == state.graveyard.end(); ++id) {
-                    grave = std::find_if(state.graveyard.begin(), state.graveyard.end(),
-                                         [&](const CardInstance &c) { return c.id == *id; });
-                }
+                // The monster to bring back: the one the player picked from the list of
+                // those destroyed in battle this turn (0 = the last).
+                const std::vector<std::uint16_t> candidates = rescue_candidates(owner);
+                if (candidates.empty()) break;
+                const std::size_t pick =
+                    effect_choice_ != 0 && static_cast<std::size_t>(effect_choice_) <= candidates.size()
+                        ? static_cast<std::size_t>(effect_choice_ - 1)
+                        : candidates.size() - 1;
+                const std::uint16_t wanted = candidates[pick];
+                auto grave = std::find_if(state.graveyard.begin(), state.graveyard.end(),
+                                          [&](const CardInstance &c) { return c.id == wanted; });
                 if (grave == state.graveyard.end()) break;
                 CardInstance rescued = *grave;
                 state.graveyard.erase(grave);
@@ -1992,17 +2013,9 @@ bool Duel::requirement_met(int player, const EffectRequirement &req) const {
         count_monsters(player) + count_monsters(other) < req.any_monsters) {
         return false;
     }
-    if (req.battle_dead_own > 0) {
-        int rescued = 0;
-        for (const std::uint16_t id : battle_dead_[player]) {
-            for (const auto &card : players_[player].graveyard) {
-                if (card.id == id) {
-                    ++rescued;
-                    break;
-                }
-            }
-        }
-        if (rescued < req.battle_dead_own) return false;
+    if (req.battle_dead_own > 0 &&
+        static_cast<int>(rescue_candidates(player).size()) < req.battle_dead_own) {
+        return false;
     }
     if (req.any_gy_monsters > 0) {
         int gy = 0;
@@ -2328,7 +2341,7 @@ ActionError Duel::resolve_trigger_window() {
     return ActionError::None;
 }
 
-ActionError Duel::activate_self_trigger() {
+ActionError Duel::activate_self_trigger(int choice) {
     if (over_) return ActionError::DuelOver;
     // No window -> wrong timing (same contract as activate_set_trap).
     if (!window_.open) return ActionError::WrongPhase;
@@ -2351,9 +2364,21 @@ ActionError Duel::activate_self_trigger() {
     // The destroyed card sits in `trigger.player`'s GY and the window has
     // blocked every action since it was queued, so it cannot have left.
     // Effects of this timing run AFTER the destruction completed.
+    // Original handler 0x558750 (filter 0x54fc20): the designated monster is one
+    // of the OPPONENT's, picked by the player; 0 keeps the automatic pick.
+    if (choice != 0 && !effect->ops.empty() && effect->ops.front().kind == OpKind::LockOpponentMonster) {
+        const int zone = choice - 1;
+        if (zone < 0 || zone >= 5 || !players_[1 - trigger.player].monster_zones[zone].has_value()) {
+            return ActionError::InvalidTarget;  // the window stays open
+        }
+    } else {
+        choice = 0;
+    }
     log_activation(trigger.player, trigger.id, ActivationKind::Self, -1);
     effect_source_id_ = trigger.id;
+    effect_choice_ = choice;
     resolve_effect(trigger.player, *effect);
+    effect_choice_ = 0;
     effect_source_id_ = 0;
     self_triggers_.erase(self_triggers_.begin());
     window_ = TriggerWindow{};
@@ -2408,6 +2433,10 @@ ActionError Duel::choose_flip_target(int choice) {
         if (code >= 0 && code < 10 && side == owner &&
             (effect->timing == EffectTiming::OnToAttackSelf ||
              effect->timing == EffectTiming::OnToDefenseSelf)) {
+            return ActionError::InvalidTarget;
+        }
+        // Dark-Eyes Illusionist (filter 0x54fc20): only the opponent's monsters.
+        if (effect->ops.front().kind == OpKind::LockOpponentMonster && side == owner) {
             return ActionError::InvalidTarget;
         }
         const bool present =

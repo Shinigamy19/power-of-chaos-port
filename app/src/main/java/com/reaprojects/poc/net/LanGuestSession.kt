@@ -65,7 +65,7 @@ class LanGuestSession(
 
     override fun resolveWindow() = act(DuelController.KIND_RESOLVE_WINDOW, 0, 0)
 
-    override fun activateSelf() = act(DuelController.KIND_ACTIVATE_SELF, 0, 0)
+    override fun activateSelf(choice: Int) = act(DuelController.KIND_ACTIVATE_SELF, 0, choice)
 
     override fun activateSet(zone: Int) = act(DuelController.KIND_ACTIVATE_SET, zone, 0)
 

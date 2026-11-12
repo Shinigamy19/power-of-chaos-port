@@ -1447,7 +1447,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 clearSelection()
             }
             PopupPresenter.ACTION_RESOLVE_WINDOW -> controller.resolveWindow()
-            PopupPresenter.ACTION_ACTIVATE_SELF -> controller.activateSelf()
+            PopupPresenter.ACTION_ACTIVATE_SELF -> activateSelfWindow()
             // S21.2: Polymerization opens the chooser of the fusions the
             // ENGINE reports as legal right now.
             FusionPresenter.ACTION_FUSION -> showFusionChooser()
@@ -1464,7 +1464,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 }
                 exitModes()
             }
-            else -> if (handleRitualRow(item.id)) {
+            else -> if (handleRitualRow(item.id) || handleRescueRow(item.id)) {
                 // a Tribute of a ritual spell
             } else if (item.id.startsWith("$ACTION_ACTIVATE_SET:")) {
                 controller.activateSet(item.id.substringAfterLast(':').toInt())
@@ -1618,7 +1618,42 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private fun onActivateMonsterClicked(zone: Int) {
         val st = state ?: return
         val count = st.canAct.monsterActivatable[zone] ?: return
+        if (count == 0 && st.canAct.rescuePool.isNotEmpty()) {
+            // A rescue monster: choose which destroyed monster comes back.
+            popupMonsterZone = -1
+            originalDialog.showMessage(DialogText.DESIGNATE_TARGET) {
+                showPopup(
+                    FrameRect(300f, 240f, 480f, 360f),
+                    RescuePickPresenter.rows(zone, st.canAct.rescuePool) { id -> catalogById[id]?.name ?: "#$id" },
+                )
+            }
+            return
+        }
         pickOfferedMonsters(zone, count, emptyList())
+    }
+
+    /** A popup row of the rescue chooser; true when [id] was one. */
+    private fun handleRescueRow(id: String): Boolean {
+        val (zone, index) = RescuePickPresenter.parse(id) ?: return false
+        controller.activateMonster(zone, RescuePickPresenter.choice(index))
+        return true
+    }
+
+    /** "Activar" in a summon/destroyed trigger window; Invitation to a Dark Sleep designates a target. */
+    private fun activateSelfWindow() {
+        val st = state ?: return
+        if (st.window.card == PickPresenter.INVITATION_TO_A_DARK_SLEEP_ID) {
+            val targets = FieldPick.monsters(st, own = false)
+            if (targets.isNotEmpty()) {
+                startFieldPick(
+                    FieldPick.Request(DialogText.DESIGNATE_TARGET, targets, cancelable = false, windowBound = true) { ref ->
+                        controller.activateSelf(1 + ref.zone)
+                    },
+                )
+                return
+            }
+        }
+        controller.activateSelf()
     }
 
     private fun pickOfferedMonsters(zone: Int, count: Int, picked: List<DuelFrame.ZoneRef>) {

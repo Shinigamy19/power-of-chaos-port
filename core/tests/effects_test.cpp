@@ -3902,3 +3902,70 @@ TEST(lady_panther_and_crimson_sentry_return_it_to_the_deck_top_or_bottom) {
     CHECK_EQ(sentry.activate_monster_effect(1), ActionError::None);
     CHECK_EQ(sentry.player(0).deck.back().id, 9902);
 }
+
+TEST(a_summon_lock_takes_the_zone_the_player_picked_and_only_a_rival_monster) {
+    Duel duel = lock_duel(monster_with(1332, Attribute::Dark, 4, 7, 1500, 1800),
+                          {vanilla(9901, 1800, 1000), vanilla(9903, 900, 1000)});
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9901), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9903), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 1332), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_self_trigger(1 + 4), ActionError::InvalidTarget);  // empty zone
+    CHECK(duel.trigger_window_open());
+    CHECK_EQ(duel.activate_self_trigger(1 + 1), ActionError::None);           // the weaker one
+    CHECK(duel.monster_slot(1, 1)->attack_locked);
+    CHECK(!duel.monster_slot(1, 0)->attack_locked);
+}
+
+TEST(dark_eyes_illusionist_cannot_designate_its_own_side_when_the_player_chooses) {
+    std::vector<CardInstance> d0 = {monster_with(729, Attribute::Dark, 3, 5, 0, 1400),
+                                    vanilla(9902, 500, 500)};
+    d0.insert(d0.end(), 38, spell(9990));
+    std::vector<CardInstance> d1 = {vanilla(9901, 1800, 1000)};
+    d1.insert(d1.end(), 39, spell(9991));
+    DuelConfig config;
+    config.shuffle_decks = false;
+    config.first_player_skips_draw = true;
+    config.choose_flip_targets = true;
+    Duel duel(std::move(d0), std::move(d1), config, 1234, &test_table());
+    duel.start();
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 729), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9901), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9902), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::None);  // flip: the owner picks
+    CHECK_EQ(duel.choose_flip_target(1 + 1), ActionError::InvalidTarget);  // own zone 1
+    CHECK_EQ(duel.choose_flip_target(1 + 5 + 0), ActionError::None);       // rival zone 0
+    CHECK(duel.monster_slot(1, 0)->attack_locked);
+    CHECK(!duel.monster_slot(0, 1)->attack_locked);
+}
+
+TEST(a_rescue_monster_returns_the_monster_the_player_picked_among_those_that_died) {
+    std::vector<CardInstance> d0 = {vanilla(9902, 500, 500), vanilla(9904, 400, 400),
+                                    monster_with(1444, Attribute::Light, 4, 15, 850, 2000)};
+    d0.insert(d0.end(), 37, spell(9990));
+    std::vector<CardInstance> d1 = {vanilla(9901, 3000, 1000), vanilla(9905, 3000, 1000)};
+    d1.insert(d1.end(), 38, spell(9991));
+    Duel duel = make_duel(std::move(d0), std::move(d1), &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 1444), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9901), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9902), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9904), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(1, 0), ActionError::None);  // 9902 dies
+    CHECK_EQ(duel.attack(2, 0), ActionError::None);  // 9904 dies into the same 3000 monster
+    CHECK_EQ(duel.enter_main2(), ActionError::None);
+    CHECK_EQ(duel.rescue_candidates(0), (std::vector<std::uint16_t>{9902, 9904}));
+    CHECK_EQ(duel.activate_monster_effect(0, 1 + 2), ActionError::InvalidTarget);  // only two died
+    CHECK_EQ(duel.activate_monster_effect(0, 1 + 0), ActionError::None);           // the first: 9902
+    CHECK(hand_index(duel, 0, 9902) != static_cast<std::size_t>(-1));
+    CHECK(hand_index(duel, 0, 9904) == static_cast<std::size_t>(-1));
+}

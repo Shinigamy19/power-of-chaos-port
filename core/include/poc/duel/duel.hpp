@@ -443,7 +443,13 @@ public:
     // no zone/player argument because the window names the single eligible
     // trigger). Returns NoEffect when no such window is open, and
     // WrongPhase when no window is open at all.
-    ActionError activate_self_trigger();
+    // `choice` (0 = automatic) names the target of a summon trigger that needs one:
+    // Invitation to a Dark Sleep takes 1 + the rival's monster zone.
+    ActionError activate_self_trigger(int choice = 0);
+    // Rescue monsters: ids of the monsters destroyed in battle this turn that are
+    // still in `player`'s graveyard, oldest first; `activate_monster_effect`'s
+    // choice 1 + i names one of them (0 = the last).
+    std::vector<std::uint16_t> rescue_candidates(int player) const;
 
     // Answer the OPEN OnFlipSelf window (config.choose_flip_targets): the
     // window owner names the monster the flip effect hits. `choice` is

@@ -873,6 +873,14 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
                     ? "[" + std::to_string(ritual->level) + "," + std::to_string(ritual->monster) + "]"
                     : "[]";
     }
+    json += "]";
+    // Monsters destroyed in battle this turn that a rescue monster may bring back.
+    json += ",\"rescue_pool\":[";
+    const std::vector<std::uint16_t> rescue_pool = duel.rescue_candidates(viewer);
+    for (std::size_t i = 0; i < rescue_pool.size(); ++i) {
+        if (i > 0) json += ",";
+        json += std::to_string(rescue_pool[i]);
+    }
     json += "]}}";
 }
 
@@ -951,7 +959,7 @@ Java_com_reaprojects_poc_engine_NativeEngine_action(JNIEnv *env, jobject /* this
         error = duel.activate_set_trap(a, static_cast<int>(b));
     } else if (k == "activate_self") {
         // T120: the window owner activates the queued destroyed-card effect.
-        error = duel.activate_self_trigger();
+        error = duel.activate_self_trigger(static_cast<int>(b));  // b = chosen target (summon locks)
     } else if (k == "activate_monster") {
         // A face-up monster's field effect (a = own zone, b = 1 + mask of the monsters offered).
         error = duel.activate_monster_effect(a, static_cast<int>(b));

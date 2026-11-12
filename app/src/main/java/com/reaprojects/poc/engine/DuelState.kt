@@ -91,6 +91,8 @@ data class CanAct(
     val monsterActivatable: Map<Int, Int> = emptyMap(),
     /** Per own hand card: (level to offer, ritual monster id) for a ritual spell, null otherwise. */
     val handRitual: List<Pair<Int, Int>?> = emptyList(),
+    /** Ids of the monsters destroyed in battle this turn that a rescue monster can bring back. */
+    val rescuePool: List<Int> = emptyList(),
 ) {
     companion object {
         val NONE = CanAct()
@@ -244,6 +246,8 @@ data class DuelState(
                         val cells = (row as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }
                         if (cells != null && cells.size == 2) cells[0] to cells[1] else null
                     } ?: emptyList(),
+                    rescuePool = (canAct["rescue_pool"] as? List<*>)
+                        ?.mapNotNull { (it as? Number)?.toInt() } ?: emptyList(),
                 ),
             )
         }

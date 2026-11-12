@@ -134,7 +134,7 @@ class DuelController(
 
     override fun resolveWindow() = submit(KIND_RESOLVE_WINDOW, 0, 0)
 
-    override fun activateSelf() = submit(KIND_ACTIVATE_SELF, 0, 0)
+    override fun activateSelf(choice: Int) = submit(KIND_ACTIVATE_SELF, 0, choice)
 
     override fun activateSet(zone: Int) = submit(KIND_ACTIVATE_SET, zone, 0)
 
