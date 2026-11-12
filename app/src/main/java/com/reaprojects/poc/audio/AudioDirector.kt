@@ -54,9 +54,19 @@ class AudioDirector(
                     playSfx(bank.cueFor(event), SoundBank.Mapping.volumeFor(event))
                     if (event.direct) playSfx(bank.directAttackCue(), 1.0f)
                 }
+                is PocEvent.SpecialSummoned ->
+                    if (fusionInFlight) playCue("internal/fusion2.wav") else playSfx(bank.cueFor(event), 1.0f)
                 else -> playSfx(bank.cueFor(event), SoundBank.Mapping.volumeFor(event))
             }
         }
+    }
+
+    /** True while a fusion is being summoned: its summon sounds fusion2, not reborn. */
+    var fusionInFlight: Boolean = false
+
+    /** A bundle cue by relative path (`internal/ikenie.wav`), at full volume. */
+    fun playCue(relative: String) {
+        playSfx(bank.cue(relative), 1.0f)
     }
 
     /** One Exodia scene clip (`a`..`e`), at full volume. */

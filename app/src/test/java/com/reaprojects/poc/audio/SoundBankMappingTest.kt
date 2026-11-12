@@ -29,6 +29,7 @@ class SoundBankMappingTest {
         PocEvent.Damage(1, 800, direct = true),
         PocEvent.WindowOpen(0, "summon"),
         PocEvent.SpellActivated(0, 1010),
+        PocEvent.SpecialSummoned(0, 5, 1, false),
         PocEvent.DuelWon(0),
         PocEvent.DuelWon(1),
     )

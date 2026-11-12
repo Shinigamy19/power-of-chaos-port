@@ -76,6 +76,9 @@ class SoundBank(
     /** The duel-start chime, or null. */
     fun startCue(): File? = resolve(Mapping.DUEL_START_CUE)
 
+    /** Any bundle-relative cue (`internal/x.wav`), or null when absent. */
+    fun cue(relative: String): File? = resolve(relative)
+
     /** One of the five Exodia scene clips (`exodia_a..e`), or null. */
     fun exodiaCue(letter: Char): File? = resolve("internal/exodia_$letter.wav")
 
@@ -133,7 +136,11 @@ class SoundBank(
             // T74: CardActivated drives the activation FX only; a hand spell
             // already sounds through SpellActivated and trap/flip/self cues
             // are not mapped yet.
-            is PocEvent.MonsterSet, is PocEvent.SpellTrapSet, is PocEvent.SpecialSummoned,
+            // The original's effect player plays `reborn` for a summon by effect
+            // (`Yugi_Pc.exe` 0x43e817); a fusion plays fusion1/fusion2 instead
+            // (AudioDirector.fusionInFlight).
+            is PocEvent.SpecialSummoned -> Entry("internal/reborn.wav")
+            is PocEvent.MonsterSet, is PocEvent.SpellTrapSet,
             is PocEvent.CardActivated, is PocEvent.ControlChanged -> null
         }
 

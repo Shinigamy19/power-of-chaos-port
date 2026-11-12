@@ -1608,6 +1608,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         if (needed == 0) {
             controller.summonHand(selectedHandIndex, intArrayOf())
         } else {
+            audioDirector.playCue("internal/ikenie.wav")  // the tribute prompt's cue
             tributeNeeded = needed
             tributeAction = DuelController.KIND_SUMMON
             tributeMarks.clear()
@@ -1625,6 +1626,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         if (needed == 0) {
             controller.setMonster(selectedHandIndex, intArrayOf())
         } else {
+            audioDirector.playCue("internal/ikenie.wav")
             tributeNeeded = needed
             tributeAction = DuelController.KIND_SET_MONSTER
             tributeMarks.clear()
@@ -2063,7 +2065,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             duelBegun = true
             audioDirector.onDuelBegin()
         }
+        audioDirector.fusionInFlight = pendingFusionCards != null
         audioEvents.onState(state)
+        // Life gained (not lost) has its own cue in the original.
+        prevState?.let { before ->
+            if (state.lp[0] > before.lp[0] || state.lp[1] > before.lp[1]) audioDirector.playCue("internal/life_up.wav")
+        }
         if (state.over) audioDirector.onDuelEnd()
         // A life LOSS is paid like the original (the number holds still, then
         // the counter and the orb fall together); a finished duel shows it at once.
@@ -2878,6 +2885,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     }
 
     override fun onIllegal(kind: String, error: Int) {
+        audioDirector.playCue("internal/unable.wav")
         // S21.7: a rejected fusion must not leave a pending animation.
         if (pendingFusionCards != null) {
             pendingFusionCards = null
@@ -3119,6 +3127,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
     /** Starts the measured fusion effect over the zone the result lands in. */
     private fun startFusionFx(zone: Int, cards: List<Pair<Int, FrameRect>>) {
+        audioDirector.playCue("internal/fusion1.wav")
         val rect = DuelFrame.zoneRect(0, zone, monsterRow = true)
         fusionFx.start(
             SystemClock.uptimeMillis(),
