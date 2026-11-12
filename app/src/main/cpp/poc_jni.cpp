@@ -745,10 +745,16 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
                                    ? window->flip_card_id
                                    : window->self_card_id) +
                 ",\"zones\":[";
-        const std::vector<int> zones = duel.pending_triggers();
-        for (std::size_t i = 0; i < zones.size(); ++i) {
-            if (i > 0) json += ",";
-            json += std::to_string(zones[i]);
+        // A trap set this turn is a candidate for the engine but cannot be
+        // activated yet (TrapJustSet): do not offer it, or the player gets a
+        // window it cannot answer. With no zone left the host closes it.
+        bool first_zone = true;
+        for (const int zone : duel.pending_triggers()) {
+            const auto &slot = duel.player(window->owner).spell_trap_zones[zone];
+            if (slot.has_value() && slot->set_this_turn) continue;
+            if (!first_zone) json += ",";
+            first_zone = false;
+            json += std::to_string(zone);
         }
         json += "]}";
     } else {
