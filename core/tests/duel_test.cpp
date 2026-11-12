@@ -461,6 +461,35 @@ TEST(attack_on_a_face_down_target_flips_it_in_defense_and_applies_the_defense_ru
     }
 }
 
+TEST(drawing_the_fifth_exodia_piece_wins_the_duel_on_the_spot) {
+    // P1's opening hand holds four pieces (16..19) plus a filler; its first
+    // turn draw is the head (20).
+    std::vector<CardInstance> d2 = {vanilla(16, 200, 300), vanilla(17, 200, 300),
+                                    vanilla(18, 200, 300), vanilla(19, 200, 300),
+                                    vanilla(9300, 100, 100), vanilla(20, 1000, 1000)};
+    d2.insert(d2.end(), 34, vanilla(2, 1000, 1000));
+    Duel duel = make_duel(uniform_deck(1, 40, 1000, 1000), std::move(d2));
+    CHECK(!duel.over());  // the opening deal never wins by itself
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // P1 draws the head
+    CHECK(duel.over());
+    CHECK_EQ(duel.winner(), 1);
+    CHECK(duel.exodia_victory());
+    CHECK_EQ(duel.player(0).life_points, 8000);  // no damage involved
+    CHECK_EQ(duel.player(1).life_points, 8000);
+}
+
+TEST(four_exodia_pieces_do_not_win_and_a_normal_loss_is_not_an_exodia_victory) {
+    std::vector<CardInstance> d2 = {vanilla(16, 200, 300), vanilla(17, 200, 300),
+                                    vanilla(18, 200, 300), vanilla(19, 200, 300),
+                                    vanilla(9300, 100, 100), vanilla(9301, 100, 100)};
+    d2.insert(d2.end(), 34, vanilla(2, 1000, 1000));
+    Duel duel = make_duel(uniform_deck(1, 40, 1000, 1000), std::move(d2));
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK(!duel.over());
+    CHECK(!duel.exodia_victory());
+    CHECK_EQ(duel.winner(), -1);
+}
+
 TEST(the_opening_player_draws_on_the_first_turn_by_default) {
     DuelConfig config;
     config.shuffle_decks = false;

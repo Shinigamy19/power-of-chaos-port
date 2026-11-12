@@ -134,6 +134,9 @@ public:
     int current_player() const { return current_; }
     bool over() const { return over_; }
     int winner() const { return winner_; }  // -1 while the duel is running
+    // True when the duel ended because the winner held all five pieces of
+    // Exodia the Forbidden One in hand (the original plays its own scene).
+    bool exodia_victory() const { return exodia_victory_; }
 
     const PlayerState &player(int index) const { return players_[index]; }
     const std::optional<CardInstance> &monster_slot(int player, int zone) const {
@@ -398,7 +401,8 @@ private:
     };
 
     void begin_turn();
-    void draw_or_lose(int player);
+    void draw_or_lose(int player, bool check_exodia = true);
+    bool holds_all_exodia(int player) const;
     void clear_turn_flags(PlayerState &state);
     ActionError tribute_summon(std::size_t hand_index, Position position,
                                const std::vector<int> &tribute_zones,
@@ -453,6 +457,7 @@ private:
     bool opening_turn_{false};  // the opener's first turn: no attacks
     bool over_{false};
     int winner_{-1};
+    bool exodia_victory_{false};
     std::mt19937 rng_;
     const EffectTable *effects_{nullptr};
     // S21.2: the fusion recipes (non-owning, same contract as effects_).

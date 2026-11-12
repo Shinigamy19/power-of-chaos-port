@@ -52,8 +52,10 @@ void Duel::start() {
         }
     }
     // Opening hand: five cards each.
-    for (int i = 0; i < 5; ++i) draw_or_lose(0);
-    for (int i = 0; i < 5; ++i) draw_or_lose(1);
+    // The opening deal never wins by itself: a complete Exodia hand wins on
+    // the first real draw, like the original's scene (Draw Phase).
+    for (int i = 0; i < 5; ++i) draw_or_lose(0, false);
+    for (int i = 0; i < 5; ++i) draw_or_lose(1, false);
     if (over_) return;
     // T11b / S11.6: the RPS winner decides who opens. Normalized here so
     // every caller (JNI included) gets the same contract: only 1 selects
@@ -63,7 +65,26 @@ void Duel::start() {
     begin_turn();
 }
 
-void Duel::draw_or_lose(int player) {
+namespace {
+// Catalog ids of the five Forbidden One pieces (identical in every pack).
+constexpr std::uint16_t kExodiaPieces[5] = {16, 17, 18, 19, 20};
+}  // namespace
+
+bool Duel::holds_all_exodia(int player) const {
+    for (const std::uint16_t piece : kExodiaPieces) {
+        bool found = false;
+        for (const CardInstance &card : players_[player].hand) {
+            if (card.id == piece) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) return false;
+    }
+    return true;
+}
+
+void Duel::draw_or_lose(int player, bool check_exodia) {
     PlayerState &state = players_[player];
     if (state.deck.empty()) {
         over_ = true;
@@ -72,6 +93,11 @@ void Duel::draw_or_lose(int player) {
     }
     state.hand.push_back(state.deck.front());
     state.deck.erase(state.deck.begin());
+    if (check_exodia && holds_all_exodia(player)) {
+        over_ = true;
+        winner_ = player;
+        exodia_victory_ = true;
+    }
 }
 
 void Duel::clear_turn_flags(PlayerState &state) {
