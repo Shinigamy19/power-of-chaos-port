@@ -360,6 +360,15 @@ public:
     // spent. Other spells ignore it.
     ActionError activate_hand_spell(std::size_t hand_index, int choice = 0);
 
+    // Field ignition monster effects (Catapult Turtle, Cannon Soldier, Amazon
+    // Archer, Hysteric Fairy): the face-up monster in own zone `zone` pays its
+    // cost in the current player's Main Phase. `choice` 0 offers the weakest
+    // monsters; otherwise 1 + a mask of own zones (exactly as many as the card
+    // asks). NoEffect when the card has none / cannot pay, InvalidTarget for a
+    // bad choice.
+    ActionError activate_monster_effect(int zone, int choice = 0);
+    // (zone, monsters to offer) of the own monsters that can activate right now.
+    std::vector<std::pair<int, int>> monster_activatable(int player) const;
     // Continuous TRAPS (Gravity Bind...): flips the set card in `zone` of the
     // current player face-up during its own Main Phase. A card set this turn
     // is refused with TrapJustSet.
@@ -524,6 +533,7 @@ private:
     void destroy_monster(int player, int zone, bool by_battle = false);
     // Card whose self trigger is resolving (the "same name" of Giant Germ).
     std::uint16_t effect_source_id_{0};
+    int last_offered_atk_{0};  // ATK of the monster offered for Catapult Turtle
     void check_life_points(int player);
     // T4b helpers.
     // Opens an OnSummon window for `summoned_player`'s opponent if any of

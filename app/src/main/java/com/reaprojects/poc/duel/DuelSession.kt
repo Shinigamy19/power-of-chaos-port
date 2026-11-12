@@ -73,6 +73,9 @@ interface DuelSession {
     /** Flip a set continuous trap face-up in your own Main Phase. */
     fun activateSet(zone: Int)
 
+    /** Activate the field effect of the own monster in [zone]; [choice] = 1 + mask of the monsters offered. */
+    fun activateMonster(zone: Int, choice: Int = 0)
+
     /** Answer a "flip" window: `1 + side * 5 + zone` (side 0 = own field), 0 = default. */
     fun chooseFlipTarget(choice: Int)
 

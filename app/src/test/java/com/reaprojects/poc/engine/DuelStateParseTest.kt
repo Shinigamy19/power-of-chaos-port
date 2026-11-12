@@ -62,6 +62,13 @@ class DuelStateParseTest {
     }
 
     @Test
+    fun `monster field effects default to none and parse as zone to offered count`() {
+        assertEquals(emptyMap<Int, Int>(), DuelState.parse(sample).canAct.monsterActivatable)
+        val withMonsters = sample.replace("\"end_turn\":true}", "\"end_turn\":true,\"monster_activatable\":[[0,1],[3,2]]}")
+        assertEquals(mapOf(0 to 1, 3 to 2), DuelState.parse(withMonsters).canAct.monsterActivatable)
+    }
+
+    @Test
     fun `parses every documented field`() {
         val s = DuelState.parse(sample)
         assertEquals("battle", s.phase)

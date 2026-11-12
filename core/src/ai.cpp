@@ -45,6 +45,8 @@ constexpr std::uint16_t kHinotama = 343;
 constexpr std::uint16_t kFinalFlame = 344;
 constexpr std::uint16_t kRaimei = 1007;
 constexpr std::uint16_t kTremendousFire = 346;
+constexpr std::uint16_t kCannonSoldier = 511;         // D6: offers a monster for 500 damage
+constexpr std::uint16_t kAmazonArcher = 1432;         // D6: offers 2 monsters for 1200 damage
 constexpr std::uint16_t kRemoveTrap = 1004;           // D6: needs a face-up Trap somewhere
 constexpr std::uint16_t kFissure = 1001;              // D6: destroys their weakest face-up monster
 constexpr std::uint16_t kRedMedicine = 338;           // D6: +500 LP
@@ -212,6 +214,19 @@ int DuelAI::main_phase(Duel &duel) {
     // A second pass: equip spells and field cards want the monster that was
     // just summoned (the first pass runs before the summon, like the originals).
     actions += activate_spells(duel);
+    if (duel.over() || duel.trigger_window_open()) return actions;
+    // Field burn effects (Cannon Soldier, Amazon Archer) only for the kill.
+    for (const auto &[zone, count] : duel.monster_activatable(static_cast<int>(seat_))) {
+        (void)count;
+        const auto &slot = duel.monster_slot(static_cast<int>(seat_), zone);
+        if (!slot.has_value()) continue;
+        const int burn = slot->id == kCannonSoldier ? 500 : slot->id == kAmazonArcher ? 1200 : 0;
+        if (burn > 0 && duel.player(1 - static_cast<int>(seat_)).life_points <= burn) {
+            note(duel.activate_monster_effect(zone));
+            ++actions;
+            break;  // the board changed: one activation per call
+        }
+    }
     return actions;
 }
 

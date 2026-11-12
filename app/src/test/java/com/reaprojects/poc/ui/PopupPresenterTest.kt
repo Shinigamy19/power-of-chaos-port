@@ -122,6 +122,14 @@ class PopupPresenterTest {
     // ---------------------------------------------------------- window
 
     @Test
+    fun `an own monster with a field effect gets an enabled Activar even with nothing else legal`() {
+        val items = itemsById(PopupPresenter.forOwnMonster(canAct(), activatable = true))
+        assertTrue(items.getValue(PopupPresenter.ACTION_ACTIVATE_MONSTER).enabled)
+        assertFalse(items.getValue(PopupPresenter.ACTION_ATTACK).enabled)
+        assertEquals(emptyList<PopupItem>(), PopupPresenter.forOwnMonster(canAct()))
+    }
+
+    @Test
     fun `trap window offers one Activar per candidate zone plus Omitir`() {
         val items = PopupPresenter.forWindow(listOf(0, 3)) { zone -> "Trampa $zone" }
         assertEquals(3, items.size)

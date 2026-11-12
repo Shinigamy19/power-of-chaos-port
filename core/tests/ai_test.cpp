@@ -1997,6 +1997,34 @@ TEST(ai_keeps_tribute_to_the_doomed_when_the_opponent_has_no_monster) {
     CHECK(hand_index(duel, 0, kTributeToTheDoomed) != static_cast<std::size_t>(-1));
 }
 
+TEST(ai_uses_cannon_soldier_only_for_the_kill) {
+    CardInstance cannon;
+    cannon.id = 511;
+    cannon.props = CardProps::from_values(Attribute::Dark, 4, 7, SubType::Effect, 1400, 1300);
+    // Opponent far from dead: the effect is not used.
+    {
+        std::vector<CardInstance> d0 = {cannon};
+        d0.insert(d0.end(), 39, spell(9990));
+        Duel duel = make_duel(std::move(d0), uniform_deck(2, 40, 1000, 1000));
+        DuelAI ai(0, AIConfig{5, 42});
+        ai.run_turn(duel);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK_EQ(duel.player(1).life_points, 8000);
+    }
+    // 500 life points left: it offers itself and wins.
+    {
+        std::vector<CardInstance> d0 = {cannon};
+        d0.insert(d0.end(), 39, spell(9990));
+        Duel duel = make_duel(std::move(d0), uniform_deck(2, 40, 1000, 1000));
+        duel.set_life_points(1, 500);
+        DuelAI ai(0, AIConfig{5, 42});
+        ai.run_turn(duel);
+        CHECK_EQ(ai.errors(), 0);
+        CHECK(duel.over());
+        CHECK_EQ(duel.winner(), 0);
+    }
+}
+
 TEST(ai_performs_a_ritual_summon_when_it_can_and_never_normal_summons_the_ritual_monster) {
     CardInstance ritual;
     ritual.id = 700;

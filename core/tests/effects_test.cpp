@@ -2952,6 +2952,84 @@ TEST(sonic_bird_and_senju_search_a_ritual_card_when_summoned) {
     CHECK(!set.trigger_window_open());
 }
 
+// Monsters whose effect is activated from the field by offering own monsters.
+static Duel field_effect_duel(CardInstance source, std::vector<CardInstance> others) {
+    std::vector<CardInstance> d0 = {source};
+    d0.insert(d0.end(), others.begin(), others.end());
+    d0.insert(d0.end(), 40 - d0.size(), spell(9990));
+    std::vector<CardInstance> d1(40, vanilla(2, 1000, 1000));
+    return make_duel(std::move(d0), std::move(d1), &test_table());
+}
+
+static int zone_mask(std::initializer_list<int> zones) {
+    int mask = 0;
+    for (const int z : zones) mask |= 1 << z;
+    return 1 + mask;
+}
+
+TEST(cannon_soldier_offers_a_monster_for_500_direct_damage) {
+    Duel duel = field_effect_duel(monster_with(511, Attribute::Dark, 4, 7, 1400, 1300),
+                                  {vanilla(9900, 1800, 1000)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 511), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.monster_activatable(0), (std::vector<std::pair<int, int>>{{0, 1}}));
+    CHECK_EQ(duel.activate_monster_effect(0, zone_mask({3})), ActionError::InvalidTarget);   // empty zone
+    CHECK_EQ(duel.activate_monster_effect(0, zone_mask({0, 1})), ActionError::InvalidTarget); // two, not one
+    CHECK_EQ(duel.activate_monster_effect(0, zone_mask({1})), ActionError::None);
+    CHECK_EQ(duel.player(1).life_points, 8000 - 500);
+    CHECK(duel.monster_slot(0, 0).has_value());          // the source stays
+    CHECK(!duel.monster_slot(0, 1).has_value());         // the offered monster is gone
+    CHECK_EQ(duel.player(0).graveyard.back().id, 9900);
+}
+
+TEST(catapult_turtle_burns_half_the_atk_of_the_offered_monster) {
+    Duel duel = field_effect_duel(monster_with(88, Attribute::Water, 4, 14, 1000, 2000),
+                                  {vanilla(9900, 1800, 1000)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 88), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_monster_effect(0, zone_mask({1})), ActionError::None);
+    CHECK_EQ(duel.player(1).life_points, 8000 - 900);
+}
+
+TEST(amazon_archer_and_hysteric_fairy_need_two_monsters) {
+    Duel archer = field_effect_duel(monster_with(1432, Attribute::Earth, 4, 15, 1400, 1000),
+                                    {vanilla(9900, 1000, 1000)});
+    CHECK_EQ(archer.normal_summon(hand_index(archer, 0, 1432), Position::Attack, {}), ActionError::None);
+    CHECK(archer.monster_activatable(0).empty());                    // only itself on the field
+    CHECK_EQ(archer.activate_monster_effect(0), ActionError::NoEffect);
+    CHECK_EQ(archer.end_turn(), ActionError::None);
+    CHECK_EQ(archer.end_turn(), ActionError::None);
+    CHECK_EQ(archer.normal_summon(hand_index(archer, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(archer.monster_activatable(0), (std::vector<std::pair<int, int>>{{0, 2}}));
+    CHECK_EQ(archer.activate_monster_effect(0), ActionError::None);  // the two weakest: both of them
+    CHECK_EQ(archer.player(1).life_points, 8000 - 1200);
+    CHECK(!archer.monster_slot(0, 0).has_value());                   // the source may offer itself
+    Duel fairy = field_effect_duel(monster_with(1442, Attribute::Light, 4, 17, 1800, 500),
+                                   {vanilla(9900, 1000, 1000)});
+    CHECK_EQ(fairy.normal_summon(hand_index(fairy, 0, 1442), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(fairy.end_turn(), ActionError::None);
+    CHECK_EQ(fairy.end_turn(), ActionError::None);
+    CHECK_EQ(fairy.normal_summon(hand_index(fairy, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(fairy.activate_monster_effect(0, zone_mask({0, 1})), ActionError::None);
+    CHECK_EQ(fairy.player(0).life_points, 8000 + 1000);
+}
+
+TEST(a_field_ignition_effect_needs_a_face_up_monster_in_the_main_phase) {
+    Duel duel = field_effect_duel(monster_with(511, Attribute::Dark, 4, 7, 1400, 1300), {});
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 511), {}), ActionError::None);
+    CHECK(duel.monster_activatable(0).empty());                      // face-down
+    CHECK_EQ(duel.activate_monster_effect(0), ActionError::NoEffect);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::None);            // flip
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.activate_monster_effect(0), ActionError::WrongPhase);  // not in the Battle Phase
+}
+
 TEST(an_equip_can_be_put_on_a_rival_monster_and_a_dark_equip_lowers_def) {
     constexpr std::uint16_t kSwordOfDarkDestruction = 301;
     Duel duel = make_duel(

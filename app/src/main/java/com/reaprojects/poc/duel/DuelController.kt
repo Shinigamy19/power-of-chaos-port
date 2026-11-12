@@ -138,6 +138,8 @@ class DuelController(
 
     override fun activateSet(zone: Int) = submit(KIND_ACTIVATE_SET, zone, 0)
 
+    override fun activateMonster(zone: Int, choice: Int) = submit(KIND_ACTIVATE_MONSTER, zone, choice)
+
     override fun chooseFlipTarget(choice: Int) = submit(KIND_FLIP_TARGET, choice, 0)
 
     override fun endTurn() = submit(KIND_END_TURN, 0, 0)
@@ -300,6 +302,7 @@ class DuelController(
         const val KIND_ACTIVATE_SELF = "activate_self"
         const val KIND_SELF_WINDOW = "self"
         const val KIND_ACTIVATE_SET = "activate_set"
+        const val KIND_ACTIVATE_MONSTER = "activate_monster"
         const val KIND_FLIP_WINDOW = "flip"
         const val KIND_FLIP_TARGET = "flip_target"
         const val KIND_END_TURN = "end_turn"

@@ -22,6 +22,7 @@ object PopupPresenter {
     const val ACTION_ACTIVATE = "activate_spell"
     const val ACTION_ATTACK = "attack"
     const val ACTION_CHANGE = "change_pos"
+    const val ACTION_ACTIVATE_MONSTER = "activate_monster"
     const val ACTION_MAIN2 = "enter_main2"
     const val ACTION_END_TURN = "end_turn"
     const val ACTION_RESOLVE_WINDOW = "resolve_window"
@@ -61,13 +62,16 @@ object PopupPresenter {
      * Main1 through `enter_battle` (the one-tap battle entry fixed on
      * device in L24: `can_act.attack` is only true INSIDE battle).
      */
-    fun forOwnMonster(canAct: CanAct): List<PopupItem> {
+    fun forOwnMonster(canAct: CanAct, activatable: Boolean = false): List<PopupItem> {
         val canAttack = canAct.attack || canAct.enterBattle
-        if (!canAttack && !canAct.changePos) return emptyList()
-        return listOf(
+        if (!canAttack && !canAct.changePos && !activatable) return emptyList()
+        val items = mutableListOf(
             PopupItem(ACTION_ATTACK, "Atacar", canAttack),
             PopupItem(ACTION_CHANGE, "Cambiar", canAct.changePos),
         )
+        // A monster with a field effect it can activate now (Cannon Soldier...).
+        if (activatable) items += PopupItem(ACTION_ACTIVATE_MONSTER, "Activar", true)
+        return items
     }
 
     /** Trap-activation window: one "Activar: <name>" per candidate zone + Omitir. */

@@ -378,6 +378,63 @@ void Duel::thorn_discard(int player, int count) {
     check_life_points(player);
 }
 
+ActionError Duel::activate_monster_effect(int zone, int choice) {
+    if (over_) return ActionError::DuelOver;
+    if (window_.open) return ActionError::WindowOpen;
+    if (phase_ != Phase::Main1 && phase_ != Phase::Main2) return ActionError::WrongPhase;
+    if (zone < 0 || zone >= 5) return ActionError::InvalidTarget;
+    const auto &source = players_[current_].monster_zones[zone];
+    const CardEffect *effect = source.has_value() && effects_ != nullptr
+                                   ? effects_->find(source->id)
+                                   : nullptr;
+    if (effect == nullptr || effect->timing != EffectTiming::OnFieldIgnition || source->face_down) {
+        return ActionError::NoEffect;
+    }
+    if (!requirement_met(current_, effect->requirement)) return ActionError::NoEffect;
+    int count = 0;
+    for (const Operation &op : effect->ops) {
+        if (op.kind == OpKind::OfferOwnMonsters) count = op.param;
+    }
+    if (choice != 0) {
+        const std::uint32_t mask = static_cast<std::uint32_t>(choice - 1);
+        int present = 0;
+        int bits = 0;
+        for (int z = 0; z < 5; ++z) {
+            if ((mask & (1u << z)) == 0) continue;
+            ++bits;
+            if (players_[current_].monster_zones[z].has_value()) ++present;
+        }
+        if ((mask & ~0x1Fu) != 0 || present != count || bits != count) {
+            return ActionError::InvalidTarget;
+        }
+    }
+    log_activation(current_, source->id, ActivationKind::Self, -1);
+    effect_choice_ = choice;
+    resolve_effect(current_, *effect);
+    effect_choice_ = 0;
+    open_next_self_trigger();
+    return ActionError::None;
+}
+
+std::vector<std::pair<int, int>> Duel::monster_activatable(int player) const {
+    std::vector<std::pair<int, int>> out;
+    if (over_ || window_.open || player != current_ || effects_ == nullptr) return out;
+    if (phase_ != Phase::Main1 && phase_ != Phase::Main2) return out;
+    for (int z = 0; z < 5; ++z) {
+        const auto &slot = players_[player].monster_zones[z];
+        if (!slot.has_value() || slot->face_down) continue;
+        const CardEffect *effect = effects_->find(slot->id);
+        if (effect == nullptr || effect->timing != EffectTiming::OnFieldIgnition) continue;
+        if (!requirement_met(player, effect->requirement)) continue;
+        int count = 0;
+        for (const Operation &op : effect->ops) {
+            if (op.kind == OpKind::OfferOwnMonsters) count = op.param;
+        }
+        out.emplace_back(z, count);
+    }
+    return out;
+}
+
 ActionError Duel::activate_continuous_trap(int zone) {
     if (over_) return ActionError::DuelOver;
     if (window_.open) return ActionError::WindowOpen;
@@ -1293,6 +1350,47 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                         if (same == state.deck.end() || !place(same, op.param == 1)) break;
                     }
                 }
+                break;
+            }
+            case OpKind::OfferOwnMonsters: {
+                std::vector<int> zones;
+                if (effect_choice_ != 0) {
+                    const std::uint32_t mask = static_cast<std::uint32_t>(effect_choice_ - 1);
+                    for (int z = 0; z < 5; ++z) {
+                        if ((mask & (1u << z)) != 0 && players_[owner].monster_zones[z].has_value()) {
+                            zones.push_back(z);
+                        }
+                    }
+                } else {
+                    std::vector<int> present;
+                    for (int z = 0; z < 5; ++z) {
+                        if (players_[owner].monster_zones[z].has_value()) present.push_back(z);
+                    }
+                    std::stable_sort(present.begin(), present.end(), [&](int a, int b) {
+                        return players_[owner].monster_zones[a]->props.atk() <
+                               players_[owner].monster_zones[b]->props.atk();
+                    });
+                    for (int i = 0; i < op.param && i < static_cast<int>(present.size()); ++i) {
+                        zones.push_back(present[static_cast<std::size_t>(i)]);
+                    }
+                }
+                last_offered_atk_ = 0;
+                for (const int z : zones) {
+                    CardInstance offered = *players_[owner].monster_zones[z];
+                    last_offered_atk_ += offered.props.atk();
+                    strip_temp_bonus(offered);
+                    const int grave_owner = offered.original_owner >= 0 ? offered.original_owner : owner;
+                    offered.original_owner = -1;
+                    players_[grave_owner].graveyard.push_back(offered);
+                    players_[owner].monster_zones[z].reset();
+                }
+                sweep_circles();
+                break;
+            }
+            case OpKind::DealDamageHalfOfferedAtk: {
+                const int target = 1 - owner;
+                players_[target].life_points -= last_offered_atk_ / 2;
+                check_life_points(target);
                 break;
             }
             case OpKind::SearchDeckByKind: {

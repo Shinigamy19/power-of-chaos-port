@@ -58,6 +58,10 @@ enum class EffectTiming : std::uint8_t {
     // window when the owner picks the target (Crass Clown, Dream Clown).
     OnToAttackSelf,         // changed from Defense to Attack Position
     OnToDefenseSelf,        // changed from Attack to Defense Position
+    // A monster effect the controller activates from the field in its own
+    // Main Phase (Catapult Turtle, Cannon Soldier, Amazon Archer, Hysteric
+    // Fairy): Duel::activate_monster_effect.
+    OnFieldIgnition,
 };
 
 // The small fixed op vocabulary the engine understands. Each op documents
@@ -350,6 +354,14 @@ enum class OpKind : std::uint8_t {
     //   first match goes from the Deck to the hand (Sonic Bird, Senju of the
     //   Thousand Hands).
     SearchDeckByKind,
+    // OfferOwnMonsters (param = how many): the cost of a field ignition effect.
+    //   The offered own monsters (any, the source included) go to the
+    //   graveyard; `choice` = 1 + a mask of own zones, 0 = the weakest ones.
+    //   Their ATK is remembered for DealDamageHalfOfferedAtk.
+    OfferOwnMonsters,
+    // DealDamageHalfOfferedAtk: Catapult Turtle, half the ATK of the monster
+    //   that was offered, to the opponent.
+    DealDamageHalfOfferedAtk,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;

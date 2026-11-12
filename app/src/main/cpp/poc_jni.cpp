@@ -82,6 +82,7 @@
 // "activate_self"  -                    -    (T120: OnDestroyedSelf window)
 // "flip_target"    choice               -    (OnFlipSelf window; see Duel::choose_flip_target)
 // "activate_set"   own s/t zone         -    (Duel::activate_continuous_trap)
+// "activate_monster" own monster zone   choice (Duel::activate_monster_effect)
 // "resolve_window" -                    -
 // "end_turn"       -                    -
 // Returns 0 (ActionErrors::None) on success, the ActionError ordinal
@@ -851,6 +852,15 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
         if (i > 0) json += ",";
         json += std::to_string(set_zones[i]);
     }
+    json += "]";
+    // Own monsters whose effect can be activated now: [[zone, monsters to offer], ...].
+    json += ",\"monster_activatable\":[";
+    const auto monster_zones = duel.monster_activatable(viewer);
+    for (std::size_t i = 0; i < monster_zones.size(); ++i) {
+        if (i > 0) json += ",";
+        json += "[" + std::to_string(monster_zones[i].first) + "," +
+                std::to_string(monster_zones[i].second) + "]";
+    }
     json += "]}}";
 }
 
@@ -930,6 +940,9 @@ Java_com_reaprojects_poc_engine_NativeEngine_action(JNIEnv *env, jobject /* this
     } else if (k == "activate_self") {
         // T120: the window owner activates the queued destroyed-card effect.
         error = duel.activate_self_trigger();
+    } else if (k == "activate_monster") {
+        // A face-up monster's field effect (a = own zone, b = 1 + mask of the monsters offered).
+        error = duel.activate_monster_effect(a, static_cast<int>(b));
     } else if (k == "activate_set") {
         // A set continuous trap flipped face-up in the owner's Main Phase.
         error = duel.activate_continuous_trap(a);

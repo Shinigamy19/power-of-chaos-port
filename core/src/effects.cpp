@@ -76,6 +76,24 @@ EffectTable EffectTable::builtin() {
                         {{OpKind::SearchDeckByKind, 2, EffectTarget::Self}}});
     table.define(1122, {EffectTiming::OnSummonedSelf,          // Sonic Bird
                         {{OpKind::SearchDeckByKind, 1, EffectTarget::Self}}});
+    // Monsters whose effect is activated from the field by offering own
+    // monsters (the source may offer itself; texts are the cards' own).
+    table.define(88, {EffectTiming::OnFieldIgnition,           // Catapult Turtle
+                      {{OpKind::OfferOwnMonsters, 1, EffectTarget::Self},
+                       {OpKind::DealDamageHalfOfferedAtk, 0, EffectTarget::Opponent}},
+                      EffectRequirement{1}});
+    table.define(511, {EffectTiming::OnFieldIgnition,          // Cannon Soldier
+                       {{OpKind::OfferOwnMonsters, 1, EffectTarget::Self},
+                        {OpKind::DealDamage, 500, EffectTarget::Opponent}},
+                       EffectRequirement{1}});
+    table.define(1432, {EffectTiming::OnFieldIgnition,         // Amazon Archer
+                        {{OpKind::OfferOwnMonsters, 2, EffectTarget::Self},
+                         {OpKind::DealDamage, 1200, EffectTarget::Opponent}},
+                        EffectRequirement{2}});
+    table.define(1442, {EffectTiming::OnFieldIgnition,         // Hysteric Fairy
+                        {{OpKind::OfferOwnMonsters, 2, EffectTarget::Self},
+                         {OpKind::GainLife, 1000, EffectTarget::Self}},
+                        EffectRequirement{2}});
     // Nightmare's Steelcage: no monster attacks for 2 of the opponent's turns
     // (the same lock as Swords of Revealing Light; its own turns are not locked
     // here, a simplification of "all monsters on the field").

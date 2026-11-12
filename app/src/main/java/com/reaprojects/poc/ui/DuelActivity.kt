@@ -1432,6 +1432,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             PopupPresenter.ACTION_SET_ST -> controller.setSpellTrap(selectedHandIndex)
             PopupPresenter.ACTION_ACTIVATE -> onActivateClicked()
             PopupPresenter.ACTION_ATTACK -> onAttackClicked()
+            PopupPresenter.ACTION_ACTIVATE_MONSTER -> onActivateMonsterClicked(popupMonsterZone)
             PopupPresenter.ACTION_CHANGE -> {
                 changeMode = true
                 attackMode = false
@@ -1560,6 +1561,30 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             )
             else -> controller.activateTrap(trapZone)
         }
+    }
+
+    /** "Activar" on an own monster: point at the monsters to offer, then activate. */
+    private fun onActivateMonsterClicked(zone: Int) {
+        val st = state ?: return
+        val count = st.canAct.monsterActivatable[zone] ?: return
+        pickOfferedMonsters(zone, count, emptyList())
+    }
+
+    private fun pickOfferedMonsters(zone: Int, count: Int, picked: List<DuelFrame.ZoneRef>) {
+        val st = state ?: return
+        if (picked.size >= count) {
+            val mask = picked.fold(0) { acc, ref -> acc or (1 shl ref.zone) }
+            controller.activateMonster(zone, 1 + mask)
+            return
+        }
+        startFieldPick(
+            FieldPick.Request(
+                DialogText.DESIGNATE_TARGET,
+                FieldPick.monsters(st, rival = false, skip = picked.toSet()),
+                cancelable = true,
+                windowBound = false,
+            ) { ref -> pickOfferedMonsters(zone, count, picked + ref) },
+        )
     }
 
     private fun onActivateClicked() {
@@ -1950,7 +1975,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 val card = state.mon[0][zone]?.let { catalogById[it.id] }
                 updateDetail(card)
                 if (!state.window.open) {
-                    val items = PopupPresenter.forOwnMonster(state.canAct)
+                    val items = PopupPresenter.forOwnMonster(
+                        state.canAct,
+                        activatable = zone in state.canAct.monsterActivatable,
+                    )
                     if (items.isNotEmpty()) {
                         popupMonsterZone = zone
                         showPopup(
@@ -2604,6 +2632,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             "change_pos" -> controller.changePos(a)
             "activate_trap" -> controller.activateTrap(a, b)
             "activate_set" -> controller.activateSet(a)
+            "activate_monster" -> controller.activateMonster(a, b)
             "flip_target" -> controller.chooseFlipTarget(a)
             "resolve_window" -> controller.resolveWindow()
             "end_turn" -> controller.endTurn()
