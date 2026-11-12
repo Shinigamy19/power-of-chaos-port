@@ -178,6 +178,7 @@
 #include "poc/duel/collection.hpp"
 #include "poc/duel/duel.hpp"
 #include "poc/duel/effects.hpp"
+#include "poc/duel/spirits.hpp"
 #include "poc/duel/ydc.hpp"
 
 namespace {
@@ -311,6 +312,10 @@ CanAct compute_can_act(const Duel &duel, int seat) {
     for (const CardInstance &card : me.hand) {
         if (card.props.is_monster()) {
             if (card.props.sub_type == poc::duel::SubType::Ritual) continue;  // ritual spell only
+            if (poc::duel::find_spirit(card.id) != nullptr) {
+                hand_spell = true;  // activated from the hand, never normal summoned
+                continue;
+            }
             const int needed = tributes_for(card.props.level);
             const bool feasible =
                 needed == 0 ? free_monster_zone(me) : count_monsters(me) >= needed;

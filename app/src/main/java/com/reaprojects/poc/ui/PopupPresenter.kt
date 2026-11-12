@@ -29,6 +29,9 @@ object PopupPresenter {
     const val ACTION_ACTIVATE_TRAP = "activate_trap"
     const val ACTION_ACTIVATE_SELF = "activate_self"
 
+    /** Aqua Spirit and Garuda the Wind Spirit. */
+    val SPIRIT_IDS = setOf(1517, 1519)
+
     fun isMonster(card: CatalogCard): Boolean =
         card.typeCode != "Spell" && card.typeCode != "Trap"
 
@@ -36,6 +39,13 @@ object PopupPresenter {
     fun forHandCard(card: CatalogCard?, canAct: CanAct): List<PopupItem> {
         card ?: return emptyList()
         return when {
+            // Aqua Spirit / Garuda: activated from the hand (Special Summon by removing a
+            // monster of their Attribute from the Graveyard); no Summon, no Set.
+            isMonster(card) && card.id in SPIRIT_IDS -> listOf(
+                PopupItem(ACTION_ACTIVATE, "Activar", canAct.activateSpell),
+                PopupItem(ACTION_SUMMON, "Invocar", false),
+                PopupItem(ACTION_SET_MONSTER, "Set", false),
+            )
             // A ritual monster is only summoned by its ritual spell.
             isMonster(card) && card.subType == "Ritual" -> listOf(
                 PopupItem(ACTION_SUMMON, "Invocar", false),

@@ -1,4 +1,5 @@
 #include "poc/duel/ai.hpp"
+#include "poc/duel/spirits.hpp"
 #include "poc/duel/equips.hpp"
 #include "poc/duel/rituals.hpp"
 #include "poc/duel/terrain.hpp"
@@ -563,6 +564,7 @@ int DuelAI::summon_or_set_monster(Duel &duel) {
             const CardInstance &card = me.hand[i];
             if (!card.props.is_monster()) continue;
             if (card.props.sub_type == SubType::Ritual) continue;  // only its ritual spell summons it
+            if (find_spirit(card.id) != nullptr) continue;  // Aqua Spirit / Garuda: Special Summon only
             if (is_exodia_piece(card)) continue;
             if (required_tributes(card) > 0) continue;
             chosen_index = i;
@@ -577,6 +579,7 @@ int DuelAI::summon_or_set_monster(Duel &duel) {
             const CardInstance &card = me.hand[i];
             if (!card.props.is_monster()) continue;
             if (card.props.sub_type == SubType::Ritual) continue;  // only its ritual spell summons it
+            if (find_spirit(card.id) != nullptr) continue;  // Aqua Spirit / Garuda: Special Summon only
             if (is_exodia_piece(card)) continue;
             const int needed = required_tributes(card);
             const bool playable = needed == 0 ? free > 0 : bodies >= needed;

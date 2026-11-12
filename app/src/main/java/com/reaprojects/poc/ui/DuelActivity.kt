@@ -1642,8 +1642,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     /** "Activar" in a summon/destroyed trigger window; Invitation to a Dark Sleep designates a target. */
     private fun activateSelfWindow() {
         val st = state ?: return
-        if (st.window.card == PickPresenter.INVITATION_TO_A_DARK_SLEEP_ID) {
-            val targets = FieldPick.monsters(st, own = false)
+        val spirit = st.window.card in PopupPresenter.SPIRIT_IDS
+        if (spirit || st.window.card == PickPresenter.INVITATION_TO_A_DARK_SLEEP_ID) {
+            // Aqua Spirit / Garuda change the position of a FACE-UP rival monster.
+            val targets = FieldPick.monsters(st, own = false).filter { ref ->
+                !spirit || st.mon[1].getOrNull(ref.zone)?.down == false
+            }
             if (targets.isNotEmpty()) {
                 startFieldPick(
                     FieldPick.Request(DialogText.DESIGNATE_TARGET, targets, cancelable = false, windowBound = true) { ref ->

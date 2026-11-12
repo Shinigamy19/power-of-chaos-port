@@ -3969,3 +3969,56 @@ TEST(a_rescue_monster_returns_the_monster_the_player_picked_among_those_that_die
     CHECK(hand_index(duel, 0, 9902) != static_cast<std::size_t>(-1));
     CHECK(hand_index(duel, 0, 9904) == static_cast<std::size_t>(-1));
 }
+
+// Aqua Spirit (Water) / Garuda the Wind Spirit (Wind): Special Summon from the hand by
+// removing a matching monster of the own Graveyard; Standby Phase position change.
+static CardInstance attribute_monster(std::uint16_t id, Attribute attribute, int atk, int def) {
+    return monster_with(id, attribute, 4, 15, atk, def);
+}
+
+static Duel spirit_duel(std::uint16_t spirit_id, Attribute own_gy_attribute) {
+    std::vector<CardInstance> d0 = {attribute_monster(9920, own_gy_attribute, 500, 500),
+                                    attribute_monster(spirit_id, Attribute::Water, 1600, 1200)};
+    d0.insert(d0.end(), 38, spell(9990));
+    std::vector<CardInstance> d1 = {vanilla(9901, 1800, 1000)};
+    d1.insert(d1.end(), 39, spell(9991));
+    Duel duel = make_duel(std::move(d0), std::move(d1), &test_table());
+    // Send the matching monster to the graveyard: summon it, let the rival kill it.
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9920), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9901), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    return duel;
+}
+
+TEST(aqua_spirit_is_special_summoned_from_the_hand_by_removing_a_water_monster) {
+    Duel duel = spirit_duel(1517, Attribute::Water);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 1517), Position::Attack, {}), ActionError::InvalidCardType);
+    CHECK(duel.can_activate_effect(0, 1517));
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1517)), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->id, 1517);
+    CHECK(duel.monster_slot(0, 0)->special_summoned);
+    CHECK_EQ(duel.player(0).graveyard.size(), 0u);  // the Water monster was removed from play
+}
+
+TEST(a_spirit_needs_a_monster_of_its_attribute_in_the_graveyard) {
+    Duel duel = spirit_duel(1519, Attribute::Water);  // Garuda wants WIND
+    CHECK(!duel.can_activate_effect(0, 1519));
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1519)), ActionError::NoEffect);
+}
+
+TEST(a_spirit_lets_its_controller_change_a_rival_position_in_the_rivals_standby_phase) {
+    Duel duel = spirit_duel(1517, Attribute::Water);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1517)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    // The rival's turn begins: the spirit's controller (side 0) is asked.
+    auto info = duel.trigger_window();
+    CHECK(info.has_value());
+    if (info.has_value()) CHECK_EQ(info->owner, 0);
+    CHECK_EQ(duel.activate_self_trigger(1 + 4), ActionError::InvalidTarget);  // no monster there
+    CHECK_EQ(duel.activate_self_trigger(1 + 0), ActionError::None);
+    CHECK(duel.monster_slot(1, 0)->position == Position::Defense);
+    CHECK(!duel.trigger_window_open());
+}

@@ -62,6 +62,9 @@ enum class EffectTiming : std::uint8_t {
     // Main Phase (Catapult Turtle, Cannon Soldier, Amazon Archer, Hysteric
     // Fairy): Duel::activate_monster_effect.
     OnFieldIgnition,
+    // "During each of your opponent's Standby Phases" (Aqua Spirit, Garuda the Wind
+    // Spirit): a self window for the controller; see spirits.hpp.
+    OnOpponentStandby,
 };
 
 // The small fixed op vocabulary the engine understands. Each op documents
@@ -372,6 +375,10 @@ enum class OpKind : std::uint8_t {
     //   controller's monsters destroyed in battle this turn that is still in
     //   the graveyard goes there (Forgiving Maiden, Lady Panther, Crimson Sentry).
     RescueBattleDead,
+    // ChangeRivalPosition: the controller changes the battle position of 1 face-up
+    //   monster of the opponent (the turn player); `choice` = 1 + its zone,
+    //   otherwise the first face-up one.
+    ChangeRivalPosition,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;

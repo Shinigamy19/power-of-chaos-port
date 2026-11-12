@@ -100,6 +100,11 @@ EffectTable EffectTable::builtin() {
                        {{OpKind::LockOpponentMonster, 0, EffectTarget::Opponent}}});
     table.define(1332, {EffectTiming::OnSummonedSelf,          // Invitation to a Dark Sleep
                         {{OpKind::LockOpponentMonster, 0, EffectTarget::Opponent}}});
+    // The Standby Phase effect of the two spirits (their summon is in spirits.hpp).
+    table.define(1517, {EffectTiming::OnOpponentStandby,       // Aqua Spirit
+                        {{OpKind::ChangeRivalPosition, 0, EffectTarget::Opponent}}});
+    table.define(1519, {EffectTiming::OnOpponentStandby,       // Garuda the Wind Spirit
+                        {{OpKind::ChangeRivalPosition, 0, EffectTarget::Opponent}}});
     // Rescue monsters: offered from the field, they return the last of your
     // monsters destroyed in battle this turn (hand / top / bottom of the Deck).
     {

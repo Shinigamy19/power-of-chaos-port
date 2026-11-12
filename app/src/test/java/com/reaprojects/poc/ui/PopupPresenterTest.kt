@@ -52,6 +52,17 @@ class PopupPresenterTest {
     // ------------------------------------------------------- hand cards
 
     @Test
+    fun `a spirit in the hand is activated, never summoned or set`() {
+        val spirit = monster.copy(id = 1517, name = "Aqua Spirit", attribute = "Water", level = 4)
+        val items = itemsById(
+            PopupPresenter.forHandCard(spirit, canAct(summon = true, setMonster = true, activateSpell = true)),
+        )
+        assertTrue(items.getValue(PopupPresenter.ACTION_ACTIVATE).enabled)
+        assertFalse(items.getValue(PopupPresenter.ACTION_SUMMON).enabled)
+        assertFalse(items.getValue(PopupPresenter.ACTION_SET_MONSTER).enabled)
+    }
+
+    @Test
     fun `hand monster offers Invocar and Set gated by can_act`() {
         val items = itemsById(PopupPresenter.forHandCard(monster, canAct(summon = true, setMonster = false)))
         assertEquals(listOf(PopupPresenter.ACTION_SUMMON, PopupPresenter.ACTION_SET_MONSTER), items.keys.toList())

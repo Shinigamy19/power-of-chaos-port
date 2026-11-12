@@ -2,6 +2,7 @@
 #include "poc/duel/continuous.hpp"
 #include "poc/duel/equips.hpp"
 #include "poc/duel/rituals.hpp"
+#include "poc/duel/spirits.hpp"
 #include "poc/duel/terrain.hpp"
 
 #include <algorithm>
@@ -535,6 +536,16 @@ void Duel::lose_battle_life(int player, int amount) {
     }
 }
 
+// Graveyard indices of the monsters a spirit can remove from play (its Attribute).
+static std::vector<std::size_t> spirit_pool(const PlayerState &state, const SpiritRule &rule) {
+    std::vector<std::size_t> pool;
+    for (std::size_t i = 0; i < state.graveyard.size(); ++i) {
+        const CardInstance &card = state.graveyard[i];
+        if (card.props.is_monster() && card.props.attribute() == rule.attribute) pool.push_back(i);
+    }
+    return pool;
+}
+
 void Duel::begin_turn() {
     battle_damage_shield_[0] = battle_damage_shield_[1] = false;
     battle_dead_[0].clear();
@@ -562,6 +573,25 @@ void Duel::begin_turn() {
     phase_ = Phase::Standby;
     standby_effects(current_);
     phase_ = Phase::Main1;
+    // Aqua Spirit / Garuda: the controller of a face-up spirit may change the battle
+    // position of one of the turn player's face-up monsters (once per spirit id).
+    if (effects_ != nullptr) {
+        bool rival_face_up = false;
+        for (const auto &slot : players_[current_].monster_zones) {
+            if (slot.has_value() && !slot->face_down) rival_face_up = true;
+        }
+        const int owner = 1 - current_;
+        std::vector<std::uint16_t> queued;
+        for (const auto &slot : players_[owner].monster_zones) {
+            if (!rival_face_up || !slot.has_value() || slot->face_down) continue;
+            const CardEffect *effect = effects_->find(slot->id);
+            if (effect == nullptr || effect->timing != EffectTiming::OnOpponentStandby) continue;
+            if (std::find(queued.begin(), queued.end(), slot->id) != queued.end()) continue;
+            queued.push_back(slot->id);
+            self_triggers_.push_back({owner, slot->id});
+        }
+        open_next_self_trigger();
+    }
 }
 
 ActionError Duel::end_turn() {
@@ -654,6 +684,8 @@ ActionError Duel::tribute_summon(std::size_t hand_index, Position position,
     if (!card.props.is_monster()) return ActionError::InvalidCardType;
     // A ritual monster can only be Special Summoned with its ritual spell.
     if (card.props.sub_type == SubType::Ritual) return ActionError::InvalidCardType;
+    // Aqua Spirit / Garuda can only be Special Summoned (see spirits.hpp).
+    if (find_spirit(card.id) != nullptr) return ActionError::InvalidCardType;
 
     const int level = card.props.level;
     const std::size_t required = level <= 4 ? 0u : (level <= 6 ? 1u : 2u);
@@ -1459,6 +1491,20 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 if (best >= 0) apply_monster_lock(owner, side, best);
                 break;
             }
+            case OpKind::ChangeRivalPosition: {
+                const int side = 1 - owner;
+                int zone = effect_choice_ != 0 ? effect_choice_ - 1 : -1;
+                for (int z = 0; z < 5 && zone < 0; ++z) {
+                    const auto &slot = players_[side].monster_zones[z];
+                    if (slot.has_value() && !slot->face_down) zone = z;
+                }
+                if (zone < 0 || zone >= 5) break;
+                auto &target = players_[side].monster_zones[zone];
+                if (!target.has_value() || target->face_down) break;
+                target->position = target->position == Position::Attack ? Position::Defense : Position::Attack;
+                recompute_terrain();  // Chorus of Sanctuary depends on the position
+                break;
+            }
             case OpKind::RescueBattleDead: {
                 PlayerState &state = players_[owner];
                 if (effect_zone_ < 0 || !state.monster_zones[effect_zone_].has_value()) break;
@@ -1752,6 +1798,36 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
     PlayerState &state = players_[current_];
     if (hand_index >= state.hand.size()) return ActionError::HandIndexOutOfRange;
     const CardInstance card = state.hand[hand_index];
+    if (const SpiritRule *spirit = find_spirit(card.id)) {
+        // Special Summon by removing from play 1 monster of the spirit's Attribute from the
+        // own Graveyard (`choice` = 1 + its position among those, 0 = the first).
+        const std::vector<std::size_t> pool = spirit_pool(state, *spirit);
+        if (pool.empty()) return ActionError::NoEffect;
+        int free_zone = -1;
+        for (int z = 0; z < 5 && free_zone < 0; ++z) {
+            if (!state.monster_zones[z].has_value()) free_zone = z;
+        }
+        if (free_zone < 0) return ActionError::ZoneFull;
+        if (choice < 0 || static_cast<std::size_t>(choice) > pool.size()) return ActionError::InvalidTarget;
+        const std::size_t removed = pool[choice == 0 ? 0 : static_cast<std::size_t>(choice - 1)];
+        if (!pay_hand_play_cost(current_)) return ActionError::NoEffect;  // Chain Energy
+        log_activation(current_, card.id, ActivationKind::Spell, -1);
+        state.graveyard.erase(state.graveyard.begin() + static_cast<long>(removed));  // removed from play
+        state.hand.erase(state.hand.begin() + static_cast<long>(hand_index));
+        CardInstance placed = card;
+        placed.face_down = false;
+        placed.position = Position::Attack;
+        placed.set_this_turn = false;
+        placed.summoned_this_turn = true;
+        placed.position_changed_this_turn = false;
+        placed.attacked_this_turn = false;
+        placed.special_summoned = true;  // the shine of an effect summon
+        state.monster_zones[free_zone] = placed;
+        recompute_terrain();
+        maybe_open_summon_window(current_, free_zone);
+        open_next_self_trigger();
+        return ActionError::None;
+    }
     if (!card.props.is_spell()) return ActionError::InvalidCardType;
     if (is_field_spell(card.id)) {
         // A field spell goes face-up into the player's field zone; a card
@@ -2177,6 +2253,13 @@ std::vector<int> Duel::equip_targets(int player, std::uint16_t card_id) const {
 }
 
 bool Duel::can_activate_effect(int player, std::uint16_t card_id) const {
+    if (const SpiritRule *spirit = find_spirit(card_id)) {
+        if (spirit_pool(players_[player], *spirit).empty()) return false;
+        for (const auto &slot : players_[player].monster_zones) {
+            if (!slot.has_value()) return true;
+        }
+        return false;
+    }
     if (const RitualRule *ritual = find_ritual(card_id)) {
         RitualPlan plan;
         ActionError error = ActionError::None;
@@ -2358,7 +2441,8 @@ ActionError Duel::activate_self_trigger(int choice) {
     if (effect == nullptr ||
         (effect->timing != EffectTiming::OnDestroyedSelf &&
          effect->timing != EffectTiming::OnBattleDestroyedSelf &&
-         effect->timing != EffectTiming::OnSummonedSelf)) {
+         effect->timing != EffectTiming::OnSummonedSelf &&
+         effect->timing != EffectTiming::OnOpponentStandby)) {
         return ActionError::NoEffect;  // defensive: entry vanished
     }
     // The destroyed card sits in `trigger.player`'s GY and the window has
@@ -2366,9 +2450,14 @@ ActionError Duel::activate_self_trigger(int choice) {
     // Effects of this timing run AFTER the destruction completed.
     // Original handler 0x558750 (filter 0x54fc20): the designated monster is one
     // of the OPPONENT's, picked by the player; 0 keeps the automatic pick.
-    if (choice != 0 && !effect->ops.empty() && effect->ops.front().kind == OpKind::LockOpponentMonster) {
+    const OpKind first_op = effect->ops.empty() ? OpKind::GainLife : effect->ops.front().kind;
+    if (choice != 0 && (first_op == OpKind::LockOpponentMonster || first_op == OpKind::ChangeRivalPosition)) {
         const int zone = choice - 1;
-        if (zone < 0 || zone >= 5 || !players_[1 - trigger.player].monster_zones[zone].has_value()) {
+        const auto &target =
+            players_[1 - trigger.player].monster_zones[zone < 0 || zone >= 5 ? 0 : zone];
+        // Aqua Spirit / Garuda change the position of a FACE-UP monster.
+        if (zone < 0 || zone >= 5 || !target.has_value() ||
+            (first_op == OpKind::ChangeRivalPosition && target->face_down)) {
             return ActionError::InvalidTarget;  // the window stays open
         }
     } else {

@@ -17,6 +17,7 @@ add_library(poc_core STATIC
     src/equips.cpp
     src/fusion.cpp
     src/rituals.cpp
+    src/spirits.cpp
     src/terrain.cpp
     src/ydc.cpp
 )
