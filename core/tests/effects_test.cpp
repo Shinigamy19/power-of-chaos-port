@@ -3805,3 +3805,100 @@ TEST(harpies_feather_duster_wipes_only_the_opponents_row) {
     CHECK_EQ(empty.player(0).graveyard[0].id, kHarpiesFeatherDuster);
     CHECK(!empty.trigger_window_open());
 }
+
+// Monsters that stop one designated monster from attacking while they stay
+// face-up, and monsters that rescue a monster destroyed in battle this turn.
+static Duel lock_duel(CardInstance source, std::vector<CardInstance> rival) {
+    std::vector<CardInstance> d0 = {source};
+    d0.insert(d0.end(), 39, spell(9990));
+    std::vector<CardInstance> d1 = std::move(rival);
+    d1.insert(d1.end(), 40 - d1.size(), spell(9991));
+    return make_duel(std::move(d0), std::move(d1), &test_table());
+}
+
+TEST(invitation_to_a_dark_sleep_locks_the_strongest_rival_monster_while_it_stays) {
+    constexpr std::uint16_t kRaigeki = 336;
+    Duel duel = lock_duel(monster_with(1332, Attribute::Dark, 4, 7, 1500, 1800),
+                          {vanilla(9901, 1800, 1000), spell(kRaigeki)});
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9901), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 1332), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_self_trigger(), ActionError::None);
+    CHECK(duel.monster_slot(1, 0)->attack_locked);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::AttackLocked);
+    // The source leaves the field: the rival monster is free again.
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // the battle phase ends the turn
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 1, kRaigeki)), ActionError::None);
+    CHECK(!duel.monster_slot(0, 0).has_value());
+    CHECK(!duel.monster_slot(1, 0)->attack_locked);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::None);
+}
+
+TEST(dark_eyes_illusionist_locks_a_monster_when_flipped) {
+    Duel duel = lock_duel(monster_with(729, Attribute::Dark, 3, 5, 0, 1400),
+                          {vanilla(9901, 1800, 1000)});
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 729), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9901), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK(!duel.monster_slot(1, 0)->attack_locked);          // nothing before the flip
+    CHECK_EQ(duel.change_position(0), ActionError::None);    // flip
+    CHECK(duel.monster_slot(1, 0)->attack_locked);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::AttackLocked);
+}
+
+static Duel rescue_duel(std::uint16_t rescuer_id, int atk, int def) {
+    std::vector<CardInstance> d0 = {vanilla(9902, 500, 500),
+                                    monster_with(rescuer_id, Attribute::Light, 4, 15, atk, def)};
+    d0.insert(d0.end(), 38, spell(9990));
+    std::vector<CardInstance> d1 = {vanilla(9901, 3000, 1000)};
+    d1.insert(d1.end(), 39, spell(9991));
+    Duel duel = make_duel(std::move(d0), std::move(d1), &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9902), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9901), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, rescuer_id), Position::Attack, {}), ActionError::None);
+    return duel;
+}
+
+TEST(a_rescue_monster_needs_a_monster_destroyed_in_battle_this_turn) {
+    Duel duel = rescue_duel(1444, 850, 2000);
+    CHECK(duel.monster_activatable(0).empty());
+    CHECK_EQ(duel.activate_monster_effect(1), ActionError::NoEffect);
+}
+
+TEST(forgiving_maiden_returns_the_monster_destroyed_in_battle_to_the_hand) {
+    Duel duel = rescue_duel(1444, 850, 2000);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);          // 500 into 3000: destroyed
+    CHECK(!duel.monster_slot(0, 0).has_value());
+    CHECK_EQ(duel.enter_main2(), ActionError::None);
+    CHECK_EQ(duel.monster_activatable(0), (std::vector<std::pair<int, int>>{{1, 0}}));
+    CHECK_EQ(duel.activate_monster_effect(1), ActionError::None);
+    CHECK(hand_index(duel, 0, 9902) != static_cast<std::size_t>(-1));
+    CHECK(!duel.monster_slot(0, 1).has_value());             // the Maiden was the Tribute
+    CHECK_EQ(duel.player(0).graveyard.back().id, 1444);
+}
+
+TEST(lady_panther_and_crimson_sentry_return_it_to_the_deck_top_or_bottom) {
+    Duel panther = rescue_duel(1430, 1400, 1300);
+    CHECK_EQ(panther.enter_battle(), ActionError::None);
+    CHECK_EQ(panther.attack(0, 0), ActionError::None);
+    CHECK_EQ(panther.enter_main2(), ActionError::None);
+    CHECK_EQ(panther.activate_monster_effect(1), ActionError::None);
+    CHECK_EQ(panther.player(0).deck.front().id, 9902);
+    Duel sentry = rescue_duel(1433, 1500, 1200);
+    CHECK_EQ(sentry.enter_battle(), ActionError::None);
+    CHECK_EQ(sentry.attack(0, 0), ActionError::None);
+    CHECK_EQ(sentry.enter_main2(), ActionError::None);
+    CHECK_EQ(sentry.activate_monster_effect(1), ActionError::None);
+    CHECK_EQ(sentry.player(0).deck.back().id, 9902);
+}

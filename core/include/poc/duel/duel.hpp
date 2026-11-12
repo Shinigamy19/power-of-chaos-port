@@ -76,6 +76,13 @@ struct CardInstance {
     // the field or the terrain changes.
     int terrain_atk{0};
     int terrain_def{0};
+    // Dark-Eyes Illusionist / Invitation to a Dark Sleep: `attack_locked` marks
+    // the designated monster (it cannot attack, but may still change position);
+    // the face-up source records the monster it binds (side and zone), -1 on
+    // every other card. `sweep_circles` drops the lock when the source leaves.
+    bool attack_locked{false};
+    int lock_side{-1};
+    int lock_zone{-1};
 };
 
 struct PlayerState {
@@ -534,6 +541,11 @@ private:
     // Card whose self trigger is resolving (the "same name" of Giant Germ).
     std::uint16_t effect_source_id_{0};
     int last_offered_atk_{0};  // ATK of the monster offered for Catapult Turtle
+    int effect_zone_{-1};      // zone of the monster whose field effect is resolving
+    // Ids of each side's monsters destroyed in battle during the current turn
+    // (the pool of the rescue monsters); cleared when a turn begins.
+    std::vector<std::uint16_t> battle_dead_[2];
+    void apply_monster_lock(int owner, int side, int zone);
     void check_life_points(int player);
     // T4b helpers.
     // Opens an OnSummon window for `summoned_player`'s opponent if any of

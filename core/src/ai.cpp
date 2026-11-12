@@ -661,6 +661,7 @@ int DuelAI::battle_phase(Duel &duel) {
             if (!slot.has_value()) continue;
             if (slot->face_down || slot->position != Position::Attack) continue;
             if (slot->attacked_this_turn) continue;
+            if (slot->circle_locked || slot->attack_locked) continue;
             zone = z;
             our_atk = slot->props.atk();
             break;

@@ -203,7 +203,42 @@ void Duel::sweep_circles() {
             }
         }
     }
+    // Monsters that lock another one while they stay face-up.
+    bool held[2][5] = {};
+    for (int p = 0; p < 2; ++p) {
+        for (auto &slot : players_[p].monster_zones) {
+            if (!slot.has_value() || slot->lock_zone < 0) continue;
+            const auto &target = players_[slot->lock_side].monster_zones[slot->lock_zone];
+            if (!slot->face_down && target.has_value() && target->attack_locked) {
+                held[slot->lock_side][slot->lock_zone] = true;
+            } else {
+                slot->lock_side = slot->lock_zone = -1;
+            }
+        }
+    }
+    for (int p = 0; p < 2; ++p) {
+        for (int z = 0; z < 5; ++z) {
+            auto &slot = players_[p].monster_zones[z];
+            if (slot.has_value() && slot->attack_locked && !held[p][z]) slot->attack_locked = false;
+        }
+    }
     recompute_terrain();
+}
+
+void Duel::apply_monster_lock(int owner, int side, int zone) {
+    if (!players_[side].monster_zones[zone].has_value() || effects_ == nullptr) return;
+    for (auto &source : players_[owner].monster_zones) {
+        if (!source.has_value() || source->lock_zone >= 0) continue;
+        const CardEffect *effect = effects_->find(source->id);
+        if (effect == nullptr || effect->ops.empty() ||
+            effect->ops.front().kind != OpKind::LockOpponentMonster) {
+            continue;
+        }
+        source->lock_side = side;
+        source->lock_zone = zone;
+        players_[side].monster_zones[zone]->attack_locked = true;
+        return;
+    }
 }
 
 void Duel::recompute_equips() {
@@ -410,7 +445,9 @@ ActionError Duel::activate_monster_effect(int zone, int choice) {
     }
     log_activation(current_, source->id, ActivationKind::Self, -1);
     effect_choice_ = choice;
+    effect_zone_ = zone;
     resolve_effect(current_, *effect);
+    effect_zone_ = -1;
     effect_choice_ = 0;
     open_next_self_trigger();
     return ActionError::None;
@@ -482,6 +519,8 @@ void Duel::lose_battle_life(int player, int amount) {
 
 void Duel::begin_turn() {
     battle_damage_shield_[0] = battle_damage_shield_[1] = false;
+    battle_dead_[0].clear();
+    battle_dead_[1].clear();
     sweep_circles();
     // T4b-2 attack lock: the LOCKED player's own turn consumes the count.
     // The pending flag marks a lock whose first locked turn has not begun
@@ -798,6 +837,7 @@ void Duel::destroy_monster(int player, int zone, bool by_battle) {
     destroyed.original_owner = -1;
     players_[owner].graveyard.push_back(destroyed);
     state.monster_zones[zone].reset();
+    if (by_battle) battle_dead_[owner].push_back(destroyed.id);
     // T4b-2: after the move to the GY, a monster with an OnDestroyedSelf
     // table effect queues a self-trigger for its CONTROLLER. The window
     // itself is NOT opened here: destroy_monster also runs inside another
@@ -1387,6 +1427,51 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 sweep_circles();
                 break;
             }
+            case OpKind::LockOpponentMonster: {
+                const int side = 1 - owner;
+                int best = -1;
+                int best_atk = -1;
+                for (int z = 0; z < 5; ++z) {
+                    const auto &slot = players_[side].monster_zones[z];
+                    if (slot.has_value() && slot->props.atk() > best_atk) {
+                        best_atk = slot->props.atk();
+                        best = z;
+                    }
+                }
+                if (best >= 0) apply_monster_lock(owner, side, best);
+                break;
+            }
+            case OpKind::RescueBattleDead: {
+                PlayerState &state = players_[owner];
+                if (effect_zone_ < 0 || !state.monster_zones[effect_zone_].has_value()) break;
+                // The monster to bring back: the last one destroyed in battle that
+                // is still in the graveyard.
+                auto grave = state.graveyard.end();
+                for (auto id = battle_dead_[owner].rbegin();
+                     id != battle_dead_[owner].rend() && grave == state.graveyard.end(); ++id) {
+                    grave = std::find_if(state.graveyard.begin(), state.graveyard.end(),
+                                         [&](const CardInstance &c) { return c.id == *id; });
+                }
+                if (grave == state.graveyard.end()) break;
+                CardInstance rescued = *grave;
+                state.graveyard.erase(grave);
+                // The cost: the source goes to the graveyard.
+                CardInstance source = *state.monster_zones[effect_zone_];
+                strip_temp_bonus(source);
+                const int source_owner = source.original_owner >= 0 ? source.original_owner : owner;
+                source.original_owner = -1;
+                players_[source_owner].graveyard.push_back(source);
+                state.monster_zones[effect_zone_].reset();
+                if (op.param == 0) {
+                    state.hand.push_back(rescued);
+                } else if (op.param == 1) {
+                    state.deck.insert(state.deck.begin(), rescued);  // front = top
+                } else {
+                    state.deck.push_back(rescued);
+                }
+                sweep_circles();
+                break;
+            }
             case OpKind::DealDamageHalfOfferedAtk: {
                 const int target = 1 - owner;
                 players_[target].life_points -= last_offered_atk_ / 2;
@@ -1907,6 +1992,18 @@ bool Duel::requirement_met(int player, const EffectRequirement &req) const {
         count_monsters(player) + count_monsters(other) < req.any_monsters) {
         return false;
     }
+    if (req.battle_dead_own > 0) {
+        int rescued = 0;
+        for (const std::uint16_t id : battle_dead_[player]) {
+            for (const auto &card : players_[player].graveyard) {
+                if (card.id == id) {
+                    ++rescued;
+                    break;
+                }
+            }
+        }
+        if (rescued < req.battle_dead_own) return false;
+    }
     if (req.any_gy_monsters > 0) {
         int gy = 0;
         for (int side = 0; side < 2; ++side) {
@@ -2333,6 +2430,8 @@ ActionError Duel::choose_flip_target(int choice) {
         effect_choice_ = 0;
     } else if (effect->ops.front().kind == OpKind::DestroyStrongestOpponentMonster) {
         destroy_monster(side, zone);
+    } else if (effect->ops.front().kind == OpKind::LockOpponentMonster) {
+        apply_monster_lock(owner, side, zone);
     } else {
         return_monster_to_hand(side, zone);
     }
@@ -2444,6 +2543,7 @@ bool Duel::flip_needs_choice(const CardEffect &effect) const {
     const OpKind kind = effect.ops.front().kind;
     return kind == OpKind::DestroyStrongestOpponentMonster ||
            kind == OpKind::ReturnStrongestOpponentToHand ||
+           kind == OpKind::LockOpponentMonster ||  // Dark-Eyes Illusionist
            kind == OpKind::DestroyFirstOpponentSpell;  // Armed Ninja
 }
 
@@ -2536,6 +2636,7 @@ ActionError Duel::attack(int my_zone, int opponent_zone) {
     auto &attacker_slot = attacker_side.monster_zones[my_zone];
     if (!attacker_slot.has_value()) return ActionError::InvalidTarget;
     if (attacker_slot->circle_locked) return ActionError::AttackLocked;  // Spellbinding Circle
+    if (attacker_slot->attack_locked) return ActionError::AttackLocked;  // Dark-Eyes Illusionist
     if (attacker_slot->face_down) return ActionError::CannotAttackFaceDown;
     if (attacker_slot->position == Position::Defense) {
         return ActionError::CannotAttackDefense;

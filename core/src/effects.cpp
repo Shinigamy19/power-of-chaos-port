@@ -94,6 +94,27 @@ EffectTable EffectTable::builtin() {
                         {{OpKind::OfferOwnMonsters, 2, EffectTarget::Self},
                          {OpKind::GainLife, 1000, EffectTarget::Self}},
                         EffectRequirement{2}});
+    // Monsters that stop one designated monster from attacking while they stay
+    // face-up (the flip one chooses; the summon one picks the strongest).
+    table.define(729, {EffectTiming::OnFlipSelf,               // Dark-Eyes Illusionist
+                       {{OpKind::LockOpponentMonster, 0, EffectTarget::Opponent}}});
+    table.define(1332, {EffectTiming::OnSummonedSelf,          // Invitation to a Dark Sleep
+                        {{OpKind::LockOpponentMonster, 0, EffectTarget::Opponent}}});
+    // Rescue monsters: offered from the field, they return the last of your
+    // monsters destroyed in battle this turn (hand / top / bottom of the Deck).
+    {
+        EffectRequirement rescue_requirement;
+        rescue_requirement.battle_dead_own = 1;
+        table.define(1444, {EffectTiming::OnFieldIgnition,     // The Forgiving Maiden
+                            {{OpKind::RescueBattleDead, 0, EffectTarget::Self}},
+                            rescue_requirement});
+        table.define(1430, {EffectTiming::OnFieldIgnition,     // Lady Panther
+                            {{OpKind::RescueBattleDead, 1, EffectTarget::Self}},
+                            rescue_requirement});
+        table.define(1433, {EffectTiming::OnFieldIgnition,     // Crimson Sentry
+                            {{OpKind::RescueBattleDead, 2, EffectTarget::Self}},
+                            rescue_requirement});
+    }
     // Nightmare's Steelcage: no monster attacks for 2 of the opponent's turns
     // (the same lock as Swords of Revealing Light; its own turns are not locked
     // here, a simplification of "all monsters on the field").

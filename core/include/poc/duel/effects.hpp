@@ -362,6 +362,16 @@ enum class OpKind : std::uint8_t {
     // DealDamageHalfOfferedAtk: Catapult Turtle, half the ATK of the monster
     //   that was offered, to the opponent.
     DealDamageHalfOfferedAtk,
+    // LockOpponentMonster: 1 designated monster cannot attack while the source
+    //   stays face-up on the field (Dark-Eyes Illusionist on its flip,
+    //   Invitation to a Dark Sleep when summoned). The flip's `choice` picks
+    //   the monster; otherwise the strongest opponent monster.
+    LockOpponentMonster,
+    // RescueBattleDead (param 0 = hand, 1 = top of the Deck, 2 = bottom of the
+    //   Deck): the source is offered as a Tribute and the last of the
+    //   controller's monsters destroyed in battle this turn that is still in
+    //   the graveyard goes there (Forgiving Maiden, Lady Panther, Crimson Sentry).
+    RescueBattleDead,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;
@@ -398,6 +408,7 @@ struct EffectRequirement {
     int opp_face_up_monsters{0};  // face-up monsters on the OPPONENT's field (Fissure, 0x5509f0)
     int any_spells{0};            // Spell cards on EITHER side's row (De-Spell, filter 0x550490)
     int face_up_traps{0};         // face-up Trap cards on EITHER row (Remove Trap, filter 0x550a40)
+    int battle_dead_own{0};       // own monsters destroyed in battle this turn and still in the graveyard
 };
 
 struct CardEffect {
