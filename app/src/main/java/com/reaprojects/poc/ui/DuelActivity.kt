@@ -653,6 +653,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             )
         }
         controller.start()
+        if (intent.getBooleanExtra(EXTRA_FX_DEMO, false)) runFxDemo()
         // Verification hook for the S22 end-of-duel flow: exercising it
         // normally needs a full won duel, so `--ez victory_demo true`
         // jumps straight to the victory screen with the first collection
@@ -3473,6 +3474,62 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
     // -------------------------------------------------- battle motion (T32)
 
+    /**
+     * Verification hook (`--ez fx_demo true`): plays every effect overlay once, 3 s apart, over fixed empty
+     * zones, so a screen recording can be diffed against the original footage without depending on the
+     * hand or the AI (`python -m parity.video_events`). Each step logs `PocFxDemo <name> <n>` for syncing.
+     * No effect on a normal duel.
+     */
+    private fun runFxDemo() {
+        val steps = listOf<Pair<String, () -> Unit>>(
+            "set" to {
+                setFx.onSet(0, 1, monster = true)
+                mainHandler.removeCallbacks(setFxTick)
+                mainHandler.post(setFxTick)
+            },
+            "set_trap" to {
+                setFx.onSet(0, 3, monster = false)
+                mainHandler.removeCallbacks(setFxTick)
+                mainHandler.post(setFxTick)
+            },
+            "activate" to {
+                activateFx.onActivated()
+                mainHandler.removeCallbacks(activateFxTick)
+                mainHandler.post(activateFxTick)
+            },
+            "special_summon" to {
+                specialSummonFx.onSummoned(0, 2, false)
+                mainHandler.removeCallbacks(specialSummonTick)
+                mainHandler.post(specialSummonTick)
+            },
+            "summon_shine" to {
+                summonFx.onSummon(1, 2)
+                mainHandler.removeCallbacks(summonFxTick)
+                mainHandler.post(summonFxTick)
+            },
+            "destroy" to {
+                destroyFx.onDestroyed(0, 3)
+                mainHandler.removeCallbacks(destroyFxTick)
+                mainHandler.post(destroyFxTick)
+            },
+            "attack_destroy" to {
+                battleFx.onAttack(0, 0, 1, 0)
+                battleFx.resolve(damage = 1000, victimDestroyed = true, attackerAlive = true)
+                mainHandler.removeCallbacks(battleFxTick)
+                mainHandler.post(battleFxTick)
+            },
+        )
+        steps.forEachIndexed { index, (name, play) ->
+            mainHandler.postDelayed(
+                {
+                    Log.i("PocFxDemo", "$name ${index + 1}")
+                    play()
+                },
+                FX_DEMO_FIRST_MS + index * FX_DEMO_GAP_MS,
+            )
+        }
+    }
+
     /** Arms the human attack's motion and starts its ticker. */
     private fun armBattleFx(fromZone: Int, toZone: Int) {
         val id = state?.mon?.get(0)?.getOrNull(fromZone)?.id ?: return
@@ -3868,6 +3925,11 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
          */
         const val EXTRA_NO_SHUFFLE = "no_shuffle"
         const val EXTRA_REPLAY_FILE = "replay_file"
+
+        /** Verification hook: plays every effect overlay in turn, see [runFxDemo]. */
+        const val EXTRA_FX_DEMO = "fx_demo"
+        private const val FX_DEMO_FIRST_MS = 6000L
+        private const val FX_DEMO_GAP_MS = 4000L
 
         /** Verification hook: jumps straight to the S22 victory screen. */
         const val EXTRA_VICTORY_DEMO = "victory_demo"
