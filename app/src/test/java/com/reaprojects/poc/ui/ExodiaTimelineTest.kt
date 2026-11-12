@@ -15,7 +15,7 @@ class ExodiaTimelineTest {
         assertTrue(ExodiaTimeline.popped(2000, 1))
         assertTrue(ExodiaTimeline.popped(3500, 4))
         assertEquals(setOf(16, 17, 18, 19, 20), ExodiaTimeline.PIECE_IDS.toSet())
-        assertEquals(20, ExodiaTimeline.PIECE_IDS[0])
+        assertEquals(listOf(20, 18, 16, 17, 19), ExodiaTimeline.PIECE_IDS.toList())
     }
 
     @Test

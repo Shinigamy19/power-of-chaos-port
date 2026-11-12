@@ -48,8 +48,13 @@ object ExodiaTimeline {
         floatArrayOf(512f, 462f), floatArrayOf(588f, 237f),
     )
 
-    /** Catalog ids of the pieces, in [POP_AT] order (head, L arm, L leg, R leg, R arm). */
-    val PIECE_IDS = intArrayOf(20, 19, 17, 16, 18)
+    /**
+     * Catalog ids of the pieces, in [POP_AT] order: head, screen-left arm,
+     * screen-left leg, screen-right leg, screen-right arm. Matched against
+     * the footage by image correlation: the character's RIGHT limbs (arm 18,
+     * leg 16) sit on the screen's left, as with the art parts.
+     */
+    val PIECE_IDS = intArrayOf(20, 18, 16, 17, 19)
 
     private fun ramp(ms: Long, from: Long, to: Long): Float =
         ((ms - from).toFloat() / (to - from)).coerceIn(0f, 1f)
