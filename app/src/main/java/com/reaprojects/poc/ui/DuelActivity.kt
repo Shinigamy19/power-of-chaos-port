@@ -187,6 +187,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private lateinit var replaySaveOk: View
     private lateinit var replaySaveCancel: View
     private var replaySaveOpen = false
+    private val originalDialog: OriginalDialog by lazy {
+        OriginalDialog(this, chromeArt, frameContainer) { l, t, w, h -> frameLayout(l, t, w, h) }
+    }
     // S22 victory screen layers (scene script bust_up/win.txt)
     private lateinit var victoryBubble: ImageView
     private lateinit var victoryBust: ImageView
@@ -1609,13 +1612,20 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             controller.summonHand(selectedHandIndex, intArrayOf())
         } else {
             audioDirector.playCue("internal/ikenie.wav")  // the tribute prompt's cue
-            tributeNeeded = needed
-            tributeAction = DuelController.KIND_SUMMON
-            tributeMarks.clear()
-            attackMode = false
-            changeMode = false
-            refreshHint()
-            refreshField()
+            // The original confirms first (SI / NO) before asking for the tributes.
+            originalDialog.showConfirm(
+                DialogText.tribute(needed),
+                onYes = {
+                    tributeNeeded = needed
+                    tributeAction = DuelController.KIND_SUMMON
+                    tributeMarks.clear()
+                    attackMode = false
+                    changeMode = false
+                    refreshHint()
+                    refreshField()
+                },
+                onNo = {},
+            )
         }
     }
 
