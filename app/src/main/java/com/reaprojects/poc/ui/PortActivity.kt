@@ -1,6 +1,7 @@
 package com.reaprojects.poc.ui
 
 import android.app.Activity
+import android.hardware.input.InputManager
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -29,6 +30,13 @@ open class PortActivity : Activity() {
     private var synthesizing = false
     private var pressDownTime = 0L
 
+    /** Plugging or unplugging a mouse re-applies the Modo PC pointer state. */
+    private val deviceListener = object : InputManager.InputDeviceListener {
+        override fun onInputDeviceAdded(deviceId: Int) = applyPointerMode()
+        override fun onInputDeviceRemoved(deviceId: Int) = applyPointerMode()
+        override fun onInputDeviceChanged(deviceId: Int) = applyPointerMode()
+    }
+
     override fun onResume() {
         super.onResume()
         val decor = window.decorView as? ViewGroup ?: return
@@ -41,14 +49,30 @@ open class PortActivity : Activity() {
                 if (CursorOverlay.isPcViewEnabled(this)) showCursorAt(cursorX, cursorY)
             }
         }
+        (getSystemService(INPUT_SERVICE) as? InputManager)?.registerInputDeviceListener(deviceListener, null)
+        applyPointerMode()
+    }
+
+    override fun onPause() {
+        (getSystemService(INPUT_SERVICE) as? InputManager)?.unregisterInputDeviceListener(deviceListener)
+        super.onPause()
+    }
+
+    /** True when a real mouse (or trackpad) is attached. */
+    private fun hasMouse(): Boolean = InputDevice.getDeviceIds().any { id ->
+        InputDevice.getDevice(id)?.supportsSource(InputDevice.SOURCE_MOUSE) == true
+    }
+
+    /**
+     * Modo PC: the system pointer is hidden (our hand replaces it) and, when a
+     * mouse is attached, the hand is shown right away so it can be followed.
+     */
+    private fun applyPointerMode() {
+        val decor = window.decorView
         val pc = CursorOverlay.isPcViewEnabled(this)
         if (!pc) cursor?.visibility = View.GONE
-        // The system pointer would sit next to our hand: hide it in Modo PC.
-        decor.pointerIcon = if (pc) {
-            PointerIcon.getSystemIcon(this, PointerIcon.TYPE_NULL)
-        } else {
-            null
-        }
+        decor.pointerIcon = if (pc) PointerIcon.getSystemIcon(this, PointerIcon.TYPE_NULL) else null
+        if (pc && hasMouse()) showCursorAt(cursorX, cursorY)
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -65,8 +89,11 @@ open class PortActivity : Activity() {
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
         val mouse = ev.isFromSource(InputDevice.SOURCE_MOUSE)
-        if (mouse && ev.actionMasked == MotionEvent.ACTION_HOVER_MOVE && CursorOverlay.isPcViewEnabled(this)) {
+        val hover = ev.actionMasked == MotionEvent.ACTION_HOVER_MOVE ||
+            ev.actionMasked == MotionEvent.ACTION_HOVER_ENTER
+        if (mouse && hover && CursorOverlay.isPcViewEnabled(this)) {
             showCursorAt(ev.x, ev.y)
+            showPressed(false)
         }
         return super.dispatchGenericMotionEvent(ev)
     }
