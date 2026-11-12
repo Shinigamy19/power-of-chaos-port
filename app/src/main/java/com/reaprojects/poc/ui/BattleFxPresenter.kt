@@ -113,8 +113,11 @@ class BattleFxPresenter(
         return impactStartMs() + maxOf(IMPACT_MS, expl)
     }
 
+    /** The number holds still, then counts down with the life counter ([LpRoll]). */
+    private fun numberMs(): Long = LpRoll.HOLD_MS + LpRoll.durationMs(damage)
+
     private fun endMs(): Long {
-        val base = maxOf(actionEndMs(), impactStartMs() + NUMBER_MS)
+        val base = maxOf(actionEndMs(), impactStartMs() + numberMs())
         return if (slide && attackerAlive) base + RETURN_MS else base
     }
 
@@ -142,10 +145,10 @@ class BattleFxPresenter(
         } else {
             -1
         }
-        val number = if (resolved && damage > 0 && toZone >= 0 && elapsed >= impactStartMs() &&
-            elapsed < impactStartMs() + NUMBER_MS
-        ) {
-            damage.toString()
+        val intoNumber = elapsed - impactStartMs()
+        val number = if (resolved && damage > 0 && intoNumber >= 0 && intoNumber < numberMs()) {
+            val ticks = ((intoNumber - LpRoll.HOLD_MS).coerceAtLeast(0L) / LpRoll.TICK_MS).toInt()
+            LpRoll.remainingAfter(damage, ticks).takeIf { it > 0 }?.toString()
         } else {
             null
         }
@@ -171,12 +174,19 @@ class BattleFxPresenter(
         val boundaries = mutableListOf(
             impactStartMs(),
             impactStartMs() + IMPACT_MS,
-            impactStartMs() + NUMBER_MS,
+            impactStartMs() + numberMs(),
             actionEndMs(),
             endMs(),
         )
         if (victimDestroyed) {
             for (i in 1..EXPL_FRAMES) boundaries.add(impactStartMs() + EXPL_FRAME_MS * i)
+        }
+        // The number counts down in LpRoll steps once its hold is over.
+        if (resolved && damage > 0) {
+            val countdownStart = impactStartMs() + LpRoll.HOLD_MS
+            boundaries.add(countdownStart)
+            val into = elapsed - countdownStart
+            if (into >= 0) boundaries.add(countdownStart + (into / LpRoll.TICK_MS + 1) * LpRoll.TICK_MS)
         }
         return boundaries.filter { it > elapsed }.minOfOrNull { it - elapsed }
     }
@@ -193,8 +203,6 @@ class BattleFxPresenter(
         const val TRAVERSE = 0.62f
         /** `atk_eff` impact sprite visible window. */
         const val IMPACT_MS = 300L
-        /** Red damage digits visible window. */
-        const val NUMBER_MS = 700L
         /** One explosion frame (`expl1..7`). */
         const val EXPL_FRAME_MS = 60L
         const val EXPL_FRAMES = 7

@@ -81,7 +81,7 @@ class BattleFxPresenterTest {
         val returning = fx.tick()!!
         assertTrue("return moves back", returning.offset < BattleFxPresenter.TRAVERSE)
 
-        advance(BattleFxPresenter.RETURN_MS.toLong() + BattleFxPresenter.NUMBER_MS)
+        advance(BattleFxPresenter.RETURN_MS.toLong() + LpRoll.HOLD_MS + LpRoll.durationMs(150))
         assertNull("idle after return + number window", fx.tick())
         assertNull(fx.dueInMs())
     }
@@ -92,20 +92,33 @@ class BattleFxPresenterTest {
         fx.resolve(300, victimDestroyed = true, attackerAlive = false)
         advance(BattleFxPresenter.SLIDE_MS + BattleFxPresenter.IMPACT_MS + BattleFxPresenter.EXPL_FRAME_MS * 7 + 1)
         // number window may still be open; wait it out too
-        advance(BattleFxPresenter.NUMBER_MS.toLong())
+        advance(LpRoll.HOLD_MS + LpRoll.durationMs(300))
         assertNull(fx.tick())
     }
 
     @Test
-    fun `direct attack slides with no impact number or explosion`() {
+    fun `direct attack slides with no impact or explosion but shows the damage number`() {
         fx.onAttack(0, 4, -1, 3)
         fx.resolve(1400, victimDestroyed = false, attackerAlive = true)
         advance(BattleFxPresenter.SLIDE_MS + 5)
         val f = fx.tick()!!
         assertTrue(!f.impact)
-        assertNull(f.number)
+        // The original floats the "-N" over the rival after a direct hit too.
+        assertEquals("1400", f.number)
         assertEquals(-1, f.explFrame)
         assertEquals(-1, f.toZone)
+    }
+
+    @Test
+    fun `the damage number holds still then counts down like the life counter`() {
+        fx.onAttack(0, 0, 1, 42)
+        fx.resolve(1850, victimDestroyed = false, attackerAlive = true)
+        advance(BattleFxPresenter.SLIDE_MS + LpRoll.HOLD_MS - 10)
+        assertEquals("1850", fx.tick()!!.number)  // still held
+        advance(LpRoll.TICK_MS * 4 + 10)
+        assertEquals(LpRoll.remainingAfter(1850, 4).toString(), fx.tick()!!.number)
+        advance(LpRoll.durationMs(1850))
+        assertNull(fx.tick()?.number)  // paid: the number is gone
     }
 
     @Test
@@ -153,7 +166,7 @@ class BattleFxPresenterTest {
         val due = fx.dueInMs()
         assertNotNull(due)
         assertTrue("due within the slide", due!! > 0 && due <= BattleFxPresenter.SLIDE_MS)
-        advance(BattleFxPresenter.SLIDE_MS * 6)
+        advance(BattleFxPresenter.SLIDE_MS + LpRoll.HOLD_MS + LpRoll.durationMs(100) + BattleFxPresenter.RETURN_MS + 50)
         assertNull("expired without a tick", fx.tick())
     }
 }

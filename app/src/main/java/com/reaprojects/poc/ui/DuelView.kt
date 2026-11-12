@@ -538,7 +538,15 @@ class DuelView(
         if (f.explFrame >= 0) {
             art?.expl?.getOrNull(f.explFrame)?.let { bmp -> drawCentre(canvas, bmp, vcx, vcy) }
         }
-        f.number?.let { text -> drawDamageNumber(canvas, vcx, vcy, text) }
+        f.number?.let { text ->
+            if (f.toZone >= 0) {
+                drawDamageNumber(canvas, vcx, vcy, text)
+            } else {
+                // Direct attack: the original floats the number near the top
+                // centre over the rival (mirrored below for the player).
+                drawDamageNumber(canvas, DIRECT_NUMBER_X, if (f.victimPlayer == 1) DIRECT_NUMBER_Y else 600f - DIRECT_NUMBER_Y, text)
+            }
+        }
     }
 
     /**
@@ -606,6 +614,10 @@ class DuelView(
     companion object {
         /** T32: `font/damage00.bmp` is 192x40 = 12 glyphs of 16x40. */
         private const val DAMAGE_GLYPH_W = 16
+
+        /** Frame-space spot of the damage number after a direct attack (footage 2026-11-12_06-05-40). */
+        private const val DIRECT_NUMBER_X = 528f
+        private const val DIRECT_NUMBER_Y = 135f
 
         /**
          * S21.7: six sparkle positions around the fusion vortex, measured on

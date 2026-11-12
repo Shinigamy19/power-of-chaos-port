@@ -35,14 +35,55 @@ import kotlin.math.roundToInt
 
 class LifeDigitsView(context: Context) : View(context) {
 
-    /** Current life total; the view redraws only when it changes. */
-    var lp: Int = DuelFrame.LifeFrame.MAX_LP
+    /** Life total SHOWN; assigning it shows the value at once and stops any roll. */
+    var lp: Int
+        get() = shown
         set(value) {
-            if (field != value) {
-                field = value
-                invalidate()
-            }
+            removeCallbacks(rollTick)
+            applyShown(value)
         }
+
+    private var shown = DuelFrame.LifeFrame.MAX_LP
+
+    /** Told every time the shown value moves (the orb follows it). */
+    var onShown: ((Int) -> Unit)? = null
+
+    private var rollTarget = 0
+    private var rollFrom = 0
+    private var rollStartAt = 0L
+    private val rollTick = object : Runnable {
+        override fun run() {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now >= rollStartAt) {
+                val ticks = ((now - rollStartAt) / LpRoll.TICK_MS).toInt() + 1
+                applyShown(rollTarget + LpRoll.remainingAfter(rollFrom - rollTarget, ticks))
+            }
+            if (shown != rollTarget) postDelayed(this, LpRoll.TICK_MS)
+        }
+    }
+
+    private fun applyShown(value: Int) {
+        if (shown == value) return
+        shown = value
+        invalidate()
+        onShown?.invoke(value)
+    }
+
+    /**
+     * Pays a life loss the way the original does: still for [delayMs], then
+     * falling in [LpRoll] steps. A gain (or no change) is shown at once.
+     */
+    fun rollTo(target: Int, delayMs: Long) {
+        if (target >= shown) {
+            lp = target
+            return
+        }
+        removeCallbacks(rollTick)
+        rollFrom = shown
+        rollTarget = target
+        rollStartAt = android.os.SystemClock.uptimeMillis() + delayMs
+        post(rollTick)
+    }
 
     private var strip: Bitmap? = null
 

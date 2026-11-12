@@ -2025,10 +2025,19 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         }
         audioEvents.onState(state)
         if (state.over) audioDirector.onDuelEnd()
-        lpMe.lp = state.lp[0]
-        lpOpp.lp = state.lp[1]
-        orbMe.lp = state.lp[0]
-        orbOpp.lp = state.lp[1]
+        // A life LOSS is paid like the original (the number holds still, then
+        // the counter and the orb fall together); a finished duel shows it at once.
+        lpMe.onShown = { orbMe.lp = it }
+        lpOpp.onShown = { orbOpp.lp = it }
+        if (state.over) {
+            lpMe.lp = state.lp[0]
+            lpOpp.lp = state.lp[1]
+        } else {
+            lpMe.rollTo(state.lp[0], LP_ROLL_DELAY_MS)
+            lpOpp.rollTo(state.lp[1], LP_ROLL_DELAY_MS)
+        }
+        if (lpMe.lp == state.lp[0]) orbMe.lp = state.lp[0]
+        if (lpOpp.lp == state.lp[1]) orbOpp.lp = state.lp[1]
         opponentOverlay.visibility = if (state.current == 1 && !state.over) View.VISIBLE else View.GONE
         renderPhasePills(state)
         renderBanner(state)
@@ -3303,6 +3312,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
         /** T37: delay before the end sequence (WIN_MS 1600 + cut-in fade). */
         private const val VICTORY_START_DELAY_MS = 1800L
+
+        /** The counter starts to fall once the strike lands and the number has held still. */
+        private const val LP_ROLL_DELAY_MS = BattleFxPresenter.SLIDE_MS + LpRoll.HOLD_MS
 
         /**
          * S22 replay prompt: the matte of `deck_c/replay_s/w_replay_q.bmp`,
