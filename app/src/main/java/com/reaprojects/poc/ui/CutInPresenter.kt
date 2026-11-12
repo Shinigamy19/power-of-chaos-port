@@ -44,6 +44,18 @@ class CutInPresenter(
     private val minBustIntervalMs: Long = MIN_BUST_INTERVAL_MS,
     /** Catalog level by card id (null = unknown); picks the T118 tribute line. */
     private val levelOf: (Int) -> Int? = { null },
+    /**
+     * The only cards whose summon plays the summon scene (null = every card, the legacy
+     * behaviour). The exe handler 0x402090 raises scene 0x40f250 for nine ids only:
+     * see [SIGNATURE_SUMMONS].
+     */
+    private val signatureSummons: Set<Int>? = null,
+    /**
+     * Life points of a seat after the damage (null result = unknown). With it the damage
+     * reaction follows the exe rules of handler 0x4024c0 ([damageSceneIndex]); without it the
+     * port keeps cycling the d-series.
+     */
+    private val lifeOf: (Int) -> Int? = { null },
 ) {
 
     /**
@@ -143,7 +155,8 @@ class CutInPresenter(
             when (event) {
                 is PocEvent.MonsterSummoned -> {
                     // T44: human seat summons never animate; the rival's do.
-                    if (!(suppressHumanInitiated && event.side == 0)) {
+                    val signature = signatureSummons?.contains(event.cardId) ?: true
+                    if (signature && !(suppressHumanInitiated && event.side == 0)) {
                         summon = summonCandidate(event)
                     }
                 }
@@ -254,7 +267,9 @@ class CutInPresenter(
     private fun reactionCandidate(event: PocEvent.Damage): Candidate {
         // T33: yugi composes the reaction scene from the side's pool
         // (deterministic cycle); other games keep the single bust.
-        val scene = CutInScenes.reaction(game, event.side, reactionIndex[event.side]++)
+        val cycle = reactionIndex[event.side]++
+        val rule = if (game == "yugi" && event.side == 0) damageSceneIndex(event.amount, lifeOf(event.side), cycle) else null
+        val scene = if (rule != null) CutInScenes.damageReactionAt(game, rule) else CutInScenes.reaction(game, event.side, cycle)
         return Candidate(
             artPath = scene?.primaryPath ?: CutInArt.reaction(game, event.side),
             scene = scene,
@@ -287,6 +302,31 @@ class CutInPresenter(
     }
 
     companion object {
+        /**
+         * Cards whose normal or tribute summon raises the summon scene in the original (exe handler
+         * 0x402090): Summoned Skull, Dark Magician, Gaia the Dragon Champion, Curse of Dragon,
+         * Magician of Black Chaos, Dark Magician Girl, Buster Blader and the ids 1210 and 2034.
+         */
+        val SIGNATURE_SUMMONS = setOf(21, 34, 36, 38, 721, 759, 808, 1210, 2034)
+
+        /**
+         * Which d-series scene (0 = d1, 1 = d2, 2 = d3) the exe handler 0x4024c0 picks for [damage]
+         * with [life] remaining, or null when the life is unknown. The original draws a random
+         * number where several scenes are possible; the port cycles through them with [cycle]:
+         * - damage below 2000 and life above 4000: below 1500 -> d1, otherwise d3;
+         * - everything else: d3 or d2 (d3 once in three, d2 twice; a lethal hit alternates).
+         */
+        fun damageSceneIndex(damage: Int, life: Int?, cycle: Int): Int? {
+            if (life == null) return null
+            if (damage < 2000 && life > 4000) return if (damage < 1500) 0 else 2
+            val lethal = life <= 0
+            return if (lethal) {
+                if (cycle % 2 == 0) 2 else 1
+            } else {
+                if (cycle % 3 == 0) 2 else 1
+            }
+        }
+
         /** Summon bust dwell (parent: ~1.4 s). */
         const val SUMMON_MS = 1400L
 

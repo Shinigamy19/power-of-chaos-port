@@ -537,7 +537,13 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
         // Cut-in state machine (T11f): maps the SAME diff events onto the
         // summon/attack overlay + floating damage number.
-        cutIn = CutInPresenter(pack.game, levelOf = { id -> catalogById[id]?.level })
+        cutIn = CutInPresenter(
+            pack.game,
+            levelOf = { id -> catalogById[id]?.level },
+            // The original raises the summon scene for nine signature monsters only.
+            signatureSummons = if (pack.game == "yugi") CutInPresenter.SIGNATURE_SUMMONS else null,
+            lifeOf = { side -> state?.lp?.getOrNull(side) },
+        )
         // T44 (S14.7): in the real duel only the rival's actions get
         // character cut-ins; the demo (AI vs AI) animates every seat
         // exactly like the original's demo loop.

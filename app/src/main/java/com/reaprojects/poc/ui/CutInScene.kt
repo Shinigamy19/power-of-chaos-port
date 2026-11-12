@@ -107,6 +107,12 @@ object CutInScenes {
         else -> null
     }
 
+    /** The d-series scene at [poolIndex] (0 = d1, 1 = d2, 2 = d3), picked by the damage rules. */
+    fun damageReactionAt(game: String, poolIndex: Int): CutInScene? = when (game) {
+        "yugi" -> dPool[poolIndex.coerceIn(0, dPool.size - 1)]
+        else -> null
+    }
+
     // yugi reaction_d*.txt: the player's own damage reactions.
     private val dPool = listOf(
         CutInScene(

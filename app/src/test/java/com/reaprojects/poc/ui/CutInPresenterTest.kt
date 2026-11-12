@@ -495,4 +495,49 @@ class CutInPresenterTest {
         // Nothing presentable at all (win without art) -> no action.
         assertNull(p.onEvent(PocEvent.DuelWon(0)))
     }
+
+    // ------------------------------------------- original trigger rules (exe handlers)
+
+    @Test
+    fun `only the signature monsters raise the summon scene when the gate is on`() {
+        val p = CutInPresenter("yugi", clock = { now }, signatureSummons = CutInPresenter.SIGNATURE_SUMMONS)
+            .apply { suppressHumanInitiated = false }
+        assertNull("Lesser Dragon-like card: no scene", p.onEvent(PocEvent.MonsterSummoned(1, 42)))
+        now += 5_000
+        val skull = p.onEvent(PocEvent.MonsterSummoned(1, 21))
+        assertNotNull("Summoned Skull raises it", skull)
+        assertEquals("yugi/shoukan", skull!!.scene!!.key)
+        for (id in listOf(34, 36, 38, 721, 759, 808, 1210, 2034)) {
+            now += 5_000
+            assertNotNull("id $id raises it", p.onEvent(PocEvent.MonsterSummoned(1, id)))
+        }
+    }
+
+    @Test
+    fun `damage reaction scene follows the exe rules by damage and remaining life`() {
+        // light hit, plenty of life -> d1; 1500-1999 -> d3.
+        assertEquals(0, CutInPresenter.damageSceneIndex(500, 6000, 0))
+        assertEquals(0, CutInPresenter.damageSceneIndex(1499, 6000, 7))
+        assertEquals(2, CutInPresenter.damageSceneIndex(1500, 6000, 0))
+        assertEquals(2, CutInPresenter.damageSceneIndex(1999, 4001, 3))
+        // 2000 or more, or life at 4000 or less: d3 / d2, never d1.
+        for (cycle in 0..5) {
+            assertEquals(if (cycle % 3 == 0) 2 else 1, CutInPresenter.damageSceneIndex(2000, 8000, cycle))
+            assertEquals(if (cycle % 3 == 0) 2 else 1, CutInPresenter.damageSceneIndex(300, 4000, cycle))
+        }
+        // a lethal hit alternates d3 / d2.
+        assertEquals(2, CutInPresenter.damageSceneIndex(5000, 0, 0))
+        assertEquals(1, CutInPresenter.damageSceneIndex(5000, 0, 1))
+        // unknown life: the legacy cycle stays in charge.
+        assertNull(CutInPresenter.damageSceneIndex(800, null, 0))
+    }
+
+    @Test
+    fun `the player damage scene is picked by the rule when the life is known`() {
+        val p = CutInPresenter("yugi", clock = { now }, lifeOf = { 7000 })
+            .apply { suppressHumanInitiated = false }
+        assertEquals("yugi/reaction_d1", p.onEvent(PocEvent.Damage(0, 600, false))!!.scene!!.key)
+        now += 5_000
+        assertEquals("yugi/reaction_d3", p.onEvent(PocEvent.Damage(0, 1700, false))!!.scene!!.key)
+    }
 }
