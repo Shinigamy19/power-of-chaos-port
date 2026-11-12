@@ -72,7 +72,7 @@ import java.util.concurrent.Executors
  * owned-only toggle, add/remove with the 3-copy cap and Spanish toasts,
  * cross-game deck rejection, GUARDAR/Atras semantics, DeckStore JSON.
  */
-class DeckEditorActivity : Activity() {
+class DeckEditorActivity : PortActivity() {
 
     private lateinit var repo: PackRepository
     private lateinit var pack: PackRepository.Pack

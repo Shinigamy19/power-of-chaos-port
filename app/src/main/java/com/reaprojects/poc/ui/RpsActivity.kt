@@ -50,7 +50,7 @@ import java.util.Random
  * the player chooses first/second; on a loss the AI decides (it opens)
  * and the highlighted panel shows its pick before the duel starts.
  */
-class RpsActivity : Activity() {
+class RpsActivity : PortActivity() {
 
     private enum class Phase { PICK, REVEAL, CHOOSE, DONE }
 

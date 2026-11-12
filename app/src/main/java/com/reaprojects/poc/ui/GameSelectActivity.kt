@@ -30,7 +30,7 @@ import java.io.File
  * model and the ENTRAR mapping live in [GameSelectPresenter]
  * (JVM-tested) and this class wires Android to it.
  */
-class GameSelectActivity : Activity() {
+class GameSelectActivity : PortActivity() {
 
     private lateinit var collection: CollectionStore
     private lateinit var repo: PackRepository

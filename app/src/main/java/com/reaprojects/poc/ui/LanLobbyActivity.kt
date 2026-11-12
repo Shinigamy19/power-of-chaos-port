@@ -52,7 +52,7 @@ import kotlin.concurrent.thread
  * pick it from a list; typing the IP always works (hotspots/VPNs often
  * drop broadcasts).
  */
-class LanLobbyActivity : Activity() {
+class LanLobbyActivity : PortActivity() {
 
     private lateinit var repo: PackRepository
     private lateinit var pack: PackRepository.Pack

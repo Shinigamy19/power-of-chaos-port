@@ -89,7 +89,7 @@ import java.util.concurrent.Executors
  * Demo mode (T9a/S9) renders through this same Activity; taps are ignored
  * while [demoMode] is set, exactly like before.
  */
-class DuelActivity : Activity(), DuelController.Listener, DuelView.SlotTapListener,
+class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapListener,
     DuelView.PileTapListener {
 
     private lateinit var repo: PackRepository

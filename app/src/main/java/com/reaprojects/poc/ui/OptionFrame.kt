@@ -22,14 +22,25 @@ object OptionFrame {
     /** OPTION plate. */
     val base = FrameRect(149f, 281f, 653f, 600f)
 
-    /** WINDOW focus plate (inactive on Android, kept as art). */
-    val window = FrameRect(219f, 483f, 384f, 508f)
+    /**
+     * The two plates of the original's WINDOW / FULLSCREEN pair. The port has
+     * no window to pick and always runs at the highest colour depth, so they
+     * carry the input mode instead: touch (left) and PC (right).
+     */
+    val touchPlate = FrameRect(219f, 483f, 384f, 508f)
+    val pcPlate = FrameRect(415f, 483f, 580f, 508f)
 
-    /** FULLSCREEN plate: toggles the immersive mode. */
-    val full = FrameRect(415f, 483f, 580f, 508f)
+    /**
+     * The part of the panel where the original printed PANTALLA, the two
+     * plates' labels and the 16/24/32 bit row (the plate's own coordinates,
+     * relative to [base]). The port wipes it with the parchment around it and
+     * draws its own labels; [CLEAR_EDGE] columns on each side stay untouched.
+     */
+    val clearRegion = FrameRect(52f, 160f, 452f, 262f)
+    const val CLEAR_EDGE = 48
 
-    /** BITCOUNT plate: display-only (the platform owns the depth). */
-    val bit = FrameRect(394f, 514f, 607f, 538f)
+    /** The keyboard hint line, where the bit row used to be. */
+    val hintRect = FrameRect(190f, 516f, 612f, 542f)
 
     /** BACK button. */
     val back = FrameRect(328f, 546f, 475f, 580f)
@@ -38,8 +49,10 @@ object OptionFrame {
     val sliderLeft = 222f
     val sliderRight = 557f
     val sliderY = 417f
-    const val KNOB_W = 57f
-    const val KNOB_H = 42f
+    /** The thumb is the third cell of the 57x42 sheet (x 42..57, top row). */
+    const val THUMB_X = 42
+    const val KNOB_W = 15f
+    const val KNOB_H = 21f
 
     /** Knob rect for a volume in 0..1, centred on the track. */
     fun knob(volume: Float): FrameRect {

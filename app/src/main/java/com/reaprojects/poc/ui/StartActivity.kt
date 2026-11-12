@@ -29,7 +29,7 @@ import java.io.File
  * 260 ms class the RPS eye blink uses (documented inference; the scene
  * scripts name the frames but no timing).
  */
-class StartActivity : Activity() {
+class StartActivity : PortActivity() {
 
     private lateinit var game: String
     private var aiLevel = DuelActivity.DEFAULT_AI_LEVEL

@@ -19,7 +19,7 @@ import java.io.File
  * selected one's contents. Full playback (re-driving the duel) is a
  * declared follow-up; this proves the save round-trips.
  */
-class ReplayActivity : Activity() {
+class ReplayActivity : PortActivity() {
 
     companion object {
         const val EXTRA_GAME = "game"

@@ -94,7 +94,7 @@ import kotlin.math.roundToInt
  * Deck, master mute note wired to the same `poc_audio` key the duel
  * screen uses).
  */
-class TitleActivity : Activity() {
+class TitleActivity : PortActivity() {
 
     private lateinit var game: String
     private lateinit var presenter: TitlePresenter

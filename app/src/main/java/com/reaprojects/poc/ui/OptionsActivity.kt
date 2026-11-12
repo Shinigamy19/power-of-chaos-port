@@ -1,8 +1,11 @@
 package com.reaprojects.poc.ui
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.View
@@ -17,15 +20,15 @@ import java.io.File
  * `title/op_s_*.bmp` plates at the coordinates decoded from `option.txt`
  * ([OptionFrame]).
  *
- * Behaviour mapped to the original's settings, reworked per the user's
- * request so the screen matches the PC game's options layout:
- *  - MODALIDAD plate (replaces the old VENTANA/PANTALLA COMPLETA pair): a
- *    single toggle between "Vista mobile" (touch, default) and "Vista PC"
- *    (cursor-driven, like the shipped PC game). The choice is persisted in
- *    `poc_audio` as `pc_view` and the title screen reads it to decide whether
- *    to overlay a cursor.
- *  - The BITCOUNT (16/24/32 bit) row is gone: colour depth belongs to the
- *    platform and is not faked.
+ * Behaviour, reworked per the user's requests:
+ *  - The WINDOW / FULLSCREEN plate pair became MODO TACTIL / MODO PC: touch
+ *    (the default) or a cursor like the original's. The choice is stored in
+ *    `poc_audio` as `pc_view` and every screen ([PortActivity]) reads it.
+ *  - The BITCOUNT (16/24/32 bit) row is gone: the port always runs at the
+ *    highest depth, there is nothing to choose. Immersive mode is always on.
+ *  - The labels the original baked into the panel are wiped with the
+ *    parchment around them ([wipedBase]) and drawn again as [PlateView]s.
+ *  - A hint line lists the keyboard map ([PcInputPresenter]).
  *  - SOUND slider (`op_sound`, anchors decoded at x=222 and x=557, y=417):
  *    tapping OR dragging the track stores the volume in the `poc_audio`
  *    preferences that the duel's audio director reads; the knob follows.
@@ -35,14 +38,15 @@ import java.io.File
  * launch extras (`--ei ai_level`, `--ez full_deck`), which is how the device
  * harness drives them; they are not part of the original's options screen.
  */
-class OptionsActivity : Activity() {
+class OptionsActivity : PortActivity() {
 
     private lateinit var game: String
     private lateinit var chrome: ChromeArt
     private lateinit var root: FrameLayout
     private lateinit var frameContainer: FrameLayout
     private lateinit var knobView: ImageView
-    private lateinit var modalityView: android.widget.TextView
+    private lateinit var touchPlateView: PlateView
+    private lateinit var pcPlateView: PlateView
 
     private var transformedForWidth = -1
     private var transformedForHeight = -1
@@ -55,7 +59,7 @@ class OptionsActivity : Activity() {
             Games.chromeDir(game),
         )
         buildUi()
-        applyImmersive(readFullscreen())
+        applyImmersive(true)
     }
 
     private fun buildUi() {
@@ -74,29 +78,43 @@ class OptionsActivity : Activity() {
         frameContainer = FrameLayout(this)
         root.addView(frameContainer, frameParams(0f, 0f, 800f, 600f))
 
-        addArt(OptionFrame.base, "title/op_s_base")
-        // WINDOW/FULLSCREEN pair replaced by a single MODALIDAD toggle.
-        addArt(OptionFrame.window, "title/op_s_window")
-        addArt(OptionFrame.full, "title/op_s_full")
+        val base = chrome.load("title/op_s_base")
+        frameContainer.addView(
+            ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_XY
+                if (base != null) setImageBitmap(wipedBase(base))
+            },
+            frameParams(OptionFrame.base),
+        )
 
-        // Modalidad label: shows the active view mode and toggles on tap.
-        modalityView = android.widget.TextView(this).apply {
-            setTextColor(0xFFE8D9A8.toInt())
-            textSize = 13f
-            gravity = android.view.Gravity.CENTER
-            text = modalityLabel()
-            isClickable = true
-            contentDescription = "Modalidad"
-            setOnClickListener {
-                val next = !readPcView()
-                writePcView(next)
-                text = modalityLabel()
-            }
+        // MODO TACTIL / MODO PC: the two plates of the original's pair.
+        touchPlateView = PlateView(this, "MODO TÁCTIL").apply {
+            contentDescription = "Modo táctil"
+            setOnClickListener { selectMode(pc = false) }
         }
-        frameContainer.addView(modalityView, frameParams(219f, 483f, 384f, 25f))
+        pcPlateView = PlateView(this, "MODO PC").apply {
+            contentDescription = "Modo PC"
+            setOnClickListener { selectMode(pc = true) }
+        }
+        frameContainer.addView(touchPlateView, frameParams(OptionFrame.touchPlate))
+        frameContainer.addView(pcPlateView, frameParams(OptionFrame.pcPlate))
+        refreshPlates()
+
+        frameContainer.addView(
+            PlateView(this, PcInputPresenter.HINT).apply { flatColor = INK },
+            frameParams(OptionFrame.hintRect),
+        )
 
         // Sound slider: the knob position reflects the stored volume.
-        val knob = addArt(OptionFrame.knob(volume()), "title/op_sound")
+        // op_sound.bmp is a sheet: two arrow buttons and the thumb (15x21, the
+        // third cell), normal on top and pressed below. Only the thumb moves.
+        val knob = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            chrome.load("title/op_sound")?.let {
+                setImageBitmap(Bitmap.createBitmap(it, OptionFrame.THUMB_X, 0, OptionFrame.KNOB_W.toInt(), OptionFrame.KNOB_H.toInt()))
+            }
+        }
+        frameContainer.addView(knob, frameParams(OptionFrame.knob(volume())))
         knobView = knob
 
         val track = View(this).apply {
@@ -139,90 +157,152 @@ class OptionsActivity : Activity() {
         // (AI difficulty 1..9 and Joey's Full Deck) are re-integrated as a
         // compact text row inside the plate.
         val gameOptions = gameOptions()
-        val levelRow = android.widget.TextView(this).apply {
-            setTextColor(0xFFE8D9A8.toInt())
-            textSize = 12f
-            gravity = android.view.Gravity.CENTER
-            text = "IA: ${gameOptions.level(game)}"
-        }
+        val levelRow = PlateView(this, "IA: ${gameOptions.level(game)}").apply { flatColor = INK }
         frameContainer.addView(levelRow, frameParams(222f, 443f, 120f, 26f))
-        fun refreshLevel() { levelRow.text = "IA: ${gameOptions.level(game)}" }
-        val minus = android.widget.TextView(this).apply {
-            text = " - "
-            textSize = 16f
-            setTextColor(0xFFE8D9A8.toInt())
-            isClickable = true
-            contentDescription = "Bajar dificultad"
-            setOnClickListener {
-                gameOptions.setLevel(game, gameOptions.level(game) - 1)
-                refreshLevel()
+        fun refreshLevel() { levelRow.label = "IA: ${gameOptions.level(game)}" }
+        fun stepper(text: String, description: String, left: Float, delta: Int) {
+            val view = PlateView(this, text).apply {
+                flatColor = INK
+                contentDescription = description
+                setOnClickListener {
+                    gameOptions.setLevel(game, gameOptions.level(game) + delta)
+                    refreshLevel()
+                }
             }
+            frameContainer.addView(view, frameParams(left, 443f, 34f, 26f))
         }
-        frameContainer.addView(minus, frameParams(346f, 443f, 34f, 26f))
-        val plus = android.widget.TextView(this).apply {
-            text = " + "
-            textSize = 16f
-            setTextColor(0xFFE8D9A8.toInt())
-            isClickable = true
-            contentDescription = "Subir dificultad"
-            setOnClickListener {
-                gameOptions.setLevel(game, gameOptions.level(game) + 1)
-                refreshLevel()
-            }
-        }
-        frameContainer.addView(plus, frameParams(384f, 443f, 34f, 26f))
+        stepper("-", "Bajar dificultad", 346f, -1)
+        stepper("+", "Subir dificultad", 384f, 1)
 
         if (game == "joey") {
-            val fullDeck = android.widget.TextView(this).apply {
-                textSize = 12f
-                setTextColor(0xFFE8D9A8.toInt())
-                gravity = android.view.Gravity.CENTER
-                text = "Full Deck: ${if (gameOptions.fullDeck()) "SI" else "NO"}"
-                isClickable = true
+            fun deckLabel() = "Full Deck: ${if (gameOptions.fullDeck()) "SI" else "NO"}"
+            val fullDeck = PlateView(this, deckLabel()).apply {
+                flatColor = INK
                 contentDescription = "Full Deck"
                 setOnClickListener {
-                    val now = gameOptions.fullDeck()
-                    gameOptions.setFullDeck(!now)
-                    text = "Full Deck: ${if (!now) "SI" else "NO"}"
+                    gameOptions.setFullDeck(!gameOptions.fullDeck())
+                    label = deckLabel()
                 }
             }
             frameContainer.addView(fullDeck, frameParams(430f, 443f, 190f, 26f))
         }
 
-        // Fullscreen toggle kept as a separate immersive control (not part of
-        // the Modalidad pair, which is about view mode, not system bars).
-        val full = addArt(OptionFrame.full, "title/op_s_full")
-        full.isClickable = true
-        full.contentDescription = "Pantalla completa"
-        full.setOnClickListener {
-            val next = !readFullscreen()
-            writeFullscreen(next)
-            applyImmersive(next)
-        }
-
-        // Cursor overlay for "Vista PC" mode: shown only when the user picked
-        // PC view. It follows the finger so the rest of the UI keeps its
-        // click handlers (the finger becomes the mouse).
         setContentView(root)
         root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             if (v === root) applyFrameTransform(root)
         }
-
-        val cursorBitmap = chrome.load("title/cursor") // may be null -> fallback
-        val cursor = CursorOverlay.attach(root, cursorBitmap)
-        root.setOnTouchListener { _, ev ->
-            if (CursorOverlay.isPcViewEnabled(this)) {
-                CursorOverlay.move(cursor, ev.x, ev.y)
-                CursorOverlay.setVisible(cursor, true)
-            } else {
-                CursorOverlay.setVisible(cursor, false)
-            }
-            false // let children handle the touch
-        }
     }
 
-    private fun modalityLabel(): String =
-        if (readPcView()) "Modalidad: Vista PC" else "Modalidad: Vista mobile"
+    private fun selectMode(pc: Boolean) {
+        CursorOverlay.setPcView(this, pc)
+        refreshPlates()
+    }
+
+    private fun refreshPlates() {
+        val pc = CursorOverlay.isPcViewEnabled(this)
+        touchPlateView.selectedPlate = !pc
+        pcPlateView.selectedPlate = pc
+    }
+
+    /**
+     * The panel without the labels the original baked in (PANTALLA, the two
+     * plates and the bit row): each row of that band is filled with a blend
+     * of the parchment on its two sides. Everything else is untouched.
+     */
+    private fun wipedBase(src: Bitmap): Bitmap {
+        val out = src.copy(Bitmap.Config.ARGB_8888, true)
+        val region = OptionFrame.clearRegion
+        val left = region.left.toInt()
+        val right = region.right.toInt().coerceAtMost(out.width - OptionFrame.CLEAR_EDGE)
+        val span = (right - left).coerceAtLeast(1)
+        val top = region.top.toInt()
+        val bottom = region.bottom.toInt().coerceAtMost(out.height)
+        val feather = 10f
+        fun sample(x0: Int, y: Int): Int {
+            var r = 0; var g = 0; var b = 0
+            for (dx in 0 until 6) {
+                val c = src.getPixel(x0 + dx, y)
+                r += (c shr 16) and 0xFF; g += (c shr 8) and 0xFF; b += c and 0xFF
+            }
+            return (0xFF shl 24) or ((r / 6) shl 16) or ((g / 6) shl 8) or (b / 6)
+        }
+        for (y in top until bottom) {
+            val a = sample(OptionFrame.CLEAR_EDGE - 6, y)
+            val b = sample(out.width - OptionFrame.CLEAR_EDGE, y)
+            for (x in left until right) {
+                val t = (x - left).toFloat() / span
+                fun mix(shift: Int): Int {
+                    val ca = (a shr shift) and 0xFF
+                    val cb = (b shr shift) and 0xFF
+                    return (ca + (cb - ca) * t).toInt().coerceIn(0, 255)
+                }
+                // Fade into the untouched panel at the four borders.
+                val edge = minOf(x - left, right - 1 - x, y - top, bottom - 1 - y).toFloat()
+                val k = (edge / feather).coerceIn(0f, 1f)
+                val old = src.getPixel(x, y)
+                fun lerp(shift: Int, v: Int) = (((old shr shift) and 0xFF) * (1f - k) + v * k).toInt().coerceIn(0, 255)
+                out.setPixel(
+                    x, y,
+                    (0xFF shl 24) or (lerp(16, mix(16)) shl 16) or (lerp(8, mix(8)) shl 8) or lerp(0, mix(0)),
+                )
+            }
+        }
+        return out
+    }
+
+    /** A drawn plate: bright outlined letters when selected, dim ones when not. */
+    private class PlateView(context: Context, label: String) : View(context) {
+        var label = label
+            set(value) {
+                field = value
+                invalidate()
+            }
+
+        /** Plain ink: no selected/dim styling (labels and steppers). */
+        var flatColor: Int? = null
+
+        var selectedPlate = false
+            set(value) {
+                field = value
+                invalidate()
+            }
+
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        private val outline = Paint(fill).apply {
+            style = Paint.Style.STROKE
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        init {
+            isClickable = true
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            var size = height * 0.78f
+            fill.textSize = size
+            val fit = width * 0.96f / fill.measureText(label).coerceAtLeast(1f)
+            if (fit < 1f) size *= fit
+            fill.textSize = size
+            outline.textSize = size
+            outline.strokeWidth = size * 0.16f
+            val y = height / 2f - (fill.descent() + fill.ascent()) / 2f
+            val x = width / 2f
+            val flat = flatColor
+            if (flat != null) {
+                fill.color = flat
+            } else if (selectedPlate) {
+                outline.color = 0xFF5A2A00.toInt()
+                fill.color = 0xFFFFB000.toInt()
+                canvas.drawText(label, x, y, outline)
+            } else if (flat == null) {
+                fill.color = 0xFF9C7A38.toInt()
+            }
+            canvas.drawText(label, x, y, fill)
+        }
+    }
 
     private fun addArt(rect: FrameRect, path: String): ImageView {
         val view = ImageView(this).apply {
@@ -247,22 +327,6 @@ class OptionsActivity : Activity() {
     private fun setVolume(value: Float) {
         getSharedPreferences(PREFS_AUDIO, MODE_PRIVATE).edit()
             .putFloat(KEY_VOLUME, value.coerceIn(0f, 1f)).apply()
-    }
-
-    private fun readFullscreen(): Boolean =
-        getSharedPreferences(PREFS_AUDIO, MODE_PRIVATE).getBoolean(KEY_FULLSCREEN, true)
-
-    private fun writeFullscreen(value: Boolean) {
-        getSharedPreferences(PREFS_AUDIO, MODE_PRIVATE).edit()
-            .putBoolean(KEY_FULLSCREEN, value).apply()
-    }
-
-    private fun readPcView(): Boolean =
-        getSharedPreferences(PREFS_AUDIO, MODE_PRIVATE).getBoolean(KEY_PC_VIEW, false)
-
-    private fun writePcView(value: Boolean) {
-        getSharedPreferences(PREFS_AUDIO, MODE_PRIVATE).edit()
-            .putBoolean(KEY_PC_VIEW, value).apply()
     }
 
     private fun applyImmersive(on: Boolean) {
@@ -307,10 +371,9 @@ class OptionsActivity : Activity() {
 
     companion object {
         const val EXTRA_GAME = "game"
+        private const val INK = 0xFF4A2410.toInt()
         private const val PREFS_AUDIO = "poc_audio"
         private const val KEY_VOLUME = "volume"
-        private const val KEY_FULLSCREEN = "fullscreen"
-        private const val KEY_PC_VIEW = "pc_view"
 
         fun start(context: Context, game: String) {
             context.startActivity(

@@ -77,7 +77,7 @@ import java.util.concurrent.Executors
  * List building lives in [CollectionPresenter] (JVM-tested); this class
  * wires Views only. Tapping a card keeps the exact existing dialog.
  */
-class CollectionActivity : Activity() {
+class CollectionActivity : PortActivity() {
 
     private lateinit var repo: PackRepository
     private lateinit var pack: PackRepository.Pack

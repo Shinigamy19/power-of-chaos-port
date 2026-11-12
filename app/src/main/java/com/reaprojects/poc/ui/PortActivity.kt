@@ -1,0 +1,117 @@
+package com.reaprojects.poc.ui
+
+import android.app.Activity
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.ImageView
+
+/**
+ * Base of every screen: mouse, keyboard and pad support on top of touch.
+ *
+ *  - Touch (the default "Modo táctil") works as it always did.
+ *  - "Modo PC" shows a cursor that follows the finger and the mouse, like the
+ *    original; a real mouse already clicks through Android's own events.
+ *  - The keyboard moves the cursor and clicks at it in either mode
+ *    ([PcInputPresenter] has the key map); Esc is back.
+ */
+open class PortActivity : Activity() {
+
+    private var cursor: ImageView? = null
+    private var cursorX = 0f
+    private var cursorY = 0f
+    private var synthesizing = false
+    private var pressDownTime = 0L
+
+    override fun onResume() {
+        super.onResume()
+        val decor = window.decorView as? ViewGroup ?: return
+        if (cursor == null || cursor?.parent !== decor) {
+            cursor = CursorOverlay.create(this).also { decor.addView(it) }
+            decor.post {
+                cursorX = decor.width / 2f
+                cursorY = decor.height / 2f
+            }
+        }
+        if (!CursorOverlay.isPcViewEnabled(this)) cursor?.visibility = View.GONE
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (!synthesizing) {
+            if (CursorOverlay.isPcViewEnabled(this)) showCursorAt(ev.x, ev.y) else hideCursor()
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        val mouse = ev.isFromSource(InputDevice.SOURCE_MOUSE)
+        if (mouse && ev.actionMasked == MotionEvent.ACTION_HOVER_MOVE && CursorOverlay.isPcViewEnabled(this)) {
+            showCursorAt(ev.x, ev.y)
+        }
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (currentFocus is EditText) return super.dispatchKeyEvent(event)
+        val action = PcInputPresenter.actionFor(event.keyCode) ?: return super.dispatchKeyEvent(event)
+        when (action) {
+            is PcInputPresenter.KeyAction.Move -> {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    val step = PcInputPresenter.step(event.repeatCount)
+                    val decor = window.decorView
+                    showCursorAt(
+                        PcInputPresenter.moved(cursorX, action.dx * step, decor.width.toFloat()),
+                        PcInputPresenter.moved(cursorY, action.dy * step, decor.height.toFloat()),
+                    )
+                }
+                return true
+            }
+            PcInputPresenter.KeyAction.Click -> {
+                if (event.repeatCount == 0) click(event.action)
+                return true
+            }
+            PcInputPresenter.KeyAction.Back -> {
+                // Esc and friends are the system back key for the screen.
+                return super.dispatchKeyEvent(KeyEvent(event.action, KeyEvent.KEYCODE_BACK))
+            }
+        }
+    }
+
+    private fun showCursorAt(x: Float, y: Float) {
+        cursorX = x
+        cursorY = y
+        cursor?.let {
+            it.translationX = x
+            it.translationY = y
+            it.visibility = View.VISIBLE
+        }
+    }
+
+    private fun hideCursor() {
+        cursor?.visibility = View.GONE
+    }
+
+    /** A touch down/up at the cursor, delivered like a finger. */
+    private fun click(keyAction: Int) {
+        val phase = when (keyAction) {
+            KeyEvent.ACTION_DOWN -> MotionEvent.ACTION_DOWN
+            KeyEvent.ACTION_UP -> MotionEvent.ACTION_UP
+            else -> return
+        }
+        val now = SystemClock.uptimeMillis()
+        if (phase == MotionEvent.ACTION_DOWN) pressDownTime = now
+        val ev = MotionEvent.obtain(pressDownTime, now, phase, cursorX, cursorY, 0)
+        ev.source = InputDevice.SOURCE_TOUCHSCREEN
+        synthesizing = true
+        try {
+            window.decorView.dispatchTouchEvent(ev)
+        } finally {
+            synthesizing = false
+            ev.recycle()
+        }
+    }
+}
