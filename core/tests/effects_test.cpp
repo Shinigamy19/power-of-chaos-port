@@ -2382,6 +2382,34 @@ TEST(an_equip_attaches_to_a_matching_monster_and_leaves_with_it) {
     CHECK(in_graveyard);
 }
 
+// The equips with a clause for when they leave the field: Black Pendant burns
+// 500, Horn of the Unicorn and Sword of Deep-Seated go back on top of the deck.
+TEST(equips_with_a_leaving_clause_burn_or_return_to_the_deck_when_the_host_dies) {
+    for (const std::uint16_t id : {std::uint16_t{310}, std::uint16_t{313}, std::uint16_t{1042}}) {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 36, 1000, 1000),
+                      {spell(id), vanilla(9900, 1000, 800), spell(kDarkHole)}),
+            uniform_deck(2, 40, 1000, 1000), &test_table());
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+        CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, id)), ActionError::None);
+        const std::size_t deck_before = duel.player(0).deck.size();
+        CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kDarkHole)), ActionError::None);
+        CHECK(!duel.player(0).spell_trap_zones[0].has_value());
+        if (id == 310) {
+            CHECK_EQ(duel.player(1).life_points, 8000 - 500);       // Black Pendant burns
+            bool in_graveyard = false;
+            for (const auto &card : duel.player(0).graveyard) {
+                if (card.id == id) in_graveyard = true;
+            }
+            CHECK(in_graveyard);
+        } else {
+            CHECK_EQ(duel.player(1).life_points, 8000);
+            CHECK_EQ(duel.player(0).deck.size(), deck_before + 1);  // back on top of the deck
+            CHECK_EQ(duel.player(0).deck.front().id, id);
+        }
+    }
+}
+
 TEST(an_equip_can_be_put_on_a_rival_monster_and_a_dark_equip_lowers_def) {
     constexpr std::uint16_t kSwordOfDarkDestruction = 301;
     Duel duel = make_duel(

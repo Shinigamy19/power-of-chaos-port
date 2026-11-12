@@ -165,8 +165,17 @@ void Duel::sweep_circles() {
                     CardInstance gone = *slot;
                     gone.bound_side = gone.bound_zone = -1;
                     gone.bind_kind = 0;
-                    players_[p].graveyard.push_back(gone);
                     slot.reset();
+                    const EquipRule *rule = find_equip(gone.id);
+                    if (rule != nullptr && rule->leave == EquipLeave::DeckTop) {
+                        players_[p].deck.insert(players_[p].deck.begin(), gone);  // front = top
+                    } else {
+                        players_[p].graveyard.push_back(gone);
+                        if (rule != nullptr && rule->leave == EquipLeave::Burn500) {
+                            players_[1 - p].life_points -= 500;
+                            check_life_points(1 - p);
+                        }
+                    }
                 }
                 continue;
             }

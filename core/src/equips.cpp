@@ -33,6 +33,9 @@ constexpr EquipRule kEquips[] = {
     {653, kAny, 4, 700, 0},         // Salamandra
     {1012, kAny, 4, 400, -200},     // Burning Spear
     {1013, kAny, 6, 400, -200},     // Gust Fan
+    {310, kAny, kNoAttr, 500, 0, EquipLeave::Burn500},    // Black Pendant
+    {313, kAny, kNoAttr, 700, 700, EquipLeave::DeckTop},  // Horn of the Unicorn
+    {1042, kAny, kNoAttr, 500, 500, EquipLeave::DeckTop}, // Sword of Deep-Seated
 };
 
 }  // namespace
