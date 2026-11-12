@@ -1464,7 +1464,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 }
                 exitModes()
             }
-            else -> if (item.id.startsWith("$ACTION_ACTIVATE_SET:")) {
+            else -> if (handleRitualRow(item.id)) {
+                // a Tribute of a ritual spell
+            } else if (item.id.startsWith("$ACTION_ACTIVATE_SET:")) {
                 controller.activateSet(item.id.substringAfterLast(':').toInt())
             } else if (item.id.startsWith("${PopupPresenter.ACTION_ACTIVATE_TRAP}:")) {
                 activateTrapFromWindow(item.id.substringAfterLast(':').toInt())
@@ -1563,6 +1565,55 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         }
     }
 
+    private var ritualCandidates: List<RitualPickPresenter.Candidate> = emptyList()
+    private var ritualPicked: Set<Pair<Boolean, Int>> = emptySet()
+    private var ritualLevel = 0
+    private var ritualHand = -1
+
+    private fun startRitualPick(st: DuelState, hand: Int, level: Int, monsterId: Int) {
+        val name = { id: Int -> catalogById[id]?.name ?: "#$id" }
+        val field = st.mon.getOrNull(0).orEmpty().mapIndexedNotNull { zone, monster ->
+            monster?.let {
+                RitualPickPresenter.Candidate(true, zone, catalogById[it.id]?.level ?: 0, name(it.id))
+            }
+        }
+        val inHand = st.hand.getOrNull(0).orEmpty().mapIndexedNotNull { index, id ->
+            val card = catalogById[id]
+            if (index == hand || id == monsterId || card == null || !PopupPresenter.isMonster(card)) {
+                null
+            } else {
+                RitualPickPresenter.Candidate(false, index, card.level, name(id))
+            }
+        }
+        ritualCandidates = field + inHand
+        ritualPicked = emptySet()
+        ritualLevel = level
+        ritualHand = hand
+        showRitualRows()
+    }
+
+    private fun showRitualRows() {
+        val rows = RitualPickPresenter.rows(ritualCandidates, ritualPicked)
+        if (rows.isEmpty()) return
+        val gathered = RitualPickPresenter.total(ritualCandidates, ritualPicked)
+        popupMonsterZone = -1
+        originalDialog.showMessage(
+            "${DialogText.DESIGNATE_TARGET} (Nivel $gathered/$ritualLevel)",
+        ) { showPopup(FrameRect(300f, 240f, 480f, 360f), rows) }
+    }
+
+    /** A popup row of the ritual Tribute chooser; true when [id] was one. */
+    private fun handleRitualRow(id: String): Boolean {
+        val pick = RitualPickPresenter.parse(id) ?: return false
+        ritualPicked = ritualPicked + pick
+        if (RitualPickPresenter.total(ritualCandidates, ritualPicked) >= ritualLevel) {
+            controller.activateSpell(ritualHand, RitualPickPresenter.choice(ritualPicked))
+        } else {
+            showRitualRows()
+        }
+        return true
+    }
+
     /** "Activar" on an own monster: point at the monsters to offer, then activate. */
     private fun onActivateMonsterClicked(zone: Int) {
         val st = state ?: return
@@ -1603,6 +1654,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 }
                 return
             }
+        }
+        // Ritual spells: choose the Tributes (field and hand) until the level is reached.
+        val ritual = st?.canAct?.handRitual?.getOrNull(selectedHandIndex)
+        if (st != null && ritual != null) {
+            startRitualPick(st, selectedHandIndex, ritual.first, ritual.second)
+            return
         }
         // Equip spells: the engine lists the legal monsters (either field).
         val equipTargets = st?.canAct?.handTargets?.getOrNull(selectedHandIndex).orEmpty()

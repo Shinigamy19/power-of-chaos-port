@@ -861,6 +861,18 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
         json += "[" + std::to_string(monster_zones[i].first) + "," +
                 std::to_string(monster_zones[i].second) + "]";
     }
+    json += "]";
+    // Per hand card: [level to offer, ritual monster id] for a ritual spell, [] otherwise.
+    json += ",\"hand_ritual\":[";
+    bool first_ritual_card = true;
+    for (const auto &card : duel.player(viewer).hand) {
+        if (!first_ritual_card) json += ",";
+        first_ritual_card = false;
+        const poc::duel::RitualRule *ritual = poc::duel::find_ritual(card.id);
+        json += ritual != nullptr
+                    ? "[" + std::to_string(ritual->level) + "," + std::to_string(ritual->monster) + "]"
+                    : "[]";
+    }
     json += "]}}";
 }
 

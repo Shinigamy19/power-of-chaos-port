@@ -69,6 +69,13 @@ class DuelStateParseTest {
     }
 
     @Test
+    fun `ritual info defaults to empty and parses level and monster per hand card`() {
+        assertEquals(emptyList<Pair<Int, Int>?>(), DuelState.parse(sample).canAct.handRitual)
+        val withRitual = sample.replace("\"end_turn\":true}", "\"end_turn\":true,\"hand_ritual\":[[6,700],[]]}")
+        assertEquals(listOf(6 to 700, null), DuelState.parse(withRitual).canAct.handRitual)
+    }
+
+    @Test
     fun `parses every documented field`() {
         val s = DuelState.parse(sample)
         assertEquals("battle", s.phase)

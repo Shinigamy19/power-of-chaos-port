@@ -89,6 +89,8 @@ data class CanAct(
     val setActivatable: List<Int> = emptyList(),
     /** Own monster zone -> monsters to offer, for the field effects that can activate now. */
     val monsterActivatable: Map<Int, Int> = emptyMap(),
+    /** Per own hand card: (level to offer, ritual monster id) for a ritual spell, null otherwise. */
+    val handRitual: List<Pair<Int, Int>?> = emptyList(),
 ) {
     companion object {
         val NONE = CanAct()
@@ -238,6 +240,10 @@ data class DuelState(
                             val cells = (pair as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }
                             if (cells != null && cells.size == 2) cells[0] to cells[1] else null
                         }?.toMap() ?: emptyMap(),
+                    handRitual = (canAct["hand_ritual"] as? List<*>)?.map { row ->
+                        val cells = (row as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }
+                        if (cells != null && cells.size == 2) cells[0] to cells[1] else null
+                    } ?: emptyList(),
                 ),
             )
         }
