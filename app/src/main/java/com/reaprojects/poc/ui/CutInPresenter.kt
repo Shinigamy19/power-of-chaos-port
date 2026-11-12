@@ -56,6 +56,13 @@ class CutInPresenter(
      * port keeps cycling the d-series.
      */
     private val lifeOf: (Int) -> Int? = { null },
+    /**
+     * Original damage rules (footage `06-04-17` and `06-06-53`, exe handler 0x4024c0): the d-series
+     * cut-in plays when the RIVAL loses life, even from the human's own attack (the top counter fell
+     * 3000 -> 500 under the scared portrait), and the handler has no branch for the human being
+     * hurt, so then nothing plays. Off keeps the legacy per-seat behaviour.
+     */
+    private val originalDamageRules: Boolean = false,
 ) {
 
     /**
@@ -165,7 +172,9 @@ class CutInPresenter(
                     // T44: damage the RIVAL took from the human's attack
                     // is a human-initiated reaction (victim side 1); the
                     // rival hurting US (victim side 0) keeps animating.
-                    if (!(suppressHumanInitiated && event.side == 1)) {
+                    if (originalDamageRules) {
+                        if (event.side == 1) others += reactionCandidate(event)
+                    } else if (!(suppressHumanInitiated && event.side == 1)) {
                         others += reactionCandidate(event)
                     }
                 }
@@ -268,7 +277,8 @@ class CutInPresenter(
         // T33: yugi composes the reaction scene from the side's pool
         // (deterministic cycle); other games keep the single bust.
         val cycle = reactionIndex[event.side]++
-        val rule = if (game == "yugi" && event.side == 0) damageSceneIndex(event.amount, lifeOf(event.side), cycle) else null
+        val ruleSeat = if (originalDamageRules) 1 else 0
+        val rule = if (game == "yugi" && event.side == ruleSeat) damageSceneIndex(event.amount, lifeOf(event.side), cycle) else null
         val scene = if (rule != null) CutInScenes.damageReactionAt(game, rule) else CutInScenes.reaction(game, event.side, cycle)
         return Candidate(
             artPath = scene?.primaryPath ?: CutInArt.reaction(game, event.side),

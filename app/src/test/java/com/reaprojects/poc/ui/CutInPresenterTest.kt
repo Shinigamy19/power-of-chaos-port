@@ -540,4 +540,15 @@ class CutInPresenterTest {
         now += 5_000
         assertEquals("yugi/reaction_d3", p.onEvent(PocEvent.Damage(0, 1700, false))!!.scene!!.key)
     }
+
+    @Test
+    fun `original damage rules show the d-series for the rival and nothing for the human`() {
+        val p = CutInPresenter("yugi", clock = { now }, lifeOf = { 500 }, originalDamageRules = true)
+        // The rival lost 2500 in an attack of ours: the d-series plays (damage >= 2000 -> d3 first of the cycle).
+        val rival = p.onEvent(PocEvent.Damage(1, 2500, direct = true))
+        assertNotNull("rival damage animates even from the human's attack", rival)
+        assertEquals("yugi/reaction_d3", rival!!.scene!!.key)
+        now += 5_000
+        assertNull("the handler has no branch for the human being hurt", p.onEvent(PocEvent.Damage(0, 800, direct = false)))
+    }
 }

@@ -543,6 +543,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             // The original raises the summon scene for nine signature monsters only.
             signatureSummons = if (pack.game == "yugi") CutInPresenter.SIGNATURE_SUMMONS else null,
             lifeOf = { side -> state?.lp?.getOrNull(side) },
+            originalDamageRules = pack.game == "yugi",
         )
         // T44 (S14.7): in the real duel only the rival's actions get
         // character cut-ins; the demo (AI vs AI) animates every seat
