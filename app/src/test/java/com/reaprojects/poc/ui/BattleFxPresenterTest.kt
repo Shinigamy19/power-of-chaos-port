@@ -7,13 +7,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * T32 (S13.1): the battle motion timeline of the original - the
- * attacker card detaches from its zone and slides toward the target
- * (original capture `k118`), the impact sprite plays over the victim,
- * the red damage digits pop over the victim zone (`font/damage00.bmp`,
- * 12 glyphs of 16x40 in glyph order 0..9,+,-; original capture `k124`
- * region) and a destroyed victim runs the 7-frame explosion
- * (`effect/expl1..7`, 164..196 px).
+ * The battle motion timeline of the original (footage
+ * `2026-11-12_06-04-17.mp4` and `2026-11-12_06-05-40.mp4`, 6-10 fps):
+ * the attacking card STAYS in its zone and its `atk_icon` sword flies to
+ * the target (~0.45 s), the `atk_eff` ring plays over the target, the red
+ * damage number shows up a beat later (`font/damage00.bmp`, 12 glyphs of
+ * 16x40 in glyph order 0..9,+,-) and holds, then counts down with the life
+ * counter ([LpRoll]); a destroyed victim runs the 7-frame explosion
+ * (`effect/expl1..7`). A direct attack lands on the rival's top edge.
  *
  * The clock is injected; every assertion reads the presenter's own
  * timeline constants so the test pins the ORDER and CONTENT of the
@@ -29,91 +30,93 @@ class BattleFxPresenterTest {
     }
 
     @Test
-    fun `lunge runs before impact and carries no number yet`() {
+    fun `the sword flies before the impact and carries no number yet`() {
         fx.onAttack(attackerPlayer = 0, fromZone = 0, toZone = 1, attackerId = 42)
         fx.resolve(damage = 300, victimDestroyed = true, attackerAlive = true)
 
-        advance(BattleFxPresenter.SLIDE_MS / 2)
+        advance(BattleFxPresenter.SWORD_MS / 2)
         val mid = fx.tick()
-        assertNotNull("mid-slide frame", mid)
-        assertTrue("offset grows", mid!!.offset > 0f && mid.offset < BattleFxPresenter.TRAVERSE)
+        assertNotNull("mid-flight frame", mid)
+        assertTrue("sword progress grows", mid!!.offset > 0f && mid.offset < 1f)
+        assertTrue("the sword is in the air", mid.sword)
         assertNull(mid.number)
         assertEquals(-1, mid.explFrame)
-        assertTrue("no impact during lunge", !mid.impact)
+        assertTrue("no impact during the flight", !mid.impact)
 
-        advance(BattleFxPresenter.SLIDE_MS / 2 + 1)
+        advance(BattleFxPresenter.SWORD_MS / 2 + 1)
         val landing = fx.tick()!!
-        assertEquals("slide holds at traverse", BattleFxPresenter.TRAVERSE, landing.offset, 0.001f)
+        assertEquals("the sword has arrived", 1f, landing.offset, 0.001f)
     }
 
     @Test
-    fun `impact number and explosion appear together after the lunge`() {
+    fun `ring and explosion start when the sword lands and the number comes a beat later`() {
         fx.onAttack(0, 0, 1, 42)
         fx.resolve(300, victimDestroyed = true, attackerAlive = true)
-        advance(BattleFxPresenter.SLIDE_MS + 10)
+        advance(BattleFxPresenter.SWORD_MS + 10)
 
         val first = fx.tick()!!
         assertTrue("impact on", first.impact)
-        assertEquals("300", first.number)
+        assertNull("the number is still to come", first.number)
         assertEquals(0, first.explFrame)
         assertEquals(1, first.toZone)
         assertEquals(42, first.attackerId)
 
         advance((BattleFxPresenter.EXPL_FRAME_MS * 2).toLong())
-        val later = fx.tick()!!
-        assertEquals(2, later.explFrame)
+        assertEquals(2, fx.tick()!!.explFrame)
 
         advance((BattleFxPresenter.EXPL_FRAME_MS * 5).toLong())
         val done = fx.tick()!!
         assertEquals(-1, done.explFrame)
         assertTrue("impact fades after IMPACT_MS", !done.impact)
+
+        advance(BattleFxPresenter.NUMBER_DELAY_MS)
+        assertEquals("300", fx.tick()!!.number)
     }
 
     @Test
-    fun `surviving attacker returns to its zone then the fx ends`() {
+    fun `the attacker stays put and the fx ends after the number`() {
         fx.onAttack(0, 2, 3, 7)
         fx.resolve(150, victimDestroyed = false, attackerAlive = true)
-        advance(BattleFxPresenter.SLIDE_MS + BattleFxPresenter.IMPACT_MS - 50)
+        advance(BattleFxPresenter.SWORD_MS + BattleFxPresenter.IMPACT_MS - 50)
         val atTarget = fx.tick()!!
-        assertEquals(BattleFxPresenter.TRAVERSE, atTarget.offset, 0.001f)
+        assertEquals(1f, atTarget.offset, 0.001f)
 
-        advance(BattleFxPresenter.RETURN_MS.toLong() / 2)
-        val returning = fx.tick()!!
-        assertTrue("return moves back", returning.offset < BattleFxPresenter.TRAVERSE)
-
-        advance(BattleFxPresenter.RETURN_MS.toLong() + LpRoll.HOLD_MS + LpRoll.durationMs(150))
-        assertNull("idle after return + number window", fx.tick())
+        advance(BattleFxPresenter.NUMBER_DELAY_MS + LpRoll.HOLD_MS + LpRoll.durationMs(150) + 100)
+        assertNull("idle after the number window", fx.tick())
         assertNull(fx.dueInMs())
     }
 
     @Test
-    fun `destroyed attacker never returns`() {
+    fun `a destroyed attacker ends the same way`() {
         fx.onAttack(0, 0, 1, 9)
         fx.resolve(300, victimDestroyed = true, attackerAlive = false)
-        advance(BattleFxPresenter.SLIDE_MS + BattleFxPresenter.IMPACT_MS + BattleFxPresenter.EXPL_FRAME_MS * 7 + 1)
-        // number window may still be open; wait it out too
-        advance(LpRoll.HOLD_MS + LpRoll.durationMs(300))
+        advance(BattleFxPresenter.SWORD_MS + BattleFxPresenter.IMPACT_MS + BattleFxPresenter.EXPL_FRAME_MS * 7 + 1)
+        advance(BattleFxPresenter.NUMBER_DELAY_MS + LpRoll.HOLD_MS + LpRoll.durationMs(300))
         assertNull(fx.tick())
     }
 
     @Test
-    fun `direct attack slides with no impact or explosion but shows the damage number`() {
+    fun `direct attack lands with ring and number but no explosion`() {
         fx.onAttack(0, 4, -1, 3)
         fx.resolve(1400, victimDestroyed = false, attackerAlive = true)
-        advance(BattleFxPresenter.SLIDE_MS + 5)
+        advance(BattleFxPresenter.SWORD_MS + 5)
         val f = fx.tick()!!
-        assertTrue(!f.impact)
-        // The original floats the "-N" over the rival after a direct hit too.
-        assertEquals("1400", f.number)
+        assertTrue("the ring plays at the landing spot", f.impact)
+        assertTrue("the sword rests there", f.sword)
+        assertNull(f.number)
         assertEquals(-1, f.explFrame)
         assertEquals(-1, f.toZone)
+
+        advance(BattleFxPresenter.NUMBER_DELAY_MS)
+        // The original floats the "-N" over the rival after a direct hit too.
+        assertEquals("1400", fx.tick()!!.number)
     }
 
     @Test
     fun `the damage number holds still then counts down like the life counter`() {
         fx.onAttack(0, 0, 1, 42)
         fx.resolve(1850, victimDestroyed = false, attackerAlive = true)
-        advance(BattleFxPresenter.SLIDE_MS + LpRoll.HOLD_MS - 10)
+        advance(BattleFxPresenter.SWORD_MS + BattleFxPresenter.NUMBER_DELAY_MS + LpRoll.HOLD_MS - 10)
         assertEquals("1850", fx.tick()!!.number)  // still held
         advance(LpRoll.TICK_MS * 4 + 10)
         assertEquals(LpRoll.remainingAfter(1850, 4).toString(), fx.tick()!!.number)
@@ -122,24 +125,27 @@ class BattleFxPresenterTest {
     }
 
     @Test
-    fun `impact-only sequence for inferred attacks starts at impact with offset zero`() {
+    fun `impact-only sequence for inferred attacks starts at impact with no sword`() {
         fx.onImpactOnly(attackerPlayer = 1, zone = 0, damage = 800, victimDestroyed = true)
         val first = fx.tick()!!
         assertEquals(0f, first.offset, 0.001f)
         assertTrue(!first.slide)
+        assertTrue(!first.sword)
         assertTrue(first.impact)
-        assertEquals("800", first.number)
         assertEquals(0, first.explFrame)
         assertEquals(0, first.toZone)
         assertEquals(1, first.attackerPlayer)
         assertEquals(1 - first.attackerPlayer, first.victimPlayer)
+
+        advance(BattleFxPresenter.NUMBER_DELAY_MS)
+        assertEquals("800", fx.tick()!!.number)
     }
 
     @Test
     fun `zero damage shows no number but destruction still explodes`() {
         fx.onAttack(0, 0, 1, 5)
         fx.resolve(0, victimDestroyed = true, attackerAlive = true)
-        advance(BattleFxPresenter.SLIDE_MS + 5)
+        advance(BattleFxPresenter.SWORD_MS + 5)
         val f = fx.tick()!!
         assertNull(f.number)
         assertEquals(0, f.explFrame)
@@ -154,9 +160,9 @@ class BattleFxPresenterTest {
 
         fx.onAttack(0, 0, 1, 5)
         fx.resolve(100, victimDestroyed = false, attackerAlive = true)
-        advance(BattleFxPresenter.SLIDE_MS / 4)
+        advance(BattleFxPresenter.SWORD_MS / 4)
         val restarted = fx.tick()!!
-        assertTrue(restarted.offset > 0f && restarted.offset < BattleFxPresenter.TRAVERSE)
+        assertTrue(restarted.offset > 0f && restarted.offset < 1f)
     }
 
     @Test
@@ -165,8 +171,11 @@ class BattleFxPresenterTest {
         fx.resolve(100, victimDestroyed = false, attackerAlive = true)
         val due = fx.dueInMs()
         assertNotNull(due)
-        assertTrue("due within the slide", due!! > 0 && due <= BattleFxPresenter.SLIDE_MS)
-        advance(BattleFxPresenter.SLIDE_MS + LpRoll.HOLD_MS + LpRoll.durationMs(100) + BattleFxPresenter.RETURN_MS + 50)
+        assertTrue("due within the flight", due!! > 0 && due <= BattleFxPresenter.SWORD_MS)
+        advance(
+            BattleFxPresenter.SWORD_MS + BattleFxPresenter.NUMBER_DELAY_MS + LpRoll.HOLD_MS +
+                LpRoll.durationMs(100) + 100,
+        )
         assertNull("expired without a tick", fx.tick())
     }
 }

@@ -42,6 +42,8 @@ class BattleFxPresenter(
         val offset: Float,
         /** `atk_eff` visible over the victim. */
         val impact: Boolean,
+        /** The `atk_icon` sword is in the air or resting on the target. */
+        val sword: Boolean,
         /** Red damage digits over the victim (null = none). */
         val number: String?,
         /** Explosion frame 0..6, -1 = none. */
@@ -106,7 +108,11 @@ class BattleFxPresenter(
 
     val victimPlayer: Int get() = 1 - attackerPlayer
 
-    private fun impactStartMs(): Long = if (slide) SLIDE_MS else 0L
+    /** The sword lands (and the ring/explosion start) after its flight. */
+    private fun impactStartMs(): Long = if (slide) SWORD_MS else 0L
+
+    /** The red number shows up a beat after the sword lands. */
+    private fun numberStartMs(): Long = impactStartMs() + NUMBER_DELAY_MS
 
     private fun actionEndMs(): Long {
         val expl = if (victimDestroyed) EXPL_FRAME_MS * EXPL_FRAMES.toLong() else 0L
@@ -116,10 +122,7 @@ class BattleFxPresenter(
     /** The number holds still, then counts down with the life counter ([LpRoll]). */
     private fun numberMs(): Long = LpRoll.HOLD_MS + LpRoll.durationMs(damage)
 
-    private fun endMs(): Long {
-        val base = maxOf(actionEndMs(), impactStartMs() + numberMs())
-        return if (slide && attackerAlive) base + RETURN_MS else base
-    }
+    private fun endMs(): Long = maxOf(actionEndMs(), numberStartMs() + numberMs())
 
     fun tick(): Fx? {
         if (!active) return null
@@ -129,15 +132,13 @@ class BattleFxPresenter(
             active = false
             return null
         }
+        // The attacker never moves: its `atk_icon` sword flies to the target.
         val offset = when {
             !slide -> 0f
-            elapsed < SLIDE_MS -> easeOut(elapsed.toFloat() / SLIDE_MS) * TRAVERSE
-            slide && attackerAlive && elapsed >= actionEndMs() -> {
-                val intoReturn = (elapsed - actionEndMs()).toFloat() / RETURN_MS
-                TRAVERSE * (1f - easeOut(intoReturn.coerceIn(0f, 1f)))
-            }
-            else -> TRAVERSE
+            elapsed < SWORD_MS -> easeOut(elapsed.toFloat() / SWORD_MS)
+            else -> 1f
         }
+        val sword = slide && elapsed < SWORD_MS + IMPACT_MS
         val impactPhase = elapsed >= impactStartMs() && elapsed < impactStartMs() + IMPACT_MS
         val expl = if (victimDestroyed && elapsed >= impactStartMs()) {
             val frame = ((elapsed - impactStartMs()) / EXPL_FRAME_MS).toInt()
@@ -145,7 +146,7 @@ class BattleFxPresenter(
         } else {
             -1
         }
-        val intoNumber = elapsed - impactStartMs()
+        val intoNumber = elapsed - numberStartMs()
         val number = if (resolved && damage > 0 && intoNumber >= 0 && intoNumber < numberMs()) {
             val ticks = ((intoNumber - LpRoll.HOLD_MS).coerceAtLeast(0L) / LpRoll.TICK_MS).toInt()
             LpRoll.remainingAfter(damage, ticks).takeIf { it > 0 }?.toString()
@@ -161,7 +162,8 @@ class BattleFxPresenter(
             slide = slide,
             attackerAlive = attackerAlive,
             offset = offset,
-            impact = impactPhase && toZone >= 0 && (slide || resolved),
+            impact = impactPhase && (slide || resolved),
+            sword = sword,
             number = number,
             explFrame = expl,
         )
@@ -173,8 +175,9 @@ class BattleFxPresenter(
         val elapsed = clock() - startAt
         val boundaries = mutableListOf(
             impactStartMs(),
+            numberStartMs(),
             impactStartMs() + IMPACT_MS,
-            impactStartMs() + numberMs(),
+            numberStartMs() + numberMs(),
             actionEndMs(),
             endMs(),
         )
@@ -183,7 +186,7 @@ class BattleFxPresenter(
         }
         // The number counts down in LpRoll steps once its hold is over.
         if (resolved && damage > 0) {
-            val countdownStart = impactStartMs() + LpRoll.HOLD_MS
+            val countdownStart = numberStartMs() + LpRoll.HOLD_MS
             boundaries.add(countdownStart)
             val into = elapsed - countdownStart
             if (into >= 0) boundaries.add(countdownStart + (into / LpRoll.TICK_MS + 1) * LpRoll.TICK_MS)
@@ -197,16 +200,18 @@ class BattleFxPresenter(
     }
 
     companion object {
-        /** Lunge duration: the card leaves its slot and reaches strike distance. */
-        const val SLIDE_MS = 260L
-        /** Fraction of the slot-centre distance the attacker travels. */
-        const val TRAVERSE = 0.62f
+        /**
+         * The `atk_icon` sword flies from the attacker to the target (the
+         * card itself stays put; footage `2026-11-12_06-04-17.mp4` at 10 fps:
+         * ~0.45 s of flight, then the `atk_eff` ring).
+         */
+        const val SWORD_MS = 450L
+        /** The red number appears this long after the sword lands. */
+        const val NUMBER_DELAY_MS = 600L
         /** `atk_eff` impact sprite visible window. */
         const val IMPACT_MS = 300L
         /** One explosion frame (`expl1..7`). */
         const val EXPL_FRAME_MS = 60L
         const val EXPL_FRAMES = 7
-        /** Surviving attacker sliding back home. */
-        const val RETURN_MS = 220L
     }
 }

@@ -1292,6 +1292,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             // not at all (missing frames would stutter mid-blend).
             damageDigits = chromeArt.loadColorKey("duel/font/damage00"),
             atkEff = chromeArt.load("duel/effect/atk_eff"),
+            atkIcon = chromeArt.loadColorKey("duel/effect/atk_icon"),
             expl = (1..7).map { chromeArt.load("duel/effect/expl$it") }
                 .filterNotNull()
                 .takeIf { frames -> frames.size == 7 },
@@ -3397,7 +3398,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         private const val VICTORY_START_DELAY_MS = 1800L
 
         /** The counter starts to fall once the strike lands and the number has held still. */
-        private const val LP_ROLL_DELAY_MS = BattleFxPresenter.SLIDE_MS + LpRoll.HOLD_MS
+        private const val LP_ROLL_DELAY_MS =
+            BattleFxPresenter.SWORD_MS + BattleFxPresenter.NUMBER_DELAY_MS + LpRoll.HOLD_MS
 
         /**
          * S22 replay prompt: the matte of `deck_c/replay_s/w_replay_q.bmp`,

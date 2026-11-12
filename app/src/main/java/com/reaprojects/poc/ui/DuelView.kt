@@ -257,6 +257,8 @@ class DuelView(
         val damageDigits: Bitmap? = null,
         /** T32: impact sprite (`effect/atk_eff`, 80x80 with alpha). */
         val atkEff: Bitmap? = null,
+        /** The sword that flies from the attacker (`effect/atk_icon`, 35x71, green matte). */
+        val atkIcon: Bitmap? = null,
         /** T32: the shipped 7-frame explosion (`effect/expl1..7`). */
         val expl: List<Bitmap>? = null,
         /**
@@ -432,9 +434,8 @@ class DuelView(
         // "1400 / 1200" line); face-down monsters keep no stats.
         for (player in intArrayOf(1, 0)) {
             for (zone in 0..4) {
-                val f = fx
-                val flying = f != null && f.slide && player == f.attackerPlayer && zone == f.fromZone
-                if (!flying) {
+                // The attacker never leaves its zone (its sword flies instead).
+                run {
                     state.mon[player].getOrNull(zone)?.let { mon ->
                         val slot = DuelFrame.zoneRect(player, zone, monsterRow = true)
                         val def = !mon.down && mon.pos == "def"
@@ -511,26 +512,30 @@ class DuelView(
             // Direct attack: strike the enemy row in the attacker's column.
             DuelFrame.zoneRect(f.victimPlayer, f.fromZone, monsterRow = true)
         }
-        if (f.slide) {
+        // A direct attack lands on the rival's top edge (footage 2026-11-12_06-05-40:
+        // the sword rests at about (512,60); mirrored for a hit on the player).
+        val vcx = if (f.toZone >= 0) (victimSlot.left + victimSlot.right) / 2f else DIRECT_TARGET_X
+        val vcy = if (f.toZone >= 0) (victimSlot.top + victimSlot.bottom) / 2f
+        else if (f.victimPlayer == 1) DIRECT_TARGET_Y else 600f - DIRECT_TARGET_Y
+        if (f.slide && f.sword) {
             val from = DuelFrame.zoneRect(f.attackerPlayer, f.fromZone, monsterRow = true)
             val fromCx = (from.left + from.right) / 2f
             val fromCy = (from.top + from.bottom) / 2f
-            val toCx = (victimSlot.left + victimSlot.right) / 2f
-            val toCy = (victimSlot.top + victimSlot.bottom) / 2f
-            val cx = fromCx + (toCx - fromCx) * f.offset
-            val cy = fromCy + (toCy - fromCy) * f.offset
-            val sprite = DuelFrame.zoneCardRect(from, withStats = true)
-            val displaced = FrameRect(
-                cx - sprite.width / 2f,
-                cy - sprite.height / 2f,
-                cx + sprite.width / 2f,
-                cy + sprite.height / 2f,
-            )
-            val id = state?.mon?.get(f.attackerPlayer)?.getOrNull(f.fromZone)?.id ?: f.attackerId
-            if (id != 0) drawCard(canvas, displaced, id, down = false, rotate = false)
+            val cx = fromCx + (vcx - fromCx) * f.offset
+            val cy = fromCy + (vcy - fromCy) * f.offset
+            // The blade points along the flight (the sprite is drawn blade-up).
+            val angle = Math.toDegrees(Math.atan2((vcy - fromCy).toDouble(), (vcx - fromCx).toDouble())).toFloat() + 90f
+            sheetArt?.atkIcon?.let { bmp ->
+                withAspect(canvas, cx, cy) {
+                    rotate(angle)
+                    drawBitmap(
+                        bmp, null,
+                        RectF(-bmp.width / 2f, -bmp.height / 2f, bmp.width / 2f, bmp.height / 2f),
+                        glyphPaint,
+                    )
+                }
+            }
         }
-        val vcx = (victimSlot.left + victimSlot.right) / 2f
-        val vcy = (victimSlot.top + victimSlot.bottom) / 2f
         val art = sheetArt
         if (f.impact) {
             art?.atkEff?.let { bmp -> drawCentre(canvas, bmp, vcx, vcy) }
@@ -616,6 +621,8 @@ class DuelView(
         private const val DAMAGE_GLYPH_W = 16
 
         /** Frame-space spot of the damage number after a direct attack (footage 2026-11-12_06-05-40). */
+        private const val DIRECT_TARGET_X = 512f
+        private const val DIRECT_TARGET_Y = 62f
         private const val DIRECT_NUMBER_X = 528f
         private const val DIRECT_NUMBER_Y = 135f
 
