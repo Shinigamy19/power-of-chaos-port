@@ -29,8 +29,11 @@ class DeckValidatorTest {
     /** 40 cards, every id at most 3 copies (13x3 + 1). */
     private fun deck40(): List<Int> = (1..13).flatMap { listOf(it, it, it) } + 14
 
-    /** 60 cards at the size upper bound (20 ids x 3 copies). */
-    private fun deck60(): List<Int> = (1..20).flatMap { listOf(it, it, it) }
+    /**
+     * 60 cards at the size upper bound (20 ids x 3 copies). Ids 16..20 are
+     * the Exodia pieces (limit 1 in the original), so they are skipped.
+     */
+    private fun deck60(): List<Int> = ((1..15) + (21..25)).flatMap { listOf(it, it, it) }
 
     /** Legal 40-card deck for Kaiba including its own pool-only cards. */
     private fun kaibaDeck(): List<Int> = (101..104).toList() + (1..12).flatMap { listOf(it, it, it) }
@@ -48,6 +51,25 @@ class DeckValidatorTest {
     fun `a 60 card deck is valid at the size upper bound`() {
         val result = DeckValidator.validate(deck60(), masks, yugiBit)
         assertTrue(result.ok)
+    }
+
+    @Test
+    fun `the original limit list caps Exodia and Pot of Greed at one copy and others at two`() {
+        assertEquals(1, CardLimits.maxCopies(16))      // Exodia piece
+        assertEquals(1, CardLimits.maxCopies(1010))    // Pot of Greed
+        assertEquals(1, CardLimits.maxCopies(1027))    // Change of Heart
+        assertEquals(2, CardLimits.maxCopies(1157))
+        assertEquals(3, CardLimits.maxCopies(1005))    // not on the list
+    }
+
+    @Test
+    fun `a limited card with too many copies is reported with its own limit`() {
+        val masksWithLimited = masks + mapOf(1010 to 0b111, 1157 to 0b111)
+        val base = (1..12).flatMap { listOf(it, it, it) }
+        val result = DeckValidator.validate(base + listOf(1010, 1010, 1157, 1157, 1157), masksWithLimited, yugiBit)
+        assertFalse(result.ok)
+        assertTrue(result.message, result.message.contains("#1010 tiene 2 copias (máximo 1)"))
+        assertTrue(result.message, result.message.contains("#1157 tiene 3 copias (máximo 2)"))
     }
 
     @Test

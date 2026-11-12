@@ -1,5 +1,6 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.deck.CardLimits
 import com.reaprojects.poc.deck.DeckValidator
 
 /** One row of the deck editor's collection pane. */
@@ -123,17 +124,19 @@ object DeckEditorPresenter {
     }
 
     /**
-     * Adds one copy of [id], enforcing the owned count and the 3-copy cap
-     * (the community "limited" approximation, DeckValidator docs) with
-     * Spanish messages for the toasts.
+     * Adds one copy of [id], enforcing the owned count and the card's copy
+     * limit (3, or the original's own limit list, [CardLimits]) with Spanish
+     * messages for the toasts.
      */
     fun add(deckCounts: Map<Int, Int>, owned: Map<Int, Int>, id: Int): AddResult {
         val current = deckCounts[id] ?: 0
         val ownedCopies = owned[id] ?: 0
         return when {
             ownedCopies == 0 -> AddResult.Rejected("No posees esta carta.")
-            current >= DeckValidator.MAX_COPIES ->
-                AddResult.Rejected("Máximo ${DeckValidator.MAX_COPIES} copias de cada carta en el mazo.")
+            current >= CardLimits.maxCopies(id) ->
+                AddResult.Rejected(
+                    "Máximo ${CardLimits.maxCopies(id)} copia(s) de esta carta en el mazo.",
+                )
             current >= ownedCopies ->
                 AddResult.Rejected("Solo posees $ownedCopies copia(s) de esta carta.")
             else -> AddResult.Added(deckCounts + (id to current + 1))

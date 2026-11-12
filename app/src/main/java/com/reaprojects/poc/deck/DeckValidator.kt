@@ -4,11 +4,8 @@ package com.reaprojects.poc.deck
  * Deck legality for the trilogy as verified in S10/L12:
  *
  * - Size 40..60 cards.
- * - Max 3 copies per card id. This is the community's "limited"
- *   APPROXIMATION: the original games' true per-card limited/forbidden
- *   tables have no identified data source yet (documented L12 residual),
- *   so the 3-copy cap is the enforced stand-in and the rule that gets
- *   surfaced in the UI.
+ * - Max 3 copies per card id, except the cards of the original's own limit
+ *   list ([CardLimits], read from `Yugi_Pc.exe`): 1 or 2 copies.
  * - Forward-only membership: a card is legal in game G iff its pool mask
  *   carries G's bit (bit0 yugi, bit1 kaiba, bit2 joey). This IS the S10
  *   criterion "un deck del juego A es rechazado por B si contiene cartas
@@ -70,8 +67,9 @@ object DeckValidator {
 
         val counts = cards.groupingBy { it }.eachCount()
         for ((id, copies) in counts.toSortedMap()) {
-            if (copies > MAX_COPIES) {
-                errors += "La carta #$id tiene $copies copias (máximo $MAX_COPIES)."
+            val limit = CardLimits.maxCopies(id)
+            if (copies > limit) {
+                errors += "La carta #$id tiene $copies copias (máximo $limit)."
             }
         }
 
@@ -119,8 +117,9 @@ object DeckValidator {
 
         val counts = fusion.groupingBy { it }.eachCount()
         for ((id, copies) in counts.toSortedMap()) {
-            if (copies > MAX_COPIES) {
-                errors += "La carta de fusión #$id tiene $copies copias (máximo $MAX_COPIES)."
+            val limit = CardLimits.maxCopies(id)
+            if (copies > limit) {
+                errors += "La carta de fusión #$id tiene $copies copias (máximo $limit)."
             }
         }
 
@@ -164,8 +163,9 @@ object DeckValidator {
         }
         val counts = side.groupingBy { it }.eachCount()
         for ((id, copies) in counts.toSortedMap()) {
-            if (copies > MAX_COPIES) {
-                errors += "La carta #$id tiene $copies copias en el mazo lateral (máximo $MAX_COPIES)."
+            val limit = CardLimits.maxCopies(id)
+            if (copies > limit) {
+                errors += "La carta #$id tiene $copies copias en el mazo lateral (máximo $limit)."
             }
         }
         val illegal = side.distinct()
