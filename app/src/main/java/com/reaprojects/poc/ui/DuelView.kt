@@ -545,11 +545,11 @@ class DuelView(
         }
         f.number?.let { text ->
             if (f.toZone >= 0) {
-                drawDamageNumber(canvas, vcx, vcy, text)
+                drawDamageNumber(canvas, vcx, vcy, text, f.numberIn)
             } else {
                 // Direct attack: the original floats the number near the top
                 // centre over the rival (mirrored below for the player).
-                drawDamageNumber(canvas, DIRECT_NUMBER_X, if (f.victimPlayer == 1) DIRECT_NUMBER_Y else 600f - DIRECT_NUMBER_Y, text)
+                drawDamageNumber(canvas, DIRECT_NUMBER_X, if (f.victimPlayer == 1) DIRECT_NUMBER_Y else 600f - DIRECT_NUMBER_Y, text, f.numberIn)
             }
         }
     }
@@ -592,11 +592,14 @@ class DuelView(
     }
 
     /** T32: red damage digits sliced from `font/damage00` (12 glyphs x 16px). */
-    private fun drawDamageNumber(canvas: Canvas, cx: Float, cy: Float, text: String) {
+    private fun drawDamageNumber(canvas: Canvas, cx: Float, cy: Float, text: String, settled: Float = 1f) {
         val sheet = sheetArt?.damageDigits ?: return
         val gw = DAMAGE_GLYPH_W
         val gh = sheet.height
-        withAspect(canvas, cx, cy) {
+        // Footage: the number drops in from above, turned, and settles upright.
+        val left = 1f - settled
+        withAspect(canvas, cx, cy - left * 40f) {
+            rotate(-30f * left)
             var x = -(text.length * gw) / 2f
             for (ch in text) {
                 val idx = when (ch) {

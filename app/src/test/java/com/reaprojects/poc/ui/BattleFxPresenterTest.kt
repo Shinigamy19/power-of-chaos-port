@@ -113,6 +113,17 @@ class BattleFxPresenterTest {
     }
 
     @Test
+    fun `the number tumbles in for a moment and then sits settled`() {
+        fx.onAttack(0, 0, 1, 42)
+        fx.resolve(300, victimDestroyed = false, attackerAlive = true)
+        advance(BattleFxPresenter.SWORD_MS + BattleFxPresenter.NUMBER_DELAY_MS + BattleFxPresenter.TUMBLE_MS / 2)
+        val mid = fx.tick()!!
+        assertTrue("tumbling", mid.numberIn > 0f && mid.numberIn < 1f)
+        advance(BattleFxPresenter.TUMBLE_MS)
+        assertEquals(1f, fx.tick()!!.numberIn, 0.001f)
+    }
+
+    @Test
     fun `the damage number holds still then counts down like the life counter`() {
         fx.onAttack(0, 0, 1, 42)
         fx.resolve(1850, victimDestroyed = false, attackerAlive = true)

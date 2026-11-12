@@ -290,8 +290,8 @@ class CutInPresenter(
         /** Summon bust dwell (parent: ~1.4 s). */
         const val SUMMON_MS = 1400L
 
-        /** Reaction bust + number dwell (parent: number ~0.9 s). */
-        const val REACTION_MS = 900L
+        /** Reaction bust dwell: ~1.5 s in the footage (it used to be 0.9 s). */
+        const val REACTION_MS = 1500L
 
         /** Win/lose bust dwell (documented inference - no parent figure). */
         const val WIN_MS = 1600L

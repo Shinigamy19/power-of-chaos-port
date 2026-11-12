@@ -2963,7 +2963,14 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         audioDirector.onEvents(events)
         // T11f: second consumer of the SAME detector output - one
         // cut-in model at a time, non-blocking (see CutInPresenter).
-        showCutIn(cutIn.onEvents(events))
+        val cutInModel = cutIn.onEvents(events)
+        if (cutInModel != null && events.any { it is com.reaprojects.poc.audio.PocEvent.Damage }) {
+            // The rival's reaction comes after the strike has landed and the
+            // number has held a while (footage: ~1.5 s after the number shows).
+            mainHandler.postDelayed({ showCutIn(cutInModel) }, CUTIN_REACTION_DELAY_MS)
+        } else {
+            showCutIn(cutInModel)
+        }
         // T32: third consumer - resolve the armed attack / derive the
         // AI battle from the same diff batch.
         resolveBattleFx(events)
@@ -3407,6 +3414,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         private const val VICTORY_START_DELAY_MS = 1800L
 
         /** The counter starts to fall once the strike lands and the number has held still. */
+        private const val CUTIN_REACTION_DELAY_MS =
+            BattleFxPresenter.SWORD_MS + BattleFxPresenter.NUMBER_DELAY_MS + 1500L
+
         private const val LP_ROLL_DELAY_MS =
             BattleFxPresenter.SWORD_MS + BattleFxPresenter.NUMBER_DELAY_MS + LpRoll.HOLD_MS
 

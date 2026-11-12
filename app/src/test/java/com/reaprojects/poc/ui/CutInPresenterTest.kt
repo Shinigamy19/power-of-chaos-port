@@ -164,7 +164,7 @@ class CutInPresenterTest {
         val model = presenter("yugi").onEvent(PocEvent.Damage(0, 1450, direct = false))
         assertEquals("bust_up/reaction/yugi_d1_1", model!!.artPath)
         assertEquals("1450", model.text)
-        assertEquals(900L, model.durationMs)
+        assertEquals(CutInPresenter.REACTION_MS, model.durationMs)
         assertNull(model.detailCardId)
     }
 
@@ -491,7 +491,7 @@ class CutInPresenterTest {
         assertNotNull(damage)
         assertNull(damage!!.artPath)  // view handles the missing art
         assertEquals("999", damage.text)
-        assertEquals(900L, damage.durationMs)
+        assertEquals(CutInPresenter.REACTION_MS, damage.durationMs)
         // Nothing presentable at all (win without art) -> no action.
         assertNull(p.onEvent(PocEvent.DuelWon(0)))
     }

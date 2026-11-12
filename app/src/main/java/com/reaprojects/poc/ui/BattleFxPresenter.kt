@@ -48,6 +48,8 @@ class BattleFxPresenter(
         val number: String?,
         /** Explosion frame 0..6, -1 = none. */
         val explFrame: Int,
+        /** 0..1 progress of the number's tumble-in (1 = settled). */
+        val numberIn: Float = 1f,
     )
 
     private var startAt = 0L
@@ -165,6 +167,7 @@ class BattleFxPresenter(
             impact = impactPhase && (slide || resolved),
             sword = sword,
             number = number,
+            numberIn = (intoNumber.toFloat() / TUMBLE_MS).coerceIn(0f, 1f),
             explFrame = expl,
         )
     }
@@ -186,6 +189,9 @@ class BattleFxPresenter(
         }
         // The number counts down in LpRoll steps once its hold is over.
         if (resolved && damage > 0) {
+            // The tumble-in redraws every frame while it lasts.
+            if (elapsed >= numberStartMs() && elapsed < numberStartMs() + TUMBLE_MS) boundaries.add(elapsed + 16L)
+            boundaries.add(numberStartMs() + TUMBLE_MS)
             val countdownStart = numberStartMs() + LpRoll.HOLD_MS
             boundaries.add(countdownStart)
             val into = elapsed - countdownStart
@@ -206,6 +212,8 @@ class BattleFxPresenter(
          * ~0.45 s of flight, then the `atk_eff` ring).
          */
         const val SWORD_MS = 450L
+        /** The number tumbles in (drops from above, turning upright) for this long. */
+        const val TUMBLE_MS = 400L
         /** The red number appears this long after the sword lands. */
         const val NUMBER_DELAY_MS = 600L
         /** `atk_eff` impact sprite visible window. */
