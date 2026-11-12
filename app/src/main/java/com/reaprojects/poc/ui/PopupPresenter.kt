@@ -35,6 +35,11 @@ object PopupPresenter {
     fun forHandCard(card: CatalogCard?, canAct: CanAct): List<PopupItem> {
         card ?: return emptyList()
         return when {
+            // A ritual monster is only summoned by its ritual spell.
+            isMonster(card) && card.subType == "Ritual" -> listOf(
+                PopupItem(ACTION_SUMMON, "Invocar", false),
+                PopupItem(ACTION_SET_MONSTER, "Set", false),
+            )
             isMonster(card) -> listOf(
                 PopupItem(ACTION_SUMMON, "Invocar", canAct.summon),
                 PopupItem(ACTION_SET_MONSTER, "Set", canAct.setMonster),

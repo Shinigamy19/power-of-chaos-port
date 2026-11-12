@@ -1,5 +1,6 @@
 #include "poc/duel/ai.hpp"
 #include "poc/duel/equips.hpp"
+#include "poc/duel/rituals.hpp"
 #include "poc/duel/terrain.hpp"
 
 #include <algorithm>
@@ -278,7 +279,11 @@ int DuelAI::activate_spells(Duel &duel) {
             if (!card.props.is_spell()) continue;
             bool activate = false;
             int choice = 0;
-            if (const EquipRule *equip = find_equip(card.id)) {
+            if (find_ritual(card.id) != nullptr) {
+                // Ritual: whenever the engine says it can be done (the
+                // tributes are chosen by the engine: fewest, highest Level).
+                activate = duel.can_activate_effect(seat_, card.id);
+            } else if (const EquipRule *equip = find_equip(card.id)) {
                 // Equip spells: the OWN monster that gains the most (strongest
                 // first); never worth it on a net loss or onto the rival.
                 if (equip->atk + equip->def > 0) {
@@ -542,6 +547,7 @@ int DuelAI::summon_or_set_monster(Duel &duel) {
         for (std::size_t i = 0; i < me.hand.size(); ++i) {
             const CardInstance &card = me.hand[i];
             if (!card.props.is_monster()) continue;
+            if (card.props.sub_type == SubType::Ritual) continue;  // only its ritual spell summons it
             if (is_exodia_piece(card)) continue;
             if (required_tributes(card) > 0) continue;
             chosen_index = i;
@@ -555,6 +561,7 @@ int DuelAI::summon_or_set_monster(Duel &duel) {
         for (std::size_t i = 0; i < me.hand.size(); ++i) {
             const CardInstance &card = me.hand[i];
             if (!card.props.is_monster()) continue;
+            if (card.props.sub_type == SubType::Ritual) continue;  // only its ritual spell summons it
             if (is_exodia_piece(card)) continue;
             const int needed = required_tributes(card);
             const bool playable = needed == 0 ? free > 0 : bodies >= needed;

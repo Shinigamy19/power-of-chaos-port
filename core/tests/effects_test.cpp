@@ -5,6 +5,7 @@
 #include "poc/duel/duel.hpp"
 #include "poc/duel/continuous.hpp"
 #include "poc/duel/effects.hpp"
+#include "poc/duel/rituals.hpp"
 #include "poc/duel/equips.hpp"
 #include "poc/duel/terrain.hpp"
 #include "test_support.hpp"
@@ -2648,6 +2649,107 @@ TEST(light_of_intervention_turns_a_set_monster_into_a_face_up_defense_summon) {
     CHECK_EQ(duel.set_monster(hand_index(duel, 1, 9910), {}), ActionError::None);
     CHECK(!duel.monster_slot(1, 0)->face_down);
     CHECK(duel.monster_slot(1, 0)->position == Position::Defense);
+}
+
+// ---------------------------------------------------------------------------
+// Ritual spells (table 0x5aa9f0): the ritual monster is in the hand and the
+// Level Stars of the monsters offered (field or hand) must reach the level.
+// ---------------------------------------------------------------------------
+static CardInstance ritual_monster_card(std::uint16_t id, int level, int atk, int def) {
+    CardInstance card;
+    card.id = id;
+    card.props = CardProps::from_values(Attribute::Dark, level, 15, SubType::Ritual, atk, def);
+    return card;
+}
+
+static CardInstance leveled(std::uint16_t id, int level) {
+    return vanilla(id, 1000, 1000, level);
+}
+
+// Like continuous_duel, but the hand is padded with SPELLS so the filler cannot
+// be offered as a Tribute.
+static Duel ritual_duel(std::vector<CardInstance> p0) {
+    p0.insert(p0.end(), 40 - p0.size(), spell(9990));
+    std::vector<CardInstance> p1(40, vanilla(2, 1000, 1000));
+    return make_duel(std::move(p0), std::move(p1), &test_table());
+}
+
+TEST(the_ritual_table_matches_the_original) {
+    CHECK_EQ(find_ritual(675)->monster, 700);   // Commencement Dance -> Performance of Sword
+    CHECK_EQ(find_ritual(675)->level, 6);
+    CHECK_EQ(find_ritual(678)->level, 7);       // Novox's Prayer: Skull Guardian
+    CHECK_EQ(find_ritual(691)->monster, 709);   // Turtle Oath: Crab Turtle, 8
+    CHECK_EQ(find_ritual(958)->level, 1);       // Black Illusion Ritual: Relinquished
+    CHECK_EQ(find_ritual(1416)->monster, 1411); // Curse of the Masked Beast
+    CHECK(find_ritual(335) == nullptr);
+}
+
+TEST(a_ritual_monster_cannot_be_normal_summoned) {
+    Duel duel = ritual_duel({ritual_monster_card(700, 6, 1950, 1850)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 700), Position::Attack, {}), ActionError::InvalidCardType);
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 700), {}), ActionError::InvalidCardType);
+}
+
+TEST(a_ritual_spell_offers_field_and_hand_monsters_and_summons_the_ritual_monster) {
+    Duel duel = ritual_duel(
+        {spell(675), ritual_monster_card(700, 6, 1950, 1850), leveled(9900, 4), leveled(9901, 3)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK(duel.can_activate_effect(0, 675));            // 4 on the field + 3 in the hand = 7 >= 6
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 675)), ActionError::None);
+    const auto &summoned = duel.monster_slot(0, 0);
+    CHECK(summoned.has_value());
+    CHECK_EQ(summoned->id, 700);                        // Performance of Sword, face-up
+    CHECK(!summoned->face_down);
+    CHECK(summoned->position == Position::Attack);
+    CHECK(summoned->special_summoned);
+    CHECK(hand_index(duel, 0, 9901) == static_cast<std::size_t>(-1));  // the offered hand monster left
+    CHECK(hand_index(duel, 0, 700) == static_cast<std::size_t>(-1));
+    CHECK(hand_index(duel, 0, 675) == static_cast<std::size_t>(-1));
+    int offered_and_spell = 0;
+    for (const auto &card : duel.player(0).graveyard) {
+        if (card.id == 9900 || card.id == 9901 || card.id == 675) ++offered_and_spell;
+    }
+    CHECK_EQ(offered_and_spell, 3);                      // both Tributes and the spell
+}
+
+TEST(a_ritual_is_refused_without_enough_levels_or_without_the_ritual_monster) {
+    Duel few = ritual_duel({spell(675), ritual_monster_card(700, 6, 1950, 1850), leveled(9900, 4)});
+    CHECK(!few.can_activate_effect(0, 675));            // 4 < 6
+    CHECK_EQ(few.activate_hand_spell(hand_index(few, 0, 675)), ActionError::NoEffect);
+    CHECK(hand_index(few, 0, 675) != static_cast<std::size_t>(-1));    // nothing was spent
+    Duel none = ritual_duel({spell(675), leveled(9900, 4), leveled(9901, 4)});
+    CHECK(!none.can_activate_effect(0, 675));           // the ritual monster is missing
+    CHECK_EQ(none.activate_hand_spell(hand_index(none, 0, 675)), ActionError::NoEffect);
+}
+
+TEST(a_ritual_accepts_a_chosen_selection_and_rejects_a_short_or_unknown_one) {
+    Duel duel = ritual_duel(
+        {spell(720), ritual_monster_card(721, 8, 2800, 2600), leveled(9900, 5), leveled(9901, 4),
+         leveled(9902, 4)});
+    const std::size_t spell_index = hand_index(duel, 0, 720);
+    const std::size_t a = hand_index(duel, 0, 9900);
+    const std::size_t b = hand_index(duel, 0, 9901);
+    const std::size_t c = hand_index(duel, 0, 9902);
+    auto code = [](std::initializer_list<std::size_t> hand) {
+        std::uint32_t mask = 0;
+        for (const std::size_t i : hand) mask |= std::uint32_t{1} << (5 + i);
+        return 1 + static_cast<int>(mask);
+    };
+    CHECK_EQ(duel.activate_hand_spell(spell_index, code({a})), ActionError::InvalidTarget);       // 5 < 8
+    CHECK_EQ(duel.activate_hand_spell(spell_index, code({spell_index, a, b})), ActionError::InvalidTarget);  // the spell itself
+    CHECK_EQ(duel.activate_hand_spell(spell_index, code({b, c})), ActionError::None);             // 4 + 4 = 8
+    CHECK(hand_index(duel, 0, 9900) != static_cast<std::size_t>(-1));  // the unchosen one stays
+    CHECK(hand_index(duel, 0, 9901) == static_cast<std::size_t>(-1));
+    CHECK(hand_index(duel, 0, 9902) == static_cast<std::size_t>(-1));
+    CHECK_EQ(duel.monster_slot(0, 0)->id, 721);
+}
+
+TEST(black_illusion_ritual_needs_only_one_level_star) {
+    Duel duel = ritual_duel(
+        {spell(958), ritual_monster_card(730, 1, 0, 0), leveled(9900, 2)});
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 958)), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->id, 730);                  // Relinquished
+    CHECK(hand_index(duel, 0, 9900) == static_cast<std::size_t>(-1));
 }
 
 TEST(an_equip_can_be_put_on_a_rival_monster_and_a_dark_equip_lowers_def) {

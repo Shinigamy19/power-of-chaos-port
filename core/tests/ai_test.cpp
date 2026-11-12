@@ -1997,6 +1997,24 @@ TEST(ai_keeps_tribute_to_the_doomed_when_the_opponent_has_no_monster) {
     CHECK(hand_index(duel, 0, kTributeToTheDoomed) != static_cast<std::size_t>(-1));
 }
 
+TEST(ai_performs_a_ritual_summon_when_it_can_and_never_normal_summons_the_ritual_monster) {
+    CardInstance ritual;
+    ritual.id = 700;
+    ritual.props = CardProps::from_values(Attribute::Dark, 6, 15, SubType::Ritual, 1950, 1850);
+    std::vector<CardInstance> d0 = {spell(675), ritual, vanilla(9900, 1000, 1000, 4),
+                                    vanilla(9901, 1000, 1000, 3)};
+    d0.insert(d0.end(), 36, spell(9990));  // spell fillers: no stray Tributes in the hand
+    Duel duel = make_duel(std::move(d0), uniform_deck(2, 40, 1000, 1000));
+    DuelAI ai(0, AIConfig{5, 42});
+    ai.run_turn(duel);
+    CHECK_EQ(ai.errors(), 0);
+    bool ritual_on_field = false;
+    for (const auto &slot : duel.player(0).monster_zones) {
+        if (slot.has_value() && slot->id == 700) ritual_on_field = true;
+    }
+    CHECK(ritual_on_field);
+}
+
 TEST(ai_equips_its_own_matching_monster_and_never_a_net_loss) {
     // Legendary Sword (+300/+300 for Warriors) on the AI's own Warrior.
     {

@@ -9,6 +9,7 @@
 
 #include "poc/duel/cards.hpp"
 #include "poc/duel/continuous.hpp"
+#include "poc/duel/rituals.hpp"
 #include "poc/duel/effects.hpp"
 #include "poc/duel/fusion.hpp"
 
@@ -367,6 +368,14 @@ public:
     // activated right now (the UI offers "Activar" on them).
     std::vector<int> set_activatable(int player) const;
 
+    // Ritual spells (Commencement Dance...): `choice` 0 lets the engine offer
+    // the Tributes (the fewest it needs, highest Levels first); otherwise
+    // 1 + a bit mask of the monsters to offer: bit z = own monster zone z,
+    // bit 5 + i = hand card i (the hand as it is BEFORE the spell leaves it).
+    // The ritual monster comes from the hand and is Special Summoned face-up
+    // in Attack Position. Refused with NoEffect (no ritual monster in hand or
+    // not enough Level Stars), InvalidTarget (a bad choice) or ZoneFull.
+
     // Equip spells (Legendary Sword...): the legal targets for `card_id` as
     // seen by `player`, encoded 1 + side * 5 + zone (side 0 = `player`'s own
     // field, 1 = the rival's). Only face-up monsters that match the card's
@@ -568,6 +577,14 @@ private:
     void recompute_terrain();
     // Points the bound equip spells add to the monsters (called by the above).
     void recompute_equips();
+    // What a ritual summon would consume, or why it cannot happen.
+    struct RitualPlan {
+        std::size_t monster_index{0};            // the ritual monster in the hand
+        std::vector<int> field_zones;            // own monsters offered
+        std::vector<std::size_t> hand_indices;   // hand monsters offered
+    };
+    bool plan_ritual(int player, const RitualRule &rule, std::size_t spell_index, int choice,
+                     RitualPlan &plan, ActionError &error) const;
     // Continuous cards (see continuous.hpp).
     bool continuous_active(Continuous kind) const;                 // face-up on either side
     bool continuous_active_for(Continuous kind, int player) const;  // face-up on `player`'s side

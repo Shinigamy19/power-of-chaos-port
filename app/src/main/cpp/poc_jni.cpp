@@ -309,6 +309,7 @@ CanAct compute_can_act(const Duel &duel, int seat) {
     bool hand_spell = false;
     for (const CardInstance &card : me.hand) {
         if (card.props.is_monster()) {
+            if (card.props.sub_type == poc::duel::SubType::Ritual) continue;  // ritual spell only
             const int needed = tributes_for(card.props.level);
             const bool feasible =
                 needed == 0 ? free_monster_zone(me) : count_monsters(me) >= needed;

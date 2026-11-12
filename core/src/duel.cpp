@@ -1,6 +1,7 @@
 #include "poc/duel/duel.hpp"
 #include "poc/duel/continuous.hpp"
 #include "poc/duel/equips.hpp"
+#include "poc/duel/rituals.hpp"
 #include "poc/duel/terrain.hpp"
 
 #include <algorithm>
@@ -537,6 +538,8 @@ ActionError Duel::tribute_summon(std::size_t hand_index, Position position,
 
     CardInstance card = state.hand[hand_index];
     if (!card.props.is_monster()) return ActionError::InvalidCardType;
+    // A ritual monster can only be Special Summoned with its ritual spell.
+    if (card.props.sub_type == SubType::Ritual) return ActionError::InvalidCardType;
 
     const int level = card.props.level;
     const std::size_t required = level <= 4 ? 0u : (level <= 6 ? 1u : 2u);
@@ -1508,6 +1511,58 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
         open_next_self_trigger();
         return ActionError::None;
     }
+    if (const RitualRule *ritual = find_ritual(card.id)) {
+        // Ritual spell: offer monsters (field or hand) whose Level Stars reach
+        // the level, Special Summon the ritual monster from the hand.
+        RitualPlan plan;
+        ActionError error = ActionError::None;
+        if (!plan_ritual(current_, *ritual, hand_index, choice, plan, error)) return error;
+        if (!pay_hand_play_cost(current_)) return ActionError::NoEffect;  // Chain Energy
+        log_activation(current_, card.id, ActivationKind::Spell, -1);
+        // Offered field monsters go to the graveyard.
+        for (const int zone : plan.field_zones) {
+            CardInstance offered = *state.monster_zones[zone];
+            strip_temp_bonus(offered);
+            const int grave_owner = offered.original_owner >= 0 ? offered.original_owner : current_;
+            offered.original_owner = -1;
+            players_[grave_owner].graveyard.push_back(offered);
+            state.monster_zones[zone].reset();
+        }
+        sweep_circles();
+        // The hand: the spell, the ritual monster and the offered hand cards.
+        CardInstance ritual_monster = state.hand[plan.monster_index];
+        std::vector<std::size_t> leaving = plan.hand_indices;
+        leaving.push_back(plan.monster_index);
+        leaving.push_back(hand_index);
+        std::sort(leaving.begin(), leaving.end(), std::greater<std::size_t>());
+        for (const std::size_t index : leaving) {
+            if (index == hand_index) {
+                state.graveyard.push_back(state.hand[index]);  // the ritual spell
+            } else if (index != plan.monster_index) {
+                state.graveyard.push_back(state.hand[index]);  // an offered hand monster
+            }
+            state.hand.erase(state.hand.begin() + static_cast<long>(index));
+        }
+        int zone = -1;
+        for (int z = 0; z < 5; ++z) {
+            if (!state.monster_zones[z].has_value()) {
+                zone = z;
+                break;
+            }
+        }
+        ritual_monster.face_down = false;
+        ritual_monster.position = Position::Attack;
+        ritual_monster.set_this_turn = false;
+        ritual_monster.summoned_this_turn = true;
+        ritual_monster.position_changed_this_turn = false;
+        ritual_monster.attacked_this_turn = false;
+        ritual_monster.special_summoned = true;  // the shine of an effect summon
+        state.monster_zones[zone] = ritual_monster;
+        recompute_terrain();
+        maybe_open_summon_window(current_, zone);
+        open_next_self_trigger();
+        return ActionError::None;
+    }
     if (is_continuous_spell(card.id)) {
         // A continuous spell lands face-up in a free spell/trap zone at once.
         int free_zone = -1;
@@ -1709,6 +1764,102 @@ bool Duel::requirement_met(int player, const EffectRequirement &req) const {
     return true;
 }
 
+bool Duel::plan_ritual(int player, const RitualRule &rule, std::size_t spell_index, int choice,
+                       RitualPlan &plan, ActionError &error) const {
+    const PlayerState &state = players_[player];
+    constexpr std::size_t kNone = static_cast<std::size_t>(-1);
+    std::size_t monster_index = kNone;
+    for (std::size_t i = 0; i < state.hand.size(); ++i) {
+        if (i != spell_index && state.hand[i].id == rule.monster) {
+            monster_index = i;
+            break;
+        }
+    }
+    if (monster_index == kNone) {
+        error = ActionError::NoEffect;  // the ritual monster is not in the hand
+        return false;
+    }
+    struct Candidate {
+        bool field;
+        std::size_t index;
+        int level;
+    };
+    std::vector<Candidate> candidates;
+    for (int z = 0; z < 5; ++z) {
+        const auto &slot = state.monster_zones[z];
+        if (slot.has_value()) candidates.push_back({true, static_cast<std::size_t>(z), slot->props.level});
+    }
+    for (std::size_t i = 0; i < state.hand.size(); ++i) {
+        if (i != monster_index && i != spell_index && state.hand[i].props.is_monster()) {
+            candidates.push_back({false, i, state.hand[i].props.level});
+        }
+    }
+    auto bit = [](const Candidate &c) {
+        return std::uint32_t{1} << (c.field ? c.index : 5 + c.index);
+    };
+    std::vector<Candidate> chosen;
+    if (choice != 0) {
+        const std::uint32_t mask = static_cast<std::uint32_t>(choice - 1);
+        std::uint32_t known = 0;
+        int total = 0;
+        for (const Candidate &c : candidates) {
+            known |= bit(c);
+            if ((mask & bit(c)) != 0) {
+                chosen.push_back(c);
+                total += c.level;
+            }
+        }
+        if ((mask & ~known) != 0 || total < rule.level) {
+            error = ActionError::InvalidTarget;
+            return false;
+        }
+    } else {
+        std::vector<Candidate> sorted = candidates;
+        std::stable_sort(sorted.begin(), sorted.end(),
+                         [](const Candidate &a, const Candidate &b) { return a.level > b.level; });
+        int total = 0;
+        for (const Candidate &c : sorted) {
+            if (total >= rule.level) break;
+            chosen.push_back(c);
+            total += c.level;
+        }
+        if (total < rule.level) {
+            error = ActionError::NoEffect;  // not enough Level Stars
+            return false;
+        }
+        // Drop what is not needed (lowest level first).
+        for (std::size_t i = chosen.size(); i-- > 0;) {
+            if (total - chosen[i].level >= rule.level) {
+                total -= chosen[i].level;
+                chosen.erase(chosen.begin() + static_cast<long>(i));
+            }
+        }
+    }
+    // A free zone must exist once the offered field monsters are gone.
+    int offered_field = 0;
+    for (const Candidate &c : chosen) {
+        if (c.field) ++offered_field;
+    }
+    int free_zones = 0;
+    for (const auto &slot : state.monster_zones) {
+        if (!slot.has_value()) ++free_zones;
+    }
+    if (free_zones + offered_field == 0) {
+        error = ActionError::ZoneFull;
+        return false;
+    }
+    plan = RitualPlan{};
+    plan.monster_index = monster_index;
+    for (const Candidate &c : chosen) {
+        if (c.field) {
+            plan.field_zones.push_back(static_cast<int>(c.index));
+        } else {
+            plan.hand_indices.push_back(c.index);
+        }
+    }
+    return true;
+}
+
 std::vector<int> Duel::equip_targets(int player, std::uint16_t card_id) const {
     std::vector<int> codes;
     const EquipRule *rule = find_equip(card_id);
@@ -1726,6 +1877,19 @@ std::vector<int> Duel::equip_targets(int player, std::uint16_t card_id) const {
 }
 
 bool Duel::can_activate_effect(int player, std::uint16_t card_id) const {
+    if (const RitualRule *ritual = find_ritual(card_id)) {
+        RitualPlan plan;
+        ActionError error = ActionError::None;
+        // The spell is in the hand, so look for it only to skip its own index.
+        std::size_t spell_index = static_cast<std::size_t>(-1);
+        for (std::size_t i = 0; i < players_[player].hand.size(); ++i) {
+            if (players_[player].hand[i].id == card_id) {
+                spell_index = i;
+                break;
+            }
+        }
+        return plan_ritual(player, *ritual, spell_index, 0, plan, error);
+    }
     if (find_equip(card_id) != nullptr) return !equip_targets(player, card_id).empty();
     if (is_continuous_spell(card_id)) {
         for (const auto &slot : players_[player].spell_trap_zones) {
