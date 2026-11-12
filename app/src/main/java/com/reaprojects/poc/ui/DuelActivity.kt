@@ -310,6 +310,31 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private lateinit var handScroll: HorizontalScrollView
     private lateinit var handStrip: LinearLayout
 
+    /** The mouse cursor's action bubble over a hand card (the original's `cursor_?_summon/act/set`). */
+    override fun cursorAction(x: Float, y: Float): String? {
+        val st = state ?: return null
+        if (!::handStrip.isInitialized || st.over) return null
+        val rect = android.graphics.Rect()
+        var index = 0
+        for (i in 0 until handStrip.childCount) {
+            val child = handStrip.getChildAt(i) as? ImageView ?: continue
+            if (child.visibility == View.VISIBLE && child.getGlobalVisibleRect(rect) &&
+                rect.contains(x.toInt(), y.toInt())
+            ) {
+                val card = st.hand[0].getOrNull(index)?.let { catalogById[it] } ?: return null
+                return when {
+                    PopupPresenter.isMonster(card) ->
+                        if (st.canAct.summon) "summon" else if (st.canAct.setMonster) "set" else null
+                    card.typeCode == "Spell" ->
+                        if (st.canAct.activateSpell) "act" else if (st.canAct.setSt) "set" else null
+                    else -> if (st.canAct.setSt) "set" else null
+                }
+            }
+            index++
+        }
+        return null
+    }
+
     /** Opening deal (null = not dealing): when it began, uptime ms. */
     private var dealStart: Long? = null
     private var dealOwnLanded = Int.MAX_VALUE

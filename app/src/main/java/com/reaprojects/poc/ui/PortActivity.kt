@@ -29,6 +29,30 @@ open class PortActivity : Activity() {
     private var cursorY = 0f
     private var synthesizing = false
     private var pressDownTime = 0L
+    private var actionKey: String? = null
+
+    /**
+     * The original's cursor shows an action bubble beside the hand over
+     * something clickable (`cursor_?_summon`, `act`, `set`...). A screen
+     * returns the key for the point (x, y), or null for the plain hand.
+     */
+    protected open fun cursorAction(x: Float, y: Float): String? = null
+
+    private fun refreshAction() {
+        val key = cursorAction(cursorX, cursorY)
+        if (key == actionKey) return
+        actionKey = key
+        val art = key?.let { CursorOverlay.loadAction(this, it) }
+        cursor?.let { image ->
+            image.setImageBitmap(art ?: hand?.open ?: CursorOverlay.arrow())
+            val size = if (art != null) {
+                (CursorOverlay.SIZE * CursorOverlay.ACTION_ART / CursorOverlay.ART).toInt()
+            } else {
+                CursorOverlay.SIZE
+            }
+            image.layoutParams = android.widget.FrameLayout.LayoutParams(size, size)
+        }
+    }
 
     /** Plugging or unplugging a mouse re-applies the Modo PC pointer state. */
     private val deviceListener = object : InputManager.InputDeviceListener {
@@ -133,12 +157,18 @@ open class PortActivity : Activity() {
             it.translationY = top
             it.visibility = View.VISIBLE
         }
+        refreshAction()
     }
 
     /** The hand closes while a button or finger is down. */
     private fun showPressed(down: Boolean) {
         val h = hand ?: return
+        // The closed hand replaces the action icon while pressed; the icon
+        // comes back (if still over something) when the button is released.
+        actionKey = null
         cursor?.setImageBitmap(if (down) h.press else h.open)
+        cursor?.layoutParams = android.widget.FrameLayout.LayoutParams(CursorOverlay.SIZE, CursorOverlay.SIZE)
+        if (!down) refreshAction()
     }
 
     private fun hideCursor() {

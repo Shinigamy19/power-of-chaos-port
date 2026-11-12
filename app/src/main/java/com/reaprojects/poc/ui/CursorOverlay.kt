@@ -59,6 +59,30 @@ object CursorOverlay {
         return null
     }
 
+    /** The action icon art (hand + bubble, 80x80), keyed by `summon`, `act`, `set`, `atk`... */
+    private val actions = HashMap<String, Bitmap?>()
+
+    /** Size of the action art relative to the plain hand. */
+    const val ACTION_ART = 80f
+
+    /** `chrome/cursor/cursor_s_<key>.png` (Spanish, then English) from any installed pack. */
+    fun loadAction(context: Context, key: String): Bitmap? = actions.getOrPut(key) {
+        val roots = listOfNotNull(context.getExternalFilesDir(null), context.filesDir)
+        var found: Bitmap? = null
+        loop@ for (lang in arrayOf("s", "e")) {
+            for (game in arrayOf("yugi", "kaiba", "joey")) {
+                for (root in roots) {
+                    val file = File(root, "$game/chrome/cursor/cursor_${lang}_$key.png")
+                    if (file.isFile) {
+                        found = BitmapFactory.decodeFile(file.path)
+                        if (found != null) break@loop
+                    }
+                }
+            }
+        }
+        found
+    }
+
     /** A white arrow with a dark outline: only when no pack ships the hand. */
     fun arrow(): Bitmap {
         val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
