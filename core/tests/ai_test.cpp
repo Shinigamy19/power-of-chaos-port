@@ -315,6 +315,34 @@ TEST(ai_never_plays_exodia_pieces_so_it_can_win_by_holding_them) {
     }
 }
 
+TEST(ai_with_an_exodia_deck_keeps_the_pieces_and_wins_when_the_set_is_complete) {
+    // P1 (the AI) opens with three pieces + two bodies, then draws the other
+    // two on its next turns. It must play the bodies, never the pieces, and
+    // the duel ends the moment the fifth piece is drawn.
+    Duel duel = make_duel(
+        uniform_deck(9001, 40, 100, 100),
+        deck_with(uniform_deck(9002, 33, 500, 500),
+                  {vanilla(16, 200, 300), vanilla(17, 200, 300),
+                   vanilla(18, 200, 300), vanilla(9150, 500, 500),
+                   vanilla(9151, 500, 500), vanilla(19, 200, 300),
+                   vanilla(20, 1000, 1000)}));
+    DuelAI ai(1, AIConfig{5, 42});
+    int rounds = 0;
+    while (!duel.over() && rounds < 6) {
+        CHECK_EQ(duel.end_turn(), ActionError::None);  // the player passes
+        if (duel.over()) break;
+        ai.run_turn(duel);
+        ++rounds;
+    }
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(duel.over());
+    CHECK_EQ(duel.winner(), 1);
+    CHECK(duel.exodia_victory());
+    for (std::uint16_t piece = 16; piece <= 20; ++piece) {
+        CHECK(!field_has(duel, 1, piece));  // never played
+    }
+}
+
 TEST(ai_level2_never_tribute_summons) {
     // Same hand: level <= 3 skips tribute monsters entirely; the boss
     // stays in hand with zero errors.
