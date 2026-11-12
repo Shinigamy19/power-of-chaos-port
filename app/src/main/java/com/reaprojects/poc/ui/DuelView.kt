@@ -392,12 +392,25 @@ class DuelView(
         canvas.restore()
     }
 
+    /** Opening deal: rival cards already landed ([Int.MAX_VALUE] = all, i.e. no deal running). */
+    var oppDealLanded: Int = Int.MAX_VALUE
+
+    /** Opening deal: 0..1 progress of the rival card in the air, -1 = none. */
+    var oppDealFlight: Float = -1f
+
     override fun onDraw(canvas: Canvas) {
         val state = state ?: return
         // Opponent hand: face-down backs in the measured top row
         // (hard-capped per the L35 no-uncapped-loop rule).
-        for (i in 0 until minOf(state.hand[1].size, DuelFrame.MAX_OPP_HAND_CARDS)) {
+        val oppCount = minOf(state.hand[1].size, DuelFrame.MAX_OPP_HAND_CARDS)
+        for (i in 0 until minOf(oppCount, oppDealLanded)) {
             drawOppHandBack(canvas, DuelFrame.oppHandCardRect(i))
+        }
+        // Opening deal: the card in the air drops into its slot from above.
+        if (oppDealFlight >= 0f && oppDealLanded < oppCount) {
+            val slot = DuelFrame.oppHandCardRect(oppDealLanded)
+            val lift = (1f - oppDealFlight) * (slot.height + 40f)
+            drawOppHandBack(canvas, FrameRect(slot.left, slot.top - lift, slot.right, slot.bottom - lift))
         }
         // Field piles + counters (T31): each pile is the COMPOSED
         // chassis (pages strip + shelf + shadow + back) drawn so the

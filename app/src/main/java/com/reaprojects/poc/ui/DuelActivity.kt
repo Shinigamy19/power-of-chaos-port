@@ -297,6 +297,73 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private var frameTapY = -1f
     private lateinit var handScroll: HorizontalScrollView
     private lateinit var handStrip: LinearLayout
+
+    /** Opening deal (null = not dealing): when it began, uptime ms. */
+    private var dealStart: Long? = null
+    private var dealOwnLanded = Int.MAX_VALUE
+    private var dealOwnFlight = -1f
+    private val dealTick = object : Runnable {
+        override fun run() {
+            val begun = dealStart ?: return
+            val st = state
+            val rival = minOf(st?.hand?.get(1)?.size ?: 0, DuelFrame.MAX_OPP_HAND_CARDS)
+            val own = minOf(st?.hand?.get(0)?.size ?: 0, DuelFrame.MAX_HAND_CARDS)
+            val ms = android.os.SystemClock.uptimeMillis() - begun
+            duelView.oppDealLanded = DealTimeline.landed(ms, rival)
+            duelView.oppDealFlight = DealTimeline.flight(ms, rival)
+            val ownMs = DealTimeline.ownClock(ms, rival)
+            dealOwnLanded = if (ownMs < 0) 0 else DealTimeline.landed(ownMs, own)
+            dealOwnFlight = DealTimeline.flight(ownMs, own)
+            duelView.invalidate()
+            st?.let { applyDealToHandStrip() }
+            if (ms >= DealTimeline.totalMs(rival, own)) {
+                endDeal()
+            } else {
+                mainHandler.postDelayed(this, 16L)
+            }
+        }
+    }
+
+    /** Hides the hands now and deals them after the lettering. */
+    private fun beginDeal() {
+        dealStart = null
+        duelView.oppDealLanded = 0
+        duelView.oppDealFlight = -1f
+        dealOwnLanded = 0
+        dealOwnFlight = -1f
+        applyDealToHandStrip()
+        mainHandler.postDelayed({
+            dealStart = android.os.SystemClock.uptimeMillis()
+            mainHandler.post(dealTick)
+        }, DealTimeline.START_AFTER_BLINDS_MS)
+    }
+
+    private fun endDeal() {
+        dealStart = null
+        duelView.oppDealLanded = Int.MAX_VALUE
+        duelView.oppDealFlight = -1f
+        dealOwnLanded = Int.MAX_VALUE
+        dealOwnFlight = -1f
+        duelView.invalidate()
+        applyDealToHandStrip()
+    }
+
+    /** The player's hand cards: hidden until dealt, the one in the air rises from below. */
+    private fun applyDealToHandStrip() {
+        if (!::handStrip.isInitialized) return
+        val cards = (0 until handStrip.childCount).map { handStrip.getChildAt(it) }.filterIsInstance<ImageView>()
+        cards.forEachIndexed { index, card ->
+            when {
+                dealOwnLanded == Int.MAX_VALUE -> { card.visibility = View.VISIBLE; card.translationY = 0f }
+                index < dealOwnLanded -> { card.visibility = View.VISIBLE; card.translationY = 0f }
+                index == dealOwnLanded && dealOwnFlight >= 0f -> {
+                    card.visibility = View.VISIBLE
+                    card.translationY = (1f - dealOwnFlight) * (DuelFrame.HAND_HEIGHT + 40f)
+                }
+                else -> card.visibility = View.INVISIBLE
+            }
+        }
+    }
     private lateinit var hintBar: TextView
     private lateinit var opponentOverlay: TextView
     private lateinit var muteButton: TextView
@@ -549,6 +616,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
     override fun onDestroy() {
         super.onDestroy()
+        mainHandler.removeCallbacks(dealTick)
         mainHandler.removeCallbacks(bannerHider)
         mainHandler.removeCallbacks(bannerTick)
         mainHandler.removeCallbacks(cutInHider)
@@ -1053,7 +1121,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         // Coming from the janken screen: blinds dissolve (no-op otherwise).
         root.post {
             // ... then the original's board dim + "COMENZAR DUELO" beat.
-            if (BlindsTransition.play(this) && ::chromeArt.isInitialized) DuelStartOverlay.play(this, chromeArt)
+            if (BlindsTransition.play(this) && ::chromeArt.isInitialized) {
+                DuelStartOverlay.play(this, chromeArt)
+                beginDeal()
+            }
         }
         // Full-bleed per-axis scale (L38), applied ONCE per laid-out size
         // (L35 ANR rule: no invalidate->layout->invalidate cycle - setting
@@ -2571,6 +2642,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             // pitch, top and visible fraction as orig_c_frame.png).
             handStrip.addView(image)
         }
+        applyDealToHandStrip()
         // T42/T38: the selected card re-drawn lifted over the field.
         val selected = selectedHandIndex
         if (selected in 0 until count && ::liftedCard.isInitialized) {
