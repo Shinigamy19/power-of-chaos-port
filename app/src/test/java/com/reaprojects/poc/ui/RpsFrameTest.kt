@@ -215,11 +215,11 @@ class RpsFrameTest {
     @Test
     fun `win banner and choice panels own the lower band`() {
         assertEquals(FrameRect(282.5f, 232f, 517.5f, 317f), RpsFrame.winBanner)
-        assertEquals(FrameRect(0f, 384f, 400f, 584f), RpsFrame.firstChoice)
-        assertEquals(FrameRect(400f, 384f, 800f, 584f), RpsFrame.secondChoice)
+        assertEquals(FrameRect(200f, 50f, 600f, 250f), RpsFrame.firstChoice)
+        assertEquals(FrameRect(200f, 350f, 600f, 550f), RpsFrame.secondChoice)
         // They are the 400x200 `start_first_*` / `start_second_*` panels
         // exactly, side by side, with no gap and no overlap.
-        assertEquals(RpsFrame.firstChoice.right, RpsFrame.secondChoice.left, 0.001f)
+        assertEquals(RpsFrame.firstChoice.left, RpsFrame.secondChoice.left, 0.001f)
         assertEquals(400f, RpsFrame.firstChoice.width, 0.001f)
         assertEquals(200f, RpsFrame.firstChoice.height, 0.001f)
     }

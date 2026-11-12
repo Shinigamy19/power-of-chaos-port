@@ -273,6 +273,8 @@ class RpsActivity : PortActivity() {
             setShadowLayer(3f, 2f, 2f, Color.BLACK)
             contentDescription = "Estado"
         }
+        // The original shows no status text on this screen (only art).
+        status.visibility = android.view.View.INVISIBLE
         frameContainer.addView(status, frameParams(RpsFrame.statusText))
 
         setContentView(root)
@@ -403,9 +405,12 @@ class RpsActivity : PortActivity() {
                 status.text = "¡Empate! Elige de nuevo."
             }
             is RpsPresenter.Outcome.Decided -> {
+                // The original holds the lit eye + lit hand for a beat, then
+                // the middle tiles go black and the throws slide in.
+                phase = Phase.REVEAL
                 carousel.stop()
                 lightRandomEye()
-                showReveal(hand, outcome)
+                mainHandler.postDelayed({ showReveal(hand, outcome) }, PICK_HOLD_MS)
             }
         }
     }
@@ -416,22 +421,33 @@ class RpsActivity : PortActivity() {
         status.text = if (outcome.playerWon) "¡Ganaste!" else "Perdiste."
         // The reveal cut-outs own the bottom band the hands sat on, and the
         // "Selecciona tu mano" prompt no longer applies.
-        handsRow.forEach { it.visibility = android.view.View.INVISIBLE; it.isClickable = false }
+        // The side tiles stay; only the centre is replaced by the black panel.
         labelView?.visibility = android.view.View.INVISIBLE
 
+        revealPanel.alpha = 0f
         revealPanel.visibility = android.view.View.VISIBLE
+        revealPanel.animate().alpha(1f).setDuration(PANEL_FADE_MS).start()
         chrome.loadFloodKeyed(revealPath(player, 4))?.let {
             playerReveal.setImageBitmap(it)
+            playerReveal.translationY = THROW_TRAVEL
             playerReveal.visibility = android.view.View.VISIBLE
+            playerReveal.animate().translationY(0f).setStartDelay(PANEL_FADE_MS)
+                .setDuration(THROW_MS).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
         }
         chrome.loadFloodKeyed(revealPath(outcome.aiHand, 5))?.let {
             aiReveal.setImageBitmap(it)
+            aiReveal.translationY = -THROW_TRAVEL
             aiReveal.visibility = android.view.View.VISIBLE
+            aiReveal.animate().translationY(0f).setStartDelay(PANEL_FADE_MS)
+                .setDuration(THROW_MS).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
         }
         if (outcome.playerWon) {
             chrome.load(WIN_ART)?.let {
                 winView.setImageBitmap(it)
+                winView.alpha = 0f
                 winView.visibility = android.view.View.VISIBLE
+                winView.animate().alpha(1f).setStartDelay(PANEL_FADE_MS + THROW_MS)
+                    .setDuration(PANEL_FADE_MS).start()
             }
             mainHandler.postDelayed({ showChoice(true) }, CHOICE_DELAY_MS)
         } else {
@@ -449,8 +465,14 @@ class RpsActivity : PortActivity() {
         playerReveal.visibility = android.view.View.INVISIBLE
         aiReveal.visibility = android.view.View.INVISIBLE
         winView.visibility = android.view.View.INVISIBLE
-        firstChoice.visibility = android.view.View.VISIBLE
-        secondChoice.visibility = android.view.View.VISIBLE
+        revealPanel.visibility = android.view.View.INVISIBLE
+        // The centre column's tiles are gone behind the plates.
+        (handsRow + eyeViews).filter {
+            it.translationX + RpsCarousel.TILE > RpsFrame.firstChoice.left && it.translationX < RpsFrame.firstChoice.right
+        }.forEach { it.visibility = android.view.View.INVISIBLE }
+        // First slides down from the top edge, second up from the bottom.
+        slideIn(firstChoice, -PLATE_TRAVEL)
+        slideIn(secondChoice, PLATE_TRAVEL)
         if (playerChooses) {
             status.text = "Elegí quién empieza."
         } else {
@@ -460,6 +482,27 @@ class RpsActivity : PortActivity() {
             secondChoice.isClickable = false
             mainHandler.postDelayed({ decide(chooseFirst = true) }, AI_CHOICE_DELAY_MS)
         }
+    }
+
+    private fun slideIn(view: ImageView, from: Float) {
+        view.alpha = 1f
+        view.translationY = from
+        view.visibility = android.view.View.VISIBLE
+        view.animate().translationY(0f).setDuration(PLATE_MS)
+            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+    }
+
+    /**
+     * The unchosen plate fades; the chosen one slides to the screen centre
+     * (first moves down, second moves up) and holds before the duel.
+     */
+    private fun settleChosen(chooseFirst: Boolean) {
+        val chosen = if (chooseFirst) firstChoice else secondChoice
+        val other = if (chooseFirst) secondChoice else firstChoice
+        other.animate().alpha(0f).setDuration(PLATE_FADE_MS).start()
+        val rect = if (chooseFirst) RpsFrame.firstChoice else RpsFrame.secondChoice
+        chosen.animate().translationY(RpsFrame.CHOSEN_CENTRE_Y - rect.top)
+            .setStartDelay(PLATE_FADE_MS).setDuration(PLATE_MS).start()
     }
 
     private fun chooseFirst() = decide(chooseFirst = true)
@@ -477,6 +520,7 @@ class RpsActivity : PortActivity() {
             chrome.load("janken/start_second_s2")?.let(secondChoice::setImageBitmap)
         }
         status.text = if (chooseFirst) "Empezás vos." else "Empieza el rival."
+        settleChosen(chooseFirst)
         mainHandler.postDelayed(advance, ADVANCE_DELAY_MS)
     }
 
@@ -559,13 +603,22 @@ class RpsActivity : PortActivity() {
         private const val HAND_ART_CYO = "janken/jya_cyo_"
 
         /** Time on the reveal before the turn-order screen. */
-        private const val CHOICE_DELAY_MS = 2200L
+        private const val CHOICE_DELAY_MS = 2300L
+
+        /** Lit eye + lit hand hold before the centre goes black (video: ~0.8 s). */
+        private const val PICK_HOLD_MS = 800L
+        private const val PANEL_FADE_MS = 250L
+        private const val THROW_MS = 600L
+        private const val THROW_TRAVEL = 260f
+        private const val PLATE_MS = 400L
+        private const val PLATE_FADE_MS = 400L
+        private const val PLATE_TRAVEL = 260f
 
         /** Time the AI's own pick stays highlighted before the duel. */
         private const val AI_CHOICE_DELAY_MS = 1200L
 
         /** Time the player's pick stays highlighted before the duel. */
-        private const val ADVANCE_DELAY_MS = 700L
+        private const val ADVANCE_DELAY_MS = 1900L
 
         const val WIN_ART = "janken/jya_win_s"
 

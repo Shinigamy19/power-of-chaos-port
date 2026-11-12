@@ -85,13 +85,16 @@ object RpsFrame {
     val winBanner = FrameRect(282.5f, 232f, 517.5f, 317f)
 
     /**
-     * Winner's turn-order panels, 400x200 each, side by side. They tile
-     * the bottom band and stretch with the background (like the menu
-     * plates), instead of being aspect-locked free-standing sprites -
-     * that is what keeps them filling the width with no seam.
+     * Winner's turn-order plates, 400x200 each, STACKED in the centre
+     * column over the eye row (first) and the hand row (second), measured
+     * off the original's footage (4:3 game window inside a 16:9 recording:
+     * x 200..600, first y 50..250, second y 350..550).
      */
-    val firstChoice = FrameRect(0f, 384f, 400f, 584f)
-    val secondChoice = FrameRect(400f, 384f, 800f, 584f)
+    val firstChoice = FrameRect(200f, 50f, 600f, 250f)
+    val secondChoice = FrameRect(200f, 350f, 600f, 550f)
+
+    /** Where the chosen plate settles before the duel: the screen centre. */
+    const val CHOSEN_CENTRE_Y = 200f
 
     /** Status line ("¡Empate! Elige de nuevo") between banner and your throw. */
     val statusText = FrameRect(200f, 320f, 600f, 358f)
