@@ -125,3 +125,77 @@ object FlipTargetPresenter {
         return 1 + side * 5 + zone
     }
 }
+
+/**
+ * Target lists for the other targeted cards, each encoded as the engine's
+ * `choice` int (see `Duel::activate_hand_spell`):
+ * - Reinforcements / Castle Walls: `1 + own zone`.
+ * - De-Spell: `1 + side * 5 + zone` over the spell/trap rows.
+ * - Two-Pronged Attack: three steps, `1 + a + 5 * b + 25 * c` (own a != b, rival c).
+ */
+object PickPresenter {
+    const val DE_SPELL_ID = 1009
+    const val TWO_PRONGED_ID = 1005
+    val BOOST_IDS = setOf(1015, 1016)
+
+    /** Armed Ninja shares De-Spell's list, answered through the flip window. */
+    const val ARMED_NINJA_ID = 468
+
+    private fun monsters(
+        prefix: String,
+        mon: List<com.reaprojects.poc.engine.ZoneMonster?>,
+        skip: Set<Int>,
+        hideFaceDown: Boolean,
+        label: (Int) -> String,
+    ): List<PopupItem> = mon.mapIndexedNotNull { zone, monster ->
+        if (monster == null || zone in skip) return@mapIndexedNotNull null
+        val name = if (hideFaceDown && monster.down) "Carta boca abajo" else label(monster.id)
+        PopupItem("$prefix$zone", name, true)
+    }
+
+    /** Own monsters, row id `<prefix><zone>`. */
+    fun ownMonsters(
+        prefix: String,
+        mon: List<List<com.reaprojects.poc.engine.ZoneMonster?>>,
+        skip: Set<Int> = emptySet(),
+        label: (Int) -> String,
+    ) = monsters(prefix, mon.getOrNull(0).orEmpty(), skip, false, label)
+
+    /** Rival monsters, row id `<prefix><zone>`; face-down ones stay unnamed. */
+    fun rivalMonsters(
+        prefix: String,
+        mon: List<List<com.reaprojects.poc.engine.ZoneMonster?>>,
+        label: (Int) -> String,
+    ) = monsters(prefix, mon.getOrNull(1).orEmpty(), emptySet(), true, label)
+
+    /** Every card of both spell/trap rows, row id `<prefix><side>:<zone>`. */
+    fun spellRows(
+        prefix: String,
+        st: List<List<com.reaprojects.poc.engine.SetCard?>>,
+        label: (Int) -> String,
+    ): List<PopupItem> {
+        val rows = mutableListOf<PopupItem>()
+        for (side in 0..1) {
+            st.getOrNull(side).orEmpty().forEachIndexed { zone, card ->
+                if (card != null) {
+                    val name = if (side == 1 && card.down) "Carta boca abajo" else label(card.id)
+                    val owner = if (side == 0) "tuyo" else "rival"
+                    rows += PopupItem("$prefix$side:$zone", "$name ($owner)", true)
+                }
+            }
+        }
+        return rows
+    }
+
+    /** `<prefix><n>[:<n>...]` -> the numbers, or null when the prefix differs. */
+    fun numbers(id: String, prefix: String): List<Int>? {
+        if (!id.startsWith(prefix)) return null
+        val parts = id.removePrefix(prefix).split(':')
+        val numbers = parts.mapNotNull { it.toIntOrNull() }
+        return if (numbers.size == parts.size && numbers.isNotEmpty()) numbers else null
+    }
+
+    fun boostChoice(zone: Int) = 1 + zone
+    fun spellChoice(side: Int, zone: Int) = 1 + side * 5 + zone
+    fun twoProngedChoice(a: Int, b: Int, c: Int) = 1 + a + 5 * b + 25 * c
+}

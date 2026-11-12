@@ -1476,6 +1476,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 controller.activateSpell(selectedHandIndex, RevivePresenter.parsePosition(item.id)!!)
             } else if (FlipTargetPresenter.parse(item.id) != null) {
                 controller.chooseFlipTarget(FlipTargetPresenter.parse(item.id)!!)
+            } else if (handlePickRow(item.id)) {
+                // Reinforcements / Castle Walls / De-Spell / Two-Pronged Attack rows.
             } else if (TakeControlPresenter.parse(item.id) != null) {
                 // Change of Heart: the rival monster the player picked.
                 controller.activateSpell(selectedHandIndex, TakeControlPresenter.parse(item.id)!!)
@@ -1494,6 +1496,40 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
      * either graveyard to revive, then its position (the original's two
      * prompts); every other spell activates straight away.
      */
+    private fun askPick(rows: List<PopupItem>) {
+        popupMonsterZone = -1
+        originalDialog.showMessage(DialogText.REVIVE_TARGET) {
+            showPopup(FrameRect(300f, 240f, 480f, 360f), rows)
+        }
+    }
+
+    /** Rows of the targeted-spell choosers; true when [id] was one of them. */
+    private fun handlePickRow(id: String): Boolean {
+        val st = state ?: return false
+        val label = { cardId: Int -> catalogById[cardId]?.name ?: "#$cardId" }
+        PickPresenter.numbers(id, "boost:")?.let { (zone) ->
+            controller.activateSpell(selectedHandIndex, PickPresenter.boostChoice(zone))
+            return true
+        }
+        PickPresenter.numbers(id, "despell:")?.let { (side, zone) ->
+            controller.activateSpell(selectedHandIndex, PickPresenter.spellChoice(side, zone))
+            return true
+        }
+        PickPresenter.numbers(id, "tp1:")?.let { (a) ->
+            askPick(PickPresenter.ownMonsters("tp2:$a:", st.mon, skip = setOf(a), label = label))
+            return true
+        }
+        PickPresenter.numbers(id, "tp2:")?.let { (a, b) ->
+            askPick(PickPresenter.rivalMonsters("tp3:$a:$b:", st.mon, label))
+            return true
+        }
+        PickPresenter.numbers(id, "tp3:")?.let { (a, b, c) ->
+            controller.activateSpell(selectedHandIndex, PickPresenter.twoProngedChoice(a, b, c))
+            return true
+        }
+        return false
+    }
+
     private fun onActivateClicked() {
         val st = state
         val cardId = st?.hand?.getOrNull(0)?.getOrNull(selectedHandIndex)
@@ -1508,6 +1544,21 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 originalDialog.showMessage(DialogText.REVIVE_TARGET) {
                     showPopup(FrameRect(300f, 240f, 480f, 360f), rows)
                 }
+                return
+            }
+        }
+        if (st != null && cardId != null) {
+            val label = { id: Int -> catalogById[id]?.name ?: "#$id" }
+            val rows = when {
+                cardId in PickPresenter.BOOST_IDS -> PickPresenter.ownMonsters("boost:", st.mon, label = label)
+                cardId == PickPresenter.DE_SPELL_ID ->
+                    PickPresenter.spellRows("despell:", st.st, label)
+                cardId == PickPresenter.TWO_PRONGED_ID ->
+                    PickPresenter.ownMonsters("tp1:", st.mon, label = label)
+                else -> emptyList()
+            }
+            if (rows.isNotEmpty()) {
+                askPick(rows)
                 return
             }
         }
@@ -2020,7 +2071,14 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             if (flipPrompt) return  // already asking: states republish while it is open
             flipPrompt = true
             // Hane-Hane / Man-Eater Bug: the owner picks ANY monster on the field.
-            val rows = FlipTargetPresenter.targets(state.mon) { id -> catalogById[id]?.name ?: "#$id" }
+            val rows = if (state.window.card == PickPresenter.ARMED_NINJA_ID) {
+                // Same ids as the monster rows: `flip:<side>:<zone>`, over the s/t rows.
+                PickPresenter.spellRows("${FlipTargetPresenter.ACTION_FLIP}:", state.st) {
+                    id -> catalogById[id]?.name ?: "#$id"
+                }
+            } else {
+                FlipTargetPresenter.targets(state.mon) { id -> catalogById[id]?.name ?: "#$id" }
+            }
             popupMonsterZone = -1
             originalDialog.showMessage(DialogText.REVIVE_TARGET) {
                 showPopup(FrameRect(300f, 240f, 480f, 360f), rows)

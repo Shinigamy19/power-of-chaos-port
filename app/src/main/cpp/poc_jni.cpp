@@ -740,7 +740,10 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
             default: break;
         }
         json += "\"open\":true,\"owner\":" + std::to_string(window->owner == viewer ? 0 : 1) +
-                ",\"kind\":\"" + kind + "\",\"card\":" + std::to_string(window->self_card_id) +
+                ",\"kind\":\"" + kind + "\",\"card\":" +
+                std::to_string(window->timing == poc::duel::EffectTiming::OnFlipSelf
+                                   ? window->flip_card_id
+                                   : window->self_card_id) +
                 ",\"zones\":[";
         const std::vector<int> zones = duel.pending_triggers();
         for (std::size_t i = 0; i < zones.size(); ++i) {
