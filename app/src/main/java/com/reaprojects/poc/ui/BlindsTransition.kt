@@ -47,10 +47,10 @@ object BlindsTransition {
         }.getOrNull()
     }
 
-    /** Paints the held snapshot over [activity] and dissolves it away. */
-    fun play(activity: Activity) {
-        val bitmap = take() ?: return
-        val decor = activity.window.decorView as? ViewGroup ?: return
+    /** Paints the held snapshot over [activity] and dissolves it away; false when there was none. */
+    fun play(activity: Activity): Boolean {
+        val bitmap = take() ?: return false
+        val decor = activity.window.decorView as? ViewGroup ?: return false
         val view = BlindsView(activity, bitmap)
         decor.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         view.animate().setInterpolator(LinearInterpolator())
@@ -66,6 +66,7 @@ object BlindsTransition {
             })
             start()
         }
+        return true
     }
 
     private class BlindsView(context: Context, private val old: Bitmap) : View(context) {

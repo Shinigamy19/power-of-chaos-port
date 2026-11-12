@@ -1051,7 +1051,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
         setContentView(root)
         // Coming from the janken screen: blinds dissolve (no-op otherwise).
-        root.post { BlindsTransition.play(this) }
+        root.post {
+            // ... then the original's board dim + "COMENZAR DUELO" beat.
+            if (BlindsTransition.play(this) && ::chromeArt.isInitialized) DuelStartOverlay.play(this, chromeArt)
+        }
         // Full-bleed per-axis scale (L38), applied ONCE per laid-out size
         // (L35 ANR rule: no invalidate->layout->invalidate cycle - setting
         // scale/translation never requests layout, and the size guard
