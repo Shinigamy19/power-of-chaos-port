@@ -18,6 +18,13 @@ object DialogText {
     const val SUMMON_TRAP_PROMPT =
         "\u00a1Tu adversario realizado una Llamada a un monstruo con \u00e9xito! " +
             "\u00bfDeseas activar una carta de Juego R\u00e1pido, M\u00e1gica o de Trampa?"
+
+    /**
+     * PLACEHOLDER for the cards whose "Designa ..." text has not been
+     * captured yet (Hane-Hane, Armed Ninja, De-Spell, Reinforcements, Castle
+     * Walls, Remove Trap, Change of Heart).
+     */
+    const val DESIGNATE_TARGET = "Designa la carta que deseas como objetivo."
     const val DESIGNATE_TO_DESTROY = "Designa al monstruo que deseas destruir."
     const val DESIGNATE_FIRST_OWN = "Designa al primero de tus monstruos."
     const val DESIGNATE_SECOND_OWN = "Designa al segundo de tus monstruos."

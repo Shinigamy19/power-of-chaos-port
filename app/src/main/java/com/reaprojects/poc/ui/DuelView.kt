@@ -79,6 +79,14 @@ class DuelView(
     @Volatile
     private var highlights: Set<Int> = emptySet()
 
+    /** Zones a field pick may answer (outlined while the pick is open). */
+    private var pickTargets: List<DuelFrame.ZoneRef> = emptyList()
+
+    fun setPickTargets(targets: List<DuelFrame.ZoneRef>) {
+        pickTargets = targets
+        invalidate()
+    }
+
     /** T32 (S13.1): live battle motion frame (null = idle). */
     @Volatile
     private var fx: BattleFxPresenter.Fx? = null
@@ -498,6 +506,10 @@ class DuelView(
         // stretched cells.
         for (zone in highlights) {
             val rect = DuelFrame.zoneRect(0, zone, monsterRow = true)
+            canvas.drawRect(rect.left + 2f, rect.top + 2f, rect.right - 2f, rect.bottom - 2f, borderPaint)
+        }
+        for (target in pickTargets) {
+            val rect = DuelFrame.zoneRect(target.player, target.zone, target.monsterRow)
             canvas.drawRect(rect.left + 2f, rect.top + 2f, rect.right - 2f, rect.bottom - 2f, borderPaint)
         }
     }

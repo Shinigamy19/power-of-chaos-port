@@ -1474,13 +1474,6 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 }
             } else if (RevivePresenter.parsePosition(item.id) != null) {
                 controller.activateSpell(selectedHandIndex, RevivePresenter.parsePosition(item.id)!!)
-            } else if (FlipTargetPresenter.parse(item.id) != null) {
-                controller.chooseFlipTarget(FlipTargetPresenter.parse(item.id)!!)
-            } else if (handlePickRow(item.id)) {
-                // Reinforcements / Castle Walls / De-Spell / Two-Pronged Attack rows.
-            } else if (TakeControlPresenter.parse(item.id) != null) {
-                // Change of Heart: the rival monster the player picked.
-                controller.activateSpell(selectedHandIndex, TakeControlPresenter.parse(item.id)!!)
             } else {
                 // S21.2/S21.6: a chooser row carries the result and the
                 // engine's suggested materials; it now opens the manual
@@ -1496,68 +1489,75 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
      * either graveyard to revive, then its position (the original's two
      * prompts); every other spell activates straight away.
      */
+    /** The field pick in progress (null = none). */
+    private var pickRequest: FieldPick.Request? = null
+
+    private fun startFieldPick(request: FieldPick.Request) {
+        if (request.targets.isEmpty()) return
+        dismissPopup()
+        originalDialog.showMessage(request.message) {
+            pickRequest = request
+            duelView.setPickTargets(request.targets)
+            refreshHint()
+        }
+    }
+
+    private fun clearFieldPick() {
+        pickRequest = null
+        duelView.setPickTargets(emptyList())
+        refreshHint()
+    }
+
     /**
      * A trap picked in the attack window. Reinforcements and Castle Walls ask
      * which own monster gets the bonus; Two-Pronged Attack asks for the three
-     * monsters; every other trap activates at once.
+     * monsters, one after another; every other trap activates at once.
      */
     private fun activateTrapFromWindow(trapZone: Int) {
-        val st = state
-        val cardId = st?.st?.getOrNull(0)?.getOrNull(trapZone)?.id
-        val label = { id: Int -> catalogById[id]?.name ?: "#$id" }
-        val rows = when {
-            st == null -> emptyList()
-            cardId in PickPresenter.BOOST_IDS ->
-                PickPresenter.ownMonsters("tboost:$trapZone:", st.mon, label = label)
-            cardId == PickPresenter.TWO_PRONGED_ID ->
-                PickPresenter.ownMonsters("ttp1:$trapZone:", st.mon, label = label)
-            else -> emptyList()
-        }
+        val st = state ?: return
+        val cardId = st.st.getOrNull(0)?.getOrNull(trapZone)?.id
         when {
-            rows.isEmpty() -> controller.activateTrap(trapZone)
-            cardId == PickPresenter.TWO_PRONGED_ID -> askPick(rows, DialogText.DESIGNATE_FIRST_OWN)
-            else -> askPick(rows)
-        }
-    }
-
-    private fun askPick(rows: List<PopupItem>, message: String = DialogText.REVIVE_TARGET) {
-        popupMonsterZone = -1
-        originalDialog.showMessage(message) {
-            showPopup(FrameRect(300f, 240f, 480f, 360f), rows)
-        }
-    }
-
-    /** Rows of the targeted-spell choosers; true when [id] was one of them. */
-    private fun handlePickRow(id: String): Boolean {
-        val st = state ?: return false
-        val label = { cardId: Int -> catalogById[cardId]?.name ?: "#$cardId" }
-        PickPresenter.numbers(id, "tboost:")?.let { (trapZone, zone) ->
-            controller.activateTrap(trapZone, PickPresenter.boostChoice(zone))
-            return true
-        }
-        PickPresenter.numbers(id, "ttp1:")?.let { (trapZone, a) ->
-            askPick(
-                PickPresenter.ownMonsters("ttp2:$trapZone:$a:", st.mon, skip = setOf(a), label = label),
-                DialogText.DESIGNATE_SECOND_OWN,
+            cardId in PickPresenter.BOOST_IDS -> startFieldPick(
+                FieldPick.Request(
+                    DialogText.DESIGNATE_TARGET,
+                    FieldPick.monsters(st, rival = false),
+                    cancelable = false,
+                    windowBound = true,
+                ) { ref -> controller.activateTrap(trapZone, PickPresenter.boostChoice(ref.zone)) },
             )
-            return true
-        }
-        PickPresenter.numbers(id, "ttp2:")?.let { (trapZone, a, b) ->
-            askPick(
-                PickPresenter.rivalMonsters("ttp3:$trapZone:$a:$b:", st.mon, label),
-                DialogText.DESIGNATE_RIVAL_TO_DESTROY,
+            cardId == PickPresenter.TWO_PRONGED_ID -> startFieldPick(
+                FieldPick.Request(
+                    DialogText.DESIGNATE_FIRST_OWN,
+                    FieldPick.monsters(st, rival = false),
+                    cancelable = false,
+                    windowBound = true,
+                ) { a ->
+                    startFieldPick(
+                        FieldPick.Request(
+                            DialogText.DESIGNATE_SECOND_OWN,
+                            FieldPick.monsters(st, rival = false, skip = setOf(a)),
+                            cancelable = false,
+                            windowBound = true,
+                        ) { b ->
+                            startFieldPick(
+                                FieldPick.Request(
+                                    DialogText.DESIGNATE_RIVAL_TO_DESTROY,
+                                    FieldPick.monsters(st, own = false),
+                                    cancelable = false,
+                                    windowBound = true,
+                                ) { c ->
+                                    controller.activateTrap(
+                                        trapZone,
+                                        PickPresenter.twoProngedChoice(a.zone, b.zone, c.zone),
+                                    )
+                                },
+                            )
+                        },
+                    )
+                },
             )
-            return true
+            else -> controller.activateTrap(trapZone)
         }
-        PickPresenter.numbers(id, "ttp3:")?.let { (trapZone, a, b, c) ->
-            controller.activateTrap(trapZone, PickPresenter.twoProngedChoice(a, b, c))
-            return true
-        }
-        PickPresenter.numbers(id, "despell:")?.let { (side, zone) ->
-            controller.activateSpell(selectedHandIndex, PickPresenter.spellChoice(side, zone))
-            return true
-        }
-        return false
     }
 
     private fun onActivateClicked() {
@@ -1578,27 +1578,28 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             }
         }
         if (st != null && cardId != null) {
-            val label = { id: Int -> catalogById[id]?.name ?: "#$id" }
-            val rows = when {
-                cardId == PickPresenter.DE_SPELL_ID || cardId == PickPresenter.REMOVE_TRAP_ID ->
-                    PickPresenter.spellRows("despell:", st.st, label)
-                else -> emptyList()
+            val hand = selectedHandIndex
+            val request = when (cardId) {
+                PickPresenter.DE_SPELL_ID -> FieldPick.Request(
+                    DialogText.DESIGNATE_TARGET, FieldPick.spellTraps(st),
+                    cancelable = true, windowBound = false,
+                ) { ref -> controller.activateSpell(hand, PickPresenter.sideZoneChoice(ref.player, ref.zone)) }
+                PickPresenter.REMOVE_TRAP_ID -> FieldPick.Request(
+                    DialogText.DESIGNATE_TARGET,
+                    // Only face-up Trap cards qualify (the original's filter).
+                    FieldPick.spellTraps(st) { card ->
+                        !card.down && catalogById[card.id]?.typeCode == "Trap"
+                    },
+                    cancelable = true, windowBound = false,
+                ) { ref -> controller.activateSpell(hand, PickPresenter.sideZoneChoice(ref.player, ref.zone)) }
+                PickPresenter.CHANGE_OF_HEART_ID -> FieldPick.Request(
+                    DialogText.DESIGNATE_TARGET, FieldPick.monsters(st, own = false),
+                    cancelable = true, windowBound = false,
+                ) { ref -> controller.activateSpell(hand, PickPresenter.rivalMonsterChoice(ref.zone)) }
+                else -> null
             }
-            if (rows.isNotEmpty()) {
-                askPick(rows)
-                return
-            }
-        }
-        if (st != null && cardId == TakeControlPresenter.CHANGE_OF_HEART_ID) {
-            val rows = TakeControlPresenter.targets(
-                st.mon.getOrNull(1).orEmpty(),
-                label = { id -> catalogById[id]?.name ?: "#$id" },
-            )
-            if (rows.isNotEmpty()) {
-                popupMonsterZone = -1
-                originalDialog.showMessage(DialogText.REVIVE_TARGET) {
-                    showPopup(FrameRect(300f, 240f, 480f, 360f), rows)
-                }
+            if (request != null && request.targets.isNotEmpty()) {
+                startFieldPick(request)
                 return
             }
         }
@@ -1848,6 +1849,18 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     override fun onSlotTap(player: Int, zone: Int, monsterRow: Boolean) {
         if (demoMode) return  // the demo harness owns both seats; taps do nothing
         val state = state ?: return
+        // A field pick ("Designa ..."): the first tap on a highlighted zone answers.
+        val pick = pickRequest
+        if (pick != null) {
+            val ref = FieldPick.match(pick.targets, player, zone, monsterRow)
+            if (ref != null) {
+                clearFieldPick()
+                pick.onPick(ref)
+            } else if (pick.cancelable) {
+                clearFieldPick()
+            }
+            return
+        }
         // S21.6: during a fusion, tapping one of YOUR monsters picks it as a
         // material (hand and field are both legal, per the recording).
         val fusion = fusionSelection
@@ -2098,24 +2111,23 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         if (state.window.kind == DuelController.KIND_FLIP_WINDOW) {
             if (flipPrompt) return  // already asking: states republish while it is open
             flipPrompt = true
-            // Hane-Hane / Man-Eater Bug: the owner picks ANY monster on the field.
-            val rows = if (state.window.card == PickPresenter.ARMED_NINJA_ID) {
-                // Same ids as the monster rows: `flip:<side>:<zone>`, over the s/t rows.
-                PickPresenter.spellRows("${FlipTargetPresenter.ACTION_FLIP}:", state.st) {
-                    id -> catalogById[id]?.name ?: "#$id"
-                }
+            // Hane-Hane / Man-Eater Bug: the owner points at ANY monster on the
+            // field; Armed Ninja points at a spell / trap card instead.
+            val targets = if (state.window.card == PickPresenter.ARMED_NINJA_ID) {
+                FieldPick.spellTraps(state)
             } else {
-                FlipTargetPresenter.targets(state.mon) { id -> catalogById[id]?.name ?: "#$id" }
+                FieldPick.monsters(state)
             }
-            popupMonsterZone = -1
-            val message = if (state.window.card == MAN_EATER_BUG_ID) {
+            val message = if (state.window.card == PickPresenter.MAN_EATER_BUG_ID) {
                 DialogText.DESIGNATE_TO_DESTROY  // read from the original's footage
             } else {
-                DialogText.REVIVE_TARGET
+                DialogText.DESIGNATE_TARGET
             }
-            originalDialog.showMessage(message) {
-                showPopup(FrameRect(300f, 240f, 480f, 360f), rows)
-            }
+            startFieldPick(
+                FieldPick.Request(message, targets, cancelable = false, windowBound = true) { ref ->
+                    controller.chooseFlipTarget(PickPresenter.sideZoneChoice(ref.player, ref.zone))
+                },
+            )
             return
         }
         val items = if (state.window.kind == DuelController.KIND_SELF_WINDOW) {
@@ -2312,6 +2324,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         }
         if (!(state.window.open && state.window.kind == KIND_SUMMON_WINDOW)) {
             summonPrompt = false
+        }
+        pickRequest?.let { pick ->
+            val stale = if (pick.windowBound) !state.window.open else state.current != 0 || state.over
+            if (stale) clearFieldPick()
         }
         if (replayMode) {
             // Auto-play: do not show the interactive window popup; the
@@ -3533,6 +3549,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
     private fun refreshHint() {
         val text = when {
+            pickRequest != null -> pickRequest!!.message
             fusionSelection != null -> fusionSelection!!.hint()
             tributeNeeded >= 0 ->
                 "Sacrifica $tributeNeeded monstruo(s): toca los tuyos para marcar (toca de nuevo para quitar). Quedan ${tributeNeeded - tributeMarks.size}."
@@ -3650,7 +3667,6 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
         const val EXTRA_AI_LEVEL = "ai_level"
         private const val KIND_SUMMON_WINDOW = "summon"
-        private const val MAN_EATER_BUG_ID = 500
         const val EXTRA_FULL_DECK = "full_deck"
 
         /**
