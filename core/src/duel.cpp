@@ -109,11 +109,9 @@ void Duel::clear_turn_flags(PlayerState &state) {
         slot->attacked_this_turn = false;
         slot->set_this_turn = false;
     }
-    // Spell/trap timing (T4b): the set-this-turn flag clears on the
-    // CONTROLLER's own next turn (same per-player lifecycle as monsters).
-    // Consequence (documented simplification): a trap set on turn N becomes
-    // activatable only after the controller's next turn begins, one round
-    // stricter than the real game's "next game turn".
+    // Spell/trap timing: end_turn already cleared the flag of the player
+    // whose turn ended (see there); this keeps the older per-player reset as
+    // a harmless second pass.
     for (auto &slot : state.spell_trap_zones) {
         if (!slot.has_value()) continue;
         slot->set_this_turn = false;
@@ -197,6 +195,14 @@ ActionError Duel::end_turn() {
     }
     phase_ = Phase::End;
     opening_turn_ = false;  // the opener's no-attack turn is over
+    // A trap set during this turn can answer the rival's VERY NEXT turn:
+    // verified in the original (`2026-11-12_12-44-46.mp4`: Trap Hole set in
+    // the player's turn, the rival summons a Feral Imp on its turn and the
+    // game offers the activation). It cannot answer anything before then,
+    // because the owner only acts in its own turn.
+    for (auto &slot : players_[current_].spell_trap_zones) {
+        if (slot.has_value()) slot->set_this_turn = false;
+    }
     for (auto &side : players_) {  // Reinforcements / Castle Walls end here
         for (auto &slot : side.monster_zones) {
             if (slot.has_value()) strip_temp_bonus(*slot);

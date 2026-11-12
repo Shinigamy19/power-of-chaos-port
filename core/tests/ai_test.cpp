@@ -211,7 +211,7 @@ TEST(ai_level_gates_trap_setting) {
         CHECK(zone.has_value());
         if (zone.has_value()) {
             CHECK_EQ(zone->id, kTrapHole);
-            CHECK(zone->set_this_turn);
+            CHECK(!zone->set_this_turn);  // run_turn ended the turn: usable next turn
             CHECK(zone->face_down);
         }
         CHECK_EQ(hand_index(duel, 0, kTrapHole),

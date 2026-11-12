@@ -767,14 +767,7 @@ TEST(torrential_tribute_destroys_every_monster_when_the_opponent_summons) {
              ActionError::None);
     CHECK_EQ(duel.end_turn(), ActionError::None);   // T1 P0
     CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 2), Position::Attack, {}),
-             ActionError::None);
-    CHECK(duel.trigger_window_open());              // set this cycle: just set
-    CHECK_EQ(duel.activate_set_trap(0), ActionError::TrapJustSet);
-    CHECK_EQ(duel.resolve_trigger_window(), ActionError::None);
-    CHECK_EQ(duel.end_turn(), ActionError::None);   // T2 P1
-    CHECK_EQ(duel.end_turn(), ActionError::None);   // T3 P0
-    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 2), Position::Attack, {}),
-             ActionError::None);                    // T4 P1: second summon
+             ActionError::None);                    // T2 P1: answered at once
     CHECK(duel.trigger_window_open());
     CHECK_EQ(duel.pending_triggers(), std::vector<int>{0});
     CHECK_EQ(duel.activate_set_trap(0), ActionError::None);
@@ -785,7 +778,7 @@ TEST(torrential_tribute_destroys_every_monster_when_the_opponent_summons) {
         CHECK(!duel.monster_slot(1, z).has_value());
     }
     CHECK_EQ(duel.player(0).graveyard.size(), 2u);  // monster + the trap
-    CHECK_EQ(duel.player(1).graveyard.size(), 2u);  // both summoned monsters
+    CHECK_EQ(duel.player(1).graveyard.size(), 1u);  // the summoned monster
     CHECK(!duel.trigger_window_open());
 }
 
@@ -1397,38 +1390,24 @@ TEST(trap_hole_only_answers_a_summon_of_1000_attack_or_more) {
     CHECK(summon_with_atk(1700));
 }
 
-TEST(trap_hole_window_lifecycle_just_set_then_legal_next_cycle) {
+// Original footage (`2026-11-12_12-44-46.mp4`): Trap Hole is set in the
+// player's turn 1; in the rival's turn 2 the rival summons a Feral Imp (1300
+// ATK) and the game offers the activation right away.
+TEST(a_trap_set_in_my_turn_answers_the_rivals_very_next_turn) {
     Duel duel = make_duel(
         deck_with(uniform_deck(1, 37, 1000, 1000),
                   {trap(kTrapHole), vanilla(9001, 1000, 1000)}),
         uniform_deck(2, 38, 2000, 2000), &test_table());
-    // P1 turn 1: set Trap Hole and summon our own monster — a player's own
-    // summon never opens a window for them (the owner would be the opponent,
-    // who has nothing set).
     CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kTrapHole)),
              ActionError::None);
     CHECK(duel.player(0).spell_trap_zones[0].has_value());
-    CHECK(duel.player(0).spell_trap_zones[0]->set_this_turn);
+    CHECK(duel.player(0).spell_trap_zones[0]->set_this_turn);  // marked while the turn lasts
     CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9001), Position::Attack,
                                 {}),
              ActionError::None);
     CHECK(!duel.trigger_window_open());
-    // P2 turn 2: their summon opens P1's window, but the trap was set during
-    // P1's still-current turn cycle -> TrapJustSet; resolve cleanly instead.
     CHECK_EQ(duel.end_turn(), ActionError::None);
-    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 2), Position::Attack, {}),
-             ActionError::None);
-    CHECK(duel.trigger_window_open());
-    CHECK_EQ(duel.pending_triggers(), std::vector<int>{0});
-    CHECK_EQ(duel.activate_set_trap(0), ActionError::TrapJustSet);
-    CHECK(duel.trigger_window_open());  // failed activation keeps it open
-    CHECK_EQ(duel.resolve_trigger_window(), ActionError::None);
-    CHECK(!duel.trigger_window_open());
-    CHECK(duel.pending_triggers().empty());
-    CHECK(duel.monster_slot(1, 0).has_value());  // the summon survived
-    // P1 turn 3 passes; P2 turn 4 summons again: now the trap is legal.
-    CHECK_EQ(duel.end_turn(), ActionError::None);
-    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK(!duel.player(0).spell_trap_zones[0]->set_this_turn);  // the turn ended: usable now
     CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 2), Position::Attack, {}),
              ActionError::None);
     CHECK(duel.trigger_window_open());
@@ -1439,9 +1418,7 @@ TEST(trap_hole_window_lifecycle_just_set_then_legal_next_cycle) {
     CHECK_EQ(duel.activations().size(), 1u);
     check_last_activation(duel, 1, 0, kTrapHole, Duel::ActivationKind::Trap, 0);
     CHECK(!duel.trigger_window_open());
-    // The turn-4 summon lands in zone 1 (zone 0 holds the turn-2 survivor).
-    CHECK(duel.monster_slot(1, 0).has_value());   // turn-2 monster survived
-    CHECK(!duel.monster_slot(1, 1).has_value());  // summoned monster destroyed
+    CHECK(!duel.monster_slot(1, 0).has_value());  // the summoned monster was destroyed
     CHECK_EQ(duel.player(1).graveyard.size(), 1u);
     CHECK_EQ(duel.player(0).graveyard.size(), 1u);
     CHECK_EQ(duel.player(0).graveyard[0].id, kTrapHole);
