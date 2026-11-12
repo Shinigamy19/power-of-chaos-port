@@ -2154,6 +2154,89 @@ TEST(two_pronged_attack_destroys_the_three_monsters_the_player_picked) {
     CHECK(duel.monster_slot(1, 1).has_value());    // not the strongest default
 }
 
+// Spellbinding Circle (348) stays face-up on the field and locks the monster
+// that attacked; Remove Trap (1004, filter 0x550a40) can take it down.
+static Duel circle_duel(std::vector<CardInstance> p1_extras, std::vector<CardInstance> p0_extras) {
+    std::vector<CardInstance> d0 = std::move(p0_extras);
+    d0.insert(d0.end(), 40 - d0.size(), vanilla(1, 1000, 1000));
+    std::vector<CardInstance> d1 = std::move(p1_extras);
+    d1.insert(d1.end(), 40 - d1.size(), vanilla(2, 1000, 1000));
+    return make_duel(std::move(d0), std::move(d1), &test_table());
+}
+
+TEST(spellbinding_circle_stays_face_up_and_locks_the_attacker_until_removed) {
+    constexpr std::uint16_t kCircle = 348;
+    constexpr std::uint16_t kRemoveTrap = 1004;
+    Duel duel = circle_duel({trap(kCircle), spell(kRemoveTrap)}, {vanilla(9850, 1500, 1000)});
+    CHECK(!duel.can_activate_effect(1, kRemoveTrap));  // no face-up trap yet
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9850), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);                                  // T2 P1
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kCircle)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);                                  // T3 P0 passes
+    CHECK_EQ(duel.end_turn(), ActionError::None);                                  // T4 P1 passes
+    CHECK_EQ(duel.enter_battle(), ActionError::None);                              // T5 P0
+    CHECK_EQ(duel.attack(0, -1), ActionError::None);
+    CHECK(duel.trigger_window_open());
+    CHECK_EQ(duel.activate_set_trap(0), ActionError::None);
+    CHECK_EQ(duel.player(1).life_points, 8000 - 1500);       // the attack still resolves
+    const auto &circle = duel.player(1).spell_trap_zones[0];
+    CHECK(circle.has_value());                                // it stayed on the field...
+    CHECK(!circle->face_down);                                // ...face-up
+    CHECK(duel.monster_slot(0, 0)->circle_locked);
+    CHECK_EQ(duel.end_turn(), ActionError::None);             // -> T6 P1
+    CHECK(duel.can_activate_effect(1, kRemoveTrap));          // a face-up Trap exists now
+    CHECK_EQ(duel.end_turn(), ActionError::None);             // -> T7 P0
+    CHECK_EQ(duel.change_position(0), ActionError::CannotChangeYet);  // cannot change position
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::AttackLocked);  // nor attack
+    CHECK_EQ(duel.end_turn(), ActionError::None);             // -> T8 P1
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 1, kRemoveTrap), 1 + 5 + 3),
+             ActionError::InvalidTarget);                      // empty slot
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 1, kRemoveTrap), 1), ActionError::None);
+    CHECK(!duel.player(1).spell_trap_zones[0].has_value());
+    CHECK(!duel.monster_slot(0, 0)->circle_locked);           // unlocked again
+    CHECK_EQ(duel.end_turn(), ActionError::None);             // -> T9 P0
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::None);
+}
+
+TEST(spellbinding_circle_is_destroyed_with_the_monster_it_locks) {
+    constexpr std::uint16_t kCircle = 348;
+    Duel duel = circle_duel({trap(kCircle), spell(kRaigeki)}, {vanilla(9850, 1500, 1000)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9850), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kCircle)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::None);
+    CHECK_EQ(duel.activate_set_trap(0), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T6 P1
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 1, kRaigeki)), ActionError::None);
+    CHECK(!duel.monster_slot(0, 0).has_value());                  // the locked monster died
+    CHECK(!duel.player(1).spell_trap_zones[0].has_value());       // so the Circle goes too
+    bool in_graveyard = false;
+    for (const auto &card : duel.player(1).graveyard) {
+        if (card.id == kCircle) in_graveyard = true;
+    }
+    CHECK(in_graveyard);
+}
+
+TEST(the_stern_mystic_flip_is_logged_without_changing_the_board) {
+    std::vector<CardInstance> d1 = {vanilla(1048, 300, 300)};
+    d1.insert(d1.end(), 39, vanilla(1, 1000, 1000));
+    std::vector<CardInstance> d2(40, vanilla(2, 1000, 1000));
+    Duel duel = flip_choice_duel(std::move(d1), std::move(d2));
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 1048), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::None);
+    CHECK(!duel.trigger_window_open());  // no choice needed
+    check_last_activation(duel, 1, 0, 1048, Duel::ActivationKind::Flip, 0);
+}
+
 TEST(man_eater_bug_set_dies_to_the_attack_and_its_flip_still_takes_the_attacker) {
     // Original footage: the lone attacker (1600) hits the set Bug (DEF 600);
     // the Bug flips in defense, its effect destroys the attacker, and the

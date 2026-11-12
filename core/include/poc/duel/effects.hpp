@@ -301,6 +301,21 @@ enum class OpKind : std::uint8_t {
     //   monster that attacked it goes back to its owner's hand AFTER the
     //   battle damage was calculated normally.
     ReturnAttackerToHand,
+    // LockAttackerWhileFaceUp: Spellbinding Circle (348), an attack-window
+    //   trap that STAYS face-up on the field: the monster that attacked can
+    //   neither attack nor change position while the trap remains, and the
+    //   trap goes to the graveyard when that monster leaves the field. The
+    //   original's AI activates it on the attack event (0x57f090), so the
+    //   selected monster is the attacker.
+    LockAttackerWhileFaceUp,
+    // DestroyFaceUpTrap: Remove Trap (1004): a face-up Trap card on either
+    //   row goes to the graveyard. Chosen: 1 + side * 5 + zone (side 0 = the
+    //   controller's own row); default the first rival one, else the own.
+    DestroyFaceUpTrap,
+    // RevealAllFaceDown: The Stern Mystic (1048): every face-down card is
+    //   flipped face-up and set again. No state changes; the flip activation
+    //   is still logged so the UI can show it.
+    RevealAllFaceDown,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;
@@ -336,6 +351,7 @@ struct EffectRequirement {
     std::uint16_t forbid_field_card{0};  // no face-up/set copy of this id on either field (0 = none)
     int opp_face_up_monsters{0};  // face-up monsters on the OPPONENT's field (Fissure, 0x5509f0)
     int any_spells{0};            // Spell cards on EITHER side's row (De-Spell, filter 0x550490)
+    int face_up_traps{0};         // face-up Trap cards on EITHER row (Remove Trap, filter 0x550a40)
 };
 
 struct CardEffect {

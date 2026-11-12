@@ -135,6 +135,9 @@ object FlipTargetPresenter {
  */
 object PickPresenter {
     const val DE_SPELL_ID = 1009
+
+    /** Remove Trap lists the same rows (`despell:<side>:<zone>`, 1 + side * 5 + zone). */
+    const val REMOVE_TRAP_ID = 1004
     const val TWO_PRONGED_ID = 1005
     val BOOST_IDS = setOf(1015, 1016)
 

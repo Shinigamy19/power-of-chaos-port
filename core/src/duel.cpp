@@ -133,6 +133,32 @@ void Duel::strip_temp_bonus(CardInstance &card) {
     }
 }
 
+void Duel::sweep_circles() {
+    bool bound[2][5] = {};
+    for (int p = 0; p < 2; ++p) {
+        for (auto &slot : players_[p].spell_trap_zones) {
+            if (!slot.has_value() || slot->bound_zone < 0 || slot->face_down) continue;
+            const auto &target = players_[slot->bound_side].monster_zones[slot->bound_zone];
+            if (target.has_value() && target->circle_locked) {
+                bound[slot->bound_side][slot->bound_zone] = true;
+            } else {
+                CardInstance gone = *slot;
+                gone.bound_side = gone.bound_zone = -1;
+                players_[p].graveyard.push_back(gone);
+                slot.reset();
+            }
+        }
+    }
+    for (int p = 0; p < 2; ++p) {
+        for (int z = 0; z < 5; ++z) {
+            auto &slot = players_[p].monster_zones[z];
+            if (slot.has_value() && slot->circle_locked && !bound[p][z]) {
+                slot->circle_locked = false;
+            }
+        }
+    }
+}
+
 void Duel::lose_battle_life(int player, int amount) {
     if (battle_damage_shield_[player]) return;  // Waboku
     players_[player].life_points -= amount;
@@ -140,6 +166,7 @@ void Duel::lose_battle_life(int player, int amount) {
 
 void Duel::begin_turn() {
     battle_damage_shield_[0] = battle_damage_shield_[1] = false;
+    sweep_circles();
     // T4b-2 attack lock: the LOCKED player's own turn consumes the count.
     // The pending flag marks a lock whose first locked turn has not begun
     // yet — that first begin clears it WITHOUT a decrement, so the full
@@ -335,8 +362,10 @@ ActionError Duel::change_position(int zone) {
     }
     if (zone < 0 || zone >= 5) return ActionError::InvalidTarget;
     PlayerState &state = players_[current_];
+    sweep_circles();
     auto &slot = state.monster_zones[zone];
     if (!slot.has_value()) return ActionError::InvalidTarget;
+    if (slot->circle_locked) return ActionError::CannotChangeYet;  // Spellbinding Circle
     if (slot->face_down) {
         // --- T4b-3: FLIP SUMMON (the face-down branch used to reject
         // with CannotChangeYet). Era-2003 legality: no flip the turn the
@@ -408,6 +437,7 @@ void Duel::destroy_monster(int player, int zone) {
             self_triggers_.push_back({owner, destroyed.id});
         }
     }
+    sweep_circles();
 }
 
 void Duel::check_life_points(int player) {
@@ -909,6 +939,47 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
             }
             case OpKind::ReturnAttackerToHand:
                 break;  // resolved by battle_after_flip once damage is done
+            case OpKind::LockAttackerWhileFaceUp: {
+                const int p = window_.attack_player;
+                const int z = window_.attack_zone;
+                if (window_.open && p >= 0 && z >= 0 &&
+                    players_[p].monster_zones[z].has_value()) {
+                    players_[p].monster_zones[z]->circle_locked = true;
+                }
+                break;
+            }
+            case OpKind::RevealAllFaceDown:
+                break;  // information only: no state change
+            case OpKind::DestroyFaceUpTrap: {
+                int side = -1;
+                int zone = -1;
+                if (effect_choice_ != 0) {
+                    const int code = effect_choice_ - 1;
+                    side = code >= 5 ? 1 - owner : owner;
+                    zone = code % 5;
+                } else {
+                    for (int pass = 0; pass < 2 && zone < 0; ++pass) {
+                        const int s2 = pass == 0 ? 1 - owner : owner;
+                        for (int z = 0; z < 5; ++z) {
+                            const auto &slot = players_[s2].spell_trap_zones[z];
+                            if (slot.has_value() && !slot->face_down && slot->props.is_trap()) {
+                                side = s2;
+                                zone = z;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (zone < 0) break;
+                auto &slot = players_[side].spell_trap_zones[zone];
+                if (!slot.has_value() || slot->face_down || !slot->props.is_trap()) break;
+                CardInstance gone = *slot;
+                gone.bound_side = gone.bound_zone = -1;
+                players_[side].graveyard.push_back(gone);
+                slot.reset();
+                sweep_circles();
+                break;
+            }
             case OpKind::ReturnAllSpellTrapsToHand: {
                 // Both rows go back to their OWNERS' hands, flags cleared.
                 for (int p = 0; p < 2; ++p) {
@@ -1118,6 +1189,7 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
     const bool boosts = first_kind == OpKind::BoostOwnMonsterAtk ||
                         first_kind == OpKind::BoostOwnMonsterDef;
     const bool picks_spell = first_kind == OpKind::DestroyFirstOpponentSpell;
+    const bool picks_trap = first_kind == OpKind::DestroyFaceUpTrap;
     const bool two_pronged = first_kind == OpKind::DestroyOwnWeakestMonsters;
     if (choice != 0) {
         const int code = choice - 1;
@@ -1130,6 +1202,13 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
             if (code < 0 || code >= 10) return ActionError::InvalidTarget;
             const int side = code >= 5 ? 1 - current_ : current_;
             if (!players_[side].spell_trap_zones[code % 5].has_value()) {
+                return ActionError::InvalidTarget;
+            }
+        } else if (picks_trap) {
+            if (code < 0 || code >= 10) return ActionError::InvalidTarget;
+            const int side = code >= 5 ? 1 - current_ : current_;
+            const auto &slot = players_[side].spell_trap_zones[code % 5];
+            if (!slot.has_value() || slot->face_down || !slot->props.is_trap()) {
                 return ActionError::InvalidTarget;
             }
         } else if (two_pronged) {
@@ -1147,7 +1226,8 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
 
     state.hand.erase(state.hand.begin() + static_cast<long>(hand_index));
     log_activation(current_, card.id, ActivationKind::Spell, -1);
-    effect_choice_ = (revives || takes_control || boosts || picks_spell || two_pronged)
+    effect_choice_ = (revives || takes_control || boosts || picks_spell || picks_trap ||
+                      two_pronged)
                          ? choice
                          : 0;
     choice_two_pronged_ = two_pronged;
@@ -1218,6 +1298,15 @@ bool Duel::requirement_met(int player, const EffectRequirement &req) const {
         }
         if (spells < req.any_spells) return false;
     }
+    if (req.face_up_traps > 0) {
+        int traps = 0;
+        for (const auto &side : players_) {
+            for (const auto &slot : side.spell_trap_zones) {
+                if (slot.has_value() && !slot->face_down && slot->props.is_trap()) ++traps;
+            }
+        }
+        if (traps < req.face_up_traps) return false;
+    }
     if (req.opp_face_up_monsters > 0) {
         int up = 0;
         for (const auto &slot : players_[other].monster_zones) {
@@ -1276,11 +1365,20 @@ ActionError Duel::activate_set_trap(int zone) {
         return ActionError::NoEffect;  // no entry, or timing mismatch
     }
 
+    const bool persistent =
+        !effect->ops.empty() && effect->ops.front().kind == OpKind::LockAttackerWhileFaceUp;
     CardInstance trap = *slot;
-    state.spell_trap_zones[zone].reset();
+    if (!persistent) state.spell_trap_zones[zone].reset();
     log_activation(window_.owner, trap.id, ActivationKind::Trap, zone);
     resolve_effect(window_.owner, *effect);  // reads window_ summon context
-    state.graveyard.push_back(trap);
+    if (persistent) {
+        // Spellbinding Circle stays face-up, bound to the attacker it locked.
+        slot->face_down = false;
+        slot->bound_side = window_.attack_player;
+        slot->bound_zone = window_.attack_zone;
+    } else {
+        state.graveyard.push_back(trap);
+    }
     const bool was_attack_window =
         window_.open && window_.timing == EffectTiming::OnAttackDeclared;
     const int attack_player = window_.attack_player;
@@ -1532,6 +1630,7 @@ void Duel::return_monster_to_hand(int side, int zone) {
     bounced.original_owner = -1;
     players_[hand_owner].hand.push_back(bounced);
     target.monster_zones[zone].reset();
+    sweep_circles();
 }
 
 bool Duel::flip_needs_choice(const CardEffect &effect) const {
@@ -1626,9 +1725,11 @@ ActionError Duel::attack(int my_zone, int opponent_zone) {
     if (opening_turn_) return ActionError::AttackLocked;
     if (my_zone < 0 || my_zone >= 5) return ActionError::InvalidTarget;
 
+    sweep_circles();
     PlayerState &attacker_side = players_[current_];
     auto &attacker_slot = attacker_side.monster_zones[my_zone];
     if (!attacker_slot.has_value()) return ActionError::InvalidTarget;
+    if (attacker_slot->circle_locked) return ActionError::AttackLocked;  // Spellbinding Circle
     if (attacker_slot->face_down) return ActionError::CannotAttackFaceDown;
     if (attacker_slot->position == Position::Defense) {
         return ActionError::CannotAttackDefense;

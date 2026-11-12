@@ -1551,7 +1551,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             val label = { id: Int -> catalogById[id]?.name ?: "#$id" }
             val rows = when {
                 cardId in PickPresenter.BOOST_IDS -> PickPresenter.ownMonsters("boost:", st.mon, label = label)
-                cardId == PickPresenter.DE_SPELL_ID ->
+                cardId == PickPresenter.DE_SPELL_ID || cardId == PickPresenter.REMOVE_TRAP_ID ->
                     PickPresenter.spellRows("despell:", st.st, label)
                 cardId == PickPresenter.TWO_PRONGED_ID ->
                     PickPresenter.ownMonsters("tp1:", st.mon, label = label)

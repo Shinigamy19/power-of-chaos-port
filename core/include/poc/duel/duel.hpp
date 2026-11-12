@@ -54,6 +54,12 @@ struct CardInstance {
     // the field).
     int temp_atk{0};
     int temp_def{0};
+    // Spellbinding Circle: a monster with `circle_locked` cannot attack or
+    // change position; the face-up Circle itself records the monster it
+    // binds (side and zone of the monster row), -1 on every other card.
+    bool circle_locked{false};
+    int bound_side{-1};
+    int bound_zone{-1};
 };
 
 struct PlayerState {
@@ -515,6 +521,9 @@ private:
     bool choice_two_pronged_{false};
     // Undo a Reinforcements/Castle Walls bonus before the card moves.
     static void strip_temp_bonus(CardInstance &card);
+    // Sends Circles whose monster left the field to the graveyard and
+    // unlocks monsters whose Circle is gone.
+    void sweep_circles();
     void battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
                                 int attacker_atk, bool flipped);
     void lose_battle_life(int player, int amount);

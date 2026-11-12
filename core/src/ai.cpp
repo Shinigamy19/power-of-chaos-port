@@ -33,6 +33,7 @@ constexpr std::uint16_t kTwoProngedAttack = 1005;    // T4 batch 5
 constexpr std::uint16_t kDeSpell = 1009;
 constexpr std::uint16_t kGiantTrunade = 1080;
 constexpr std::uint16_t kBackupSoldier = 1147;
+constexpr std::uint16_t kRemoveTrap = 1004;           // D6: needs a face-up Trap somewhere
 constexpr std::uint16_t kFissure = 1001;              // D6: destroys their weakest face-up monster
 constexpr std::uint16_t kRedMedicine = 338;           // D6: +500 LP
 constexpr std::uint16_t kGoblinsRemedy = 339;         // D6: +600 LP
@@ -327,6 +328,17 @@ int DuelAI::activate_spells(Duel &duel) {
                         if (slot.has_value() && slot->props.is_spell()) opponent_spell = true;
                     }
                     activate = opponent_spell && duel.can_activate_effect(seat_, card.id);
+                    break;
+                }
+                case kRemoveTrap: {
+                    // Worth it only against a RIVAL face-up Trap.
+                    bool rival_trap = false;
+                    for (const auto &slot : duel.player(1 - seat_).spell_trap_zones) {
+                        if (slot.has_value() && !slot->face_down && slot->props.is_trap()) {
+                            rival_trap = true;
+                        }
+                    }
+                    activate = rival_trap && duel.can_activate_effect(seat_, card.id);
                     break;
                 }
                 case kFissure:

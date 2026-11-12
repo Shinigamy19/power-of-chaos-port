@@ -179,6 +179,16 @@ EffectTable EffectTable::builtin() {
     table.define(1016, {EffectTiming::Ignition,  // Castle Walls
                         {{OpKind::BoostOwnMonsterDef, 500, EffectTarget::Self}},
                         EffectRequirement{1}});
+    // Spellbinding Circle: stays face-up and locks the attacker (see the op).
+    table.define(348, {EffectTiming::OnAttackDeclared,  // Spellbinding Circle
+                       {{OpKind::LockAttackerWhileFaceUp, 0, EffectTarget::Opponent}}});
+    // Remove Trap: handler 0x55a000, filter 0x550a40 (a face-up Trap).
+    table.define(1004, {EffectTiming::Ignition,  // Remove Trap
+                        {{OpKind::DestroyFaceUpTrap, 0, EffectTarget::Both}},
+                        EffectRequirement{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}});
+    // The Stern Mystic: reveals every face-down card (information only).
+    table.define(1048, {EffectTiming::OnFlipSelf,  // The Stern Mystic
+                        {{OpKind::RevealAllFaceDown, 0, EffectTarget::Both}}});
     // Wall of Illusion: the attacker returns to its owner's hand after the
     // damage was calculated normally.
     table.define(1049, {EffectTiming::OnAttackedSelf,  // Wall of Illusion
