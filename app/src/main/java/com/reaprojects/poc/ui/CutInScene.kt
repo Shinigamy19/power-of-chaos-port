@@ -107,6 +107,30 @@ object CutInScenes {
         else -> null
     }
 
+    /**
+     * The `activate.txt` scene (`bust_up/gofu/`), raised by the rival's activation of card 347
+     * (Swords of Revealing Light, exe handler 0x401ca0 -> ctor 0x40f500). Layers and positions are the
+     * script's (background at 0,0; eyes 176,240 / 240,193; mouth 244,280; two plates 85,349 and
+     * 213,474; speech bubble 372,0). The transparency key of each layer is NOT read from the exe:
+     * the background is plain and the rest use the green key like the summon scene (assumption).
+     */
+    fun activate(game: String): CutInScene? = when (game) {
+        "yugi" -> CutInScene(
+            key = "yugi/gofu",
+            primaryPath = "bust_up/gofu/gofu_#00",
+            layers = listOf(
+                CutInLayer("bust_up/gofu/gofu_#00", null, 0, 0, CutInLayer.Key.PLAIN),
+                CutInLayer("bust_up/gofu/eye_l_0", "bust_up/gofu/eye_l_1", 176, 240, CutInLayer.Key.GREEN),
+                CutInLayer("bust_up/gofu/eye_r_0", "bust_up/gofu/eye_r_1", 240, 193, CutInLayer.Key.GREEN),
+                CutInLayer("bust_up/gofu/m_0", "bust_up/gofu/m_1", 244, 280, CutInLayer.Key.GREEN),
+                CutInLayer("bust_up/gofu/gofu_#s01", null, 85, 349, CutInLayer.Key.GREEN),
+                CutInLayer("bust_up/gofu/gofu_#s02", null, 213, 474, CutInLayer.Key.GREEN),
+                CutInLayer("bust_up/gofu/fuki_1a#s", "bust_up/gofu/fuki_1b#s", 372, 0, CutInLayer.Key.GREEN),
+            ),
+        )
+        else -> null
+    }
+
     /** The o-series scene at [poolIndex] (0 = o1 ... 3 = o4): the rival's reactions to the human's plays. */
     fun opponentReactionAt(game: String, poolIndex: Int): CutInScene? = when (game) {
         "yugi" -> oPool[poolIndex.coerceIn(0, oPool.size - 1)]

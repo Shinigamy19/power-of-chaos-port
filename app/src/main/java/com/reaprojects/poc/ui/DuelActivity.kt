@@ -3439,6 +3439,11 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
      */
     private fun showCutIn(model: CutInPresenter.CutInModel?) {
         if (model == null) return
+        if (model.artPath == null && model.scene == null && model.text == null) {
+            // A voice line with no picture (the rival's activation of most cards).
+            model.voice?.let { audioDirector.playCue(it) }
+            return
+        }
         if (model.detailCardId != null) {
             cutInDetailHold = model.detailCardId
             catalogById[model.detailCardId]?.let { updateDetail(it) }
@@ -3527,6 +3532,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             "cutin_o2_trap" to { demoCutIn(com.reaprojects.poc.audio.PocEvent.CardActivated(0, 0, "trap", 2)) },
             "cutin_o3_rival_strong" to { demoCutIn(com.reaprojects.poc.audio.PocEvent.MonsterSummoned(1, 0)) },
             "cutin_o4_human_strong" to { demoCutIn(com.reaprojects.poc.audio.PocEvent.MonsterSummoned(0, 0)) },
+            "cutin_activate_scene" to { demoCutIn(com.reaprojects.poc.audio.PocEvent.CardActivated(1, 347, "spell", -1)) },
             "cutin_d_rival_damage" to { demoCutIn(com.reaprojects.poc.audio.PocEvent.Damage(1, 2500, true)) },
         )
         steps.forEachIndexed { index, (name, play) ->

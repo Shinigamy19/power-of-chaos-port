@@ -178,6 +178,34 @@ class CutInPresenter(
                         "trap" -> others += opponentReaction(1)
                         else -> Unit
                     }
+                } else if (originalReactions && event.side == 1 && (event.kind == "spell" || event.kind == "trap")) {
+                    // The rival's own activation: Swords of Revealing Light raises the `activate` scene, the
+                    // other cards only a voice line (exe handlers 0x401ca0 / 0x401e00).
+                    if (event.cardId == SWORDS_OF_REVEALING_LIGHT) {
+                        val scene = CutInScenes.activate(game)
+                        if (scene != null) {
+                            others += Candidate(
+                                artPath = scene.primaryPath,
+                                scene = scene,
+                                text = null,
+                                durationMs = REACTION_MS,
+                                detailCardId = null,
+                                summon = false,
+                            )
+                        }
+                    } else {
+                        rivalActivationVoice(event.cardId, event.kind == "trap")?.let { voice ->
+                            others += Candidate(
+                                artPath = null,
+                                scene = null,
+                                text = null,
+                                durationMs = 0L,
+                                detailCardId = null,
+                                summon = false,
+                                voice = voice,
+                            )
+                        }
+                    }
                 }
                 is PocEvent.SpellActivated -> if (originalReactions && event.side == 0 && !hasActivationLog) {
                     others += opponentReaction(0)
@@ -221,7 +249,11 @@ class CutInPresenter(
     private fun accept(candidate: Candidate): CutInModel? {
         // Nothing presentable at all (e.g. an event whose art does not
         // exist for an unknown pack) -> no action, never a crash.
-        if (candidate.artPath == null && candidate.text == null && candidate.detailCardId == null) return null
+        if (candidate.artPath == null && candidate.text == null && candidate.detailCardId == null &&
+            candidate.voice == null
+        ) {
+            return null
+        }
         val now = clock()
 
         // Rule 2: damage during an ACTIVE summon bust -> number attached
@@ -409,6 +441,34 @@ class CutInPresenter(
                 else -> if (damage < 2000) 0x3f else if (sceneIndex == 2) 0x41 else 0x42 + cycle % 2
             },
         )
+
+        /** Swords of Revealing Light: the only card whose rival activation raises a scene (0x401ca0). */
+        const val SWORDS_OF_REVEALING_LIGHT = 347
+
+        /**
+         * Voice of the rival's activation of [cardId] (handler 0x401e00; whether the exe plays it on
+         * activation or on resolution was not settled, activation is assumed): Raigeki 0x34,
+         * Change of Heart 0x35, Monster Reborn 0x36, Trap Hole 0x37, Mirror Force 0x38, Mulitply 0x5f,
+         * Magical Hats 0x61, Magic Cylinder 0x62, Spellbinding Circle 0x63, Chain Destruction 0x64,
+         * Card Destruction 0x65; any other trap 0x32; other spells none.
+         */
+        fun rivalActivationVoice(cardId: Int, trap: Boolean): String? {
+            val index = when (cardId) {
+                336 -> 0x34
+                1027 -> 0x35
+                1008 -> 0x36
+                1002 -> 0x37
+                1056 -> 0x38
+                1232 -> 0x5f
+                945 -> 0x61
+                1214 -> 0x62
+                348 -> 0x63
+                969 -> 0x64
+                1221 -> 0x65
+                else -> if (trap) 0x32 else return null
+            }
+            return yugiVoice(index)
+        }
 
         /** ATK from which the original reacts to a monster (0x4023d0, 0x402090: `atk >= 0x7d0`). */
         const val STRONG_ATK = 2000

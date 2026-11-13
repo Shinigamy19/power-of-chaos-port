@@ -632,4 +632,26 @@ class CutInPresenterTest {
         assertEquals("internal/yugi_37.wav", CutInPresenter.damageVoice(1, 2500, 0))
         assertEquals("internal/yugi_38.wav", CutInPresenter.damageVoice(1, 2500, 1))
     }
+
+    @Test
+    fun `the rival activation voices come from the per-card table`() {
+        assertEquals("internal/yugi_23.wav", CutInPresenter.rivalActivationVoice(336, false))   // Raigeki 0x34
+        assertEquals("internal/yugi_26.wav", CutInPresenter.rivalActivationVoice(1002, true))   // Trap Hole 0x37
+        assertEquals("internal/yugi_21.wav", CutInPresenter.rivalActivationVoice(9999, true))   // any trap 0x32
+        assertNull(CutInPresenter.rivalActivationVoice(9999, false))                            // other spells
+    }
+
+    @Test
+    fun `a rival activation plays only a voice and Swords of Revealing Light plays the activate scene`() {
+        val p = reactions()
+        val voice = p.onEvent(PocEvent.CardActivated(1, 336, "spell", -1))
+        assertNotNull(voice)
+        assertNull("voice only, no picture", voice!!.artPath)
+        assertEquals("internal/yugi_23.wav", voice.voice)
+        now += 5_000
+        val swords = p.onEvent(PocEvent.CardActivated(1, 347, "spell", -1))!!
+        assertEquals("yugi/gofu", swords.scene!!.key)
+        now += 5_000
+        assertNull("another spell has no voice", p.onEvent(PocEvent.CardActivated(1, 9999, "spell", -1)))
+    }
 }
