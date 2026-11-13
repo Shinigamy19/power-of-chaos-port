@@ -544,6 +544,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             signatureSummons = if (pack.game == "yugi") CutInPresenter.SIGNATURE_SUMMONS else null,
             lifeOf = { side -> state?.lp?.getOrNull(side) },
             originalDamageRules = pack.game == "yugi",
+            originalReactions = pack.game == "yugi",
+            atkOf = { id -> catalogById[id]?.atk },
         )
         // T44 (S14.7): in the real duel only the rival's actions get
         // character cut-ins; the demo (AI vs AI) animates every seat
@@ -3518,6 +3520,13 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 mainHandler.removeCallbacks(battleFxTick)
                 mainHandler.post(battleFxTick)
             },
+            // Cut-ins of the rival's face (card 21 = Summoned Skull, a signature monster; card 0 = Blue-Eyes, ATK 3000).
+            "cutin_summon_scene" to { demoCutIn(com.reaprojects.poc.audio.PocEvent.MonsterSummoned(1, 21)) },
+            "cutin_o1_spell" to { demoCutIn(com.reaprojects.poc.audio.PocEvent.CardActivated(0, 0, "spell", -1)) },
+            "cutin_o2_trap" to { demoCutIn(com.reaprojects.poc.audio.PocEvent.CardActivated(0, 0, "trap", 2)) },
+            "cutin_o3_rival_strong" to { demoCutIn(com.reaprojects.poc.audio.PocEvent.MonsterSummoned(1, 0)) },
+            "cutin_o4_human_strong" to { demoCutIn(com.reaprojects.poc.audio.PocEvent.MonsterSummoned(0, 0)) },
+            "cutin_d_rival_damage" to { demoCutIn(com.reaprojects.poc.audio.PocEvent.Damage(1, 2500, true)) },
         )
         steps.forEachIndexed { index, (name, play) ->
             mainHandler.postDelayed(
@@ -3528,6 +3537,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 FX_DEMO_FIRST_MS + index * FX_DEMO_GAP_MS,
             )
         }
+    }
+
+    private fun demoCutIn(event: com.reaprojects.poc.audio.PocEvent) {
+        cutIn.onEvent(event)?.let { showCutIn(it) }
     }
 
     /** Arms the human attack's motion and starts its ticker. */

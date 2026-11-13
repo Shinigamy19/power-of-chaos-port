@@ -551,4 +551,50 @@ class CutInPresenterTest {
         now += 5_000
         assertNull("the handler has no branch for the human being hurt", p.onEvent(PocEvent.Damage(0, 800, direct = false)))
     }
+
+    // ------------------------------------------- o-series reactions (exe handlers)
+
+    private fun reactions() = CutInPresenter(
+        "yugi",
+        clock = { now },
+        signatureSummons = CutInPresenter.SIGNATURE_SUMMONS,
+        originalReactions = true,
+        atkOf = { id -> if (id == 100) 2500 else if (id == 21) 2500 else 800 },
+    )
+
+    @Test
+    fun `a spell the human activates shows o1 and a trap shows o2`() {
+        val p = reactions()
+        assertEquals(
+            "yugi/reaction_o1",
+            p.onEvent(PocEvent.CardActivated(0, 5, "spell", -1))!!.scene!!.key,
+        )
+        now += 5_000
+        assertEquals(
+            "yugi/reaction_o2",
+            p.onEvent(PocEvent.CardActivated(0, 6, "trap", 2))!!.scene!!.key,
+        )
+        now += 5_000
+        assertNull("the rival's own activation has no reaction", p.onEvent(PocEvent.CardActivated(1, 5, "spell", -1)))
+    }
+
+    @Test
+    fun `strong monsters raise o4 for the human and o3 for the rival unless it is a signature summon`() {
+        val p = reactions()
+        assertEquals("yugi/reaction_o4", p.onEvent(PocEvent.MonsterSummoned(0, 100))!!.scene!!.key)
+        now += 5_000
+        assertEquals("yugi/reaction_o3", p.onEvent(PocEvent.MonsterSummoned(1, 100))!!.scene!!.key)
+        now += 5_000
+        assertEquals("a signature monster keeps the summon scene", "yugi/shoukan", p.onEvent(PocEvent.MonsterSummoned(1, 21))!!.scene!!.key)
+        now += 5_000
+        assertNull("a weak monster reacts to nothing", p.onEvent(PocEvent.MonsterSummoned(0, 7)))
+        now += 5_000
+        assertNull("special summons are another path", p.onEvent(PocEvent.MonsterSummoned(0, 100, special = true)))
+    }
+
+    @Test
+    fun `without the original reactions flag nothing new plays`() {
+        val p = CutInPresenter("yugi", clock = { now })
+        assertNull(p.onEvent(PocEvent.CardActivated(0, 5, "spell", -1)))
+    }
 }

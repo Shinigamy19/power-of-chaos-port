@@ -107,6 +107,12 @@ object CutInScenes {
         else -> null
     }
 
+    /** The o-series scene at [poolIndex] (0 = o1 ... 3 = o4): the rival's reactions to the human's plays. */
+    fun opponentReactionAt(game: String, poolIndex: Int): CutInScene? = when (game) {
+        "yugi" -> oPool[poolIndex.coerceIn(0, oPool.size - 1)]
+        else -> null
+    }
+
     /** The d-series scene at [poolIndex] (0 = d1, 1 = d2, 2 = d3), picked by the damage rules. */
     fun damageReactionAt(game: String, poolIndex: Int): CutInScene? = when (game) {
         "yugi" -> dPool[poolIndex.coerceIn(0, dPool.size - 1)]

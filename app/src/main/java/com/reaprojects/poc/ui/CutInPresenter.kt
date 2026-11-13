@@ -63,6 +63,14 @@ class CutInPresenter(
      * hurt, so then nothing plays. Off keeps the legacy per-seat behaviour.
      */
     private val originalDamageRules: Boolean = false,
+    /**
+     * Original reaction rules (exe handlers 0x401ca0, 0x401e00, 0x4023d0, 0x402090): the rival's
+     * face reacts to the human's plays. A spell the human activates -> `reaction_o1`, a trap ->
+     * `reaction_o2`, a normal or tribute summon with ATK >= 2000 -> `reaction_o4`; a rival monster
+     * with ATK >= 2000 that is not a signature summon -> `reaction_o3`. Needs [atkOf].
+     */
+    private val originalReactions: Boolean = false,
+    private val atkOf: (Int) -> Int? = { null },
 ) {
 
     /**
@@ -158,9 +166,26 @@ class CutInPresenter(
         var summon: Candidate? = null
         var latestDamage: PocEvent.Damage? = null
         val others = mutableListOf<Candidate>()
+        val hasActivationLog = events.any { it is PocEvent.CardActivated }
         for (event in events) {
             when (event) {
+                is PocEvent.CardActivated -> if (originalReactions && event.side == 0) {
+                    when (event.kind) {
+                        "spell" -> others += opponentReaction(0)
+                        "trap" -> others += opponentReaction(1)
+                        else -> Unit
+                    }
+                }
+                is PocEvent.SpellActivated -> if (originalReactions && event.side == 0 && !hasActivationLog) {
+                    others += opponentReaction(0)
+                }
                 is PocEvent.MonsterSummoned -> {
+                    if (originalReactions && !event.special) {
+                        val strong = (atkOf(event.cardId) ?: 0) >= STRONG_ATK
+                        val signature = signatureSummons?.contains(event.cardId) ?: false
+                        if (strong && event.side == 0) others += opponentReaction(3)
+                        if (strong && event.side == 1 && !signature) others += opponentReaction(2)
+                    }
                     // T44: human seat summons never animate; the rival's do.
                     val signature = signatureSummons?.contains(event.cardId) ?: true
                     if (signature && !(suppressHumanInitiated && event.side == 0)) {
@@ -290,6 +315,18 @@ class CutInPresenter(
         )
     }
 
+    private fun opponentReaction(poolIndex: Int): Candidate {
+        val scene = CutInScenes.opponentReactionAt(game, poolIndex)
+        return Candidate(
+            artPath = scene?.primaryPath,
+            scene = scene,
+            text = null,
+            durationMs = REACTION_MS,
+            detailCardId = null,
+            summon = false,
+        )
+    }
+
     private fun winCandidate(event: PocEvent.DuelWon) = Candidate(
         artPath = CutInArt.win(game, event.winner),
         scene = null,  // U6 owns the victory lettering/wipe composition
@@ -338,6 +375,9 @@ class CutInPresenter(
         }
 
         /** Summon bust dwell (parent: ~1.4 s). */
+        /** ATK from which the original reacts to a monster (0x4023d0, 0x402090: `atk >= 0x7d0`). */
+        const val STRONG_ATK = 2000
+
         const val SUMMON_MS = 1400L
 
         /** Reaction bust dwell: ~1.5 s in the footage (it used to be 0.9 s). */
