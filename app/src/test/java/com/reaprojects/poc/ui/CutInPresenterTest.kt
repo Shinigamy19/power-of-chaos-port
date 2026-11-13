@@ -597,4 +597,39 @@ class CutInPresenterTest {
         val p = CutInPresenter("yugi", clock = { now })
         assertNull(p.onEvent(PocEvent.CardActivated(0, 5, "spell", -1)))
     }
+
+    // ------------------------------------------- voices from the exe's sound table
+
+    @Test
+    fun `voice ids map to Yugi files through the sound table offset`() {
+        // table index 0x50 (80) is `Yugi_51.wav` (entries 30.. = Yugi_01..).
+        assertEquals("internal/yugi_51.wav", CutInPresenter.yugiVoice(0x50))
+        assertEquals("internal/yugi_01.wav", CutInPresenter.yugiVoice(30))
+        assertEquals("internal/yugi_72.wav", CutInPresenter.yugiVoice(101))
+    }
+
+    @Test
+    fun `each reaction carries the voice of its handler`() {
+        val p = reactions()
+        assertEquals("internal/yugi_51.wav", p.onEvent(PocEvent.CardActivated(0, 5, "spell", -1))!!.voice)
+        now += 5_000
+        val trap = p.onEvent(PocEvent.CardActivated(0, 6, "trap", 2))!!.voice
+        assertEquals(true, trap == "internal/yugi_46.wav" || trap == "internal/yugi_47.wav")
+        now += 5_000
+        assertEquals("internal/yugi_52.wav", p.onEvent(PocEvent.MonsterSummoned(1, 100))!!.voice)
+        now += 5_000
+        assertEquals("internal/yugi_48.wav", p.onEvent(PocEvent.MonsterSummoned(0, 100))!!.voice)
+    }
+
+    @Test
+    fun `damage reactions use the d-series voices`() {
+        // d1 (light hit): 0x3e / 0x40 = yugi_33 / yugi_35; 1500-1999 -> 0x3f = yugi_34.
+        assertEquals("internal/yugi_33.wav", CutInPresenter.damageVoice(0, 600, 0))
+        assertEquals("internal/yugi_35.wav", CutInPresenter.damageVoice(0, 600, 1))
+        assertEquals("internal/yugi_34.wav", CutInPresenter.damageVoice(2, 1700, 0))
+        // heavy: d3 -> 0x41 = yugi_36, d2 -> 0x42 / 0x43 = yugi_37 / yugi_38.
+        assertEquals("internal/yugi_36.wav", CutInPresenter.damageVoice(2, 2500, 0))
+        assertEquals("internal/yugi_37.wav", CutInPresenter.damageVoice(1, 2500, 0))
+        assertEquals("internal/yugi_38.wav", CutInPresenter.damageVoice(1, 2500, 1))
+    }
 }

@@ -3447,6 +3447,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         mainHandler.removeCallbacks(cutInTick)
         mainHandler.removeCallbacks(battleFxTick)
         cutInOverlay.show(model)
+        model.voice?.let { audioDirector.playCue(it) }  // the rival's line from the exe's sound table
         mainHandler.postDelayed(cutInHider, model.durationMs)
         // A cut-in that shows up mid-battle (the flip of the defender, the damage reaction) must not
         // stop the battle timeline: its clock keeps running, so the next tick draws the right frame

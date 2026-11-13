@@ -87,6 +87,8 @@ class CutInPresenter(
         val text: String?,
         val durationMs: Long,
         val detailCardId: Int?,
+        /** `internal/yugi_NN.wav` played with the cut-in (yugi pack, from the exe's sound table), or null. */
+        val voice: String? = null,
     )
 
     /** Card the CURRENT cut-in presents in the detail panel (last emitted). */
@@ -107,6 +109,7 @@ class CutInPresenter(
 
     /** T118: next generic summon speech line (advances only on generic lines). */
     private var summonLineIndex = 0
+    private var voiceCycle = 0
 
     /** Overflow slot: latest rate-limited candidate, flushed by [tick]. */
     private var pending: Candidate? = null
@@ -254,6 +257,7 @@ class CutInPresenter(
             text = candidate.text,
             durationMs = candidate.durationMs,
             detailCardId = candidate.detailCardId,
+            voice = candidate.voice,
         )
         if (candidate.artPath != null || candidate.scene != null) {
             // This emission changes the art: it supersedes any older
@@ -312,11 +316,13 @@ class CutInPresenter(
             durationMs = REACTION_MS,
             detailCardId = null,
             summon = false,
+            voice = if (rule != null) damageVoice(rule, event.amount, cycle) else null,
         )
     }
 
     private fun opponentReaction(poolIndex: Int): Candidate {
         val scene = CutInScenes.opponentReactionAt(game, poolIndex)
+        val cycle = voiceCycle++
         return Candidate(
             artPath = scene?.primaryPath,
             scene = scene,
@@ -324,6 +330,7 @@ class CutInPresenter(
             durationMs = REACTION_MS,
             detailCardId = null,
             summon = false,
+            voice = if (game == "yugi") opponentVoice(poolIndex, cycle) else null,
         )
     }
 
@@ -344,6 +351,7 @@ class CutInPresenter(
         val durationMs: Long,
         val detailCardId: Int?,
         val summon: Boolean,
+        val voice: String? = null,
     ) {
         fun withText(text: String?): Candidate = copy(text = text ?: this.text)
     }
@@ -375,6 +383,33 @@ class CutInPresenter(
         }
 
         /** Summon bust dwell (parent: ~1.4 s). */
+        /** File of the exe sound-table entry [index] (0x5ad3d0): entries 30.. are `Yugi_01..`, so `Yugi_(index - 29)`. */
+        fun yugiVoice(index: Int): String = "internal/yugi_%02d.wav".format(index - 29)
+
+        /**
+         * The voice that goes with an o-series scene (exe handlers): o1 -> 0x50, o2 -> 0x4b or 0x4c
+         * (the original draws one at random, the port alternates), o3 -> 0x51, o4 -> 0x4d.
+         */
+        fun opponentVoice(poolIndex: Int, cycle: Int): String = yugiVoice(
+            when (poolIndex) {
+                0 -> 0x50
+                1 -> 0x4b + cycle % 2
+                2 -> 0x51
+                else -> 0x4d
+            },
+        )
+
+        /**
+         * The voice of a d-series reaction (handler 0x4024c0): d1 -> 0x3e or 0x40, d3 for 1500-1999 ->
+         * 0x3f, otherwise d3 -> 0x41 and d2 -> 0x42 or 0x43 (random in the original, alternated here).
+         */
+        fun damageVoice(sceneIndex: Int, damage: Int, cycle: Int): String = yugiVoice(
+            when (sceneIndex) {
+                0 -> if (cycle % 2 == 0) 0x3e else 0x40
+                else -> if (damage < 2000) 0x3f else if (sceneIndex == 2) 0x41 else 0x42 + cycle % 2
+            },
+        )
+
         /** ATK from which the original reacts to a monster (0x4023d0, 0x402090: `atk >= 0x7d0`). */
         const val STRONG_ATK = 2000
 
