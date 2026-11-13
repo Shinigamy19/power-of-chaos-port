@@ -142,6 +142,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
     /** S15.2/T75: the set flash timeline + ticker. */
     private lateinit var setFx: SetFxPresenter
+    private lateinit var shuffleFx: ShuffleFxPresenter
+    private val shuffleFxTick = Runnable { runShuffleFxTick() }
     private val setFxTick = Runnable { runSetFxTick() }
 
     /** S15.6/T77: affect icons + their pulse ticker. */
@@ -558,6 +560,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         destroyFx = DestroyFxPresenter()
         activateFx = ActivateFxPresenter()
         setFx = SetFxPresenter()
+        shuffleFx = ShuffleFxPresenter()
         affectIcons = AffectIconPresenter()
         specialSummonFx = SpecialSummonFxPresenter()
         turnBanner = TurnBannerPresenter()
@@ -1375,6 +1378,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val koukaYellowUpper = chromeArt.load("duel/effect/kouka_ue_y")
         val koukaYellowLower = chromeArt.load("duel/effect/kouka_sita_y")
         // S15.2/T75: the set flash + the star specks (green-matte art).
+        // The deck shuffle: the Spanish panel `deck_shuf_waku_s` and the five green-matte deck frames.
+        val shufflePanel = chromeArt.load("duel/effect/deck_shuf_waku_s")
+        val shuffleFrames = (1..5).mapNotNull { chromeArt.loadColorKey("duel/effect/deck_shuf$it") }
         val setFlashYellow = chromeArt.loadColorKey("duel/effect/eff_set_y")
         val setFlashBlue = chromeArt.loadColorKey("duel/effect/eff_set_b")
         // The set family ships on the pure-green matte the RE notes measured
@@ -1398,6 +1404,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 koukaBlueUpper, koukaBlueLower, koukaYellowUpper, koukaYellowLower,
             )
             duelView.setSetArt(setFlashYellow, setFlashBlue, starsYellow, starsBlue)
+            duelView.setShuffleArt(shufflePanel, shuffleFrames)
             duelView.setAffectArt(icoEquip, icoConti, icoField)
             duelView.setSpecialSummonArt(spSumAttack, spSumDefense)
             applyChromeArt(detail, field, crystal, digits, water, line, scrollTrack)
@@ -3394,9 +3401,13 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         // traps, flip effects and GY self-triggers come from the native
         // activation log (CardActivated); hand spells keep the inferred
         // SpellActivated too. One flash per snapshot either way.
+        // A deck shuffle is not a card activation: it has its own animation.
+        events.filterIsInstance<com.reaprojects.poc.audio.PocEvent.CardActivated>()
+            .firstOrNull { it.kind == "shuffle" }
+            ?.let { startShuffleFx(it.side) }
         if (events.any {
                 it is com.reaprojects.poc.audio.PocEvent.SpellActivated ||
-                    it is com.reaprojects.poc.audio.PocEvent.CardActivated
+                    (it is com.reaprojects.poc.audio.PocEvent.CardActivated && it.kind != "shuffle")
             }) {
             activateFx.onActivated()
             mainHandler.removeCallbacks(activateFxTick)
@@ -3520,6 +3531,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 mainHandler.removeCallbacks(destroyFxTick)
                 mainHandler.post(destroyFxTick)
             },
+            "shuffle_player_deck" to { startShuffleFx(0) },
+            "shuffle_rival_deck" to { startShuffleFx(1) },
             "attack_destroy" to {
                 battleFx.onAttack(0, 0, 1, 0)
                 battleFx.resolve(damage = 1000, victimDestroyed = true, attackerAlive = true)
@@ -3544,6 +3557,19 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 FX_DEMO_FIRST_MS + index * FX_DEMO_GAP_MS,
             )
         }
+    }
+
+    private fun startShuffleFx(seat: Int) {
+        shuffleFx.onShuffle(seat)
+        mainHandler.removeCallbacks(shuffleFxTick)
+        mainHandler.post(shuffleFxTick)
+    }
+
+    private fun runShuffleFxTick() {
+        val frame = shuffleFx.tick()
+        duelView.setShuffleFx(frame)
+        if (frame?.sound == true) audioDirector.playCue("internal/card_move.wav")
+        shuffleFx.dueInMs()?.let { mainHandler.postDelayed(shuffleFxTick, it) }
     }
 
     private fun demoCutIn(event: com.reaprojects.poc.audio.PocEvent) {

@@ -272,7 +272,7 @@ public:
     // resolution order, so the UI can play one activation FX per entry
     // even when a whole AI turn runs inside a single native call. `seq`
     // grows monotonically; only the last kMaxActivations entries are kept.
-    enum class ActivationKind : std::uint8_t { Spell, Trap, Flip, Self };
+    enum class ActivationKind : std::uint8_t { Spell, Trap, Flip, Self, Shuffle };
     struct Activation {
         std::uint32_t seq{0};
         int player{-1};
@@ -564,6 +564,9 @@ private:
     // (the pool of the rescue monsters); cleared when a turn begins.
     std::vector<std::uint16_t> battle_dead_[2];
     void apply_monster_lock(int owner, int side, int zone);
+    // "The Deck is then shuffled" (exe action 0x60, handler 0x406710): the deck is shuffled when the
+    // config allows it and the shuffle animation is logged for the UI (ActivationKind::Shuffle).
+    void shuffle_after_effect(int player);
     // Relinquished / Thousand-Eyes Restrict: the rival monster a source holds as an equip.
     struct HeldMonster {
         int side;                 // side of the source

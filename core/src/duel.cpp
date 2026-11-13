@@ -2020,7 +2020,25 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
             }
         }
     }
+    // The ops that take cards out of the Deck end with the Deck being shuffled in the original.
+    if (!over_) {
+        for (const Operation &op : effect.ops) {
+            if (op.kind == OpKind::SearchDeckById || op.kind == OpKind::SearchDeckByMaxAtk ||
+                op.kind == OpKind::SearchDeckByKind || op.kind == OpKind::SpecialSummonFromDeckByAttribute ||
+                op.kind == OpKind::SpecialSummonSameNameFromDeck) {
+                shuffle_after_effect(owner);
+                break;
+            }
+        }
+    }
     return revived_zone;
+}
+
+void Duel::shuffle_after_effect(int player) {
+    PlayerState &state = players_[player];
+    if (state.deck.size() < 2) return;
+    if (config_.shuffle_decks) std::shuffle(state.deck.begin(), state.deck.end(), rng_);
+    log_activation(player, 0, ActivationKind::Shuffle, -1);
 }
 
 ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {

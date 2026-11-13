@@ -118,6 +118,9 @@ class DuelView(
     private var icoEquip: Bitmap? = null
     private var icoConti: Bitmap? = null
     private var icoField: Bitmap? = null
+    private var shuffleFx: ShuffleFxPresenter.Fx? = null
+    private var shufflePanel: Bitmap? = null
+    private var shuffleFrames: List<Bitmap> = emptyList()
     private var setFlashYellow: Bitmap? = null
     private var setFlashBlue: Bitmap? = null
     private var setStarsYellow: List<Bitmap> = emptyList()
@@ -164,6 +167,18 @@ class DuelView(
     /** S15.3/T47: the magic/trap activation rays frame. */
     fun setActivateFx(frame: ActivateFxPresenter.Fx?) {
         activateFx = frame
+        invalidate()
+    }
+
+    /** The deck shuffle animation: panel (`deck_shuf_waku_?`) and the five deck frames. */
+    fun setShuffleArt(panel: Bitmap?, frames: List<Bitmap>) {
+        shufflePanel = panel
+        shuffleFrames = frames
+        invalidate()
+    }
+
+    fun setShuffleFx(frame: ShuffleFxPresenter.Fx?) {
+        shuffleFx = frame
         invalidate()
     }
 
@@ -496,6 +511,7 @@ class DuelView(
         drawActivateFx(canvas)
         // S15.2/T75: the set flash.
         drawSetFx(canvas)
+        drawShuffleFx(canvas)
         // S15.6/T77: the affect icons over face-up S/T cards.
         drawAffectIcons(canvas)
         // S15.5/T78: the special summon swirl.
@@ -820,6 +836,40 @@ class DuelView(
      * flash art (79x78) is drawn at the decoded size (up to 176 px) and the
      * eight stars at their native size on the measured ring.
      */
+    /**
+     * The shuffle panel flies from the seat's deck zone to the centre and back (`0x43a5c0`), and while it rests
+     * there the five deck frames cycle inside it.
+     */
+    private fun drawShuffleFx(canvas: Canvas) {
+        val frame = shuffleFx ?: return
+        val panel = shufflePanel ?: return
+        val deck = if (frame.seat == 0) DuelFrame.MY_DECK else DuelFrame.OPP_DECK
+        val startX = (deck.left + deck.right) / 2f
+        val startY = (deck.top + deck.bottom) / 2f
+        val progress = frame.t / 256f
+        val cx = if (frame.flying) startX + (ShuffleFxPresenter.CENTER_X - startX) * progress else ShuffleFxPresenter.CENTER_X
+        val cy = if (frame.flying) startY + (ShuffleFxPresenter.CENTER_Y - startY) * progress else ShuffleFxPresenter.CENTER_Y
+        val scale = if (frame.flying) frame.scale else 1f
+        spritePaint.alpha = 255
+        withAspect(canvas, cx, cy) {
+            drawBitmap(
+                panel, null,
+                RectF(-panel.width * scale / 2f, -panel.height * scale / 2f, panel.width * scale / 2f, panel.height * scale / 2f),
+                spritePaint,
+            )
+        }
+        if (!frame.flying) {
+            val deckArt = shuffleFrames.getOrNull(frame.frame - 1) ?: return
+            withAspect(canvas, ShuffleFxPresenter.CENTER_X, ShuffleFxPresenter.FRAME_CENTER_Y) {
+                drawBitmap(
+                    deckArt, null,
+                    RectF(-deckArt.width / 2f, -deckArt.height / 2f, deckArt.width / 2f, deckArt.height / 2f),
+                    spritePaint,
+                )
+            }
+        }
+    }
+
     private fun drawSetFx(canvas: Canvas) {
         val frame = setFx ?: return
         val slot = DuelFrame.zoneRect(frame.side, frame.zone, monsterRow = frame.monster)

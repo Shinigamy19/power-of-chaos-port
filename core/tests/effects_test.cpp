@@ -131,9 +131,13 @@ Duel make_duel(std::vector<CardInstance> d1, std::vector<CardInstance> d2,
 static void check_last_activation(const Duel &duel, std::uint32_t seq,
                                   int player, std::uint16_t id,
                                   Duel::ActivationKind kind, int zone) {
-    CHECK(!duel.activations().empty());
-    if (duel.activations().empty()) return;
-    const Duel::Activation &a = duel.activations().back();
+    // The deck shuffle that follows a search is its own log entry (animation only): look past it.
+    const auto &log = duel.activations();
+    std::size_t last = log.size();
+    while (last > 0 && log[last - 1].kind == Duel::ActivationKind::Shuffle) --last;
+    CHECK(last > 0);
+    if (last == 0) return;
+    const Duel::Activation &a = log[last - 1];
     CHECK_EQ(a.seq, seq);
     CHECK_EQ(a.player, player);
     CHECK_EQ(a.card_id, id);
@@ -4255,4 +4259,21 @@ TEST(rigras_leever_flip_makes_each_player_discard_a_card_from_the_other_hand) {
     CHECK_EQ(duel.player(1).hand.size(), theirs - 1);
     CHECK_EQ(duel.player(0).graveyard.size(), my_graveyard + 1);
     CHECK_EQ(duel.player(1).graveyard.size(), their_graveyard + 1);
+}
+
+TEST(a_search_that_takes_a_card_from_the_deck_logs_the_shuffle_animation) {
+    // Sangan-style searches end with the Deck shuffled in the original; the engine keeps the
+    // same cards, reorders only when the config shuffles decks, and always logs the animation.
+    // Sonic Bird in the opening hand, the ritual spell behind five other cards (in the Deck).
+    Duel duel = relinquished_duel({monster_with(1122, Attribute::Wind, 4, 16, 1400, 1000), spell(9990), spell(9990),
+                                   spell(9990), spell(9990), spell(9990), spell(675)}, {});
+    const std::size_t deck_before = duel.player(0).deck.size();
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 1122), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_self_trigger(), ActionError::None);
+    bool logged = false;
+    for (const auto &a : duel.activations()) {
+        if (a.kind == Duel::ActivationKind::Shuffle && a.player == 0) logged = true;
+    }
+    CHECK(logged);
+    CHECK_EQ(duel.player(0).deck.size() + 1, deck_before);  // the ritual spell moved to the hand
 }
