@@ -272,7 +272,7 @@ public:
     // resolution order, so the UI can play one activation FX per entry
     // even when a whole AI turn runs inside a single native call. `seq`
     // grows monotonically; only the last kMaxActivations entries are kept.
-    enum class ActivationKind : std::uint8_t { Spell, Trap, Flip, Self, Shuffle, Coin };
+    enum class ActivationKind : std::uint8_t { Spell, Trap, Flip, Self, Shuffle, Coin, Reveal };
     struct Activation {
         std::uint32_t seq{0};
         int player{-1};
@@ -572,6 +572,10 @@ private:
     bool skip_next_turn_[2] = {false, false};
     // Gamble's activation condition: the rival holds 6 or more cards, the owner 2 or less.
     bool gamble_ready(int player) const;
+    // Ceasefire: any monster on the field.
+    bool ceasefire_ready() const;
+    // Turns the face-down monsters face-up; `sides` bit 0 = player 0, bit 1 = player 1.
+    void flip_face_down_monsters(int sides, bool trigger_effects);
     void resolve_gamble(int player);
     int toss_coin(int owner, std::uint16_t source_id, int call);
     void apply_monster_lock(int owner, int side, int zone);

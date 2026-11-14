@@ -642,10 +642,32 @@ ActionError Duel::activate_continuous_trap(int zone) {
     if (zone < 0 || zone >= 5) return ActionError::InvalidTarget;
     auto &slot = players_[current_].spell_trap_zones[zone];
     const bool gamble = slot.has_value() && slot->id == 1303;
-    if (!slot.has_value() || !slot->face_down || (!is_continuous_trap(slot->id) && !gamble)) {
+    const bool ceasefire = slot.has_value() && slot->id == 1150;
+    if (!slot.has_value() || !slot->face_down ||
+        (!is_continuous_trap(slot->id) && !gamble && !ceasefire)) {
         return ActionError::NoEffect;
     }
     if (slot->set_this_turn) return ActionError::TrapJustSet;
+    if (ceasefire) {
+        // Ceasefire: flip every face-down monster (Flip effects do not activate), then 500 damage to
+        // the opponent for each Effect Monster on the field. Timing as a Main Phase trap is an assumption.
+        if (!ceasefire_ready()) return ActionError::NoEffect;
+        log_activation(current_, 1150, ActivationKind::Trap, zone);
+        players_[current_].graveyard.push_back(*slot);
+        slot.reset();
+        flip_face_down_monsters(3, false);
+        int effect_monsters = 0;
+        for (const auto &side : players_) {
+            for (const auto &monster : side.monster_zones) {
+                if (monster.has_value() && monster->props.sub_type == SubType::Effect) ++effect_monsters;
+            }
+        }
+        players_[1 - current_].life_points -= 500 * effect_monsters;
+        check_life_points(1 - current_);
+        recompute_terrain();
+        open_next_self_trigger();
+        return ActionError::None;
+    }
     if (gamble) {
         // Gamble: only while the rival holds 6+ cards and we hold 2 or less; toss, call (automatic), then
         // the card goes to the Graveyard.
@@ -673,7 +695,8 @@ std::vector<int> Duel::set_activatable(int player) const {
     for (int z = 0; z < 5; ++z) {
         const auto &slot = players_[player].spell_trap_zones[z];
         if (slot.has_value() && slot->face_down && !slot->set_this_turn &&
-            (is_continuous_trap(slot->id) || (slot->id == 1303 && gamble_ready(player)))) {
+            (is_continuous_trap(slot->id) || (slot->id == 1303 && gamble_ready(player)) ||
+             (slot->id == 1150 && ceasefire_ready()))) {
             zones.push_back(z);
         }
     }
@@ -1928,6 +1951,16 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
             }
             case OpKind::RevealAllFaceDown:
                 break;  // information only: no state change
+            case OpKind::RevealRivalFaceDown:
+                // Information only: no state change; the UI lists the rival's face-down cards.
+                log_activation(owner, 0, ActivationKind::Reveal, -1);
+                break;
+            case OpKind::FlipAllFaceDownMonsters: {
+                if (op.param == 1) {
+                    flip_face_down_monsters(1 << (1 - owner), true);
+                }
+                break;
+            }
             case OpKind::DestroyFaceUpTrap: {
                 int side = -1;
                 int zone = -1;
@@ -2128,6 +2161,37 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
         }
     }
     return revived_zone;
+}
+
+bool Duel::ceasefire_ready() const {
+    for (const auto &side : players_) {
+        for (const auto &slot : side.monster_zones) {
+            if (slot.has_value()) return true;
+        }
+    }
+    return false;
+}
+
+void Duel::flip_face_down_monsters(int sides, bool trigger_effects) {
+    for (int side = 0; side < 2; ++side) {
+        if ((sides & (1 << side)) == 0) continue;
+        for (int z = 0; z < 5; ++z) {
+            auto &slot = players_[side].monster_zones[z];
+            if (!slot.has_value() || !slot->face_down) continue;
+            slot->face_down = false;
+            slot->flipped_up = true;
+            recompute_terrain();
+            if (!trigger_effects || effects_ == nullptr) continue;
+            const CardEffect *effect = effects_->find(slot->id);
+            if (effect == nullptr || effect->timing != EffectTiming::OnFlipSelf) continue;
+            log_activation(side, slot->id, ActivationKind::Flip, z);
+            effect_zone_ = z;
+            effect_source_id_ = slot->id;
+            resolve_effect(side, *effect);
+            effect_zone_ = -1;
+            effect_source_id_ = 0;
+        }
+    }
 }
 
 bool Duel::gamble_ready(int player) const {

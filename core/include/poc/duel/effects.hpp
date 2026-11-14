@@ -395,6 +395,14 @@ enum class OpKind : std::uint8_t {
     //   you lose half of their total ATK; 2 = Goddess of Whim: right doubles this card's ATK for the
     //   turn, wrong halves it; 3 = Barrel Dragon: 3 tosses (no call), 2 Heads destroy a rival monster.
     CoinEffect,
+    // FlipAllFaceDownMonsters: every face-down monster is turned face-up. param 1 = Dark-Piercing Light
+    //   (the opponent's only; their Flip effects activate, resolved for each monster's controller);
+    //   param 2 = Ceasefire (both fields, Flip effects NOT activated, then 500 damage to the
+    //   opponent per Effect Monster on the field).
+    FlipAllFaceDownMonsters,
+    // RevealRivalFaceDown: Seal of the Ancients (after the 1000 LP cost): the controller sees every
+    //   face-down card of the opponent and nothing changes (logged as ActivationKind::Reveal).
+    RevealRivalFaceDown,
     // DoubleOwnAtk: Karate Man. Once per turn the ATK doubles (0x546470 case 0x458) and the
     //   card is destroyed at the end of the turn (0x54bdb0).
     DoubleOwnAtk,

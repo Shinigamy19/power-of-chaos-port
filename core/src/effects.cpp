@@ -105,6 +105,13 @@ EffectTable EffectTable::builtin() {
                         {{OpKind::BoostSelfOnFlip, 0, EffectTarget::Self}}});
     table.define(1307, {EffectTiming::OnFlipSelf,              // Bubonic Vermin
                         {{OpKind::SpecialSummonSameNameFromDeck, 3, EffectTarget::Self}}});
+    // Flip spells: Dark-Piercing Light flips the rival's monsters and triggers their Flip effects; Seal of the
+    // Ancients costs 1000 LP and only shows the rival's face-down cards (Ceasefire, a trap, is in duel.cpp).
+    table.define(349, {EffectTiming::Ignition,                 // Dark-Piercing Light
+                       {{OpKind::FlipAllFaceDownMonsters, 1, EffectTarget::Opponent}}});
+    table.define(1183, {EffectTiming::Ignition,                // Seal of the Ancients
+                        {{OpKind::DealDamage, 1000, EffectTarget::Self},
+                         {OpKind::RevealRivalFaceDown, 0, EffectTarget::Opponent}}});
     // Coin cards (field ignition, once per turn): the call is the activation's `choice`.
     table.define(15, {EffectTiming::OnFieldIgnition,           // Time Wizard
                       {{OpKind::CoinEffect, 1, EffectTarget::Self}}});

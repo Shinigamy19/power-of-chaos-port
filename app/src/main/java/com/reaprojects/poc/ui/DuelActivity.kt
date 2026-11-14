@@ -3423,13 +3423,25 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             val text = CoinPresenter.message(coins.map { it.zone }, hasCall = coins[0].cardId != CoinPresenter.BARREL_DRAGON)
             mainHandler.post { originalDialog.showMessage(text) {} }
         }
+        // Seal of the Ancients: show the rival's face-down cards (nothing changes on the field).
+        if (events.any { it is com.reaprojects.poc.audio.PocEvent.CardActivated && it.kind == "reveal" && it.side == 0 }) {
+            val st = state
+            if (st != null) {
+                val names = { id: Int -> catalogById[id]?.name ?: "#$id" }
+                val monsters = st.mon.getOrNull(1).orEmpty().filterNotNull().filter { it.down }.map { names(it.id) }
+                val spellTraps = st.st.getOrNull(1).orEmpty().filterNotNull().filter { it.down }.map { names(it.id) }
+                RevealPresenter.message(monsters, spellTraps)?.let { text ->
+                    mainHandler.post { originalDialog.showMessage(text) {} }
+                }
+            }
+        }
         // A deck shuffle is not a card activation: it has its own animation.
         events.filterIsInstance<com.reaprojects.poc.audio.PocEvent.CardActivated>()
             .firstOrNull { it.kind == "shuffle" }
             ?.let { startShuffleFx(it.side) }
         if (events.any {
                 it is com.reaprojects.poc.audio.PocEvent.SpellActivated ||
-                    (it is com.reaprojects.poc.audio.PocEvent.CardActivated && it.kind != "shuffle" && it.kind != "coin")
+                    (it is com.reaprojects.poc.audio.PocEvent.CardActivated && it.kind != "shuffle" && it.kind != "coin" && it.kind != "reveal")
             }) {
             activateFx.onActivated()
             mainHandler.removeCallbacks(activateFxTick)

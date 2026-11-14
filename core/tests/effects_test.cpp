@@ -4425,3 +4425,45 @@ TEST(gamble_draws_up_to_five_cards_on_a_right_call_and_skips_the_next_turn_on_a_
     }
     CHECK_EQ(skipped, 1);
 }
+
+// Dark-Piercing Light (349), Ceasefire (1150), Seal of the Ancients (1183).
+static Duel flip_up_duel(std::vector<CardInstance> own) {
+    Duel duel = relinquished_duel(std::move(own), {monster_with(500, Attribute::Earth, 4, 4, 450, 600),
+                                                   vanilla(9901, 1800, 1000)});
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_monster(hand_index(duel, 1, 500), {}), ActionError::None);  // Man-Eater Bug face-down
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    return duel;
+}
+
+TEST(dark_piercing_light_flips_the_rival_monsters_and_their_flip_effects_activate) {
+    Duel duel = flip_up_duel({spell(349), vanilla(9931, 1500, 1000)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9931), Position::Attack, {}), ActionError::None);
+    CHECK(duel.monster_slot(1, 0)->face_down);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 349)), ActionError::None);
+    CHECK(duel.monster_slot(1, 0).has_value());
+    CHECK(!duel.monster_slot(1, 0)->face_down);                        // Man-Eater Bug flipped up ...
+    CHECK(!duel.monster_slot(0, 0).has_value());                       // ... and destroyed my strongest monster
+}
+
+TEST(ceasefire_flips_every_face_down_monster_and_burns_500_per_effect_monster) {
+    Duel duel = flip_up_duel({trap(1150), vanilla(9931, 1500, 1000)});
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 1150)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_activatable(0), std::vector<int>{0});
+    CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);
+    CHECK(duel.monster_slot(1, 0).has_value());                        // flipped, its effect did NOT run
+    CHECK(!duel.monster_slot(1, 0)->face_down);
+    CHECK_EQ(duel.player(1).life_points, 8000 - 500);                  // one Effect Monster on the field
+    CHECK(duel.set_activatable(0).empty());                            // the trap went to the Graveyard
+}
+
+TEST(seal_of_the_ancients_costs_1000_life_points_and_logs_a_reveal) {
+    Duel duel = flip_up_duel({spell(1183)});
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1183)), ActionError::None);
+    CHECK_EQ(duel.player(0).life_points, 8000 - 1000);
+    CHECK(duel.monster_slot(1, 0)->face_down);                         // nothing changes on the field
+    CHECK(duel.activations().back().kind == Duel::ActivationKind::Reveal);
+    CHECK_EQ(duel.activations().back().player, 0);
+}
