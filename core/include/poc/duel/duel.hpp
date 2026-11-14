@@ -568,6 +568,11 @@ private:
     // The next coin results (0 = Heads, 1 = Tails) taken before the random stream; for tests and the
     // verification hooks, empty in a normal duel.
     std::vector<int> forced_coins_;
+    // Gamble: the player whose NEXT turn is skipped (consumed by begin_turn).
+    bool skip_next_turn_[2] = {false, false};
+    // Gamble's activation condition: the rival holds 6 or more cards, the owner 2 or less.
+    bool gamble_ready(int player) const;
+    void resolve_gamble(int player);
     int toss_coin(int owner, std::uint16_t source_id, int call);
     void apply_monster_lock(int owner, int side, int zone);
     // "The Deck is then shuffled" (exe action 0x60, handler 0x406710): the deck is shuffled when the

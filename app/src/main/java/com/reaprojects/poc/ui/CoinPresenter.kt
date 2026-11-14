@@ -11,6 +11,9 @@ package com.reaprojects.poc.ui
 object CoinPresenter {
     const val ACTION = "coin"
 
+    /** Barrel Dragon tosses three coins with no call; every other coin card reports a call. */
+    const val BARREL_DRAGON = 742
+
     /** Cards whose activation asks the player to call Heads or Tails. */
     val CALL_IDS = setOf(15, 428)
 

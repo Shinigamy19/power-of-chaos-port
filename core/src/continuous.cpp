@@ -19,6 +19,7 @@ Continuous continuous_kind(std::uint16_t card_id) {
         case 1038: return Continuous::MagicThorn;
         case 1045: return Continuous::RobbinGoblin;
         case 1151: return Continuous::LightOfIntervention;
+        case 1424: return Continuous::FairyBox;
         default: return Continuous::None;
     }
 }

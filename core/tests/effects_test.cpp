@@ -4343,3 +4343,85 @@ TEST(barrel_dragon_needs_two_heads_out_of_three_to_destroy_a_rival_monster) {
     CHECK_EQ(miss.activate_monster_effect(0), ActionError::None);
     CHECK(miss.monster_slot(1, 0).has_value());
 }
+
+// Jirai Gumo, Fairy Box and Gamble. The call is automatic, so each card is run with both coin results
+// from the same seed: exactly one of them matches the call.
+static bool last_coin_was_right(const Duel &duel) {
+    for (auto it = duel.activations().rbegin(); it != duel.activations().rend(); ++it) {
+        if (it->kind == Duel::ActivationKind::Coin) return (it->zone & 2) != 0;
+    }
+    return false;
+}
+
+TEST(jirai_gumo_halves_the_life_points_of_its_controller_on_a_wrong_call) {
+    int halved = 0;
+    for (int result = 0; result < 2; ++result) {
+        Duel duel = relinquished_duel({monster_with(366, Attribute::Earth, 4, 5, 2200, 100)},
+                                      {vanilla(9901, 1800, 1000)});
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 366), Position::Attack, {}), ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        duel.force_coin_results({result});
+        CHECK_EQ(duel.enter_battle(), ActionError::None);
+        CHECK_EQ(duel.attack(0, -1), ActionError::None);
+        const bool right = last_coin_was_right(duel);
+        CHECK_EQ(duel.player(0).life_points, right ? 8000 : 4000);
+        halved += right ? 0 : 1;
+    }
+    CHECK_EQ(halved, 1);
+}
+
+TEST(fairy_box_zeroes_the_attacker_on_a_right_call_and_costs_500_each_standby) {
+    int zeroed = 0;
+    for (int result = 0; result < 2; ++result) {
+        Duel duel = relinquished_duel({trap(1424), vanilla(9931, 800, 800)},
+                                      {vanilla(9906, 2000, 900)});
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 1424)), ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);  // the owner's Main Phase
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9906), Position::Attack, {}), ActionError::None);
+        duel.force_coin_results({result});
+        CHECK_EQ(duel.enter_battle(), ActionError::None);
+        CHECK_EQ(duel.attack(0, -1), ActionError::None);
+        const bool right = last_coin_was_right(duel);
+        CHECK_EQ(duel.player(0).life_points, right ? 8000 : 8000 - 2000);
+        zeroed += right ? 1 : 0;
+        // Back in the owner's turn the upkeep is paid.
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.player(0).life_points, (right ? 8000 : 6000) - 500);
+    }
+    CHECK_EQ(zeroed, 1);
+}
+
+TEST(gamble_draws_up_to_five_cards_on_a_right_call_and_skips_the_next_turn_on_a_wrong_one) {
+    int skipped = 0;
+    for (int result = 0; result < 2; ++result) {
+        Duel duel = relinquished_duel({trap(1303), spell(9990), vanilla(9931, 800, 800), spell(9991),
+                                       spell(9992), vanilla(9932, 800, 800)},
+                                      {});
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 1303)), ActionError::None);
+        CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 9990)), ActionError::None);
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9931), Position::Attack, {}), ActionError::None);
+        CHECK(duel.set_activatable(0).empty());                        // just set (and the hands do not fit yet)
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);                  // the rival's hand grows to 6
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9932), Position::Attack, {}), ActionError::None);
+        CHECK_EQ(duel.player(0).hand.size(), 2u);
+        duel.force_coin_results({result});
+        CHECK_EQ(duel.set_activatable(0), std::vector<int>{0});
+        CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);
+        CHECK(!duel.set_activatable(0).size());                        // used up: it went to the Graveyard
+        if (last_coin_was_right(duel)) {
+            CHECK_EQ(duel.player(0).hand.size(), 5u);
+        } else {
+            CHECK_EQ(duel.player(0).hand.size(), 2u);
+            CHECK_EQ(duel.end_turn(), ActionError::None);              // the rival's turn
+            CHECK_EQ(duel.end_turn(), ActionError::None);              // the owner's turn is skipped
+            CHECK_EQ(duel.current_player(), 1);
+            ++skipped;
+        }
+    }
+    CHECK_EQ(skipped, 1);
+}

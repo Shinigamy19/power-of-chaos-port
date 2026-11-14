@@ -3420,7 +3420,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val coins = events.filterIsInstance<com.reaprojects.poc.audio.PocEvent.CardActivated>()
             .filter { it.kind == "coin" }
         if (coins.isNotEmpty()) {
-            val text = CoinPresenter.message(coins.map { it.zone }, hasCall = coins[0].cardId in CoinPresenter.CALL_IDS)
+            val text = CoinPresenter.message(coins.map { it.zone }, hasCall = coins[0].cardId != CoinPresenter.BARREL_DRAGON)
             mainHandler.post { originalDialog.showMessage(text) {} }
         }
         // A deck shuffle is not a card activation: it has its own animation.

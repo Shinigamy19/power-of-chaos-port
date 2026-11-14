@@ -505,6 +505,16 @@ bool Duel::attack_blocked_by_continuous(int player, const CardInstance &attacker
 }
 
 void Duel::standby_effects(int player) {
+    // Fairy Box: 500 LP every own Standby Phase, destroyed when they cannot be paid.
+    for (auto &slot : players_[player].spell_trap_zones) {
+        if (!slot.has_value() || slot->face_down || continuous_kind(slot->id) != Continuous::FairyBox) continue;
+        if (players_[player].life_points > 500) {
+            players_[player].life_points -= 500;
+        } else {
+            players_[player].graveyard.push_back(*slot);
+            slot.reset();
+        }
+    }
     // Messenger of Peace: 100 LP every own Standby Phase, destroyed otherwise.
     for (auto &slot : players_[player].spell_trap_zones) {
         if (!slot.has_value() || slot->face_down ||
@@ -631,10 +641,23 @@ ActionError Duel::activate_continuous_trap(int zone) {
     if (phase_ != Phase::Main1 && phase_ != Phase::Main2) return ActionError::WrongPhase;
     if (zone < 0 || zone >= 5) return ActionError::InvalidTarget;
     auto &slot = players_[current_].spell_trap_zones[zone];
-    if (!slot.has_value() || !slot->face_down || !is_continuous_trap(slot->id)) {
+    const bool gamble = slot.has_value() && slot->id == 1303;
+    if (!slot.has_value() || !slot->face_down || (!is_continuous_trap(slot->id) && !gamble)) {
         return ActionError::NoEffect;
     }
     if (slot->set_this_turn) return ActionError::TrapJustSet;
+    if (gamble) {
+        // Gamble: only while the rival holds 6+ cards and we hold 2 or less; toss, call (automatic), then
+        // the card goes to the Graveyard.
+        if (!gamble_ready(current_)) return ActionError::NoEffect;
+        log_activation(current_, 1303, ActivationKind::Trap, zone);
+        players_[current_].graveyard.push_back(*slot);
+        slot.reset();
+        resolve_gamble(current_);
+        recompute_terrain();
+        open_next_self_trigger();
+        return ActionError::None;
+    }
     slot->face_down = false;
     slot->set_this_turn = false;
     log_activation(current_, slot->id, ActivationKind::Trap, zone);
@@ -650,7 +673,7 @@ std::vector<int> Duel::set_activatable(int player) const {
     for (int z = 0; z < 5; ++z) {
         const auto &slot = players_[player].spell_trap_zones[z];
         if (slot.has_value() && slot->face_down && !slot->set_this_turn &&
-            is_continuous_trap(slot->id)) {
+            (is_continuous_trap(slot->id) || (slot->id == 1303 && gamble_ready(player)))) {
             zones.push_back(z);
         }
     }
@@ -684,6 +707,13 @@ static std::vector<std::size_t> spirit_pool(const PlayerState &state, const Spir
 }
 
 void Duel::begin_turn() {
+    if (skip_next_turn_[current_]) {
+        // Gamble: this player's turn is skipped, the other one starts.
+        skip_next_turn_[current_] = false;
+        current_ = 1 - current_;
+        begin_turn();
+        return;
+    }
     battle_damage_shield_[0] = battle_damage_shield_[1] = false;
     battle_dead_[0].clear();
     battle_dead_[1].clear();
@@ -2100,6 +2130,20 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
     return revived_zone;
 }
 
+bool Duel::gamble_ready(int player) const {
+    return players_[1 - player].hand.size() >= 6 && players_[player].hand.size() <= 2;
+}
+
+void Duel::resolve_gamble(int player) {
+    std::uniform_int_distribution<int> pick(0, 1);
+    const int call = pick(rng_);
+    if (toss_coin(player, 1303, call) == call) {
+        while (players_[player].hand.size() < 5 && !over_) draw_or_lose(player);  // draw until 5 cards
+    } else {
+        skip_next_turn_[player] = true;  // skip your next turn
+    }
+}
+
 int Duel::toss_coin(int owner, std::uint16_t source_id, int call) {
     int result;
     if (!forced_coins_.empty()) {
@@ -3164,6 +3208,26 @@ ActionError Duel::attack(int my_zone, int opponent_zone) {
     ++attacks_this_turn_[current_];
     // ...Toll charges it and Gravekeeper's Servant mills the attacker's deck.
     if (continuous_active(Continuous::Toll)) players_[current_].life_points -= 500;
+    // Jirai Gumo: "when you attack with this card, toss a coin and call it": a wrong call halves
+    // the attacker's Life Points before the attack (the call is automatic in the port).
+    if (attacker_slot->id == 366) {
+        std::uniform_int_distribution<int> pick(0, 1);
+        const int call = pick(rng_);
+        if (toss_coin(current_, 366, call) != call) {
+            players_[current_].life_points -= players_[current_].life_points / 2;
+            check_life_points(current_);
+        }
+    }
+    // Fairy Box: each attack of the rival tosses a coin; a right call makes the attacker's ATK 0.
+    if (continuous_active_for(Continuous::FairyBox, target_player)) {
+        std::uniform_int_distribution<int> pick(0, 1);
+        const int call = pick(rng_);
+        if (toss_coin(target_player, 1424, call) == call) {
+            const int atk = attacker_slot->props.atk();
+            attacker_slot->props.atk_stored = 0;
+            attacker_slot->temp_atk -= atk;  // restored by the end-of-turn strip
+        }
+    }
     if (continuous_active_for(Continuous::GravekeepersServant, target_player) &&
         !players_[current_].deck.empty()) {
         players_[current_].graveyard.push_back(players_[current_].deck.front());

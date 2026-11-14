@@ -31,6 +31,7 @@ enum class Continuous : std::uint8_t {
     MagicThorn,           // 1038: 500 damage per card the opponent discards
     RobbinGoblin,         // 1045: battle damage makes the opponent discard a random card
     LightOfIntervention,  // 1151: monsters cannot be Set face-down
+    FairyBox,             // 1424: each rival attack tosses a coin; a right call makes its ATK 0; 500 LP per own Standby
 };
 
 Continuous continuous_kind(std::uint16_t card_id);
