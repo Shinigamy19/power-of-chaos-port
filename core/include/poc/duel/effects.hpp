@@ -389,6 +389,12 @@ enum class OpKind : std::uint8_t {
     // BoostSelfOnFlip: Slate Warrior. The flipped monster gets +500 ATK and DEF while it
     //   stays face-up (stat routine 0x546470 case 0x4e6).
     BoostSelfOnFlip,
+    // CoinEffect: a field ignition that tosses coins (once per turn, `choice` 0 = automatic call,
+    //   1 = Heads, 2 = Tails; exe actions 0xe0/0xe1, the effect is logged as ActivationKind::Coin).
+    //   param 1 = Time Wizard: a right call destroys the opponent's monsters, a wrong one your own and
+    //   you lose half of their total ATK; 2 = Goddess of Whim: right doubles this card's ATK for the
+    //   turn, wrong halves it; 3 = Barrel Dragon: 3 tosses (no call), 2 Heads destroy a rival monster.
+    CoinEffect,
     // DoubleOwnAtk: Karate Man. Once per turn the ATK doubles (0x546470 case 0x458) and the
     //   card is destroyed at the end of the turn (0x54bdb0).
     DoubleOwnAtk,

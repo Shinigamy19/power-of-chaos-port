@@ -1481,7 +1481,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 }
                 exitModes()
             }
-            else -> if (handleRitualRow(item.id) || handleRescueRow(item.id)) {
+            else -> if (handleRitualRow(item.id) || handleRescueRow(item.id) || handleCoinRow(item.id)) {
                 // a Tribute of a ritual spell
             } else if (item.id.startsWith("$ACTION_ACTIVATE_SET:")) {
                 controller.activateSet(item.id.substringAfterLast(':').toInt())
@@ -1635,6 +1635,14 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private fun onActivateMonsterClicked(zone: Int) {
         val st = state ?: return
         val count = st.canAct.monsterActivatable[zone] ?: return
+        if (st.mon.getOrNull(0)?.getOrNull(zone)?.id in CoinPresenter.CALL_IDS) {
+            // Time Wizard / Goddess of Whim: call Heads or Tails before the toss.
+            popupMonsterZone = -1
+            originalDialog.showMessage("Elige Cara o Cruz.") {
+                showPopup(FrameRect(300f, 240f, 480f, 360f), CoinPresenter.rows(zone))
+            }
+            return
+        }
         if (st.mon.getOrNull(0)?.getOrNull(zone)?.id in PickPresenter.EQUIP_RIVAL_IDS) {
             // Relinquished / Restrict: choose the rival monster to take as an equip.
             val targets = FieldPick.monsters(st, own = false)
@@ -1659,6 +1667,13 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             return
         }
         pickOfferedMonsters(zone, count, emptyList())
+    }
+
+    /** A popup row of the Heads/Tails call; true when [id] was one. */
+    private fun handleCoinRow(id: String): Boolean {
+        val (zone, call) = CoinPresenter.parse(id) ?: return false
+        controller.activateMonster(zone, CoinPresenter.choice(call))
+        return true
     }
 
     /** A popup row of the rescue chooser; true when [id] was one. */
@@ -3401,13 +3416,20 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         // traps, flip effects and GY self-triggers come from the native
         // activation log (CardActivated); hand spells keep the inferred
         // SpellActivated too. One flash per snapshot either way.
+        // The coin tosses of one batch (Time Wizard, Goddess of Whim, Barrel Dragon): one message.
+        val coins = events.filterIsInstance<com.reaprojects.poc.audio.PocEvent.CardActivated>()
+            .filter { it.kind == "coin" }
+        if (coins.isNotEmpty()) {
+            val text = CoinPresenter.message(coins.map { it.zone }, hasCall = coins[0].cardId in CoinPresenter.CALL_IDS)
+            mainHandler.post { originalDialog.showMessage(text) {} }
+        }
         // A deck shuffle is not a card activation: it has its own animation.
         events.filterIsInstance<com.reaprojects.poc.audio.PocEvent.CardActivated>()
             .firstOrNull { it.kind == "shuffle" }
             ?.let { startShuffleFx(it.side) }
         if (events.any {
                 it is com.reaprojects.poc.audio.PocEvent.SpellActivated ||
-                    (it is com.reaprojects.poc.audio.PocEvent.CardActivated && it.kind != "shuffle")
+                    (it is com.reaprojects.poc.audio.PocEvent.CardActivated && it.kind != "shuffle" && it.kind != "coin")
             }) {
             activateFx.onActivated()
             mainHandler.removeCallbacks(activateFxTick)

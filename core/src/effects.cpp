@@ -105,6 +105,13 @@ EffectTable EffectTable::builtin() {
                         {{OpKind::BoostSelfOnFlip, 0, EffectTarget::Self}}});
     table.define(1307, {EffectTiming::OnFlipSelf,              // Bubonic Vermin
                         {{OpKind::SpecialSummonSameNameFromDeck, 3, EffectTarget::Self}}});
+    // Coin cards (field ignition, once per turn): the call is the activation's `choice`.
+    table.define(15, {EffectTiming::OnFieldIgnition,           // Time Wizard
+                      {{OpKind::CoinEffect, 1, EffectTarget::Self}}});
+    table.define(428, {EffectTiming::OnFieldIgnition,          // Goddess of Whim
+                       {{OpKind::CoinEffect, 2, EffectTarget::Self}}});
+    table.define(742, {EffectTiming::OnFieldIgnition,          // Barrel Dragon
+                       {{OpKind::CoinEffect, 3, EffectTarget::Self}}});
     table.define(1255, {EffectTiming::OnFlipSelf,              // Electromagnetic Bagworm
                         {{OpKind::TakeControlOfStrongestOpponentMonster, 7, EffectTarget::Opponent}}});
     table.define(1256, {EffectTiming::OnFlipSelf,              // Rigras Leever

@@ -791,6 +791,7 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
             case Duel::ActivationKind::Flip: kind = "flip"; break;
             case Duel::ActivationKind::Self: kind = "self"; break;
             case Duel::ActivationKind::Shuffle: kind = "shuffle"; break;
+            case Duel::ActivationKind::Coin: kind = "coin"; break;
             default: break;
         }
         if (i > 0) json += ",";

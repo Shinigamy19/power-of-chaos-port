@@ -4277,3 +4277,69 @@ TEST(a_search_that_takes_a_card_from_the_deck_logs_the_shuffle_animation) {
     CHECK(logged);
     CHECK_EQ(duel.player(0).deck.size() + 1, deck_before);  // the ritual spell moved to the hand
 }
+
+// Coin cards: Time Wizard (15), Goddess of Whim (428), Barrel Dragon (742).
+static Duel coin_duel(CardInstance coin_monster) {
+    Duel duel = relinquished_duel({coin_monster, vanilla(9930, 1000, 1000)},
+                                  {vanilla(9901, 1800, 1000), vanilla(9906, 2000, 900)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, coin_monster.id), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9901), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    return duel;
+}
+
+TEST(time_wizard_destroys_the_rival_monsters_on_a_right_call) {
+    Duel duel = coin_duel(monster_with(15, Attribute::Light, 2, 11, 500, 400));
+    CHECK_EQ(duel.monster_activatable(0), (std::vector<std::pair<int, int>>{{0, 0}}));
+    duel.force_coin_results({0});                                   // Heads
+    CHECK_EQ(duel.activate_monster_effect(0, 1), ActionError::None);  // call Heads
+    CHECK(!duel.monster_slot(1, 0).has_value());
+    CHECK(duel.monster_slot(0, 0).has_value());
+    CHECK_EQ(duel.player(0).life_points, 8000);
+    const auto &coin = duel.activations().back();
+    CHECK(coin.kind == Duel::ActivationKind::Coin);
+    CHECK_EQ(coin.zone, 0 + 2);                                      // Heads, called right
+    CHECK(duel.monster_activatable(0).empty());                      // once per turn
+    CHECK_EQ(duel.activate_monster_effect(0, 1), ActionError::NoEffect);
+}
+
+TEST(time_wizard_destroys_its_own_monsters_and_costs_half_their_atk_on_a_wrong_call) {
+    Duel duel = coin_duel(monster_with(15, Attribute::Light, 2, 11, 500, 400));
+    duel.force_coin_results({0});                                   // Heads
+    CHECK_EQ(duel.activate_monster_effect(0, 2), ActionError::None);  // call Tails
+    CHECK(!duel.monster_slot(0, 0).has_value());                     // Time Wizard itself dies too
+    CHECK(duel.monster_slot(1, 0).has_value());
+    CHECK_EQ(duel.player(0).life_points, 8000 - 500 / 2);
+    CHECK_EQ(duel.activations().back().zone, 0);                     // Heads, called wrong
+    Duel fresh = coin_duel(monster_with(15, Attribute::Light, 2, 11, 500, 400));
+    CHECK_EQ(fresh.activate_monster_effect(0, 3), ActionError::InvalidTarget);  // only 0, 1, 2
+    CHECK(fresh.monster_slot(0, 0).has_value());                                // a refusal changes nothing
+}
+
+TEST(goddess_of_whim_doubles_or_halves_its_atk_for_the_turn) {
+    Duel right = coin_duel(monster_with(428, Attribute::Light, 3, 5, 950, 700));
+    right.force_coin_results({1});                                  // Tails
+    CHECK_EQ(right.activate_monster_effect(0, 2), ActionError::None);  // call Tails
+    CHECK_EQ(right.monster_slot(0, 0)->props.atk(), 1900);
+    CHECK_EQ(right.end_turn(), ActionError::None);                   // the bonus ends with the turn
+    CHECK_EQ(right.monster_slot(0, 0)->props.atk(), 950);
+    Duel wrong = coin_duel(monster_with(428, Attribute::Light, 3, 5, 950, 700));
+    wrong.force_coin_results({1});
+    CHECK_EQ(wrong.activate_monster_effect(0, 1), ActionError::None);  // call Heads
+    CHECK_EQ(wrong.monster_slot(0, 0)->props.atk(), 480);               // 950 halved (475 -> 48 steps of 10)
+}
+
+TEST(barrel_dragon_needs_two_heads_out_of_three_to_destroy_a_rival_monster) {
+    Duel hit = coin_duel(monster_with(742, Attribute::Dark, 4, 1, 2600, 2200));
+    hit.force_coin_results({0, 1, 0});                              // 2 Heads
+    CHECK_EQ(hit.activate_monster_effect(0), ActionError::None);
+    CHECK(!hit.monster_slot(1, 0).has_value());
+    int tosses = 0;
+    for (const auto &a : hit.activations()) tosses += a.kind == Duel::ActivationKind::Coin ? 1 : 0;
+    CHECK_EQ(tosses, 3);
+    Duel miss = coin_duel(monster_with(742, Attribute::Dark, 4, 1, 2600, 2200));
+    miss.force_coin_results({1, 1, 0});                             // 1 Head
+    CHECK_EQ(miss.activate_monster_effect(0), ActionError::None);
+    CHECK(miss.monster_slot(1, 0).has_value());
+}

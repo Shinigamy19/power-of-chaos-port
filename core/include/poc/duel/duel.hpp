@@ -272,7 +272,7 @@ public:
     // resolution order, so the UI can play one activation FX per entry
     // even when a whole AI turn runs inside a single native call. `seq`
     // grows monotonically; only the last kMaxActivations entries are kept.
-    enum class ActivationKind : std::uint8_t { Spell, Trap, Flip, Self, Shuffle };
+    enum class ActivationKind : std::uint8_t { Spell, Trap, Flip, Self, Shuffle, Coin };
     struct Activation {
         std::uint32_t seq{0};
         int player{-1};
@@ -460,6 +460,8 @@ public:
     // still in `player`'s graveyard, oldest first; `activate_monster_effect`'s
     // choice 1 + i names one of them (0 = the last).
     std::vector<std::uint16_t> rescue_candidates(int player) const;
+    // Verification hook: the next coin tosses give these results (0 = Heads, 1 = Tails).
+    void force_coin_results(const std::vector<int> &results) { forced_coins_ = results; }
     // The rival monster the source in (side, zone) holds as an equip, or nullptr.
     const CardInstance *held_monster(int side, int zone) const;
 
@@ -563,6 +565,10 @@ private:
     // Ids of each side's monsters destroyed in battle during the current turn
     // (the pool of the rescue monsters); cleared when a turn begins.
     std::vector<std::uint16_t> battle_dead_[2];
+    // The next coin results (0 = Heads, 1 = Tails) taken before the random stream; for tests and the
+    // verification hooks, empty in a normal duel.
+    std::vector<int> forced_coins_;
+    int toss_coin(int owner, std::uint16_t source_id, int call);
     void apply_monster_lock(int owner, int side, int zone);
     // "The Deck is then shuffled" (exe action 0x60, handler 0x406710): the deck is shuffled when the
     // config allows it and the shuffle animation is logged for the UI (ActivationKind::Shuffle).

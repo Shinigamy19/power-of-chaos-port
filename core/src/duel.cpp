@@ -545,6 +545,11 @@ ActionError Duel::activate_monster_effect(int zone, int choice) {
     }
     const bool rescue = !effect->ops.empty() && effect->ops.front().kind == OpKind::RescueBattleDead;
     const bool equip_rival = !effect->ops.empty() && effect->ops.front().kind == OpKind::EquipRivalMonster;
+    const bool coin = !effect->ops.empty() && effect->ops.front().kind == OpKind::CoinEffect;
+    if (coin) {
+        if (source->effect_used_this_turn) return ActionError::NoEffect;  // once per turn
+        if (choice < 0 || choice > 2) return ActionError::InvalidTarget;  // 0 auto, 1 Heads, 2 Tails
+    }
     if (!effect->ops.empty() && effect->ops.front().kind == OpKind::DoubleOwnAtk &&
         source->effect_used_this_turn) {
         return ActionError::NoEffect;  // once per turn (flag 0x1000, precondition 0x552610)
@@ -566,7 +571,7 @@ ActionError Duel::activate_monster_effect(int zone, int choice) {
         static_cast<std::size_t>(choice) > rescue_candidates(current_).size()) {
         return ActionError::InvalidTarget;
     }
-    if (choice != 0 && !rescue && !equip_rival) {
+    if (choice != 0 && !rescue && !equip_rival && !coin) {
         const std::uint32_t mask = static_cast<std::uint32_t>(choice - 1);
         int present = 0;
         int bits = 0;
@@ -604,6 +609,10 @@ std::vector<std::pair<int, int>> Duel::monster_activatable(int player) const {
             continue;
         }
         if (!effect->ops.empty() && effect->ops.front().kind == OpKind::DoubleOwnAtk &&
+            slot->effect_used_this_turn) {
+            continue;
+        }
+        if (!effect->ops.empty() && effect->ops.front().kind == OpKind::CoinEffect &&
             slot->effect_used_this_turn) {
             continue;
         }
@@ -1725,6 +1734,63 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 sweep_circles();  // equips of the taken monster leave; stats are recomputed
                 break;
             }
+            case OpKind::CoinEffect: {
+                auto &source = players_[owner].monster_zones[effect_zone_ < 0 ? 0 : effect_zone_];
+                if (effect_zone_ < 0 || !source.has_value() || source->effect_used_this_turn) break;
+                source->effect_used_this_turn = true;
+                const std::uint16_t source_id = source->id;
+                const int source_zone = effect_zone_;
+                if (op.param == 3) {
+                    // Barrel Dragon: three tosses, no call; 2 Heads destroy a rival monster.
+                    int heads = 0;
+                    for (int i = 0; i < 3; ++i) heads += toss_coin(owner, source_id, -1) == 0 ? 1 : 0;
+                    if (heads >= 2) {
+                        int best = -1;
+                        for (int z = 0; z < 5; ++z) {
+                            const auto &slot = players_[1 - owner].monster_zones[z];
+                            if (slot.has_value() && (best < 0 || slot->props.atk() >
+                                                                     players_[1 - owner].monster_zones[best]->props.atk())) {
+                                best = z;
+                            }
+                        }
+                        if (best >= 0) destroy_monster(1 - owner, best);
+                    }
+                    break;
+                }
+                // Time Wizard / Goddess of Whim: the player calls Heads or Tails.
+                int call = effect_choice_ - 1;
+                if (call < 0) {
+                    std::uniform_int_distribution<int> pick(0, 1);
+                    call = pick(rng_);
+                }
+                const bool right = toss_coin(owner, source_id, call) == call;
+                if (op.param == 1) {
+                    if (right) {
+                        for (int z = 0; z < 5; ++z) {
+                            if (players_[1 - owner].monster_zones[z].has_value()) destroy_monster(1 - owner, z);
+                        }
+                    } else {
+                        int total = 0;
+                        for (int z = 0; z < 5; ++z) {
+                            if (!players_[owner].monster_zones[z].has_value()) continue;
+                            total += players_[owner].monster_zones[z]->props.atk();
+                            destroy_monster(owner, z);
+                        }
+                        players_[owner].life_points -= total / 2;
+                        check_life_points(owner);
+                    }
+                } else if (op.param == 2) {
+                    auto &whim = players_[owner].monster_zones[source_zone];
+                    if (whim.has_value()) {
+                        const int atk = whim->props.atk();
+                        const int bonus = right ? atk : -(atk / 2);
+                        whim->props.atk_stored = static_cast<std::uint16_t>(
+                            std::max(0, static_cast<int>(whim->props.atk_stored) + bonus / 10));
+                        whim->temp_atk += bonus;  // undone at the end of the turn
+                    }
+                }
+                break;
+            }
             case OpKind::ChangeRivalPosition: {
                 const int side = 1 - owner;
                 int zone = effect_choice_ != 0 ? effect_choice_ - 1 : -1;
@@ -2032,6 +2098,20 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
         }
     }
     return revived_zone;
+}
+
+int Duel::toss_coin(int owner, std::uint16_t source_id, int call) {
+    int result;
+    if (!forced_coins_.empty()) {
+        result = forced_coins_.front() & 1;
+        forced_coins_.erase(forced_coins_.begin());
+    } else {
+        std::uniform_int_distribution<int> pick(0, 1);
+        result = pick(rng_);
+    }
+    // zone = result (0 Heads, 1 Tails) + 2 when the call was right (call < 0: no call, Barrel Dragon).
+    log_activation(owner, source_id, ActivationKind::Coin, result + ((call >= 0 && call == result) ? 2 : 0));
+    return result;
 }
 
 void Duel::shuffle_after_effect(int player) {
