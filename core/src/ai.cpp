@@ -19,6 +19,7 @@ constexpr std::uint16_t kPotOfGreed = 1010;
 constexpr std::uint16_t kDarkHole = 335;
 constexpr std::uint16_t kRaigeki = 336;
 constexpr std::uint16_t kMonsterReborn = 1008;
+constexpr std::uint16_t kPrematureBurial = 1160;
 constexpr std::uint16_t kFusionSage = 1040;  // documented gap: never activated
 // T4b-2 era staples (real ids).
 constexpr std::uint16_t kSwordsOfRevealingLight = 347;
@@ -157,10 +158,15 @@ DuelAI::DuelAI(std::uint16_t player, AIConfig config)
 }
 
 void DuelAI::note(ActionError error) {
-    if (error != ActionError::None) ++errors_;
+    if (error != ActionError::None) {
+        ++errors_;
+        return;
+    }
+    if (beat_sink_ && beat_duel_ != nullptr) beat_sink_(*beat_duel_);
 }
 
 int DuelAI::run_turn(Duel &duel) {
+    beat_duel_ = &duel;
     if (duel.over()) return 0;
     if (duel.current_player() != static_cast<int>(seat_) ||
         duel.trigger_window_open()) {
@@ -301,8 +307,20 @@ int DuelAI::activate_spells(Duel &duel) {
                 activate = duel.can_activate_effect(seat_, card.id);
             } else if (const EquipRule *equip = find_equip(card.id)) {
                 // Equip spells: the OWN monster that gains the most (strongest
-                // first); never worth it on a net loss or onto the rival.
-                if (equip->atk + equip->def > 0) {
+                // first); never worth it on a net loss or onto the rival. The
+                // dynamic equips carry no fixed points in the table: United We
+                // Stand and Mage Power always add something to our own monster
+                // (at least the zone the equip itself occupies), while
+                // Megamorph only helps while we trail on LP - ahead it halves
+                // the ATK, which is exactly the net loss to refuse.
+                bool worth = equip->atk + equip->def > 0;
+                if (equip->bonus == EquipBonus::PerFaceUpMonster ||
+                    equip->bonus == EquipBonus::PerSpellTrapZone) {
+                    worth = true;
+                } else if (equip->bonus == EquipBonus::Megamorph) {
+                    worth = duel.player(seat_).life_points < duel.player(1 - seat_).life_points;
+                }
+                if (worth) {
                     int best_atk = -1;
                     for (const int code : duel.equip_targets(seat_, card.id)) {
                         if (code > 5) continue;  // rival side
@@ -342,6 +360,15 @@ int DuelAI::activate_spells(Duel &duel) {
                     break;
                 case kMonsterReborn:
                     activate = graveyard_has_monster(duel, seat_) &&
+                               has_free_monster_zone(duel, seat_);
+                    break;
+                case kPrematureBurial:
+                    // D11 (1160): the revival the Reborn rule above already
+                    // proves worth playing, plus the card's own gate - the
+                    // original only offers it ABOVE 800 LP (FUN_005540d0),
+                    // and the AI never pays a cost it cannot afford.
+                    activate = duel.player(seat_).life_points > 800 &&
+                               graveyard_has_monster(duel, seat_) &&
                                has_free_monster_zone(duel, seat_);
                     break;
                 case kSwordsOfRevealingLight:
@@ -716,6 +743,7 @@ int DuelAI::battle_phase(Duel &duel) {
 }
 
 int DuelAI::respond_window(Duel &duel) {
+    beat_duel_ = &duel;
     const std::optional<Duel::TriggerWindowInfo> info = duel.trigger_window();
     if (!info.has_value() || info->owner != static_cast<int>(seat_)) {
         ++errors_;  // caller precondition: route only our own windows

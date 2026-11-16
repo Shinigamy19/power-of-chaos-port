@@ -129,6 +129,13 @@ abstract class EngineBridge {
     /** Drives the seat-1 AI through one (re-entrant) turn; returns the AI error count delta. */
     abstract fun aiRunTurn(handle: Long): Int
 
+    /**
+     * Pacing: plays the same rival turn as [aiRunTurn] but returns one parsed [stateJson] snapshot per
+     * engine action the AI applied (the last is the state the turn ended in), so the host can replay the
+     * turn with the original's pauses. null when the engine cannot (fakes, PvP handles): use [aiRunTurn].
+     */
+    open fun aiRunTurnBeats(handle: Long): List<DuelState>? = null
+
     /** Lets the seat-1 AI answer an open trigger window it owns; returns the AI error count delta. */
     abstract fun aiRespondWindow(handle: Long): Int
 

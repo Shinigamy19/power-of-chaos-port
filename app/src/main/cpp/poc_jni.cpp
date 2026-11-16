@@ -1064,6 +1064,38 @@ Java_com_reaprojects_poc_engine_NativeEngine_aiRunTurn(JNIEnv *env, jobject /* t
     return bundle.ais[1]->errors() - before;
 }
 
+// Pacing: plays the same turn as aiRunTurn but returns one state snapshot (the stateJson schema, seat-0
+// view) per engine action the AI applied, in order, the last one being the state the turn ended in.
+// null for a handle without a seat-1 AI. The engine does not wait: the host replays the snapshots.
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_com_reaprojects_poc_engine_NativeEngine_aiRunTurnBeatsNative(JNIEnv *env, jobject /* this */,
+                                                                  jlong handle) {
+    std::vector<std::string> beats;
+    {
+        std::lock_guard<std::mutex> guard(g_lock);
+        const auto it = g_duels.find(handle);
+        if (it == g_duels.end()) return nullptr;
+        DuelHandle &bundle = *it->second;
+        if (!bundle.ais[1]) return nullptr;  // PvP handle: the rival is a human
+        bundle.ais[1]->set_beat_sink([&beats](const Duel &duel) {
+            std::string json;
+            json.reserve(1024);
+            append_state_json(json, duel, 0, false);
+            beats.push_back(std::move(json));
+        });
+        bundle.ais[1]->run_turn(*bundle.duel);
+        bundle.ais[1]->set_beat_sink(nullptr);
+    }
+    jclass string_class = env->FindClass("java/lang/String");
+    jobjectArray out = env->NewObjectArray(static_cast<jsize>(beats.size()), string_class, nullptr);
+    for (std::size_t i = 0; i < beats.size(); ++i) {
+        jstring text = env->NewStringUTF(beats[i].c_str());
+        env->SetObjectArrayElement(out, static_cast<jsize>(i), text);
+        env->DeleteLocalRef(text);
+    }
+    return out;
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_com_reaprojects_poc_engine_NativeEngine_aiRespondWindow(JNIEnv *env, jobject /* this */,
                                                              jlong handle) {

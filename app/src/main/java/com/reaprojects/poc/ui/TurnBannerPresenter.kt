@@ -116,7 +116,7 @@ class TurnBannerPresenter(
 
     companion object {
         /** Banner dwell (parent: ~1.2 s, comparable to the phase banner). */
-        const val BANNER_MS = 1200L
+        const val BANNER_MS = 1500L
 
         /** One palette step (measured ~1 frame at 30fps). */
         const val CYCLE_STEP_MS = 90L

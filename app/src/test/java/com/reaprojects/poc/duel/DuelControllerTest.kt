@@ -47,6 +47,8 @@ class DuelControllerTest {
         demoEvents.clear()
     }
 
+    private val pauses = mutableListOf<Long>()
+
     private fun newController(
         playerDeckIds: IntArray? = null,
         playerFusionIds: IntArray = IntArray(0),
@@ -69,6 +71,7 @@ class DuelControllerTest {
         fullDeck = fullDeck,
         startingPlayer = startingPlayer,
         shuffleDeck = shuffleDeck,
+        pause = { pauses += it },
         collectionHandle = 99L,
         onPersistCollection = { persisted.add(it) },
         executor = directExecutor,
@@ -142,6 +145,31 @@ class DuelControllerTest {
         // The published AI-turn state lets the UI show the opponent overlay.
         assertEquals(1, published[1].current)
         assertEquals(0, published[2].current)
+    }
+
+    @Test
+    fun `the rival turn is replayed from the engine snapshots with pauses`() {
+        val before = state(current = 0)
+        val start = state(current = 1)
+        val placed = start.copy(hand = listOf(listOf(1, 2), emptyList()))
+        val afterAi = state(current = 0, deck = listOf(25, 30))
+        fake.states.addAll(listOf(before, start, afterAi))
+        fake.beatsResult = listOf(placed, afterAi)
+
+        val controller = newController()
+        controller.start()
+        controller.endTurn()
+
+        assertEquals(0, fake.aiRunTurnCalls)  // the paced path replaced the plain call
+        assertEquals(1, fake.aiRunTurnBeatsCalls)
+        // before, then draw / standby / main1 / the placed state / End Phase copy, then the final state.
+        assertEquals(
+            listOf("main1", "draw", "standby", "main1", "main1", "end", "main1"),
+            published.map { it.phase },
+        )
+        assertEquals(afterAi, published.last())
+        assertEquals(published.size - 2, pauses.size)  // one pause per replayed step, none for the final state
+        assertTrue(pauses.sum() > 5000L)
     }
 
     @Test

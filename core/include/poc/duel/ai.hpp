@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <random>
 
 #include "poc/duel/duel.hpp"
@@ -220,6 +221,13 @@ public:
     // The effective level (post-clamp) - exposed for tests/UI.
     int level() const { return config_.level; }
 
+    // Pacing hook: when set, it is called after EVERY engine action the AI applies successfully
+    // (summon, set, activation, attack, phase change, end of turn), with the duel as it stands right
+    // after that action. A host uses it to snapshot the turn action by action and replay it with the
+    // original's pauses; the engine itself never waits.
+    using BeatSink = std::function<void(const Duel &)>;
+    void set_beat_sink(BeatSink sink) { beat_sink_ = std::move(sink); }
+
 private:
     int main_phase(Duel &duel);
     // T4b-3: flip-summons our own legal set monsters with OnFlipSelf
@@ -240,6 +248,8 @@ private:
     AIConfig config_;
     std::mt19937 rng_;
     int errors_{0};
+    BeatSink beat_sink_;
+    const Duel *beat_duel_{nullptr};  // the duel of the running run_turn / respond_window call
 };
 
 }  // namespace poc::duel

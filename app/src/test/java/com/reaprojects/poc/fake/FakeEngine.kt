@@ -138,6 +138,15 @@ class FakeEngine : EngineBridge() {
         return 0
     }
 
+    /** Per-action snapshots the pacing path replays; null = the engine cannot (the plain path runs). */
+    var beatsResult: List<DuelState>? = null
+    var aiRunTurnBeatsCalls = 0
+
+    override fun aiRunTurnBeats(handle: Long): List<DuelState>? {
+        aiRunTurnBeatsCalls++
+        return beatsResult
+    }
+
     override fun aiRespondWindow(handle: Long): Int {
         aiRespondWindowCalls++
         return 0

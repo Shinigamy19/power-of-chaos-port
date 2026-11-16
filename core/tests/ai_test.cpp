@@ -2176,3 +2176,33 @@ TEST(ai_keeps_change_of_heart_when_it_is_not_outgunned) {
     // A 400 monster is not worth the card when the AI can summon a 1000.
     CHECK(!graveyard_has(duel, 0, kChangeOfHeart));
 }
+
+// Pacing hook: one beat per applied action, the last one being the end of the turn.
+TEST(ai_beat_sink_fires_once_per_applied_action_and_ends_with_the_turn_change) {
+    Duel duel = make_duel(deck_with(uniform_deck(1, 37, 1400, 1000), {vanilla(9100, 800, 600)}),
+                          uniform_deck(2, 40, 1000, 1000));
+    DuelAI ai(0, AIConfig{2, 42});
+    int beats = 0;
+    int last_current = -1;
+    ai.set_beat_sink([&](const Duel &d) {
+        ++beats;
+        last_current = d.current_player();
+    });
+    const int actions = ai.run_turn(duel);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(beats >= 2);              // at least the summon/set and the end of the turn
+    CHECK_EQ(beats, actions);       // every counted action beats exactly once
+    CHECK_EQ(last_current, 1);      // the final beat is the turn handed to the other seat
+}
+
+TEST(ai_without_a_beat_sink_plays_the_same_turn) {
+    Duel with = make_duel(deck_with(uniform_deck(1, 37, 1400, 1000), {vanilla(9100, 800, 600)}),
+                          uniform_deck(2, 40, 1000, 1000));
+    Duel without = make_duel(deck_with(uniform_deck(1, 37, 1400, 1000), {vanilla(9100, 800, 600)}),
+                             uniform_deck(2, 40, 1000, 1000));
+    DuelAI a(0, AIConfig{2, 42});
+    DuelAI b(0, AIConfig{2, 42});
+    a.set_beat_sink([](const Duel &) {});
+    CHECK_EQ(a.run_turn(with), b.run_turn(without));
+    CHECK_EQ(field_has(with, 0, 9100), field_has(without, 0, 9100));
+}

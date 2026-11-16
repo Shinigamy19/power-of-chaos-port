@@ -64,6 +64,11 @@ object NativeEngine : EngineBridge() {
 
     external override fun aiRunTurn(handle: Long): Int
 
+    external fun aiRunTurnBeatsNative(handle: Long): Array<String>?
+
+    override fun aiRunTurnBeats(handle: Long): List<DuelState>? =
+        aiRunTurnBeatsNative(handle)?.map { DuelState.parse(it) }
+
     external override fun aiRespondWindow(handle: Long): Int
 
     external override fun aiStep(handle: Long): Int

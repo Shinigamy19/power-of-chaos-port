@@ -65,6 +65,8 @@ class DuelController(
     private val demoStepCap: Int = DemoRunner.DEFAULT_STEP_CAP,
     /** Called once when a live duel ends: true when the player won (draws and losses are false). */
     private val onResult: (Boolean) -> Unit = {},
+    /** Real-time pause between the rival's published turn steps; tests inject a recorder. */
+    private val pause: (Long) -> Unit = RivalPacing::sleep,
 ) : DuelSession {
 
     /**
@@ -185,6 +187,9 @@ class DuelController(
         pump()
     }
 
+    /** True while the rival's current turn has already played its Draw/Standby/Main 1 opening. */
+    private var rivalTurnOpened = false
+
     /** Drives the duel forward until it ends or waits for the player. */
     private fun pump() {
         repeat(MAX_PUMP_STEPS) {
@@ -212,10 +217,23 @@ class DuelController(
                     return
                 }
                 state.current == OPPONENT -> {
-                    publish(state)  // lets the UI show the opponent-turn overlay
-                    engine.aiRunTurn(handle)
+                    val beats = engine.aiRunTurnBeats(handle)
+                    if (beats == null) {
+                        publish(state)  // lets the UI show the opponent-turn overlay
+                        engine.aiRunTurn(handle)
+                    } else {
+                        // The engine already played the turn; replay it action by action with the
+                        // original's pauses (the final state is published by the next iteration).
+                        val opening = !rivalTurnOpened
+                        rivalTurnOpened = true
+                        for (step in RivalPacing.plan(state, beats, opening)) {
+                            publish(step.state)
+                            pause(step.holdMs)
+                        }
+                    }
                 }
                 else -> {
+                    rivalTurnOpened = false
                     publish(state)
                     return
                 }
