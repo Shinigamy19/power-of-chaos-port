@@ -461,8 +461,10 @@ class DuelView(
                 run {
                     state.mon[player].getOrNull(zone)?.let { mon ->
                         val slot = DuelFrame.zoneRect(player, zone, monsterRow = true)
-                        val def = !mon.down && mon.pos == "def"
-                        val withStats = !mon.down
+                        // A face-down monster is in defense, so it lies horizontal too; its ATK/DEF line
+                        // shows only to its owner (original footage `12-44-46`, 8.0 s).
+                        val def = mon.pos == "def"
+                        val withStats = !mon.down || player == 0
                         val target = if (def) DuelFrame.zoneCardRotatedRect(slot, withStats)
                         else DuelFrame.zoneCardRect(slot, withStats)
                         // T53: a flipping card shows the face the animation is

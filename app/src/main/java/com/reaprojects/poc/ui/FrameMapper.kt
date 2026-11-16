@@ -359,11 +359,21 @@ object DuelFrame {
         return FrameRect(left, bottom - ZONE_CARD_HEIGHT, left + ZONE_CARD_WIDTH, bottom)
     }
 
-    /** Defense position rotates the same native sprite into a 72x50 box. */
+    /**
+     * Defense position rotates the same native sprite into a 72x50 box about the SAME centre as the
+     * upright sprite. Measured on `12-44-46` at 8.0 s (a face-down defense monster, 1.8 video px per
+     * frame px): the horizontal card spans slot.top + 17.8 .. + 64.4 with the stats lane below it,
+     * i.e. centred 52..55 px above the slot bottom; bottom-aligning it like the upright sprite put it
+     * about 14 px too low.
+     */
     fun zoneCardRotatedRect(slot: FrameRect, withStats: Boolean): FrameRect {
         val bottom = if (withStats) slot.bottom - ZONE_CARD_STATS_GAP else slot.bottom - ZONE_CARD_GAP
-        val left = (slot.left + slot.right) / 2f - ZONE_CARD_HEIGHT / 2f
-        return FrameRect(left, bottom - ZONE_CARD_WIDTH, left + ZONE_CARD_HEIGHT, bottom)
+        val centreX = (slot.left + slot.right) / 2f
+        val centreY = bottom - ZONE_CARD_HEIGHT / 2f
+        return FrameRect(
+            centreX - ZONE_CARD_HEIGHT / 2f, centreY - ZONE_CARD_WIDTH / 2f,
+            centreX + ZONE_CARD_HEIGHT / 2f, centreY + ZONE_CARD_WIDTH / 2f,
+        )
     }
 
     /**

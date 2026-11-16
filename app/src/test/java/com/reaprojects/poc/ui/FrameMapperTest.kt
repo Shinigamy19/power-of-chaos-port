@@ -166,11 +166,12 @@ class FrameMapperTest {
         assertEquals(424f, stCard.top, eps)
         assertEquals(496f, stCard.bottom, eps)
         assertEquals(50f, stCard.width, eps)
-        // Defense rotates the same native sprite into a 72x50 box.
+        // Defense rotates the same native sprite into a 72x50 box about the upright sprite's centre.
         val defCard = DuelFrame.zoneCardRotatedRect(st, withStats = false)
         assertEquals(72f, defCard.width, eps)
         assertEquals(50f, defCard.height, eps)
-        assertEquals(496f, defCard.bottom, eps)
+        assertEquals((stCard.top + stCard.bottom) / 2f, (defCard.top + defCard.bottom) / 2f, eps)
+        assertEquals((stCard.left + stCard.right) / 2f, (defCard.left + defCard.right) / 2f, eps)
         // T30: ATK/DEF glyph line - 7x12 glyph boxes anchored at
         // top = slot.bottom - 11 (measured ink 393..402, slot bottom
         // 403) and the MEASURED cluster offsets from the slot X centre
