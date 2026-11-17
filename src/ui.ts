@@ -3,7 +3,8 @@
 // Si un asset no cargó, dibuja un fallback vectorial para que el duelo siga jugable.
 // Superficie disjunta de Android.
 import {
-  DuelState, newDuel, PHASES, nextPhase, attack, normalSummon, setMonster, setSpellTrap,
+  DuelState, newDuel, PHASES, nextPhase, attack, cardAtk, cardDef, canAttackNow,
+  normalSummon, setMonster, setSpellTrap,
   changeBattlePosition, duelResult, pendingTriggers, resolveTriggerWindow,
   activateSetTrap, activateSelfTrigger,
   activateHandSpell, activateMonsterEffect, activateContinuousTrap,
@@ -108,6 +109,8 @@ export interface UI {
   hoveredCardId: number | null;
   inspectedId: number | null;
   inspectedOwner: Game | null;
+  /** Zona de la carta inspeccionada: 'field' ⇒ el panel muestra stats efectivos (T34). */
+  inspectedZone: 'hand' | 'field' | 'st' | 'other' | null;
   selectedGame: Game | null;
   hoveredGame: Game | null;
   hoveredDuelar: boolean;
@@ -175,7 +178,7 @@ export function createUI(canvas: HTMLCanvasElement): UI {
   const ui: UI = {
     canvas, ctx, screen: 'select', duel: null,
     selectedCardId: null, hoveredCardId: null, selectedGame: null, hoveredGame: null, hoveredDuelar: false,
-    inspectedId: null, inspectedOwner: null,
+    inspectedId: null, inspectedOwner: null, inspectedZone: null,
     images: new Map(), duelGame: null,
     menuGame: null, soonMsg: null, pressGlow: null,
     rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsMsg: '',
@@ -2147,7 +2150,18 @@ function drawDetailPanel(ui: UI, playerGame: Game, cardId: number | null, owner:
       ctx.font = `${SS(11)}px monospace`;
       ctx.shadowColor = '#000';
       ctx.shadowBlur = 2;
-      const stats = `ATK ${def.atk} / DEF ${def.def}`;
+      // T34: en campo, stats efectivos (base + terreno + equip + temp);
+      // fuera del campo siguen los valores base del catálogo.
+      let atk = def.atk;
+      let dfn = def.def;
+      if (ui.inspectedZone === 'field' && ui.duel !== null && owner !== null) {
+        const fieldCard = ui.duel.players.get(owner)?.field.find((c) => c.id === cardId);
+        if (fieldCard) {
+          atk = cardAtk(ui.duel, fieldCard);
+          dfn = cardDef(ui.duel, fieldCard);
+        }
+      }
+      const stats = `ATK ${atk} / DEF ${dfn}`;
       ctx.textAlign = 'right';
       ctx.fillText(stats, SX(179), SY(526));
       ctx.textAlign = 'left';
@@ -2712,7 +2726,7 @@ function renderDuel(ui: UI, duel: DuelState): void {
   drawPile(ui, playerGame, PILE_MY_GY, 'grave', false, me.grave.length);
 
   // Zonas: fila rival primero.
-  const rows: { player: number; monsterRow: boolean; list: { id: number; faceUp: boolean; position: string }[] }[] = [
+  const rows: { player: number; monsterRow: boolean; list: CardInstance[] }[] = [
     { player: 1, monsterRow: false, list: opp.st },
     { player: 1, monsterRow: true, list: opp.field },
     { player: 0, monsterRow: true, list: me.field },
@@ -2728,8 +2742,12 @@ function renderDuel(ui: UI, duel: DuelState): void {
       const selected = row.player === 0 && ui.selectedCardId === card.id;
       drawMiniCard(ui, ownerGame, card.id, slot, card.faceUp, rotated, selected);
       if (row.monsterRow && card.faceUp) {
+        // T34: stats efectivos en campo (base + terreno + equip + temp),
+        // vía el accessor compartido con el motor — no el catálogo crudo.
+        // El guard de existencia preserva el viejo comportamiento para ids
+        // desconocidos del catálogo (sin dibujar).
         const stats = lookupCardLocal(card.id);
-        if (stats) drawStats(ui, ownerGame, slot, stats.atk, stats.def);
+        if (stats) drawStats(ui, ownerGame, slot, cardAtk(duel, card), cardDef(duel, card));
       }
     }
   }
@@ -2818,6 +2836,7 @@ export function handleHover(ui: UI, x: number, y: number): void {
     if (inRect(x, y, r.x, r.y - SS(HAND_LIFT), r.w, r.h + SS(HAND_LIFT))) {
       ui.inspectedId = me.hand[i].id;
       ui.inspectedOwner = playerGame;
+      ui.inspectedZone = 'hand';
       ui.hoveredCardId = me.hand[i].id;
       return;
     }
@@ -2836,6 +2855,7 @@ export function handleHover(ui: UI, x: number, y: number): void {
       if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
         ui.inspectedId = card.id;
         ui.inspectedOwner = row.owner;
+        ui.inspectedZone = row.monsterRow ? 'field' : 'st';
         return;
       }
     }
@@ -3131,6 +3151,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
     if (inRect(x, y, r.x, lifted ? r.y - SS(HAND_LIFT) : r.y, r.w, r.h + (lifted ? SS(HAND_LIFT) : 0))) {
       ui.inspectedId = card.id;
       ui.inspectedOwner = playerGame;
+      ui.inspectedZone = 'hand';
       const popup = openCardPopup(duel, playerGame, { kind: 'hand', cardId: card.id }, { x: r.x, y: r.y - SS(HAND_LIFT), w: r.w, h: r.h });
       if (popup) {
         ui.cardPopup = popup;
@@ -3160,6 +3181,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
     if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
       ui.inspectedId = card.id;
       ui.inspectedOwner = playerGame;
+      ui.inspectedZone = 'st';
       const popup = openCardPopup(duel, playerGame, { kind: 'setST', zone }, slot);
       if (popup) {
         ui.cardPopup = popup;
@@ -3179,6 +3201,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
     if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
       ui.inspectedId = card.id;
       ui.inspectedOwner = playerGame;
+      ui.inspectedZone = 'field';
       const popup = openCardPopup(duel, playerGame, { kind: 'field', zone }, slot);
       if (popup) {
         ui.cardPopup = popup;
@@ -3203,6 +3226,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
       if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
         ui.inspectedId = stCard.id;
         ui.inspectedOwner = opp.game;
+        ui.inspectedZone = 'st';
         return;
       }
     }
@@ -3212,9 +3236,13 @@ export function handleClick(ui: UI, x: number, y: number): void {
     if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
       ui.inspectedId = target.id;
       ui.inspectedOwner = opp.game;
+      ui.inspectedZone = 'field';
       if (ui.selectedCardId !== null && duel.phase === 'Battle') {
         const attacker = me.field.find((c) => c.id === ui.selectedCardId);
-        if (attacker && !attacker.attacked && !attacker.summoningSick && attacker.position === 'attack' && attacker.faceUp) {
+        // T34: la UI ofrece el ataque exactamente cuando attack() lo
+        // acepta — sin gate propio de summoningSick (el motor permite
+        // atacar el turno de la invocación) y con openingTurn reflejado.
+        if (attacker && canAttackNow(duel, attacker)) {
           attack(duel, attacker.id, target.id);
           ui.selectedCardId = null;
         }
@@ -3225,7 +3253,8 @@ export function handleClick(ui: UI, x: number, y: number): void {
   // Ataque directo sin monstruos rivales.
   if (ui.selectedCardId !== null && duel.phase === 'Battle' && opp.field.length === 0) {
     const attacker = me.field.find((c) => c.id === ui.selectedCardId);
-    if (attacker && !attacker.attacked && !attacker.summoningSick && attacker.position === 'attack' && attacker.faceUp) {
+    // Mismo predicado que el ataque con objetivo (ver arriba).
+    if (attacker && canAttackNow(duel, attacker)) {
       attack(duel, attacker.id);
       ui.selectedCardId = null;
       return;
@@ -3274,6 +3303,7 @@ export function startDuel(ui: UI, gameId: Game, first?: Game): void {
   const firstCard = ui.duel.players.get(gameId)?.hand[0];
   ui.inspectedId = firstCard ? firstCard.id : null;
   ui.inspectedOwner = firstCard ? gameId : null;
+  ui.inspectedZone = firstCard ? 'hand' : null;
 }
 
 /** Al terminar el duelo (victoria), suma una carta del pool a la colección. */
@@ -3290,6 +3320,7 @@ export function maybeAwardReward(ui: UI): void {
   ui.awarded = true;
   ui.inspectedId = rewardId;
   ui.inspectedOwner = ui.duelGame;
+  ui.inspectedZone = 'other'; // carta de recompensa: fuera del duelo ⇒ stats base
   duel.log.push(`You won a reward card: ${getCardName(rewardId)}.`);
 }
 

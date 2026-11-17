@@ -513,6 +513,29 @@ export function defOf(card: CardInstance): number {
   return Math.max(0, getCardProps(card.id).def + (card.tempDef ?? 0) + (card.equipDef ?? 0) + (card.terrainDef ?? 0));
 }
 
+/**
+ * Stats efectivos para la UI (T34): en el campo suma los bonus vigentes
+ * (temp/equip/terreno vía atkOf/defOf); fuera del campo (mano, cementerio,
+ * …) solo el stat base del catálogo — ningún modificador aplica off-field.
+ * `state` verifica la pertenencia real a una fila de monstruos por identidad,
+ * no solo el flag `zone`.
+ */
+export function cardAtk(state: DuelState, card: CardInstance): number {
+  return onMonsterRow(state, card) ? atkOf(card) : getCardProps(card.id).atk;
+}
+
+export function cardDef(state: DuelState, card: CardInstance): number {
+  return onMonsterRow(state, card) ? defOf(card) : getCardProps(card.id).def;
+}
+
+function onMonsterRow(state: DuelState, card: CardInstance): boolean {
+  if (card.zone !== 'field') return false;
+  for (const p of state.players.values()) {
+    if (p.field.includes(card)) return true;
+  }
+  return false;
+}
+
 // ------------------------------------------------- motor de efectos (T22)
 
 function otherGame(state: DuelState, game: Game): Game {
@@ -2753,6 +2776,34 @@ export function activateSelfTrigger(state: DuelState, game: Game, choice = 0): b
   state.window = undefined;
   // Varias destrucciones en una acción: reabre para el siguiente (FIFO).
   openNextSelfTrigger(state);
+  return true;
+}
+
+/**
+ * ¿`attack(state, card.id, …)` aceptaría declarar un ataque AHORA? (T34)
+ * Espejo EXACTO de las comprobaciones de entrada de attack() — misma
+ * ventana, fase, locks, opening_turn, barrido y bloqueos, en el mismo
+ * orden — para que la UI ofrezca el ataque exactamente cuando el motor lo
+ * acepta. NO incluye la validación de objetivo (depende del targetId y la
+ * decide cada call site de la UI: monstruo rival elegido vs fila vacía
+ * para el directo). tests/ui-parity.test.ts pinea predicado ⇔ attack().
+ */
+export function canAttackNow(state: DuelState, card: CardInstance): boolean {
+  if (state.window) return false; // WindowOpen (duel.cpp:3227)
+  const p = playerOf(state, state.turnPlayer);
+  const opp = opponentOf(state, state.turnPlayer);
+  if (!p || !opp || state.phase !== 'Battle') return false;
+  if ((state.attackLocks[state.turnPlayer] ?? 0) > 0) return false;
+  if (state.openingTurn) return false; // duel.cpp:3387
+  // Resolución por id en el campo del turno, igual que attack().
+  const attacker = p.field.find((c) => c.id === card.id && c.zone === 'field' && c.faceUp);
+  // Sin gate de summoningSick: el motor permite atacar el turno de la
+  // invocación (duel.cpp:3403 solo mira attacked_this_turn).
+  if (!attacker || attacker.attacked || attacker.position !== 'attack') return false;
+  sweepEquips(state); // mismos helpers y mismo orden que attack()
+  if (attacker.circleLocked || attacker.attackLocked) return false;
+  if (restrictBlocks(state, attacker)) return false;
+  if (attackBlockedByContinuous(state, state.turnPlayer, attacker)) return false;
   return true;
 }
 
