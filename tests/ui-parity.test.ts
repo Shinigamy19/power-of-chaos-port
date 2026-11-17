@@ -1,0 +1,120 @@
+import { describe, it, expect } from 'vitest';
+import uiSrc from '../src/ui.ts?raw';
+import {
+  newDuel, attack, cardAtk, cardDef, canAttackNow,
+  type CardInstance,
+} from '../src/duel';
+import { Game } from '../src/catalog';
+import { lookupCard } from '../src/content';
+
+// T34 — paridad de la pantalla de duelo:
+// 1) stats efectivos (base + terreno + equip + temp) en campo, base fuera;
+// 2) la oferta de ataque replica EXACTAMENTE las entradas de attack().
+// El render en canvas no es unit-testable: se afirma vía el accessor que
+// ui.ts consume (drawStats / panel de detalle / condiciones de ataque).
+
+const BASE_ID = 61; // Celtic Guardian (atk 1400 / def 1200, ver duel.test.ts)
+
+function fieldMonster(over: Partial<CardInstance> = {}): CardInstance {
+  return {
+    id: BASE_ID,
+    owner: Game.Yugi,
+    zone: 'field',
+    position: 'attack',
+    faceUp: true,
+    summoningSick: false,
+    attacked: false,
+    ...over,
+  };
+}
+
+describe('T34 UI parity — duel screen', () => {
+  it('cardAtk/cardDef expose effective stats for on-field monsters', () => {
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    const p1 = d.players.get(Game.Yugi)!;
+    const base = lookupCard(BASE_ID)!;
+    expect(base).not.toBeNull();
+    const card = fieldMonster({ summoningSick: true });
+    p1.field.push(card);
+
+    // Sin bonus: los stats base.
+    expect(cardAtk(d, card)).toBe(base.atk);
+    expect(cardDef(d, card)).toBe(base.def);
+
+    // +500 temp → base + 500.
+    card.tempAtk = 500;
+    expect(cardAtk(d, card)).toBe(base.atk + 500);
+
+    // equip (+300) y terreno (+100) se acumulan sobre lo anterior.
+    card.equipAtk = 300;
+    card.terrainAtk = 100;
+    expect(cardAtk(d, card)).toBe(base.atk + 900);
+
+    // DEF con temp +200, equip +50, terreno +25.
+    card.tempDef = 200;
+    card.equipDef = 50;
+    card.terrainDef = 25;
+    expect(cardDef(d, card)).toBe(base.def + 275);
+  });
+
+  it('cardAtk/cardDef keep base catalog values off the field', () => {
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    const p1 = d.players.get(Game.Yugi)!;
+    const base = lookupCard(BASE_ID)!;
+
+    // Mano: bonuses colgados no aplican (sin modificadores fuera de campo).
+    const inHand = fieldMonster({ zone: 'hand', summoningSick: true, tempAtk: 500, equipAtk: 300 });
+    p1.hand.push(inHand);
+    expect(cardAtk(d, inHand)).toBe(base.atk);
+
+    // Cementerio: idem.
+    const inGrave = fieldMonster({ zone: 'grave', tempDef: 400, terrainDef: 100 });
+    expect(cardDef(d, inGrave)).toBe(base.def);
+  });
+
+  it('canAttackNow stays in lockstep with attack() (drift guard)', () => {
+    // (a) Monstruo invocado EN ESTE TURNO (summoningSick true): el motor lo
+    // acepta (duel.cpp:3403 solo mira attacked), así que el predicado TAMBIÉN.
+    // Éste es el caso que la UI vieja rechazaba a mano con su gate.
+    const a = newDuel(Game.Yugi, Game.Kaiba);
+    a.phase = 'Battle';
+    a.openingTurn = false;
+    const pa = a.players.get(Game.Yugi)!;
+    const summoned = fieldMonster({ summoningSick: true });
+    pa.field.push(summoned);
+    expect(canAttackNow(a, summoned)).toBe(true);
+    expect(attack(a, summoned.id)).toBe(true);
+    expect(summoned.attacked).toBe(true);
+
+    // (b) Turno 1 (openingTurn): el motor rechaza (duel.cpp:3387) → predicado
+    // también. La UI no debe ofrecer el ataque.
+    const b = newDuel(Game.Yugi, Game.Kaiba); // openingTurn: true por defecto
+    b.phase = 'Battle';
+    const pb = b.players.get(Game.Yugi)!;
+    const turnOne = fieldMonster();
+    pb.field.push(turnOne);
+    expect(canAttackNow(b, turnOne)).toBe(false);
+    expect(attack(b, turnOne.id)).toBe(false);
+
+    // (c) Ya atacó este turno → ambos rechazan.
+    const c = newDuel(Game.Yugi, Game.Kaiba);
+    c.phase = 'Battle';
+    c.openingTurn = false;
+    const pc = c.players.get(Game.Yugi)!;
+    const done = fieldMonster({ attacked: true });
+    pc.field.push(done);
+    expect(canAttackNow(c, done)).toBe(false);
+    expect(attack(c, done.id)).toBe(false);
+  });
+
+  it('the duel screen consumes the shared accessors (wiring)', () => {
+    // El canvas no es unit-testable: se pinea que ui.ts consume el accessor
+    // compartido en vez de duplicar la acumulación o el gate de summoningSick.
+    const src = uiSrc;
+    expect(src).toMatch(/cardAtk\(/);
+    expect(src).toMatch(/cardDef\(/);
+    expect(src).toMatch(/canAttackNow\(/);
+    // Las condiciones viejas de oferta de ataque ya no gatean summoningSick.
+    expect(src).not.toMatch(/!attacker\.summoningSick/);
+  });
+});
