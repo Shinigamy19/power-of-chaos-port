@@ -2,7 +2,18 @@
 // Renderiza con los assets reales extraídos de Data.dat (PNG en assets/<game>/...).
 // Si un asset no cargó, dibuja un fallback vectorial para que el duelo siga jugable.
 // Superficie disjunta de Android.
-import { DuelState, newDuel, PHASES, nextPhase, attack, normalSummon, setMonster, setSpellTrap, changeBattlePosition, duelResult } from './duel.js';
+import {
+  DuelState, newDuel, PHASES, nextPhase, attack, normalSummon, setMonster, setSpellTrap,
+  changeBattlePosition, duelResult, pendingTriggers, resolveTriggerWindow,
+  activateSetTrap, activateSelfTrigger,
+  activateHandSpell, activateMonsterEffect, activateContinuousTrap,
+  fusionOptions, fusionSummon, findEquip, equipTargets, findRitual, planRitual,
+  isContinuousSpell, isContinuousTrap, Continuous, continuousActive,
+  tributesFor, requirementMet, POLYMERIZATION_ID, MAX_FIELD, MAX_ST,
+  type CardInstance, type Player, type FusionMaterialRef,
+} from './duel.js';
+import { effectTable, EffectTiming, OpKind } from './effects.js';
+import { isFieldSpell } from './terrain.js';
 import { Game } from './catalog.js';
 import { getCardArtAsset, getCardName, getCardDescription, lookupCard, gameKey, allCards, loadSavedDeck, loadOptions, saveOptions, saveDeck, loadCollection, addToCollection, getRewardPool, type GameOptions, poolMaskById, gameBit, editorMaps, type EditorMaps, loadWorkingDeck, loadCollectionMap, saveCollectionMap, topUpCollection, saveWorkingDeck, decodeImportedDeck, encodeExportDeck, starterDeck, deckPlanNotice, getLastDeckNotice, getCpuDecks } from './content.js';
 import { TRUNK, trunkScroll, trunkThumbTop, trunkRowAt, trunkRowTop, trunkTopZoneItem, trunkMaxFirst } from './trunk.js';
@@ -153,6 +164,8 @@ export interface UI {
   tournamentActive: boolean;
   /** Recompensa ya otorgada para el duelo abierto. */
   awarded: boolean;
+  /** Popup de acciones de carta abierto (T38): filas con rects ya calculados. */
+  cardPopup: CardPopupState | null;
 }
 
 export function createUI(canvas: HTMLCanvasElement): UI {
@@ -178,6 +191,7 @@ export function createUI(canvas: HTMLCanvasElement): UI {
     tournamentWins: 0,
     tournamentActive: false,
     awarded: false,
+    cardPopup: null,
   };
   preloadImages(ui);
   return ui;
@@ -2172,7 +2186,474 @@ function castGame(owner: Game | null, fallback: Game): Game {
   return owner ?? fallback;
 }
 
+// --- Ventanas de respuesta (T30) --------------------------------------------
+// Driver de UI de las ventanas del motor (T23): el navegador nunca queda
+// bloqueado por una ventana abierta. La lógica de decisión es pura y está
+// exportada para tests (tests/window-ui.test.ts).
+
+/** Caja del prompt en el marco 800×600 (sobre el campo, sin tapar fila S/T). */
+const WINDOW_PROMPT = { x: 330, y: 224, w: 420, h: 156 };
+/** Desplazamiento de las filas dentro de la caja (título + línea de contexto). */
+const WINDOW_PROMPT_ROWS_TOP = 50;
+const WINDOW_PROMPT_PAD = 8;
+
+/** Decisión de ventana: activar una carta id, activar el trigger propio, o declinar. */
+export type WindowDecision = `activate:${number}` | 'activateSelf' | 'decline' | 'ignore';
+
+export interface WindowPromptRow {
+  label: string;
+  rect: { x: number; y: number; w: number; h: number };
+  decision: WindowDecision;
+}
+
+/** Caja del prompt ya escalada a la superficie 1280×720. */
+function windowPromptBox(): { x: number; y: number; w: number; h: number } {
+  return { x: SX(WINDOW_PROMPT.x), y: SY(WINDOW_PROMPT.y), w: SX(WINDOW_PROMPT.w), h: SY(WINDOW_PROMPT.h) };
+}
+
+/**
+ * Filas del popup de acciones (paridad con PopupPresenter.forWindow /
+ * forSelfWindow de Android): una fila "Activar: <nombre>" por candidata
+ * elegible (o por el trigger propio) + "Omitir". Vacío si la ventana no es
+ * del humano: no hay nada que el humano pueda activar.
+ */
+export function windowPromptRows(duel: DuelState | null, human: Game | null): WindowPromptRow[] {
+  const w = duel?.window;
+  if (!duel || !w || human === null || w.owner !== human) return [];
+  const box = windowPromptBox();
+  const labels: { label: string; decision: WindowDecision }[] = [];
+  if (w.kind === 'self') {
+    const trigger = duel.selfTriggers[0];
+    labels.push({ label: `Activar: ${getCardName(trigger?.cardId ?? w.cardId)}`, decision: 'activateSelf' });
+  } else {
+    const eligible = [...new Set(pendingTriggers(duel))];
+    if (eligible.length === 0) labels.push({ label: 'Sin cartas elegibles', decision: 'decline' });
+    for (const id of eligible) labels.push({ label: `Activar: ${getCardName(id)}`, decision: `activate:${id}` });
+  }
+  labels.push({ label: 'Omitir', decision: 'decline' });
+  const top = box.y + SS(WINDOW_PROMPT_ROWS_TOP);
+  const rowH = (box.y + box.h - SS(WINDOW_PROMPT_PAD) - top) / labels.length;
+  return labels.map((l, i) => ({
+    label: l.label,
+    decision: l.decision,
+    rect: {
+      x: box.x + SS(WINDOW_PROMPT_PAD),
+      y: top + i * rowH,
+      w: box.w - SS(WINDOW_PROMPT_PAD) * 2,
+      h: rowH,
+    },
+  }));
+}
+
+/**
+ * (T30→T28) El auto-decline de render se retiró: una ventana ajena al humano
+ * la responde LA IA en su tick (respond_window vía applyAIAction, main.ts
+ * aiLoop) — el render nunca cierra ventanas. Sin humano identificado el clic
+ * sigue declinando como red de seguridad.
+ */
+
+/**
+ * Mapea un clic + estado de ventana a la decisión del prompt:
+ * - 'activate:<id>': fila S/T propia con una carta candidata, o fila "Activar" (el motor valida);
+ * - 'activateSelf': área afirmativa de un trigger propio;
+ * - 'decline': cualquier otro clic del prompt del humano;
+ * - 'ignore': ventana ajena al humano → la traga sin cerrarla (la responde la IA);
+ * - null: sin ventana abierta → la entrada normal procede.
+ */
+export function windowClickDecision(duel: DuelState | null, human: Game | null, x: number, y: number): WindowDecision | null {
+  const w = duel?.window;
+  if (!duel || !w) return null;
+  if (duelResult(duel) !== 'ongoing') return null; // duelo terminado: manda el overlay
+  if (human === null) return 'decline'; // sin humano: red de seguridad, nunca softlock
+  if (w.owner !== human) return 'ignore'; // ventana de la IA: respond_window en su tick
+  // Filas del prompt ("Activar: …" / "Omitir").
+  for (const row of windowPromptRows(duel, human)) {
+    if (inRect(x, y, row.rect.x, row.rect.y, row.rect.w, row.rect.h)) return row.decision;
+  }
+  // Fila S/T propia: clic en una carta candidata de la ventana → esa carta.
+  if (w.kind === 'summon' || w.kind === 'attack') {
+    const eligible = pendingTriggers(duel);
+    const me = duel.players.get(human);
+    if (me) {
+      for (let zone = 0; zone < 5; zone++) {
+        const card = me.st[zone];
+        if (!card || card.faceUp || !eligible.includes(card.id)) continue;
+        const slot = zoneRect(0, zone, false);
+        if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) return `activate:${card.id}`;
+      }
+    }
+  }
+  return 'decline';
+}
+
+/**
+ * Teclas con ventana abierta: Escape declina; cualquier otra tecla se bloquea
+ * (sin selección ni avance de fase contradictorios). Sin ventana → null: la
+ * tecla maneja el duelo normal.
+ */
+export function windowKeyAction(duel: DuelState | null, human: Game | null, key: string): 'decline' | 'block' | null {
+  const w = duel?.window;
+  if (!duel || !w) return null;
+  if (duelResult(duel) !== 'ongoing') return null; // terminado: Escape sigue saliendo
+  if (human === null) return 'block';
+  // Ventana de la IA: ninguna tecla (ni Escape) la cierra; la responde su tick.
+  if (w.owner !== human) return 'block';
+  return key === 'Escape' ? 'decline' : 'block';
+}
+
+/** Ejecuta la decisión del prompt por el camino del motor. */
+function applyWindowDecision(ui: UI, decision: WindowDecision): void {
+  const duel = ui.duel;
+  const human = ui.duelGame;
+  if (!duel || human === null) return;
+  if (decision === 'ignore') return; // ventana de la IA: no tocar, la responde su tick
+  if (decision === 'decline') { resolveTriggerWindow(duel); return; }
+  if (decision === 'activateSelf') { activateSelfTrigger(duel, human); return; }
+  // 'activate:<id>': el motor valida dueño/timing/setThisTurn; si rechaza, el
+  // clic se ignora y la ventana sigue esperando.
+  activateSetTrap(duel, human, Number(decision.slice('activate:'.length)));
+}
+
+/** Prompt de ventana sobre el duelo (título + contexto + filas Activar/Omitir). */
+function drawWindowPrompt(ui: UI, duel: DuelState, human: Game): void {
+  const { ctx } = ui;
+  const w = duel.window!;
+  const box = windowPromptBox();
+  drawRect(ctx, box.x, box.y, box.w, box.h, 'rgba(20,16,10,0.94)', true);
+  drawRect(ctx, box.x, box.y, box.w, box.h, '#d4af37', false, 3);
+  centerText(ctx, 'VENTANA DE RESPUESTA', box.x + box.w / 2, box.y + SS(18), '#ffd700', SS(15), true);
+  const context = w.kind === 'summon'
+    ? `¿Responder a la invocación de ${getCardName(w.cardId)}?`
+    : w.kind === 'attack'
+      ? `¿Responder al ataque de ${getCardName(w.cardId)}?`
+      : `Efecto listo para activar: ${getCardName(w.cardId)}`;
+  centerText(ctx, context, box.x + box.w / 2, box.y + SS(38), '#eee', SS(12));
+  const rows = windowPromptRows(duel, human);
+  const size = rows.length > 4 ? SS(11) : SS(13);
+  for (const row of rows) {
+    const affirmative = row.decision !== 'decline';
+    centerText(
+      ctx, row.label,
+      row.rect.x + row.rect.w / 2, row.rect.y + row.rect.h / 2 + SS(4),
+      affirmative ? '#ffd700' : '#f66', size, affirmative,
+    );
+  }
+}
+
+// --- Acciones del humano por carta (T38) ------------------------------------
+// Paridad con PopupPresenter/FusionPresenter de Android: el clic en una carta
+// propia abre un popup con las acciones que el motor ACEPTARÍA AHORA (filtro
+// barato de precondiciones; el motor re-valida al despachar y un rechazo
+// cierra el popup en silencio). Etiquetas verbatim del reference:
+// PopupPresenter.kt:39-90 (set de acciones y orden), DuelActivity.kt:2140-2178
+// (mano), :2112-2131 (monstruo propio), :2103-2111 (continua seteada).
+
+/** Dónde está la carta que recibió el clic. */
+export type CardPopupContext =
+  | { kind: 'hand'; cardId: number }
+  | { kind: 'field'; zone: number }
+  | { kind: 'setST'; zone: number };
+
+/** Despacho de una fila del popup a una función del motor. */
+export type CardAction =
+  | { type: 'summon'; cardId: number }
+  | { type: 'setMonster'; cardId: number }
+  | { type: 'activate'; cardId: number }
+  | { type: 'setST'; cardId: number }
+  | { type: 'effect'; cardId: number }
+  | { type: 'changePos'; cardId: number }
+  | { type: 'activateSet'; cardId: number }
+  | { type: 'fusion'; resultId: number; materials: FusionMaterialRef[] }
+  | { type: 'cancel' };
+
+export interface CardActionRow { label: string; action: CardAction }
+export interface CardPopupRow extends CardActionRow {
+  rect: { x: number; y: number; w: number; h: number };
+}
+export interface CardPopupState {
+  box: { x: number; y: number; w: number; h: number };
+  rows: CardPopupRow[];
+}
+
+/** Espíritus (duel.ts:3608 — SPIRIT_ATTRIBUTES no está exportado): 1517 Water, 1519 Wind. */
+const SPIRIT_ATTRS: Record<number, number> = { 1517: 3, 1519: 6 };
+/** Gamble (duel.ts:2089-2099): 1303 se activa solo con el reparto de manos del reference. */
+const GAMBLE_ID = 1303;
+
+/** Chain Energy (duel.ts:1978-1985): mano cara arriba cuesta 500 LP; ≤500 → rechazo. */
+function chainEnergyBlocks(duel: DuelState, p: Player): boolean {
+  return continuousActive(duel, Continuous.ChainEnergy) && p.lp <= 500;
+}
+
+function otherPlayer(duel: DuelState, human: Game): Player | undefined {
+  return [...duel.players.values()].find((pl) => pl.game !== human);
+}
+
+/**
+ * normalSummon/setMonster aceptarían `cardId` AHORA (duel.ts:320-493): flag
+ * T36, monstruo no-ritual no-espíritu, tributos disponibles sin Mask of
+ * Restrict, zona libre y costo de mano pagable. Sin fase/turno/ventana: esos
+ * gates los pone cardActions (el motor no los chequea en estas dos rutas).
+ */
+function normalSummonAllowedNow(duel: DuelState, p: Player, cardId: number): boolean {
+  if (p.normalSummonedThisTurn) return false; // T36 (duel.ts:326/433)
+  const def = lookupCard(cardId);
+  if (!def || def.isSpell || def.isTrap) return false;
+  // Ritual: solo su magia lo invoca (PopupPresenter.kt:50-53 deshabilita
+  // Invocar/Set; duel.ts:333 lo rechaza en normalSummon, setMonster no — el
+  // filtro aplica la paridad del reference en ambos).
+  if (def.subtype === 'Ritual') return false;
+  if (SPIRIT_ATTRS[cardId] !== undefined) return false; // duel.ts:336/437
+  if (chainEnergyBlocks(duel, p)) return false;
+  const tributes = tributesFor(def.level);
+  if (tributes > 0) {
+    if (p.field.length < tributes) return false;
+    if (continuousActive(duel, Continuous.MaskOfRestrict)) return false; // duel.ts:349
+  } else if (p.field.length >= MAX_FIELD) return false;
+  return p.field.length - tributes + 1 <= MAX_FIELD;
+}
+
+/** changeBattlePosition aceptaría a `card` (duel.ts:2987-3001). */
+function changePosAllowedNow(card: CardInstance): boolean {
+  if (card.summoningSick || card.attacked) return false; // duel.ts:2994
+  if (card.setThisTurn || card.positionChanged) return false;
+  if (card.circleLocked) return false;
+  // restrictBlocks (TER, duel.ts:3001) no está exportado: si el motor rechaza,
+  // el despacho cierra el popup en silencio (deviación documentada).
+  return true;
+}
+
+/** activateMonsterEffect aceptaría a `card` con choice 0 (duel.ts:2466-2512). */
+function monsterEffectAllowedNow(duel: DuelState, human: Game, card: CardInstance): boolean {
+  if (!card.faceUp) return false; // duel.ts:2473
+  const fx = effectTable.find(card.id);
+  if (!fx || fx.timing !== EffectTiming.OnFieldIgnition) return false;
+  if (!requirementMet(duel, human, fx.requirement)) return false;
+  const firstKind = fx.ops.length > 0 ? fx.ops[0].kind : OpKind.Draw;
+  if (firstKind === OpKind.EquipRivalMonster) {
+    if (card.effectUsed) return false; // una vez por turno (duel.ts:2481)
+    if (duel.held.some((e) => e.source === card)) return false; // ya sostiene
+  } else if (firstKind === OpKind.DoubleOwnAtk || firstKind === OpKind.CoinEffect) {
+    if (card.effectUsed) return false; // duel.ts:2489
+  }
+  // Rescue/OfferOwnMonsters/coin con choice 0 pasan sin chequeo extra.
+  return true;
+}
+
+/** activateContinuousTrap aceptaría la seteada `card` (duel.ts:2078-2107). */
+function setContinuousAllowedNow(duel: DuelState, human: Game, card: CardInstance, p: Player): boolean {
+  if (card.faceUp || card.setThisTurn) return false; // TrapJustSet (duel.ts:2088)
+  if (card.id === GAMBLE_ID) {
+    const opp = otherPlayer(duel, human);
+    return opp !== undefined && opp.hand.length >= 6 && p.hand.length <= 2; // duel.ts:2111-2115
+  }
+  return isContinuousTrap(card.id);
+}
+
+/**
+ * activateHandSpell aceptaría `cardId` con choice 0 (duel.ts:2273-2454):
+ * espíritu con atributo en el cementerio, equip con objetivo, ritual con plan
+ * automático, carta de campo, continua con espacio, o magia de ignición con
+ * precondición cumplida.
+ */
+function handActivatableNow(duel: DuelState, human: Game, cardId: number, p: Player): boolean {
+  const def = lookupCard(cardId);
+  if (!def) return false;
+  if (chainEnergyBlocks(duel, p)) return false; // los 8 pay sites incluyen la activación
+  const idx = p.hand.findIndex((c) => c.id === cardId);
+  if (idx === -1) return false;
+  const spiritAttr = SPIRIT_ATTRS[cardId];
+  if (spiritAttr !== undefined) {
+    if (p.field.length >= MAX_FIELD) return false; // duel.ts:2294
+    return p.grave.some((id) => {
+      const d = lookupCard(id);
+      return d !== null && !d.isSpell && !d.isTrap && d.attribute === spiritAttr;
+    });
+  }
+  if (!def.isSpell) return false; // los monstruos no se activan desde mano (excepto espíritus)
+  if (isFieldSpell(cardId)) return true;
+  if (findEquip(cardId) !== null) {
+    return p.st.length < MAX_ST && equipTargets(duel, human, cardId).length > 0; // duel.ts:2345-2350
+  }
+  const ritual = findRitual(cardId);
+  if (ritual) return planRitual(duel, human, ritual, idx, 0).ok; // choice 0 = auto (duel.ts:2375)
+  if (isContinuousSpell(cardId)) return p.st.length < MAX_ST; // duel.ts:2426
+  const fx = effectTable.find(cardId);
+  return fx !== null && fx.timing === EffectTiming.Ignition && requirementMet(duel, human, fx.requirement);
+}
+
+/**
+ * Acciones legales de una carta del humano AHORA (PopupPresenter.kt:39-90).
+ * Gates globales: duelo en curso, SIN ventana (T30 manda), turno propio y
+ * Main1/Main2 — fuera de eso no hay popup y mantiene el flujo previo (la
+ * selección de atacante en Batalla, T4). Vacío = no abrir popup, en vez de
+ * las filas disabled que Android muestra y descarta.
+ */
+export function cardActions(duel: DuelState | null, human: Game | null, ctx: CardPopupContext): CardActionRow[] {
+  if (!duel || human === null) return [];
+  if (duelResult(duel) !== 'ongoing') return [];
+  if (duel.window) return []; // WindowOpen: solo el prompt T30 responde
+  if (duel.turnPlayer !== human) return [];
+  if (duel.phase !== 'Main1' && duel.phase !== 'Main2') return [];
+  const p = duel.players.get(human);
+  if (!p) return [];
+  const rows: CardActionRow[] = [];
+  const setStOk = p.st.length < MAX_ST && !chainEnergyBlocks(duel, p);
+  if (ctx.kind === 'hand') {
+    const def = lookupCard(ctx.cardId);
+    if (!def || !p.hand.some((c) => c.id === ctx.cardId)) return [];
+    if (def.isTrap) {
+      // PopupPresenter.kt:62-64: trampa en mano → solo Set.
+      if (setStOk) rows.push({ label: 'Set', action: { type: 'setST', cardId: ctx.cardId } });
+      return rows;
+    }
+    if (def.isSpell && ctx.cardId === POLYMERIZATION_ID) {
+      // FusionPresenter.kt:44-48 aplanado: una fila por resultado legal con
+      // los materiales que el motor ya eligió (hand-first, S21.5) + Set;
+      // jamás "Activar" (1003 no tiene efecto, FusionPresenter.kt:39-42).
+      for (const opt of fusionOptions(duel, human)) {
+        rows.push({ label: getCardName(opt.result), action: { type: 'fusion', resultId: opt.result, materials: opt.materials } });
+      }
+      if (setStOk) rows.push({ label: 'Set', action: { type: 'setST', cardId: ctx.cardId } });
+      return rows;
+    }
+    if (!def.isSpell) {
+      // PopupPresenter.kt:54-57: monstruo → Invocar + Set (ambos caen con el
+      // flag de una invocación por turno, T36).
+      if (normalSummonAllowedNow(duel, p, ctx.cardId)) {
+        rows.push({ label: 'Invocar', action: { type: 'summon', cardId: ctx.cardId } });
+        rows.push({ label: 'Set', action: { type: 'setMonster', cardId: ctx.cardId } });
+      }
+      return rows;
+    }
+    // PopupPresenter.kt:58-61: magia → Activar (si el motor la aceptaría) + Set.
+    if (handActivatableNow(duel, human, ctx.cardId, p)) {
+      rows.push({ label: 'Activar', action: { type: 'activate', cardId: ctx.cardId } });
+    }
+    if (setStOk) rows.push({ label: 'Set', action: { type: 'setST', cardId: ctx.cardId } });
+    return rows;
+  }
+  if (ctx.kind === 'field') {
+    const card = p.field[ctx.zone];
+    if (!card) return [];
+    // PopupPresenter.kt:75-85 sin la fila "Atacar": el popup propio solo
+    // existe en Main1/Main2 (la entrada a Batalla sigue siendo la píldora y
+    // en Batalla manda la selección de atacante de siempre).
+    if (changePosAllowedNow(card)) rows.push({ label: 'Cambiar', action: { type: 'changePos', cardId: card.id } });
+    if (monsterEffectAllowedNow(duel, human, card)) rows.push({ label: 'Activar', action: { type: 'effect', cardId: card.id } });
+    return rows;
+  }
+  // Fila S/T propia fuera de ventana: solo la continua seteada se activa ya
+  // (DuelActivity.kt:2103-2111); el resto vive en el prompt T30.
+  const st = p.st[ctx.zone];
+  if (!st) return [];
+  if (setContinuousAllowedNow(duel, human, st, p)) {
+    rows.push({ label: 'Activar', action: { type: 'activateSet', cardId: st.id } });
+  }
+  return rows;
+}
+
+// Geometría del popup en marco 800×600 escalado (mismo idiom que el prompt T30).
+const CARD_POPUP_W = 170;
+const CARD_POPUP_ROW_H = 22;
+const CARD_POPUP_PAD_Y = 5;
+const CARD_POPUP_PAD_X = 6;
+
+/** Caja del popup sobre el ancla: arriba si cabe, si no debajo, clamp al borde. */
+export function cardPopupBox(anchor: { x: number; y: number; w: number; h: number }, rowCount: number): { x: number; y: number; w: number; h: number } {
+  const w = SX(CARD_POPUP_W);
+  const h = SS(CARD_POPUP_PAD_Y) * 2 + rowCount * SS(CARD_POPUP_ROW_H);
+  let x = anchor.x;
+  let y = anchor.y - h;
+  if (y < 2) y = anchor.y + anchor.h;
+  x = Math.min(Math.max(x, 2), SURFACE_WIDTH - w - 2);
+  y = Math.min(Math.max(y, 2), SURFACE_HEIGHT - h - 2);
+  return { x, y, w, h };
+}
+
+/**
+ * Popup para una carta: filas de `cardActions` + "Cancelar" (el reference
+ * cierra tocando fuera; la fila hace lo mismo a un clic). null = sin acciones
+ * = no abrir nada (el flujo previo de la carta sigue intacto).
+ */
+export function openCardPopup(
+  duel: DuelState | null,
+  human: Game | null,
+  ctx: CardPopupContext,
+  anchor: { x: number; y: number; w: number; h: number },
+): CardPopupState | null {
+  const actions = cardActions(duel, human, ctx);
+  if (actions.length === 0) return null;
+  const all: CardActionRow[] = [...actions, { label: 'Cancelar', action: { type: 'cancel' } }];
+  const box = cardPopupBox(anchor, all.length);
+  const rows: CardPopupRow[] = all.map((row, i) => ({
+    ...row,
+    rect: {
+      x: box.x + SS(CARD_POPUP_PAD_X),
+      y: box.y + SS(CARD_POPUP_PAD_Y) + i * SS(CARD_POPUP_ROW_H),
+      w: box.w - SS(CARD_POPUP_PAD_X) * 2,
+      h: SS(CARD_POPUP_ROW_H),
+    },
+  }));
+  return { box, rows };
+}
+
+/** Fila bajo el clic → su acción; fuera del popup → null (el llamador cierra). */
+export function cardClickDecision(popup: CardPopupState | null, x: number, y: number): CardAction | null {
+  if (!popup) return null;
+  for (const row of popup.rows) {
+    if (inRect(x, y, row.rect.x, row.rect.y, row.rect.w, row.rect.h)) return row.action;
+  }
+  return null;
+}
+
+/** Despacha la fila por el motor; un rechazo cierra el popup sin ruido extra. */
+function applyCardAction(ui: UI, action: CardAction): void {
+  const duel = ui.duel;
+  const human = ui.duelGame;
+  ui.cardPopup = null;
+  ui.selectedCardId = null;
+  if (!duel || human === null || duelResult(duel) !== 'ongoing') return;
+  switch (action.type) {
+    case 'cancel': break;
+    case 'summon': normalSummon(duel, human, action.cardId); break; // auto-tributo: zonas primeras (duel.ts:342-345)
+    case 'setMonster': setMonster(duel, human, action.cardId); break; // ídem
+    case 'activate': activateHandSpell(duel, human, action.cardId, 0); break; // choice 0 = equip primero / ritual auto
+    case 'setST': setSpellTrap(duel, human, action.cardId); break;
+    case 'effect': activateMonsterEffect(duel, human, action.cardId, 0); break;
+    case 'changePos': changeBattlePosition(duel, human, action.cardId); break;
+    case 'activateSet': activateContinuousTrap(duel, human, action.cardId); break;
+    case 'fusion': fusionSummon(duel, human, action.resultId, action.materials); break; // materiales del motor (S21.5)
+  }
+}
+
+/** Dibujo del popup: backdrop del prompt T30 + filas Activar/Set/Cancelar. */
+function drawCardPopup(ui: UI, popup: CardPopupState): void {
+  const { ctx } = ui;
+  const b = popup.box;
+  drawRect(ctx, b.x, b.y, b.w, b.h, 'rgba(20,16,10,0.94)', true);
+  drawRect(ctx, b.x, b.y, b.w, b.h, '#d4af37', false, 3);
+  for (const row of popup.rows) {
+    const cancel = row.action.type === 'cancel';
+    const size = SS(12);
+    // Truncado al ancho de fila (nombres de fusión largos).
+    ctx.font = `${cancel ? '' : 'bold '}${size}px monospace`;
+    let text = row.label;
+    while (text.length > 1 && ctx.measureText(`${text}…`).width > row.rect.w - SS(4)) {
+      text = text.slice(0, -1);
+    }
+    if (text !== row.label) text = `${text}…`;
+    centerText(
+      ctx, text,
+      row.rect.x + row.rect.w / 2, row.rect.y + row.rect.h / 2 + SS(4),
+      cancel ? '#f66' : '#ffd700', size, !cancel,
+    );
+  }
+}
+
 function renderDuel(ui: UI, duel: DuelState): void {
+  // T28/T30: el render YA NO cierra ventanas ajenas al humano — las responde
+  // respond_window en el tick de IA (main.ts aiLoop), igual que en el original.
   const { ctx } = ui;
   const playerGame = ui.duelGame ?? duel.turnPlayer;
   const players = [...duel.players.values()];
@@ -2281,6 +2762,19 @@ function renderDuel(ui: UI, duel: DuelState): void {
     drawText(ctx, last.slice(0, 92), SX(233), SY(518), '#eee', SS(10));
   }
 
+  // Popup de acciones del humano (T38): sobre el tablero, bajo el prompt de
+  // ventana (T30) y nunca con una ventana abierta.
+  if (ui.cardPopup && !duel.window && duelResult(duel) === 'ongoing') {
+    drawCardPopup(ui, ui.cardPopup);
+  }
+
+  // Prompt de ventana del humano (T30): encima del tablero, bajo el overlay
+  // de resultado. Las líneas "window open/activate/decline" ya las escribe el
+  // motor en duel.log (T23): este prompt no duplica el registro.
+  if (duelResult(duel) === 'ongoing' && duel.window && ui.duelGame !== null && duel.window.owner === ui.duelGame) {
+    drawWindowPrompt(ui, duel, ui.duelGame);
+  }
+
   // Resultado.
   const result = duelResult(duel);
   if (result !== 'ongoing') {
@@ -2312,6 +2806,9 @@ export function handleHover(ui: UI, x: number, y: number): void {
   // Previa del panel de detalle al hover sobre mano y zonas.
   const duel = ui.duel;
   if (!duel) return;
+  // T30: con una ventana abierta el hover no cambia resaltado ni inspección
+  // (evita feedback contradictorio mientras el prompt pide una respuesta).
+  if (duel.window) return;
   const playerGame = ui.duelGame ?? duel.turnPlayer;
   const me = duel.players.get(playerGame)!;
   const opp = [...duel.players.values()].find((p) => p !== me)!;
@@ -2528,6 +3025,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
       ui.duelGame = game;
       ui.duel = newDuel(game, opp, game);
       ui.selectedCardId = null;
+      ui.cardPopup = null;
       ui.screen = 'duel';
       return;
     }
@@ -2569,7 +3067,28 @@ export function handleClick(ui: UI, x: number, y: number): void {
     ui.duel = null;
     ui.duelGame = null;
     ui.selectedCardId = null;
+    ui.cardPopup = null;
     return;
+  }
+
+  // T30: con una ventana abierta el clic va al prompt (activar/declinar) y
+  // nunca ejecuta acciones normales ni cambia selección.
+  const windowDecision = windowClickDecision(duel, ui.duelGame, x, y);
+  if (windowDecision !== null) {
+    ui.cardPopup = null; // T30 manda: el popup de carta se descarta
+    applyWindowDecision(ui, windowDecision);
+    return;
+  }
+
+  // T38: popup de acciones de carta abierto: una fila decide; un clic fuera
+  // lo cierra y la entrada sigue normal (DuelActivity dismissPopup + re-tap).
+  if (ui.cardPopup) {
+    const cardAction = cardClickDecision(ui.cardPopup, x, y);
+    if (cardAction) {
+      applyCardAction(ui, cardAction);
+      return;
+    }
+    ui.cardPopup = null;
   }
 
   const playerGame = ui.duelGame ?? duel.turnPlayer;
@@ -2601,7 +3120,9 @@ export function handleClick(ui: UI, x: number, y: number): void {
     }
   }
 
-  // Mano: seleccionar → invocar (monstruo) o colocar (magia/trampa).
+  // Mano (T38): clic en carta propia → popup con sus acciones legales; sin
+  // acciones disponibles (Batalla, turno ajeno…) corre el flujo T4 de siempre
+  // (selección; segundo clic invoca en Main1).
   const count = me.hand.length;
   for (let i = 0; i < count; i++) {
     const card = me.hand[i];
@@ -2610,6 +3131,12 @@ export function handleClick(ui: UI, x: number, y: number): void {
     if (inRect(x, y, r.x, lifted ? r.y - SS(HAND_LIFT) : r.y, r.w, r.h + (lifted ? SS(HAND_LIFT) : 0))) {
       ui.inspectedId = card.id;
       ui.inspectedOwner = playerGame;
+      const popup = openCardPopup(duel, playerGame, { kind: 'hand', cardId: card.id }, { x: r.x, y: r.y - SS(HAND_LIFT), w: r.w, h: r.h });
+      if (popup) {
+        ui.cardPopup = popup;
+        ui.selectedCardId = card.id; // levantada + detalle, como la selección previa
+        return;
+      }
       if (ui.selectedCardId === card.id) {
         if (duel.phase === 'Main1') {
           const def = lookupCard(card.id);
@@ -2624,7 +3151,8 @@ export function handleClick(ui: UI, x: number, y: number): void {
     }
   }
 
-  // Fila S/T propia: solo inspección.
+  // Fila S/T propia: popup solo para la continua seteada activable ya (T38);
+  // el resto queda en inspección y, con ventana abierta, manda el flujo T30.
   for (let zone = 0; zone < 5; zone++) {
     const card = me.st[zone];
     if (!card) continue;
@@ -2632,11 +3160,18 @@ export function handleClick(ui: UI, x: number, y: number): void {
     if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
       ui.inspectedId = card.id;
       ui.inspectedOwner = playerGame;
+      const popup = openCardPopup(duel, playerGame, { kind: 'setST', zone }, slot);
+      if (popup) {
+        ui.cardPopup = popup;
+        return;
+      }
       return;
     }
   }
 
-  // Monstruo propio: seleccionar atacante (o cambiar posición en Battle).
+  // Monstruo propio (T38): en Main1/Main2 con turno propio → popup
+  // (Cambiar/Efecto); sin acciones (o en Batalla) corre el flujo previo:
+  // seleccionar atacante (o cambiar posición en Battle).
   for (let zone = 0; zone < 5; zone++) {
     const card = me.field[zone];
     if (!card) continue;
@@ -2644,6 +3179,12 @@ export function handleClick(ui: UI, x: number, y: number): void {
     if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
       ui.inspectedId = card.id;
       ui.inspectedOwner = playerGame;
+      const popup = openCardPopup(duel, playerGame, { kind: 'field', zone }, slot);
+      if (popup) {
+        ui.cardPopup = popup;
+        ui.selectedCardId = card.id;
+        return;
+      }
       if (duel.phase === 'Battle' && ui.selectedCardId === card.id) {
         changeBattlePosition(duel, playerGame, card.id);
         ui.selectedCardId = null;
@@ -2696,7 +3237,9 @@ export function handleClick(ui: UI, x: number, y: number): void {
 
 // RPS-lite: piedra(0) > tijera(2) > papel(1) > piedra(0).
 function playRps(ui: UI, choice: number): void {
-  if (!ui.menuGame) return;
+  // Game.Yugi === 0: una comprobación de truthiness (`!ui.menuGame`) dejaba
+  // muerta la tirada para Yugi. Se compara contra null explícitamente.
+  if (ui.menuGame === null) return;
   const cpu = Math.floor(Math.random() * 3);
   ui.rpsChoice = choice;
   ui.rpsCpu = cpu;
@@ -2724,6 +3267,7 @@ export function startDuel(ui: UI, gameId: Game, first?: Game): void {
   ui.duel = newDuel(gameId, opponent, first);
   ui.screen = 'duel';
   ui.selectedCardId = null;
+  ui.cardPopup = null;
   ui.hoveredCardId = null;
   ui.awarded = false;
   // La primera carta de la mano llena el panel, como en el original.
@@ -2785,11 +3329,24 @@ export function handleKey(ui: UI, key: string): void {
     if (key === 'Escape') ui.screen = 'menu';
     return;
   }
+  // T30: con una ventana abierta, Escape declina la ventana (sigue en el
+  // duelo) y el resto de las teclas queda bloqueado; sin ventana, la tecla
+  // maneja el duelo normal de siempre.
+  if (ui.screen === 'duel') {
+    const keyAction = windowKeyAction(ui.duel, ui.duelGame, key);
+    if (keyAction !== null) ui.cardPopup = null; // T30 manda sobre el popup
+    if (keyAction === 'decline') { resolveTriggerWindow(ui.duel!); return; }
+    if (keyAction === 'block') return;
+    // T38: con el popup de acciones abierto cualquier tecla lo cierra (modal:
+    // Escape no sale del duelo hasta cerrarlo).
+    if (ui.cardPopup) { ui.cardPopup = null; return; }
+  }
   if (key === 'Escape') {
     ui.screen = ui.menuGame !== null ? 'menu' : 'select';
     ui.duel = null;
     ui.duelGame = null;
     ui.selectedCardId = null;
+    ui.cardPopup = null;
     return;
   }
   if (key === ' ') {
@@ -2810,6 +3367,7 @@ export function handleKey(ui: UI, key: string): void {
             ui.duelGame = game;
             ui.duel = newDuel(game, opp, game);
             ui.selectedCardId = null;
+            ui.cardPopup = null;
             ui.screen = 'duel';
           }
         } else {
@@ -2822,6 +3380,7 @@ export function handleKey(ui: UI, key: string): void {
       ui.duel = null;
       ui.duelGame = null;
       ui.selectedCardId = null;
+      ui.cardPopup = null;
       return;
     }
     nextPhase(duel);

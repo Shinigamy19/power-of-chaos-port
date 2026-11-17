@@ -17,6 +17,7 @@ describe('duel T3', () => {
 
   it('normal summon moves card from hand to field', () => {
     const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Main1'; // gate de fase: jugar solo en Main1/Main2 (duel.cpp:982)
     const p1 = d.players.get(Game.Yugi)!;
     const handSizeBefore = p1.hand.length;
     const cardId = p1.hand.find(c => {
@@ -32,6 +33,7 @@ describe('duel T3', () => {
 
   it('tribute summon: level 5+ eats monsters, insufficient tributes fail', () => {
     const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Main1'; // gate de fase: jugar solo en Main1/Main2 (duel.cpp:982)
     const p1 = d.players.get(Game.Yugi)!;
     // Blue-Eyes Ultimate Dragon (379, nivel 12) requiere 2 tributos.
     p1.hand.push({ id: 379, owner: Game.Yugi, zone: 'hand', position: 'attack', faceUp: true, summoningSick: true, attacked: false });
@@ -58,6 +60,7 @@ describe('duel T3', () => {
 
   it('set Spell/Trap places spell in ST row, summon rejects spell', () => {
     const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Main1'; // gate de fase (duel.cpp:982/1073)
     const p1 = d.players.get(Game.Yugi)!;
     // Inyectar una magia conocida (Sword of Dark Destruction, id 301).
     p1.hand.push({ id: 301, owner: Game.Yugi, zone: 'hand', position: 'attack', faceUp: true, summoningSick: true, attacked: false });
@@ -69,6 +72,8 @@ describe('duel T3', () => {
 
   it('attack reduces opponent LP when target is direct', () => {
     const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Main1'; // gate de fase: la invocación es de Main1 (duel.cpp:982)
+    d.openingTurn = false; // fixture de ataque: el opener no ataca en el turno 1 (duel.cpp:3387)
     const p1 = d.players.get(Game.Yugi)!;
     const p2 = d.players.get(Game.Kaiba)!;
     // Elegir el monstruo con mayor ATK invocable con el campo vacío

@@ -2,7 +2,7 @@
 // Solo se ejecuta en contexto de navegador (document definido).
 // Superficie disjunta de power-of-chaos-android/ y feat/fusion-deck.
 import { createUI, render, handleClick, handleHover, handleKey, maybeAwardReward, deckGestureDown, deckGestureMove, deckGestureUp, deckWheel, handleDeckLongPress } from './ui.js';
-import { duelResult, applyAIAction, setAiLevelProvider } from './duel.js';
+import { duelResult, applyAIAction, setAiLevelProvider, setAiHumanSeat } from './duel.js';
 import { loadOptions, gameKey } from './content.js';
 
 export const SURFACE_WIDTH = 1280;
@@ -87,11 +87,25 @@ if (typeof document !== 'undefined') {
       lastAiTime = now;
       const duel = ui.duel;
       const human = ui.duelGame;
-      if (!duel || human === null) return;
-      const result = duelResult(duel);
-      // La IA solo juega el turno del oponente, nunca el del humano.
-      if (result === 'ongoing' && duel.turnPlayer !== human) {
-        applyAIAction(duel, duel.turnPlayer);
+      // BUGFIX T30: los `return` tempranos saltaban el requestAnimationFrame
+      // de abajo y mataban el bucle para siempre (a los 1,2 s sin duelo, o en
+      // la primera ventana del humano). El bucle siempre se reprograma; solo
+      // se omite la acción de la IA cuando no hay duelo o el humano debe
+      // responder a su ventana primero.
+      if (duel && human !== null) {
+        setAiHumanSeat(human); // guard doble: applyAIAction jamás responde ventanas del humano
+        const result = duelResult(duel);
+        if (result === 'ongoing') {
+          // T28: una ventana DUEÑA de la IA (su trampa ante TU acción, o su
+          // self-trigger) la responde respond_window con su nivel — en ambos
+          // turnos. Solo se espera cuando la ventana es del humano (prompt).
+          if (duel.window !== undefined && duel.window.owner !== human) {
+            applyAIAction(duel, duel.window.owner);
+          } else if (duel.window === undefined && duel.turnPlayer !== human) {
+            // La IA solo juega el turno del oponente, nunca el del humano.
+            applyAIAction(duel, duel.turnPlayer);
+          }
+        }
       }
     }
     requestAnimationFrame(aiLoop);

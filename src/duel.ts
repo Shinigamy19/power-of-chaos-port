@@ -2,7 +2,13 @@
 // Reimplementación independiente del port Android (poc_core C++). Sin WASM, sin reutilizar C++.
 // Superficie: power-of-chaos-web/src/duel.ts — disjunta de power-of-chaos-android/.
 import { Game } from './catalog.js';
-import { getDeck, lookupCard, getCardName } from './content.js';
+import { getDeck, lookupCard, getCardName, getCardDef } from './content.js';
+import { effectTable, EffectTiming, OpKind, EffectTarget, CardEffect, EffectRequirement } from './effects.js';
+import { isFieldSpell, terrainDelta, terrainEffect } from './terrain.js';
+
+// T37: las tablas de terreno se portan desde terrain.cpp en su propio
+// archivo, pero el test las importa desde acá (el contrato público del motor).
+export { isFieldSpell, terrainDelta, terrainEffect };
 
 export const PHASES = ['Draw', 'Standby', 'Main1', 'Battle', 'Main2', 'End'] as const;
 export type Phase = (typeof PHASES)[number];
@@ -20,6 +26,62 @@ export interface CardInstance {
   faceUp: boolean;
   summoningSick: boolean; // no puede atacar ni cambiar de posición este turno
   attacked: boolean;      // ya atacó este turno
+  tempAtk?: number;       // bonus temporal de ATK (Reinforcements, etc.)
+  tempDef?: number;       // bonus temporal de DEF
+  setThisTurn?: boolean;  // seteado este turno (no puede voltearse)
+  positionChanged?: boolean; // ya cambió de posición este turno (máx 1)
+  effectUsed?: boolean;   // ya usó su efecto de campo este turno
+  originalOwner?: Game;   // dueño original (control robado, Change of Heart)
+  specialSummoned?: boolean; // Invocación Especial (Trap Hole no le responde)
+  /** Invocado este turno, normal o especial (duel.cpp:931/1254/1740/2261/2368/3531). */
+  summonedThisTurn?: boolean;
+  /** Flip-summon este turno (duel.cpp:1020); Vengeful Bog Spirit lo bloquea. */
+  flipSummonedThisTurn?: boolean;
+  /** Bonus de ATK que los equips atados a este monstruo aportan (T24). */
+  equipAtk?: number;
+  /** Bonus de DEF que los equips atados a este monstruo aportan (T24). */
+  equipDef?: number;
+  /**
+   * Attack-locked (Dark-Eyes Illusionist, duel.cpp:334/242-253): no puede
+   * atacar mientras una fuente face-up lo mantenga (apply_monster_lock).
+   */
+  attackLocked?: boolean;
+  /**
+   * Fuente del attack-lock (lock_side/lock_zone, duel.cpp:323-337): el
+   * monstruo que impide atacar a `lockTarget` mientras esté boca arriba.
+   */
+  lockTarget?: CardInstance;
+  /**
+   * Circle-locked (Spellbinding Circle, duel.cpp:1994/3305): no puede
+   * atacar NI cambiar de posición mientras la trampa atada esté en el campo.
+   */
+  circleLocked?: boolean;
+  /**
+   * Trampa atada (bind_kind 1, duel.cpp:2863-2868): `undefined` = no es una
+   * Spellbinding Circle, `null` = su objetivo ya no está (próximo sweep la
+   * envía al cementerio), objeto = monstruo bloqueado que la mantiene viva.
+   */
+  circleBound?: CardInstance | null;
+  /**
+   * Delta de terreno activo (terrain_atk/terrain_def, recompute_terrain
+   * duel.cpp:513-537): lo aplica recomputeTerrain a los monstruos BOCARRIA
+   * de ambos lados y lo deshace antes de recalcular; atkOf/defOf lo suman.
+   */
+  terrainAtk?: number;
+  terrainDef?: number;
+  /**
+   * apply_slayer_debuff (duel.cpp:270-275): −500 ATK y DEF por cada
+   * familiar Slate (1254..1256) que este monstruo destruyó en batalla;
+   * permanece en el campo y lo re-aplica recomputeEquips en cada barrido.
+   */
+  slayerDebuff?: number;
+  /**
+   * Solo en cartas de equip en la fila S/T: el monstruo al que está atada
+   * (bind_kind == 2, duel.cpp:63-67). Referencia al objeto del portador:
+   * sobrevive splice/control (rebind_equips duel.cpp:412 queda implícito) y
+   * el portador "ausente" se detecta por zone !== 'field'.
+   */
+  boundHost?: CardInstance;
 }
 
 export interface Player {
@@ -30,6 +92,37 @@ export interface Player {
   field: CardInstance[]; // máx MAX_FIELD (fila de monstruos)
   st: CardInstance[];    // fila de magia/trampa (máx MAX_ST)
   grave: number[];
+  /**
+   * Mazo de fusión (ids): NO forma parte del mazo principal — ni se baraja
+   * ni se roba (duel.hpp:203-205). Los resultados de las fusiones salen de
+   * acá; lo instala set_fusion_deck en la creación del duelo (duel.cpp:3347,
+   * poc_jni.cpp:425-426 desde los fusion_ids del mazo).
+   */
+  fusionDeck: number[];
+  /**
+   * Zona de campo del jugador (field_zone, duel.cpp:2404-2408): la carta de
+   * campo activa de ESTE lado, cara arriba; la anterior sale al cementerio.
+   */
+  fieldZone?: CardInstance;
+  /**
+   * Una invocación normal (o set) ya se usó este turno
+   * (normal_summoned_this_turn, duel.cpp:981/1038): el segundo intento del
+   * MISMO turno se rechaza sin mutar nada; se limpia al pasar la mano
+   * (clear_turn_flags, duel.cpp:131).
+   */
+  normalSummonedThisTurn?: boolean;
+}
+
+/**
+ * Relinquished / Thousand-Eyes Restrict sosteniendo un monstruo rival
+ * (duel.cpp HeldMonster: side/zone/source_id/owner/card). El web guarda la
+ * FUENTE como referencia al objeto: los índices del array compacto se
+ * corren con splice, la identidad no.
+ */
+export interface HeldMonster {
+  source: CardInstance; // el monstruo sostenedor en el campo
+  owner: Game;          // dueño original del monstruo tomado (held_.owner)
+  card: CardInstance;   // el monstruo tomado (fuera del campo)
 }
 
 export interface DuelState {
@@ -38,8 +131,59 @@ export interface DuelState {
   step: number;
   players: Map<Game, Player>;
   fieldCard?: number;    // id de carta de campo activa (opcional, S11)
+  /**
+   * true = aún no terminó el primer turno del que ABRIO el duelo
+   * (opening_turn_, duel.cpp:87 seteado en el arranque / 898 limpiado en el
+   * primer end_turn).
+   */
+  openingTurn: boolean;
+  /** Último jugador en jugar una carta de campo (active_field_player_, duel.cpp:2409). */
+  activeFieldPlayer?: Game;
   deckOut?: Game;        // jugador que no pudo robar (pierde)
   log: string[];         // historial de acciones para verificación
+  /** Turnos restantes de bloqueo de ataque por jugador (Swords, Steelcage). */
+  attackLocks: Record<number, number>;
+  /** true = el primer turno bloqueado aún no empezó (sin decremento, ver Android begin_turn). */
+  attackLockPending: Record<number, boolean>;
+  /** true = el jugador no recibe daño de batalla este turno (Waboku). */
+  battleShield: Record<number, boolean>;
+  /**
+   * Ventana de respuesta abierta (T23): UNA a la vez, sin chain (era 2003,
+   * duelo.cpp:514-516). Mientras existe, toda acción ordinaria se rechaza
+   * (ActionError::WindowOpen); solo activateSetTrap/activateSelfTrigger/
+   * resolveTriggerWindow la responden.
+   */
+  window?: {
+    kind: 'summon' | 'attack' | 'self';
+    /** Contexto: jugador cuya carta nombrada está en juego (invocado/atacante/trigger). */
+    player: Game;
+    /** Carta nombrada por la ventana (monstruo invocado, atacante, trigger destruido). */
+    cardId: number;
+    /** Jugador que PUEDE activar (dueño de la ventana; duel.cpp window_.owner). */
+    owner: Game;
+    /** Ventana de ataque: id del objetivo; undefined = ataque directo. */
+    targetId?: number;
+  };
+  /** Ataques ya declarados este turno por jugador (duel.cpp attacks_this_turn_, The Dark Door). */
+  attacksThisTurn: Record<number, number>;
+  /** Cola FIFO de self-triggers pendientes (OnDestroyedSelf, duel.cpp:1109). */
+  selfTriggers: { player: Game; cardId: number }[];
+  /** Monstruos sostenidos por Relinquished/TER (T24, duel.cpp held_). */
+  held: HeldMonster[];
+  /**
+   * Ganador fijo del duelo (winner_ del reference, duel.cpp:1161-1166):
+   * lo setea check_life_points al llegar a 0 y la victoria por Exodia en el
+   * robo (duel.cpp:120-124). Sin draws en este motor.
+   */
+  winner?: Game;
+  /** Ids destruidos EN BATALLA este turno por jugador (battle_dead_, duel.cpp:787-788/1141). */
+  battleDead: Record<number, number[]>;
+  /** Gamble: el jugador pierde su próximo turno (skip_next_turn_, duel.cpp:779-784). */
+  skipNextTurn: Record<number, boolean>;
+  /** Cola de resultados de moneda forzados (force_coin_results, duel.hpp:464). */
+  forcedCoins?: number[];
+  /** Ataque pendiente cancelado por trampa (Magic Cylinder, T23). */
+  pendingAttackCancelled?: boolean;
 }
 
 /** Tributos requeridos para invocar un monstruo por nivel. */
@@ -53,13 +197,10 @@ export function gameName(game: Game): string {
   return game === Game.Yugi ? 'Yugi' : game === Game.Kaiba ? 'Kaiba' : 'Joey';
 }
 
-export function newPlayer(game: Game, deckIds: number[]): Player {
-  // El original baraja el mazo antes del duelo (Fisher-Yates).
-  const deck = [...deckIds];
-  for (let i = deck.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [deck[i], deck[j]] = [deck[j], deck[i]];
-  }
+export function newPlayer(game: Game, deckIds: number[], fusionIds: number[] = []): Player {
+  // El original baraja el mazo antes del duelo (Fisher-Yates). El mazo de
+  // fusión NO se baraja (duel.hpp:203-205).
+  const deck = shuffleDeck([...deckIds]);
   return {
     game,
     lp: START_LP,
@@ -68,14 +209,24 @@ export function newPlayer(game: Game, deckIds: number[]): Player {
     field: [],
     st: [],
     grave: [],
+    fusionDeck: [...fusionIds],
   };
+}
+
+/** Baraja in-place con Fisher-Yates (el RNG del motor). */
+export function shuffleDeck(deck: number[]): number[] {
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [deck[i], deck[j]] = [deck[j], deck[i]];
+  }
+  return deck;
 }
 
 export function newDuel(game1: Game, game2: Game, first?: Game): DuelState {
   const d1 = getDeck(game1);
   const d2 = getDeck(game2);
-  const p1 = newPlayer(game1, d1.main);
-  const p2 = newPlayer(game2, d2.main);
+  const p1 = newPlayer(game1, d1.main, d1.fusion);
+  const p2 = newPlayer(game2, d2.main, d2.fusion);
   const players = new Map<Game, Player>([
     [game1, p1],
     [game2, p2],
@@ -86,10 +237,21 @@ export function newDuel(game1: Game, game2: Game, first?: Game): DuelState {
     phase: 'Draw',
     step: 0,
     players,
+    openingTurn: true, // opening_turn_ (duel.cpp:87): el turno del que abre
     log: [],
+    attackLocks: {},
+    attackLockPending: {},
+    battleShield: {},
+    attacksThisTurn: {},
+    selfTriggers: [],
+    held: [],
+    battleDead: {},
+    skipNextTurn: {},
   };
-  drawCards(state, game1, 5);
-  drawCards(state, game2, 5);
+  // El reparto inicial NUNCA gana por Exodia (duel.cpp:78-81): la mano
+  // completa se declara en el primer robo real (Draw Phase).
+  drawCards(state, game1, 5, false);
+  drawCards(state, game2, 5, false);
   state.log.push(`Duel started. ${gameName(firstPlayer)} goes first.`);
   return state;
 }
@@ -105,10 +267,27 @@ function opponentOf(state: DuelState, game: Game): Player | undefined {
   return undefined;
 }
 
-export function drawCards(state: DuelState, game: Game, count: number): void {
+/** kExodiaPieces (duel.cpp:93): las cinco piezas del Prohibido. */
+const EXODIA_PIECES_LIST = [16, 17, 18, 19, 20];
+
+/** holds_all_exodia (duel.cpp:96-108): ¿la mano tiene las cinco piezas? */
+function holdsAllExodia(p: Player): boolean {
+  for (const piece of EXODIA_PIECES_LIST) {
+    if (!p.hand.some((c) => c.id === piece)) return false;
+  }
+  return true;
+}
+
+/**
+ * draw_or_lose (duel.cpp:110-125): roba y, salvo en el reparto inicial
+ * (checkExodia = false, duel.cpp:78-81), declara la victoria por Exodia
+ * cuando la mano completa las cinco piezas (over_ + winner_ + exodia_victory_).
+ */
+export function drawCards(state: DuelState, game: Game, count: number, checkExodia = true): void {
   const p = playerOf(state, game);
   if (!p) return;
   for (let i = 0; i < count; i++) {
+    if (state.winner !== undefined) return; // el duelo ya terminó (over_)
     if (p.deck.length === 0) {
       // No puede robar: deck-out, pierde (regla original).
       state.deckOut = game;
@@ -116,9 +295,21 @@ export function drawCards(state: DuelState, game: Game, count: number): void {
       return;
     }
     const id = p.deck.pop()!;
+    // Solemn Wishes (duel.cpp:119-122): +500 LP en CADA robo del lado que
+    // la controla cara arriba. Corre tras el robo y antes del límite de mano
+    // (la referencia siempre empuja a la mano, así que el robo ocurrió).
+    if (continuousActiveFor(state, Continuous.SolemnWishes, game)) {
+      p.lp += 500;
+      state.log.push(`${gameName(game)} gains 500 LP from Solemn Wishes. LP: ${p.lp}.`);
+    }
     if (p.hand.length < MAX_HAND) {
       p.hand.push({ id, owner: game, zone: 'hand', position: 'attack', faceUp: true, summoningSick: true, attacked: false });
       state.log.push(`${gameName(game)} draws card ${getCardName(id)}. Hand: ${p.hand.length}/${MAX_HAND}.`);
+      if (checkExodia && holdsAllExodia(p)) {
+        state.winner = game;
+        state.log.push(`${gameName(game)} holds all five pieces of Exodia and wins the Duel.`);
+        return;
+      }
     } else {
       p.grave.push(id);
       state.log.push(`${gameName(game)} draws card ${getCardName(id)} but hand is full; sent to Grave.`);
@@ -126,37 +317,94 @@ export function drawCards(state: DuelState, game: Game, count: number): void {
   }
 }
 
-export function normalSummon(state: DuelState, game: Game, cardId: number): boolean {
+export function normalSummon(state: DuelState, game: Game, cardId: number, position: 'attack' | 'defense' = 'attack', tributeZones: number[] = []): boolean {
+  if (state.window) return false; // WindowOpen (duel.cpp:872)
+  if (state.phase !== 'Main1' && state.phase !== 'Main2') return false; // WrongPhase (duel.cpp:982-983)
+  if (state.turnPlayer !== game) return false; // players_[current_] (duel.cpp:985)
   const p = playerOf(state, game);
   if (!p) return false;
+  // T36 (duel.cpp:980): una invocación normal por turno — el segundo
+  // intento se rechaza ANTES de tocar mano, campo o Life Points.
+  if (p.normalSummonedThisTurn) return false;
   // La invocación normal es solo para monstruos (KIND_SUMMON del engine).
   const def = lookupCard(cardId);
   if (def && (def.isSpell || def.isTrap)) return false;
+  // Un monstruo ritual solo se invoca Especial con su magia ritual
+  // (duel.cpp:901-902, "A ritual monster can only be Special Summoned with
+  // its ritual spell").
+  if (def && !def.isSpell && !def.isTrap && def.subtype === 'Ritual') return false;
+  // Aqua Spirit / Garuda solo se invocan Especial (duel.cpp:930-931,
+  // find_spirit en spirits.cpp:12): rechazo ANTES de pagar Chain Energy.
+  if (SPIRIT_ATTRIBUTES[cardId] !== undefined) return false;
   const idx = p.hand.findIndex(c => c.id === cardId && c.zone === 'hand');
   if (idx === -1) return false;
   const tributes = tributesFor(def ? def.level : 4);
-  if (p.field.length + 1 - tributes > MAX_FIELD) return false;
+  // Si no se especifican zonas de tributo pero se necesitan, usar los primeros N
+  // monstruos (comportamiento legacy para compatibilidad con tests).
+  let resolvedZones = tributeZones;
+  if (tributes > 0 && resolvedZones.length === 0) {
+    resolvedZones = Array.from({ length: tributes }, (_, i) => i);
+  }
+  // Mask of Restrict (duel.cpp:994-996): si el nivel exige Tributo y la
+  // máscara está cara arriba en cualquier lado, nadie puede ofrecer uno —
+  // rechazo ANTES de mutar mano, campo o Life Points.
+  if (tributes > 0 && continuousActive(state, Continuous.MaskOfRestrict)) return false;
+  // Validar tributos.
+  if (tributes > 0) {
+    if (resolvedZones.length !== tributes) return false;
+    const uniqueZones = new Set(resolvedZones);
+    if (uniqueZones.size !== resolvedZones.length) return false;
+    for (const zone of resolvedZones) {
+      if (zone < 0 || zone >= p.field.length || !p.field[zone]) return false;
+    }
+  } else {
+    if (p.field.length >= MAX_FIELD) return false;
+  }
+  // Verificar espacio en campo.
+  if (p.field.length - tributes + 1 > MAX_FIELD) return false;
   if (p.field.length < tributes) return false;
+
+  // Chain Energy (duel.cpp:924): pago ANTES de mutar cualquier estado — un
+  // rechazo deja la mano y los tributos intactos (la referencia paga después
+  // de los tributos, duel.cpp:899-924; ver notas de T25).
+  if (!payHandPlayCost(state, game)) return false;
+
   const card = p.hand.splice(idx, 1)[0];
-  // Tributos: monstruos propios al cementerio.
-  for (let t = 0; t < tributes; t++) {
-    const tribute = p.field.shift()!;
-    tribute.zone = 'grave';
-    p.grave.push(tribute.id);
-    state.log.push(`${gameName(game)} tributes ${getCardName(tribute.id)}.`);
+  // Tributos: monstruos propios al cementerio (en orden inverso para no
+  // invalidar índices al borrar).
+  const sortedZones = [...resolvedZones].sort((a, b) => b - a);
+  for (const zone of sortedZones) {
+    const tribute = p.field[zone];
+    if (tribute) {
+      tribute.zone = 'grave';
+      p.grave.push(tribute.id);
+      p.field.splice(zone, 1);
+      state.log.push(`${gameName(game)} tributes ${getCardName(tribute.id)}.`);
+    }
   }
   card.zone = 'field';
-  card.position = 'attack';
+  card.position = position;
   card.faceUp = true;
   card.summoningSick = true;
   card.attacked = false;
+  card.summonedThisTurn = true; // duel.cpp:931
   p.field.push(card);
-  state.log.push(`${gameName(game)} Normal Summons card ${getCardName(cardId)} in Attack Position.`);
+  p.normalSummonedThisTurn = true; // normal_summoned_this_turn (duel.cpp:1038)
+  recomputeTerrain(state); // el nuevo monstruo siente el terreno (duel.cpp:1039)
+  state.log.push(`${gameName(game)} Normal Summons card ${getCardName(cardId)} in ${position === 'attack' ? 'Attack' : 'Defense'} Position.`);
+  // T4b (duel.cpp:936-947): una invocación cara arriba abre la ventana
+  // OnSummon del OPONENTE; la seteada boca abajo no es invocación para las
+  // trampas. Después se drenan los self-triggers encolados.
+  maybeOpenSummonWindow(state, game, card);
+  openNextSelfTrigger(state);
   return true;
 }
 
 /** Coloca una magia/trampa boca abajo en su fila (KIND_SET_ST del engine). */
 export function setSpellTrap(state: DuelState, game: Game, cardId: number): boolean {
+  if (state.window) return false; // WindowOpen (duel.cpp:963)
+  if (state.phase !== 'Main1' && state.phase !== 'Main2') return false; // WrongPhase (duel.cpp:1073-1074)
+  if (state.turnPlayer !== game) return false; // players_[current_] (duel.cpp:1076)
   const p = playerOf(state, game);
   if (!p) return false;
   const def = lookupCard(cardId);
@@ -164,31 +412,89 @@ export function setSpellTrap(state: DuelState, game: Game, cardId: number): bool
   const idx = p.hand.findIndex(c => c.id === cardId && c.zone === 'hand');
   if (idx === -1) return false;
   if (p.st.length >= MAX_ST) return false;
+  // Chain Energy (duel.cpp:981): el set también paga el costo de jugar de la mano.
+  if (!payHandPlayCost(state, game)) return false;
   const card = p.hand.splice(idx, 1)[0];
   card.zone = 'field';
   card.position = 'defense';
   card.faceUp = false;
   card.summoningSick = true;
   card.attacked = false;
+  card.setThisTurn = true;
+  card.boundHost = undefined; // setear reutiliza la carta sin binding (duel.cpp:987-988)
+  card.circleBound = undefined; // una trampa re-seteada no conserva el atado de círculo
   p.st.push(card);
   state.log.push(`${gameName(game)} sets ${getCardName(cardId)} in the Spell/Trap row.`);
   return true;
 }
 
-export function setMonster(state: DuelState, game: Game, cardId: number): boolean {
+export function setMonster(state: DuelState, game: Game, cardId: number, tributeZones: number[] = []): boolean {
+  if (state.window) return false; // WindowOpen (duel.cpp:956-958 → tribute_summon)
+  if (state.phase !== 'Main1' && state.phase !== 'Main2') return false; // WrongPhase (duel.cpp:982-983)
+  if (state.turnPlayer !== game) return false; // players_[current_] (duel.cpp:985)
   const p = playerOf(state, game);
   if (!p) return false;
+  // T36 (duel.cpp:980/1002-1005): set comparte el flag de invocación — un
+  // set en el mismo turno también se rechaza sin mutar nada.
+  if (p.normalSummonedThisTurn) return false;
+  const def = lookupCard(cardId);
+  if (def && (def.isSpell || def.isTrap)) return false;
+  // Los espíritus tampoco se setean (comparten tribute_summon, duel.cpp:930-931).
+  if (SPIRIT_ATTRIBUTES[cardId] !== undefined) return false;
   const idx = p.hand.findIndex(c => c.id === cardId && c.zone === 'hand');
   if (idx === -1) return false;
-  if (p.field.length >= MAX_FIELD) return false;
+  const tributes = tributesFor(def ? def.level : 4);
+  let resolvedZones = tributeZones;
+  if (tributes > 0 && resolvedZones.length === 0) {
+    resolvedZones = Array.from({ length: tributes }, (_, i) => i);
+  }
+  // Mask of Restrict (duel.cpp:994-996): set comparte tribute_summon — sin
+  // Tributo no hay máscara que bloquear; con él, el rechazo no muta nada.
+  if (tributes > 0 && continuousActive(state, Continuous.MaskOfRestrict)) return false;
+  if (tributes > 0) {
+    if (resolvedZones.length !== tributes) return false;
+    const uniqueZones = new Set(resolvedZones);
+    if (uniqueZones.size !== resolvedZones.length) return false;
+    for (const zone of resolvedZones) {
+      if (zone < 0 || zone >= p.field.length || !p.field[zone]) return false;
+    }
+  }
+  if (p.field.length - tributes + 1 > MAX_FIELD) return false;
+  if (p.field.length < tributes) return false;
+
+  // Chain Energy (duel.cpp:924): pago antes de mutar (ver normalSummon).
+  if (!payHandPlayCost(state, game)) return false;
+
   const card = p.hand.splice(idx, 1)[0];
+  const sortedZones = [...resolvedZones].sort((a, b) => b - a);
+  for (const zone of sortedZones) {
+    const tribute = p.field[zone];
+    if (tribute) {
+      tribute.zone = 'grave';
+      p.grave.push(tribute.id);
+      p.field.splice(zone, 1);
+      state.log.push(`${gameName(game)} tributes ${getCardName(tribute.id)}.`);
+    }
+  }
   card.zone = 'field';
   card.position = 'defense';
-  card.faceUp = false;
+  // Light of Intervention (duel.cpp:1030-1036): nadie setea BOCARRIA — la
+  // carta sale cara arriba en Defensa y CUENTA como invocación (set_this_turn
+  // solo para el set real), con la ventana OnSummon que abre un summon cara
+  // arriba (duel.cpp:1042).
+  const faceDown = !continuousActive(state, Continuous.LightOfIntervention);
+  card.faceUp = !faceDown;
   card.summoningSick = true;
   card.attacked = false;
+  card.setThisTurn = faceDown;
+  card.summonedThisTurn = true; // duel.cpp:931/1035 (set también)
   p.field.push(card);
-  state.log.push(`${gameName(game)} Sets a monster in Defense Position (face-down).`);
+  p.normalSummonedThisTurn = true; // normal_summoned_this_turn (duel.cpp:1038)
+  recomputeTerrain(state); // el set siente el terreno (duel.cpp:1039)
+  state.log.push(faceDown
+    ? `${gameName(game)} Sets a monster in Defense Position (face-down).`
+    : `${gameName(game)} Sets a monster in Defense Position (face-up by Light of Intervention).`);
+  if (!faceDown) maybeOpenSummonWindow(state, game, card); // duel.cpp:1042
   return true;
 }
 
@@ -199,133 +505,3050 @@ function getCardProps(id: number): { atk: number; def: number; level: number } {
   return { atk: 1000, def: 1000, level: 4 };
 }
 
-function atkOf(card: CardInstance): number {
-  return getCardProps(card.id).atk;
+export function atkOf(card: CardInstance): number {
+  return Math.max(0, getCardProps(card.id).atk + (card.tempAtk ?? 0) + (card.equipAtk ?? 0) + (card.terrainAtk ?? 0));
 }
 
-function defOf(card: CardInstance): number {
-  return getCardProps(card.id).def;
+export function defOf(card: CardInstance): number {
+  return Math.max(0, getCardProps(card.id).def + (card.tempDef ?? 0) + (card.equipDef ?? 0) + (card.terrainDef ?? 0));
 }
 
-export function attack(state: DuelState, attackerId: number, targetId?: number): boolean {
-  const p = playerOf(state, state.turnPlayer);
-  const opp = opponentOf(state, state.turnPlayer);
-  if (!p || !opp || state.phase !== 'Battle') return false;
+// ------------------------------------------------- motor de efectos (T22)
 
-  const attacker = p.field.find((c: CardInstance) => c.id === attackerId && c.zone === 'field' && c.faceUp);
-  if (!attacker || attacker.summoningSick || attacker.attacked || attacker.position !== 'attack') return false;
+function otherGame(state: DuelState, game: Game): Game {
+  for (const key of state.players.keys()) if (key !== game) return key;
+  return game;
+}
 
-  if (targetId !== undefined) {
-    const target = opp.field.find(c => c.id === targetId && c.zone === 'field');
-    if (!target) return false;
-    if (target.position === 'defense' && target.faceUp) {
-      // Ataque a monstruo en defensa boca arriba
-      const aAtk = atkOf(attacker);
-      const dDef = defOf(target);
-      if (aAtk > dDef) {
-        opp.field = opp.field.filter(c => c.id !== targetId);
-        opp.grave.push(targetId);
-        const damage = aAtk - dDef;
-        opp.lp = Math.max(0, opp.lp - damage);
-        state.log.push(`${gameName(state.turnPlayer)}'s ${attackerId} destroys ${targetId} (Defense) and inflicts ${damage} damage.`);
-      } else if (aAtk === dDef) {
-        // Ambos destruidos
-        p.field = p.field.filter(c => c.id !== attackerId);
-        opp.field = opp.field.filter(c => c.id !== targetId);
-        p.grave.push(attackerId);
-        opp.grave.push(targetId);
-        state.log.push(`${gameName(state.turnPlayer)}'s ${attackerId} and ${targetId} are both destroyed (equal ATK/DEF).`);
-      } else {
-        const damage = dDef - aAtk;
-        p.lp = Math.max(0, p.lp - damage);
-        state.log.push(`${gameName(state.turnPlayer)}'s ${attackerId} attacks ${targetId} (Defense) but is not destroyed; inflicts ${damage} damage to ${gameName(state.turnPlayer)}.`);
-      }
-    } else {
-      // Ataque a monstruo en ataque o boca abajo
-      const aAtk = atkOf(attacker);
-      const dAtk = atkOf(target);
-      const targetWasFaceDown = !target.faceUp;
-      if (!target.faceUp) target.faceUp = true; // voltear
-      if (aAtk > dAtk) {
-        opp.field = opp.field.filter(c => c.id !== targetId);
-        opp.grave.push(targetId);
-        const damage = aAtk - dAtk;
-        opp.lp = Math.max(0, opp.lp - damage);
-        state.log.push(`${gameName(state.turnPlayer)}'s ${attackerId} destroys ${targetId} and inflicts ${damage} damage.${targetWasFaceDown ? ' (flipped)' : ''}`);
-      } else if (aAtk === dAtk) {
-        p.field = p.field.filter(c => c.id !== attackerId);
-        opp.field = opp.field.filter(c => c.id !== targetId);
-        p.grave.push(attackerId);
-        opp.grave.push(targetId);
-        state.log.push(`${gameName(state.turnPlayer)}'s ${attackerId} and ${targetId} are both destroyed.`);
-      } else {
-        const damage = dAtk - aAtk;
-        p.lp = Math.max(0, p.lp - damage);
-        p.field = p.field.filter(c => c.id !== attackerId);
-        p.grave.push(attackerId);
-        state.log.push(`${gameName(state.turnPlayer)}'s ${attackerId} is destroyed by ${targetId}; ${gameName(state.turnPlayer)} takes ${damage} damage.`);
-      }
-    }
-  } else {
-    // Ataque directo (sin monstruos en campo del oponente)
-    if (opp.field.length > 0) return false;
-    const damage = atkOf(attacker);
-    opp.lp = Math.max(0, opp.lp - damage);
-    state.log.push(`${gameName(state.turnPlayer)}'s ${attackerId} attacks directly for ${damage} damage.`);
+function isMonsterId(id: number): boolean {
+  const def = lookupCard(id);
+  return def !== null && !def.isSpell && !def.isTrap;
+}
+
+function isSpellId(id: number): boolean {
+  const def = lookupCard(id);
+  return def !== null && def.isSpell;
+}
+
+function isTrapId(id: number): boolean {
+  const def = lookupCard(id);
+  return def !== null && def.isTrap;
+}
+
+function duelOver(state: DuelState): boolean {
+  return duelResult(state) !== 'ongoing';
+}
+
+/**
+ * check_life_points (duel.cpp:1161-1166): con LP <= 0 el duelo termina y
+ * GANA EL OTRO jugador — este motor no tiene empates ("a simultaneous 0 ends
+ * with the opponent winning: no draws in this engine", duel.cpp:2116-2119).
+ * `state.winner` guarda el último check, igual que winner_ (los checks con
+ * guarda `if (!over_)` solo corren mientras no haya ganador).
+ */
+function checkLifePoints(state: DuelState, game: Game): void {
+  const p = playerOf(state, game);
+  if (p && p.lp <= 0) state.winner = otherGame(state, game);
+}
+
+/**
+ * toss_coin (duel.cpp:2261-2273): 0 = Cara, 1 = Cruz. Los resultados
+ * forzados (force_coin_results, duel.hpp:464) se consumen primero; el log
+ * anota el resultado y si la llamada acertó (zone = result + 2 cuando
+ * call >= 0 y coincide, duel.cpp:2270-2271).
+ */
+function tossCoin(state: DuelState, owner: Game, sourceId: number, call: number): number {
+  const forced = state.forcedCoins;
+  const result = forced && forced.length > 0 ? (forced.shift()! & 1) : Math.floor(Math.random() * 2);
+  const right = call >= 0 && call === result;
+  state.log.push(
+    `${gameName(owner)} tosses a coin for ${getCardName(sourceId)}: ${result === 0 ? 'Heads' : 'Tails'}` +
+      (call >= 0 ? (right ? ' — the call was right.' : ' — the call was wrong.') : '.'),
+  );
+  return result;
+}
+
+/** force_coin_results (duel.hpp:464): API de prueba para outcomes de moneda. */
+export function forceCoinResults(state: DuelState, results: number[]): void {
+  state.forcedCoins = [...results];
+}
+
+/** Destruye el monstruo de la zona (índice) y lo manda al cementerio. */
+export function destroyMonster(state: DuelState, game: Game, index: number, byBattle = false): boolean {
+  const p = playerOf(state, game);
+  if (!p || index < 0 || index >= p.field.length) return false;
+  const card = p.field[index];
+  p.field.splice(index, 1);
+  card.zone = 'grave';
+  p.grave.push(card.id);
+  state.log.push(`${gameName(game)}'s ${getCardName(card.id)} is destroyed.`);
+  // T4b-2 (duel.cpp:1096-1111): al morir en el campo, un monstruo con
+  // efecto OnDestroyedSelf encola un trigger para SU CONTROLADOR. La
+  // ventana NO se abre aquí (destroy_monster también corre dentro de la
+  // resolución de otra ventana, p. ej. Trap Hole): openNextSelfTrigger la
+  // abre cuando la acción actual termina, uniforme para batalla y efecto.
+  const owner = card.originalOwner ?? game;
+  // battle_dead_ (duel.cpp:1141): lo destruido EN BATALLA entra en la lista
+  // de rescate de SU dueño hasta el próximo cambio de turno.
+  if (byBattle) (state.battleDead[owner] ??= []).push(card.id);
+  const fx = effectTable.find(card.id);
+  // Spear Cretin (1116) solo dispara una vez que fue volteado (duel.cpp:1105).
+  const needsFlip = card.id === 1116 && !card.faceUp;
+  if (fx && !needsFlip &&
+      (fx.timing === EffectTiming.OnDestroyedSelf ||
+       (byBattle && fx.timing === EffectTiming.OnBattleDestroyedSelf))) {
+    state.selfTriggers.push({ player: owner, cardId: card.id });
   }
-
-  attacker.attacked = true;
+  // sweep_circles tras cada destrucción (duel.cpp:1112): los equips del
+  // portador muerto salen con su EquipLeave y stats se recalculan.
+  sweepEquips(state);
   return true;
 }
 
+/** Devuelve el monstruo de la zona a la mano de su dueño (no es destrucción). */
+function returnMonsterToHand(state: DuelState, game: Game, index: number): boolean {
+  const p = playerOf(state, game);
+  if (!p || index < 0 || index >= p.field.length) return false;
+  const card = p.field[index];
+  p.field.splice(index, 1);
+  const owner = playerOf(state, card.originalOwner ?? game) ?? p;
+  card.zone = 'hand';
+  card.faceUp = true;
+  card.tempAtk = 0;
+  card.tempDef = 0;
+  card.equipAtk = 0; // un monstruo fuera del campo no conserva bonus (T24)
+  card.equipDef = 0;
+  card.terrainAtk = 0; // strip_temp_bonus + clear_field_marks (duel.cpp:150-181/261-268)
+  card.terrainDef = 0;
+  card.slayerDebuff = 0;
+  card.originalOwner = undefined;
+  // clear_field_marks (duel.cpp:258-265): fuera del campo no arrastra locks.
+  card.attackLocked = false;
+  card.lockTarget = undefined;
+  card.circleLocked = false;
+  owner.hand.push(card);
+  state.log.push(`${getCardName(card.id)} returns to ${gameName(owner.game)}'s hand.`);
+  // sweep_circles tras el rebote (duel.cpp:3114): sus equips salen con él.
+  sweepEquips(state);
+  return true;
+}
+
+/** Índice del monstruo con mayor ATK real (empates → zona más baja). */
+function strongestIndex(p: Player): number {
+  let best = -1;
+  let bestAtk = -1;
+  for (let z = 0; z < p.field.length; z++) {
+    const atk = atkOf(p.field[z]);
+    if (atk > bestAtk) { bestAtk = atk; best = z; }
+  }
+  return best;
+}
+
+/** Índice del monstruo boca arriba con menor ATK (empates → zona más baja). */
+function lowestFaceUpIndex(p: Player): number {
+  let best = -1;
+  let bestAtk = 0;
+  for (let z = 0; z < p.field.length; z++) {
+    if (!p.field[z].faceUp) continue;
+    const atk = atkOf(p.field[z]);
+    if (best < 0 || atk < bestAtk) { bestAtk = atk; best = z; }
+  }
+  return best;
+}
+
+/** Índice del monstruo con menor ATK (empates → zona más baja). */
+function weakestIndex(p: Player): number {
+  let best = -1;
+  let bestAtk = 0;
+  for (let z = 0; z < p.field.length; z++) {
+    const atk = atkOf(p.field[z]);
+    if (best < 0 || atk < bestAtk) { bestAtk = atk; best = z; }
+  }
+  return best;
+}
+
+/** Primera zona libre del campo (o -1). */
+function freeZone(p: Player): number {
+  return p.field.length < MAX_FIELD ? p.field.length : -1;
+}
+
+/**
+ * rescue_candidates (duel.cpp:310-321): los ids destruidos EN BATALLA este
+ * turno por `game` que aún están en SU cementerio (cada ocurrencia consume
+ * una copia; rescatados → ya no son candidato).
+ */
+export function rescueCandidates(state: DuelState, game: Game): number[] {
+  const p = playerOf(state, game);
+  if (!p) return [];
+  const out: number[] = [];
+  const grave = [...p.grave];
+  for (const id of state.battleDead[game] ?? []) {
+    const i = grave.indexOf(id);
+    if (i < 0) continue;
+    grave.splice(i, 1);
+    out.push(id);
+  }
+  return out;
+}
+
+/** Verifica la precondición de una magia activable desde la mano. */
+export function requirementMet(state: DuelState, owner: Game, req?: EffectRequirement): boolean {
+  if (!req) return true;
+  const own = playerOf(state, owner);
+  const opp = playerOf(state, otherGame(state, owner));
+  if (!own || !opp) return false;
+  const ownGyMonsters = own.grave.filter(isMonsterId).length;
+  const oppGyMonsters = opp.grave.filter(isMonsterId).length;
+  if ((req.ownMonsters ?? 0) > own.field.length) return false;
+  if ((req.oppMonsters ?? 0) > opp.field.length) return false;
+  if ((req.oppSpells ?? 0) > opp.st.filter((c) => isSpellId(c.id)).length) return false;
+  if ((req.ownGyMonsters ?? 0) > ownGyMonsters) return false;
+  if ((req.ownFreeMonsterZones ?? 0) > MAX_FIELD - own.field.length) return false;
+  if ((req.anyMonsters ?? 0) > own.field.length + opp.field.length) return false;
+  if ((req.anyGyMonsters ?? 0) > ownGyMonsters + oppGyMonsters) return false;
+  if (req.forbidFieldCard) {
+    const onField = (p: Player) =>
+      p.field.some((c) => c.id === req.forbidFieldCard) || p.st.some((c) => c.id === req.forbidFieldCard);
+    if (onField(own) || onField(opp)) return false;
+  }
+  if ((req.oppFaceUpMonsters ?? 0) > opp.field.filter((c) => c.faceUp).length) return false;
+  if ((req.anySpells ?? 0) > own.st.filter((c) => isSpellId(c.id)).length + opp.st.filter((c) => isSpellId(c.id)).length) return false;
+  if ((req.faceUpTraps ?? 0) > own.st.filter((c) => c.faceUp && isTrapId(c.id)).length + opp.st.filter((c) => c.faceUp && isTrapId(c.id)).length) return false;
+  // battle_dead_own (duel.cpp:2582-2585): al menos N candidatos reales.
+  if ((req.battleDeadOwn ?? 0) > rescueCandidates(state, owner).length) return false;
+  return true;
+}
+
+export interface EffectRun {
+  /** Elección del jugador (codificación por op, ver effects.hpp). */
+  choice?: number;
+  /** Id de la carta cuyo efecto resuelve (SpecialSummonSameNameFromDeck). */
+  sourceId?: number;
+  /** Índice de la carta fuente en el campo del controller (ops de campo). */
+  sourceIndex?: number;
+}
+
+/**
+ * Resuelve una lista de ops de forma inmediata y completa (sin chain, igual
+ * que el engine era-2003). Devuelve la zona de invocación especial o -1.
+ */
+export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect, choice = 0, run: EffectRun = {}): number {
+  const oppGame = otherGame(state, owner);
+  let revivedZone = -1;
+  let lastOfferedAtk = 0;
+  const choiceCode = choice - 1; // 0 = sin elección
+
+  for (const o of effect.ops) {
+    if (duelOver(state)) break; // deck-out o LP 0 a mitad del efecto
+    switch (o.kind) {
+      case OpKind.Draw: {
+        const target = o.target === EffectTarget.Opponent ? oppGame : owner;
+        drawCards(state, target, o.param);
+        break;
+      }
+      case OpKind.DestroyAllMonsters: {
+        for (const g of [owner, oppGame]) {
+          const p = playerOf(state, g)!;
+          for (let z = p.field.length - 1; z >= 0; z--) destroyMonster(state, g, z);
+        }
+        break;
+      }
+      case OpKind.DestroyOpponentMonsters: {
+        const p = playerOf(state, oppGame)!;
+        for (let z = p.field.length - 1; z >= 0; z--) {
+          // param 1 = solo posición de ataque (Mirror Force); los boca abajo
+          // están en defensa, así que el test de posición también los excluye.
+          if (o.param === 1 && p.field[z].position !== 'attack') continue;
+          destroyMonster(state, oppGame, z);
+        }
+        break;
+      }
+      case OpKind.DestroySummonedMonster: {
+        // Contexto de ventana: el monstruo nombrado por la ventana OnSummon.
+        const w = state.window;
+        if (w && w.kind === 'summon') {
+          const p = playerOf(state, w.player);
+          if (p) {
+            const idx = p.field.findIndex((c) => c.id === w.cardId);
+            if (idx >= 0) destroyMonster(state, w.player, idx);
+          }
+        }
+        break;
+      }
+      case OpKind.SpecialSummonFromGraveyard: {
+        const p = playerOf(state, owner)!;
+        // Elección: code = choice-1; bit 2 = cementerio rival; bits 2+ =
+        // índice; bit 0 = defensa. Sin elección: el primer monstruo propio.
+        const chosen = choice !== 0;
+        const fromOpp = chosen && (choiceCode & 2) !== 0;
+        const source = playerOf(state, fromOpp ? oppGame : owner)!;
+        let index = -1;
+        if (chosen) {
+          const i = choiceCode >> 2;
+          if (i < source.grave.length && isMonsterId(source.grave[i])) index = i;
+        } else {
+          index = source.grave.findIndex(isMonsterId);
+        }
+        if (index < 0) break; // sin monstruo: no-op
+        const zone = freeZone(p);
+        if (zone < 0) break; // campo lleno: no-op
+        const id = source.grave.splice(index, 1)[0];
+        const card: CardInstance = {
+          id, owner, zone: 'field',
+          position: chosen && (choiceCode & 1) !== 0 ? 'defense' : 'attack',
+          faceUp: true, summoningSick: false, attacked: false, specialSummoned: true,
+          summonedThisTurn: true, // duel.cpp:1254
+        };
+        p.field.push(card);
+        revivedZone = zone;
+        state.log.push(`${gameName(owner)} Special Summons ${getCardName(id)} from the Graveyard.`);
+        // Card of Safe Return (duel.cpp:1377): la resurrección desde el
+        // cementerio roba 1 carta al controller de la carta continua.
+        if (continuousActiveFor(state, Continuous.CardOfSafeReturn, owner)) {
+          drawCards(state, owner, 1);
+        }
+        break;
+      }
+      case OpKind.SearchDeckById: {
+        const p = playerOf(state, owner)!;
+        // param != 0: primera carta con ese id; param == 0: el primer
+        // monstruo desde el tope del mazo (el tope es el final del array).
+        let found = -1;
+        for (let i = p.deck.length - 1; i >= 0; i--) {
+          if (o.param === 0 ? isMonsterId(p.deck[i]) : p.deck[i] === o.param) { found = i; break; }
+        }
+        if (found < 0) break; // no está: no-op
+        const id = p.deck.splice(found, 1)[0];
+        p.hand.push({ id, owner, zone: 'hand', position: 'attack', faceUp: true, summoningSick: true, attacked: false });
+        state.log.push(`${gameName(owner)} adds ${getCardName(id)} from the Deck to the hand.`);
+        break;
+      }
+      case OpKind.DiscardRandom: {
+        const discardSide = (g: Game) => {
+          const p = playerOf(state, g)!;
+          for (let i = 0; i < o.param && p.hand.length > 0; i++) {
+            const idx = Math.floor(Math.random() * p.hand.length);
+            const card = p.hand.splice(idx, 1)[0];
+            card.zone = 'grave';
+            p.grave.push(card.id);
+            state.log.push(`${gameName(g)} discards ${getCardName(card.id)}.`);
+            thornDiscard(state, g, 1); // Magic Thorn por carta (duel.cpp:1413)
+          }
+        };
+        if (o.target === EffectTarget.Both) { discardSide(owner); discardSide(oppGame); }
+        else discardSide(o.target === EffectTarget.Opponent ? oppGame : owner);
+        break;
+      }
+      case OpKind.DiscardHandDraw: {
+        // Descarta TODA la mano y roba de vuelta la misma cantidad.
+        const roundTrip = (g: Game) => {
+          const p = playerOf(state, g)!;
+          const count = p.hand.length;
+          for (const card of p.hand) { card.zone = 'grave'; p.grave.push(card.id); }
+          p.hand = [];
+          thornDiscard(state, g, count); // Magic Thorn por la mano completa (duel.cpp:1439)
+          drawCards(state, g, count);
+        };
+        if (o.target === EffectTarget.Both) {
+          roundTrip(owner);
+          if (!duelOver(state)) roundTrip(oppGame);
+        } else {
+          roundTrip(o.target === EffectTarget.Opponent ? oppGame : owner);
+        }
+        break;
+      }
+      case OpKind.AttackLock: {
+        // Bloquea al lado nombrado por `param` de SUS propios turnos; 0 limpia.
+        const setLock = (g: Game) => {
+          state.attackLocks[g] = o.param;
+          state.attackLockPending[g] = o.param > 0;
+        };
+        if (o.target === EffectTarget.Both) { setLock(owner); setLock(oppGame); }
+        else setLock(o.target === EffectTarget.Opponent ? oppGame : owner);
+        state.log.push(`${gameName(owner)}'s effect locks attacking for ${o.param} turn(s).`);
+        break;
+      }
+      case OpKind.RemoveFaceDownOpponent: {
+        // Exilia los monstruos BOCABAJO del lado nombrado: la zona se limpia
+        // sin tocar cementerio (no es destrucción, no dispara triggers).
+        const g = o.target === EffectTarget.Self ? owner : oppGame;
+        const p = playerOf(state, g)!;
+        p.field = p.field.filter((c) => !c.faceUp);
+        break;
+      }
+      case OpKind.SearchDeckByMaxAtk: {
+        // Monstruo más fuerte DEL MAZO PROPIO con ATK <= param*10; empates
+        // conservan el primero en orden del mazo (estricto >).
+        const p = playerOf(state, owner)!;
+        const threshold = o.param * 10;
+        let best = -1;
+        let bestAtk = -1;
+        for (let i = p.deck.length - 1; i >= 0; i--) {
+          const id = p.deck[i];
+          if (!isMonsterId(id)) continue;
+          const atk = lookupCard(id)?.atk ?? 0;
+          if (atk > threshold) continue;
+          if (best < 0 || atk > bestAtk) { bestAtk = atk; best = i; }
+        }
+        if (best < 0) break; // nada califica
+        const id = p.deck.splice(best, 1)[0];
+        p.hand.push({ id, owner, zone: 'hand', position: 'attack', faceUp: true, summoningSick: true, attacked: false });
+        state.log.push(`${gameName(owner)} adds ${getCardName(id)} from the Deck to the hand.`);
+        break;
+      }
+      case OpKind.DestroyStrongestOpponentMonster: {
+        // MAYOR ATK real de cualquier posición (los set cuentan); empates →
+        // zona más baja; no-op con campo rival vacío.
+        const p = playerOf(state, oppGame)!;
+        const best = strongestIndex(p);
+        if (best >= 0) destroyMonster(state, oppGame, best);
+        break;
+      }
+      case OpKind.GainLife: {
+        for (const g of [owner, oppGame]) {
+          const hit = o.target === EffectTarget.Both || (o.target === EffectTarget.Opponent ? g === oppGame : g === owner);
+          if (hit) playerOf(state, g)!.lp += o.param;
+        }
+        break;
+      }
+      case OpKind.DealDamage: {
+        for (const g of [owner, oppGame]) {
+          const hit = o.target === EffectTarget.Both || (o.target === EffectTarget.Opponent ? g === oppGame : g === owner);
+          if (!hit) continue;
+          const p = playerOf(state, g)!;
+          p.lp = Math.max(0, p.lp - o.param);
+          state.log.push(`${gameName(g)} takes ${o.param} damage. LP: ${p.lp}.`);
+          checkLifePoints(state, g); // duel.cpp:1470-1477
+        }
+        break;
+      }
+      case OpKind.ShieldBattleDamageThisTurn: {
+        state.battleShield[owner] = true;
+        break;
+      }
+      case OpKind.DestroyLowestAtkOpponentFaceUp: {
+        // Fissure: solo boca arriba, MENOR ATK; empates → zona más baja.
+        const p = playerOf(state, oppGame)!;
+        const lowest = lowestFaceUpIndex(p);
+        if (lowest >= 0) destroyMonster(state, oppGame, lowest);
+        break;
+      }
+      case OpKind.ReturnStrongestOpponentToHand: {
+        const p = playerOf(state, oppGame)!;
+        const best = strongestIndex(p);
+        if (best >= 0) returnMonsterToHand(state, oppGame, best);
+        break;
+      }
+      case OpKind.ReturnFirstSpellFromGyToHand:
+      case OpKind.ReturnFirstTrapFromGyToHand: {
+        // Cementerio PROPIO, primera carta del tipo (GY = más viejo al frente).
+        const wantTrap = o.kind === OpKind.ReturnFirstTrapFromGyToHand;
+        const p = playerOf(state, owner)!;
+        const idx = p.grave.findIndex((id) => (wantTrap ? isTrapId(id) : isSpellId(id)));
+        if (idx < 0) break;
+        const id = p.grave.splice(idx, 1)[0];
+        p.hand.push({ id, owner, zone: 'hand', position: 'attack', faceUp: true, summoningSick: true, attacked: false });
+        state.log.push(`${gameName(owner)} returns ${getCardName(id)} from the Graveyard to the hand.`);
+        break;
+      }
+      case OpKind.TakeControlOfStrongestOpponentMonster: {
+        // El monstruo rival más fuerte pasa a la primera zona libre propia.
+        const oppP = playerOf(state, oppGame)!;
+        const ownP = playerOf(state, owner)!;
+        let best = -1;
+        if (choice !== 0) {
+          const z = choiceCode;
+          if (z >= 0 && z < oppP.field.length) best = z;
+        } else {
+          best = strongestIndex(oppP);
+        }
+        const zone = freeZone(ownP);
+        if (best < 0 || zone < 0) break;
+        const card = oppP.field.splice(best, 1)[0];
+        card.originalOwner = oppGame;
+        card.owner = owner;
+        card.summoningSick = false;
+        card.summonedThisTurn = false; // duel.cpp:1527
+        card.attacked = false;
+        ownP.field.push(card);
+        // Los equips atados siguen al objeto (rebind_equips duel.cpp:412
+        // implícito: la referencia no depende de índice ni de lado). En
+        // cambio held_ en Android está keyed por (lado, zona): mover la FUENTE
+        // invalida su sostenido en el próximo sweep (duel.cpp:208-217), así
+        // que acá se entierra de inmediato al cambiar de control.
+        for (let i = state.held.length - 1; i >= 0; i--) {
+          if (state.held[i].source !== card) continue;
+          const held = state.held.splice(i, 1)[0];
+          held.card.zone = 'grave';
+          const gp = playerOf(state, held.owner);
+          if (gp) gp.grave.push(held.card.id);
+          state.log.push(`The held ${getCardName(held.card.id)} is sent to the Graveyard.`);
+        }
+        state.log.push(`${gameName(owner)} takes control of ${getCardName(card.id)}.`);
+        break;
+      }
+      case OpKind.DestroyOwnWeakestMonsters: {
+        // Los N monstruos más débiles del controller al cementerio.
+        const p = playerOf(state, owner)!;
+        for (let n = 0; n < o.param; n++) {
+          const worst = weakestIndex(p);
+          if (worst < 0) break;
+          destroyMonster(state, owner, worst);
+        }
+        break;
+      }
+      case OpKind.DestroyFirstOpponentSpell: {
+        // De-Spell / Armed Ninja / Reaper. param 1 = versión Trampa.
+        // Elección: 1 + lado*5 + zona (lado 0 = fila propia). Sin elección:
+        // la primera Spell de la fila rival, si no de la propia.
+        const wantTrap = o.param === 1;
+        let side: Game | null = null;
+        let zone = -1;
+        if (choice !== 0) {
+          side = choiceCode >= 5 ? oppGame : owner;
+          zone = choiceCode % 5;
+        } else {
+          for (const g of [oppGame, owner]) {
+            const p = playerOf(state, g)!;
+            const idx = p.st.findIndex((c) => (wantTrap ? isTrapId(c.id) : isSpellId(c.id)));
+            if (idx >= 0) { side = g; zone = idx; break; }
+          }
+        }
+        if (side === null || zone < 0) break;
+        const p = playerOf(state, side)!;
+        if (zone >= p.st.length) break;
+        const card = p.st[zone];
+        if (wantTrap ? isTrapId(card.id) : isSpellId(card.id)) {
+          p.st.splice(zone, 1);
+          card.zone = 'grave';
+          p.grave.push(card.id);
+          state.log.push(`${getCardName(card.id)} is destroyed.`);
+        } else {
+          card.faceUp = false; // se voltea y setea de nuevo, no se activa
+        }
+        break;
+      }
+      case OpKind.SpecialSummonFromDeckByAttribute:
+      case OpKind.SpecialSummonSameNameFromDeck: {
+        const p = playerOf(state, owner)!;
+        const place = (deckIndex: number, faceDown: boolean): boolean => {
+          const zone = freeZone(p);
+          if (zone < 0) return false;
+          const id = p.deck.splice(deckIndex, 1)[0];
+          p.field.push({
+            id, owner, zone: 'field',
+            position: faceDown ? 'defense' : 'attack',
+            faceUp: !faceDown, summoningSick: false, attacked: false, specialSummoned: true,
+            summonedThisTurn: true, // duel.cpp:1623
+          });
+          if (!faceDown) revivedZone = zone;
+          state.log.push(`${gameName(owner)} Special Summons ${getCardName(id)}${faceDown ? ' face-down' : ''}.`);
+          return true;
+        };
+        if (o.kind === OpKind.SpecialSummonFromDeckByAttribute) {
+          const attribute = Math.floor(o.param / 1000);
+          const limit = (o.param % 1000) * 10;
+          let best = -1;
+          let bestAtk = -1;
+          for (let i = p.deck.length - 1; i >= 0; i--) {
+            const def = lookupCard(p.deck[i]);
+            if (!def || def.isSpell || def.isTrap) continue;
+            if (def.attribute !== attribute || def.atk > limit) continue;
+            if (best < 0 || def.atk > bestAtk) { bestAtk = def.atk; best = i; }
+          }
+          if (best >= 0) place(best, false);
+        } else {
+          // Mismo nombre que la carta fuente del trigger.
+          const sourceId = run.sourceId;
+          if (sourceId === undefined) break;
+          for (;;) {
+            const found = p.deck.lastIndexOf(sourceId);
+            if (found < 0 || !place(found, (o.param & 1) !== 0)) break;
+            if ((o.param & 2) !== 0) break; // una sola copia
+          }
+        }
+        break;
+      }
+      case OpKind.OfferOwnMonsters: {
+        // Costo de un efecto de campo: ofrece los N más débiles (o la máscara
+        // de choice) al cementerio; recuerda su ATK para el op de daño.
+        const p = playerOf(state, owner)!;
+        const zones: number[] = [];
+        if (choice !== 0) {
+          for (let z = 0; z < p.field.length; z++) {
+            if ((choiceCode & (1 << z)) !== 0) zones.push(z);
+          }
+        } else {
+          const present = [...p.field.keys()].sort((a, b) => atkOf(p.field[a]) - atkOf(p.field[b]));
+          for (let i = 0; i < o.param && i < present.length; i++) zones.push(present[i]);
+        }
+        lastOfferedAtk = 0;
+        for (const z of [...zones].sort((a, b) => b - a)) {
+          if (z >= p.field.length) continue;
+          lastOfferedAtk += atkOf(p.field[z]);
+          destroyMonster(state, owner, z);
+        }
+        break;
+      }
+      case OpKind.DealDamageHalfOfferedAtk: {
+        const p = playerOf(state, oppGame)!;
+        p.lp = Math.max(0, p.lp - Math.floor(lastOfferedAtk / 2));
+        state.log.push(`${gameName(oppGame)} takes ${Math.floor(lastOfferedAtk / 2)} damage. LP: ${p.lp}.`);
+        checkLifePoints(state, oppGame); // duel.cpp:1944
+        break;
+      }
+      case OpKind.LockOpponentMonster: {
+        // apply_monster_lock (duel.cpp:1737-1749/323-337): choice = 1 + zona
+        // rival; sin elección, el rival de mayor ATK. La fuente es el primer
+        // monstruo propio cuya primera op es LockOpponentMonster y que aún no
+        // sostiene un lock; el objetivo queda attack_locked mientras la fuente
+        // siga boca arriba (lo levanta el sweep).
+        const oppP = playerOf(state, oppGame)!;
+        const zone = choice !== 0 ? choiceCode : strongestIndex(oppP);
+        if (zone < 0 || zone >= oppP.field.length) break;
+        applyMonsterLock(state, owner, oppP.field[zone]);
+        break;
+      }
+      case OpKind.RescueBattleDead: {
+        // duel.cpp:1907-1939: rescatar UN candidato (choice = 1 + índice, 0 =
+        // el último) y pagar con la FUENTE al cementerio de su dueño.
+        const idx = run.sourceIndex ?? -1;
+        const p = playerOf(state, owner)!;
+        if (idx < 0 || idx >= p.field.length) break;
+        const candidates = rescueCandidates(state, owner);
+        if (candidates.length === 0) break;
+        const pick = choice !== 0 && choice <= candidates.length ? choice - 1 : candidates.length - 1;
+        const wanted = candidates[pick];
+        const gi = p.grave.indexOf(wanted);
+        if (gi < 0) break;
+        const rescuedId = p.grave.splice(gi, 1)[0];
+        const source = p.field[idx];
+        const sourceOwner = playerOf(state, source.originalOwner ?? owner) ?? p;
+        p.field.splice(idx, 1);
+        sourceOwner.grave.push(source.id); // costo: la fuente al cementerio
+        state.log.push(`${gameName(owner)} offers ${getCardName(source.id)} as Tribute to rescue ${getCardName(rescuedId)}.`);
+        if (o.param === 0) {
+          p.hand.push({ id: rescuedId, owner, zone: 'hand', position: 'attack', faceUp: true, summoningSick: true, attacked: false });
+          state.log.push(`${getCardName(rescuedId)} returns to ${gameName(owner)}'s hand.`);
+        } else if (o.param === 1) {
+          p.deck.push(rescuedId); // tope = final del array web (duel.cpp:1934)
+          state.log.push(`${getCardName(rescuedId)} returns to the top of ${gameName(owner)}'s Deck.`);
+        } else {
+          p.deck.unshift(rescuedId); // fondo = inicio del array (duel.cpp:1936)
+          state.log.push(`${getCardName(rescuedId)} returns to the bottom of ${gameName(owner)}'s Deck.`);
+        }
+        sweepEquips(state); // duel.cpp:1938
+        break;
+      }
+      case OpKind.ChangeRivalPosition: {
+        // Cambia la posición del primer monstruo rival boca arriba (o el de
+        // la zona elegida).
+        const p = playerOf(state, oppGame)!;
+        let zone = choice !== 0 ? choiceCode : -1;
+        if (zone < 0 || zone >= p.field.length || !p.field[zone].faceUp) {
+          zone = p.field.findIndex((c) => c.faceUp);
+        }
+        if (zone < 0) break;
+        const card = p.field[zone];
+        card.position = card.position === 'attack' ? 'defense' : 'attack';
+        state.log.push(`${gameName(oppGame)} changes battle position of ${getCardName(card.id)} to ${card.position}.`);
+        break;
+      }
+      case OpKind.EquipRivalMonster: {
+        // Relinquished/TER (duel.cpp:1761-1788): toman un monstruo rival como
+        // equip sostenido. La fuente debe estar boca arriba, sin usar su
+        // efecto y sin sostener nada; choice = 1 + zona rival, 0 = primera
+        // zona ocupada (compacta). El sostenido vive en state.held: fuera del
+        // campo, con su dueño original — sus equips salen con él (duel.cpp:1787).
+        const idx = run.sourceIndex ?? -1;
+        const srcP = playerOf(state, owner);
+        if (!srcP || idx < 0 || idx >= srcP.field.length) break;
+        const source = srcP.field[idx];
+        if (!source.faceUp || source.effectUsed) break;
+        if (state.held.some((e) => e.source === source)) break;
+        const oppP = playerOf(state, oppGame);
+        if (!oppP || oppP.field.length === 0) break;
+        const zone = choice !== 0 ? choiceCode : 0; // 0 = primera zona (array compacto)
+        if (zone < 0 || zone >= oppP.field.length) break;
+        const taken = oppP.field.splice(zone, 1)[0];
+        const takenOwner = taken.originalOwner ?? oppGame;
+        taken.originalOwner = undefined; // held_.owner guarda el dueño (duel.cpp:1782-1785)
+        taken.zone = 'removed'; // fuera del campo: solo vive en state.held
+        state.held.push({ source, owner: takenOwner, card: taken });
+        source.effectUsed = true;
+        state.log.push(
+          `${gameName(owner)}'s ${getCardName(source.id)} takes ${getCardName(taken.id)} as held equip.`,
+        );
+        // Los equips del monstruo tomado salen con él y stats se recalculan
+        // (duel.cpp:1787 sweep_circles → recompute_terrain → recompute_equips).
+        // Simplificación vs Android: los stats IMPRESOS salen de catálogo en
+        // cada lectura, así que no hace falta strip_temp_bonus+undo de
+        // equip/terrain sobre taken (duel.cpp:1775-1781).
+        sweepEquips(state);
+        break;
+      }
+      case OpKind.BoostSelfOnFlip: {
+        // Slate Warrior: +500 ATK/DEF mientras esté boca arriba (bonus
+        // temporal; se limpia al fin del turno como los demás).
+        const p = playerOf(state, owner)!;
+        const idx = run.sourceIndex ?? -1;
+        if (idx >= 0 && idx < p.field.length) {
+          p.field[idx].tempAtk = (p.field[idx].tempAtk ?? 0) + 500;
+          p.field[idx].tempDef = (p.field[idx].tempDef ?? 0) + 500;
+        }
+        break;
+      }
+      case OpKind.DoubleOwnAtk: {
+        // Karate Man: dobla su ATK una vez por turno (la destrucción al fin
+        // del turno es follow-up T29).
+        const p = playerOf(state, owner)!;
+        const idx = run.sourceIndex ?? -1;
+        if (idx >= 0 && idx < p.field.length && !p.field[idx].effectUsed) {
+          p.field[idx].effectUsed = true;
+          p.field[idx].tempAtk = (p.field[idx].tempAtk ?? 0) + atkOf(p.field[idx]);
+        }
+        break;
+      }
+      case OpKind.CoinEffect: {
+        // duel.cpp:1836-1892: cartas de moneda, una vez por turno. La
+        // llamada es el choice de la activación (0 = auto/aleatoria,
+        // 1 = Cara, 2 = Cruz; ai.cpp/activate_monster_effect duel.cpp:579).
+        const srcP = playerOf(state, owner);
+        const idx = run.sourceIndex ?? -1;
+        if (!srcP || idx < 0 || idx >= srcP.field.length) break;
+        const source = srcP.field[idx];
+        if (source.effectUsed) break;
+        source.effectUsed = true; // duel.cpp:1838-1839
+        const sourceId = source.id;
+        if (o.param === 3) {
+          // Barrel Dragon: tres lanzamientos SIN llamada; 2 Caras destruyen
+          // el monstruo rival más fuerte (empates → zona más baja, duel.cpp:1842-1857).
+          let heads = 0;
+          for (let i = 0; i < 3; i++) if (tossCoin(state, owner, sourceId, -1) === 0) heads++;
+          if (heads >= 2) {
+            const oppP = playerOf(state, oppGame)!;
+            const best = strongestIndex(oppP);
+            if (best >= 0) destroyMonster(state, oppGame, best);
+          }
+          break;
+        }
+        // Time Wizard / Goddess of Whim: el jugador elige la llamada.
+        let call = choice - 1;
+        if (call < 0) call = Math.floor(Math.random() * 2); // auto (duel.cpp:1861-1864)
+        const right = tossCoin(state, owner, sourceId, call) === call;
+        if (o.param === 1) {
+          if (right) {
+            // Acierto: mueren TODOS los monstruos rivales (duel.cpp:1867-1870).
+            const oppP = playerOf(state, oppGame)!;
+            for (let z = oppP.field.length - 1; z >= 0; z--) destroyMonster(state, oppGame, z);
+          } else {
+            // Fallo: mueren los propios y se pierde la mitad de su ATK total
+            // (división entera, duel.cpp:1872-1879).
+            const total = srcP.field.reduce((n, c) => n + atkOf(c), 0);
+            for (let z = srcP.field.length - 1; z >= 0; z--) destroyMonster(state, owner, z);
+            srcP.lp = Math.max(0, srcP.lp - Math.floor(total / 2));
+            state.log.push(`${gameName(owner)} loses ${Math.floor(total / 2)} Life Points. LP: ${srcP.lp}.`);
+            checkLifePoints(state, owner); // duel.cpp:1879
+          }
+        } else if (o.param === 2) {
+          // Goddess of Whim: +ATK al acertar, −ATK/2 al fallar, hasta el fin
+          // del turno (tempAtk se limpia en endTurn, duel.cpp:1881-1890).
+          const atk = atkOf(source);
+          const bonus = right ? atk : -Math.floor(atk / 2);
+          source.tempAtk = (source.tempAtk ?? 0) + bonus;
+          state.log.push(
+            `${getCardName(sourceId)} ${right ? 'gains' : 'loses'} ${Math.abs(bonus)} ATK${right ? '' : ' (halved)'}.`,
+          );
+        }
+        break;
+      }
+      case OpKind.FlipAllFaceDownMonsters: {
+        // param 1 = Dark-Piercing Light: voltea los monstruos rivales y
+        // dispara sus efectos Flip (resolución inmediata, como el resto).
+        if (o.param === 1) {
+          const p = playerOf(state, oppGame)!;
+          for (let z = p.field.length - 1; z >= 0; z--) {
+            const card = p.field[z];
+            if (card.faceUp) continue;
+            card.faceUp = true;
+            card.position = 'attack';
+            const fx = effectTable.find(card.id);
+            if (fx && fx.timing === EffectTiming.OnFlipSelf) {
+              resolveEffect(state, oppGame, fx, 0, { sourceId: card.id, sourceIndex: z });
+            }
+          }
+          state.log.push(`${gameName(owner)} flips the opponent's face-down monsters face-up.`);
+        }
+        break;
+      }
+      case OpKind.RevealAllFaceDown:
+      case OpKind.RevealRivalFaceDown: {
+        // Solo información: sin cambio de estado (el UI los lista).
+        state.log.push(`${gameName(owner)} reveals the face-down cards.`);
+        break;
+      }
+      case OpKind.ReviveBothGraveyards: {
+        // El jugador del turno primero y luego el otro; cada uno toma el
+        // monstruo más fuerte de su cementerio con zona libre.
+        for (const g of [state.turnPlayer, otherGame(state, state.turnPlayer)]) {
+          const p = playerOf(state, g)!;
+          let best = -1;
+          let bestAtk = -1;
+          for (let i = 0; i < p.grave.length; i++) {
+            if (!isMonsterId(p.grave[i])) continue;
+            const atk = lookupCard(p.grave[i])?.atk ?? 0;
+            if (best < 0 || atk > bestAtk) { bestAtk = atk; best = i; }
+          }
+          if (best < 0 || freeZone(p) < 0) continue;
+          const id = p.grave.splice(best, 1)[0];
+          p.field.push({ id, owner: g, zone: 'field', position: 'attack', faceUp: true, summoningSick: false, attacked: false, specialSummoned: true, summonedThisTurn: true });
+          state.log.push(`${gameName(g)} Special Summons ${getCardName(id)} from the Graveyard.`);
+        }
+        break;
+      }
+      case OpKind.DiscardEachOtherHand: {
+        // Rigras Leever: el controller y luego el oponente descartan una
+        // carta del OTRO (al azar), sólo si el chooser aún tiene cartas.
+        for (const chooser of [owner, oppGame]) {
+          const victim = otherGame(state, chooser);
+          const cp = playerOf(state, chooser)!;
+          const vp = playerOf(state, victim)!;
+          if (cp.hand.length === 0 || vp.hand.length === 0) continue;
+          const idx = Math.floor(Math.random() * vp.hand.length);
+          const card = vp.hand.splice(idx, 1)[0];
+          card.zone = 'grave';
+          vp.grave.push(card.id);
+          state.log.push(`${gameName(victim)} discards ${getCardName(card.id)}.`);
+          thornDiscard(state, victim, 1); // Magic Thorn (duel.cpp:1831)
+        }
+        break;
+      }
+      case OpKind.SearchDeckByKind: {
+        // param 1 = magia Ritual (Sonic Bird 1122, find_ritual T27);
+        // param 2 = monstruo Ritual (Senju 1109). El tope del mazo web es el
+        // FINAL del array, como el front del original (duel.cpp:1907), y la
+        // referencia baraja desde ese extremo (duel.cpp:1922).
+        const p = playerOf(state, owner)!;
+        if (o.param !== 1 && o.param !== 2) break;
+        let found = -1;
+        for (let i = p.deck.length - 1; i >= 0; i--) {
+          const id = p.deck[i];
+          if (o.param === 1) {
+            if (findRitual(id) !== null) { found = i; break; }
+            continue;
+          }
+          const def = lookupCard(id);
+          if (def && !def.isSpell && !def.isTrap && def.subtype === 'Ritual') { found = i; break; }
+        }
+        if (found < 0) break;
+        const id = p.deck.splice(found, 1)[0];
+        p.hand.push({ id, owner, zone: 'hand', position: 'attack', faceUp: true, summoningSick: true, attacked: false });
+        state.log.push(`${gameName(owner)} adds ${getCardName(id)} from the Deck to the hand.`);
+        break;
+      }
+      case OpKind.BoostOwnMonsterAtk:
+      case OpKind.BoostOwnMonsterDef: {
+        // +param ATK/DEF hasta el fin del turno; choice = 1 + zona propia,
+        // 0 = el más fuerte.
+        const p = playerOf(state, owner)!;
+        const zone = choice !== 0 ? choiceCode : strongestIndex(p);
+        if (zone < 0 || zone >= p.field.length) break;
+        if (o.kind === OpKind.BoostOwnMonsterAtk) p.field[zone].tempAtk = (p.field[zone].tempAtk ?? 0) + o.param;
+        else p.field[zone].tempDef = (p.field[zone].tempDef ?? 0) + o.param;
+        state.log.push(`${getCardName(p.field[zone].id)} gains ${o.param} ${o.kind === OpKind.BoostOwnMonsterAtk ? 'ATK' : 'DEF'}.`);
+        break;
+      }
+      case OpKind.ReturnAttackerToHand: {
+        // Resuelto por el código de batalla después del daño (T23).
+        break;
+      }
+      case OpKind.LockAttackerWhileFaceUp: {
+        // Spellbinding Circle (duel.cpp:1989-1997): bloquea al ATACANTE que
+        // nombró la ventana de ataque; la trampa queda atada en activateSetTrap.
+        const w = state.window;
+        if (w && w.kind === 'attack') {
+          const ap = playerOf(state, w.player);
+          const attacker = ap?.field.find((c) => c.id === w.cardId && c.zone === 'field');
+          if (attacker) attacker.circleLocked = true;
+        }
+        break;
+      }
+      case OpKind.DestroyFaceUpTrap: {
+        // Trampa BOCARRIBA de cualquier fila; choice = 1 + lado*5 + zona.
+        let side: Game | null = null;
+        let zone = -1;
+        if (choice !== 0) {
+          side = choiceCode >= 5 ? oppGame : owner;
+          zone = choiceCode % 5;
+        } else {
+          for (const g of [oppGame, owner]) {
+            const p = playerOf(state, g)!;
+            const idx = p.st.findIndex((c) => c.faceUp && isTrapId(c.id));
+            if (idx >= 0) { side = g; zone = idx; break; }
+          }
+        }
+        if (side === null) break;
+        const p = playerOf(state, side)!;
+        if (zone >= p.st.length) break;
+        const card = p.st[zone];
+        if (card.faceUp && isTrapId(card.id)) {
+          p.st.splice(zone, 1);
+          card.zone = 'grave';
+          card.circleBound = undefined; // sale con sus atados (duel.cpp:2034-2035)
+          p.grave.push(card.id);
+          state.log.push(`${getCardName(card.id)} is destroyed.`);
+          sweepEquips(state); // duel.cpp:2038: una Circle destruida libera a su objetivo
+        }
+        break;
+      }
+      case OpKind.CancelPendingAttack: {
+        // Marca el ataque pendiente para cancelar (Magic Cylinder); T23 lo
+        // consume al cerrar la ventana.
+        state.pendingAttackCancelled = true;
+        break;
+      }
+      case OpKind.BurnAttackerOwner: {
+        // El controller del ATACANTE pendiente pierde LP igual a su ATK.
+        const w = state.window;
+        if (w && w.kind === 'attack') {
+          const p = playerOf(state, w.player);
+          if (p) {
+            const idx = p.field.findIndex((c) => c.id === w.cardId);
+            if (idx >= 0) {
+              const atk = atkOf(p.field[idx]);
+              p.lp = Math.max(0, p.lp - atk);
+              state.log.push(`${gameName(w.player)} takes ${atk} damage. LP: ${p.lp}.`);
+              checkLifePoints(state, w.player); // duel.cpp:2177-2178
+            }
+          }
+        }
+        break;
+      }
+      case OpKind.DestroyOpponentSpellTraps: {
+        // Solo la fila del RIVAL (Harpie's Feather Duster).
+        const p = playerOf(state, oppGame)!;
+        for (let z = p.st.length - 1; z >= 0; z--) {
+          const card = p.st.splice(z, 1)[0];
+          card.zone = 'grave';
+          p.grave.push(card.id);
+        }
+        state.log.push(`${gameName(oppGame)}'s spell/trap row is destroyed.`);
+        break;
+      }
+      case OpKind.ReturnAllSpellTrapsToHand: {
+        // Ambas filas vuelven a las manos de sus dueños, flags limpios.
+        for (const g of [owner, oppGame]) {
+          const p = playerOf(state, g)!;
+          for (const card of p.st) {
+            card.zone = 'hand';
+            card.faceUp = true;
+            card.boundHost = undefined;
+            card.circleBound = undefined; // los atados no viajan a la mano (duel.cpp:1033-1034)
+            p.hand.push(card);
+          }
+          p.st = [];
+        }
+        sweepEquips(state); // una Circle devuelta libera a su objetivo
+        break;
+      }
+      case OpKind.ReturnGraveyardMonstersToHand: {
+        // Hasta param monstruos Normales con ATK <= 1500 del cementerio propio.
+        const p = playerOf(state, owner)!;
+        let taken = 0;
+        for (let i = 0; i < p.grave.length && taken < o.param; ) {
+          const def = lookupCard(p.grave[i]);
+          if (def && !def.isSpell && !def.isTrap && def.subtype === 'Normal' && def.atk <= 1500) {
+            const id = p.grave.splice(i, 1)[0];
+            p.hand.push({ id, owner, zone: 'hand', position: 'attack', faceUp: true, summoningSick: true, attacked: false });
+            taken++;
+          } else i++;
+        }
+        break;
+      }
+      case OpKind.DestroyAllSpellTraps: {
+        // AMBAS filas al cementerio de sus dueños (Heavy Storm: las propias
+        // también mueren). La magia activada ya salió de la mano antes de
+        // resolver, así que no se destruye a sí misma.
+        for (const g of [owner, oppGame]) {
+          const p = playerOf(state, g)!;
+          for (let z = p.st.length - 1; z >= 0; z--) {
+            const card = p.st.splice(z, 1)[0];
+            card.zone = 'grave';
+            card.circleBound = undefined; // sale con sus atados
+            p.grave.push(card.id);
+          }
+        }
+        state.log.push(`All spell/trap cards are destroyed.`);
+        sweepEquips(state); // una Circle destruida libera a su objetivo
+        break;
+      }
+      case OpKind.DestroyOwnStrongestAndBurnBoth: {
+        // El monstruo más fuerte PROPIO muere por el embudo normal y ambos
+        // pierden LP igual a su ATK leído al resolver. Campo propio vacío:
+        // no-op limpio (nada muere y no hay burn).
+        const p = playerOf(state, owner)!;
+        const best = strongestIndex(p);
+        if (best < 0) break;
+        const atk = atkOf(p.field[best]);
+        destroyMonster(state, owner, best);
+        p.lp = Math.max(0, p.lp - atk);
+        checkLifePoints(state, owner); // duel.cpp:2120-2121: dueño primero
+        if (!duelOver(state)) {
+          const oppP = playerOf(state, oppGame)!;
+          oppP.lp = Math.max(0, oppP.lp - atk);
+          state.log.push(`Both players take ${atk} damage.`);
+          checkLifePoints(state, oppGame); // duel.cpp:2122-2124
+        }
+        break;
+      }
+      case OpKind.DestroyRandomSetSpellTrap: {
+        // Una trampa/magia BOCABAJO al azar de la fila rival al cementerio.
+        const p = playerOf(state, oppGame)!;
+        const candidates: number[] = [];
+        for (let z = 0; z < p.st.length; z++) if (!p.st[z].faceUp) candidates.push(z);
+        if (candidates.length === 0) break;
+        const pick = candidates[Math.floor(Math.random() * candidates.length)];
+        const card = p.st.splice(pick, 1)[0];
+        card.zone = 'grave';
+        p.grave.push(card.id);
+        state.log.push(`${getCardName(card.id)} is destroyed.`);
+        break;
+      }
+    }
+  }
+
+  // Las ops que sacan cartas del mazo terminan barajándolo (el original).
+  if (!duelOver(state)) {
+    const searchKinds: OpKind[] = [OpKind.SearchDeckById, OpKind.SearchDeckByMaxAtk, OpKind.SearchDeckByKind,
+      OpKind.SpecialSummonFromDeckByAttribute, OpKind.SpecialSummonSameNameFromDeck];
+    if (effect.ops.some((o) => searchKinds.includes(o.kind))) {
+      shuffleDeck(playerOf(state, owner)!.deck);
+    }
+  }
+  return revivedZone;
+}
+
+// ----------------------------------- cartas de equipamiento (T24)
+
+/**
+ * Qué pasa cuando la carta de equip sale del campo junto a su portador
+ * (equips.hpp:25-29): Burn500 quema 500 LP al RIVAL del controller del
+ * equip; DeckTop la devuelve al tope del mazo de su controller.
+ */
+export type EquipLeave = 'None' | 'Burn500' | 'DeckTop';
+
+/** Regla de una carta de equip (equips.hpp:31-38). */
+export interface EquipRule {
+  id: number;
+  race: number;      // typeCode del monstruo objetivo, 0 = cualquiera
+  attribute: number; // attribute del objetivo, -1 = cualquiera
+  atk: number;       // puntos que aporta al ATK del portador
+  def: number;       // puntos que aporta al DEF del portador
+  leave: EquipLeave;
+}
+
+/**
+ * kEquips[] (equips.cpp:14-39): las 24 reglas portadas al pie de la letra —
+ * ids y montos son la spec. Race: 1 Dragon, 2 Zombie, 3 Fiend, 7 Machine,
+ * 9 Dinosaur, 10 Insect, 11 Beast, 12 Beast-Warrior, 13 Plant, 14 Aqua,
+ * 15 Warrior, 16 Winged Beast, 17 Fairy, 18 Spellcaster, 19 Thunder
+ * (equips.cpp:10-11). Attributes: 1 Light, 2 Dark, 3 Water, 4 Fire, 6 Wind
+ * (equips.cpp:12-13).
+ */
+export const EQUIP_RULES: readonly EquipRule[] = [
+  { id: 300, race: 15, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Legendary Sword
+  { id: 301, race: 0, attribute: 2, atk: 400, def: -200, leave: 'None' },     // Sword of Dark Destruction
+  { id: 302, race: 3, attribute: -1, atk: 300, def: 300, leave: 'None' },     // Dark Energy
+  { id: 304, race: 10, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Laser Cannon Armor
+  { id: 306, race: 0, attribute: 1, atk: 400, def: -200, leave: 'None' },     // Elf's Light
+  { id: 307, race: 11, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Beast Fangs
+  { id: 308, race: 0, attribute: 3, atk: 400, def: -200, leave: 'None' },     // Steel Shell
+  { id: 309, race: 13, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Vile Germs
+  { id: 311, race: 17, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Silver Bow and Arrow
+  { id: 314, race: 1, attribute: -1, atk: 300, def: 300, leave: 'None' },     // Dragon Treasure
+  { id: 315, race: 19, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Electro-Whip
+  { id: 318, race: 12, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Mystical Moon
+  { id: 321, race: 2, attribute: -1, atk: 300, def: 300, leave: 'None' },     // Violet Crystal
+  { id: 322, race: 18, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Book of Secret Arts
+  { id: 324, race: 7, attribute: -1, atk: 300, def: 300, leave: 'None' },     // Machine Conversion Factory
+  { id: 325, race: 9, attribute: -1, atk: 300, def: 300, leave: 'None' },     // Raise Body Heat
+  { id: 326, race: 16, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Follow Wind
+  { id: 327, race: 14, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Power of Kaishin
+  { id: 653, race: 0, attribute: 4, atk: 700, def: 0, leave: 'None' },        // Salamandra
+  { id: 1012, race: 0, attribute: 4, atk: 400, def: -200, leave: 'None' },    // Burning Spear
+  { id: 1013, race: 0, attribute: 6, atk: 400, def: -200, leave: 'None' },    // Gust Fan
+  { id: 310, race: 0, attribute: -1, atk: 500, def: 0, leave: 'Burn500' },    // Black Pendant
+  { id: 313, race: 0, attribute: -1, atk: 700, def: 700, leave: 'DeckTop' },  // Horn of the Unicorn
+  { id: 1042, race: 0, attribute: -1, atk: 500, def: 500, leave: 'DeckTop' }, // Sword of Deep-Seated
+];
+
+/** find_equip (equips.cpp:43-48): la regla del id, o null si no está portada. */
+export function findEquip(cardId: number): EquipRule | null {
+  for (const rule of EQUIP_RULES) if (rule.id === cardId) return rule;
+  return null;
+}
+
+/** equip_accepts (equips.cpp:50-55): true cuando el monstruo califica. */
+function equipAccepts(rule: EquipRule, host: CardInstance): boolean {
+  const def = getCardDef(host.id);
+  if (!def) return false;
+  if (def.typeCode === 0x15 || def.typeCode === 0x16) return false; // is_monster()
+  if (rule.race !== 0 && def.typeCode !== rule.race) return false;
+  if (rule.attribute !== -1 && def.attribute !== rule.attribute) return false;
+  return true;
+}
+
+/**
+ * equip_targets (duel.cpp:2679-2693): códigos 1 + lado*5 + zona del ARRAY
+ * COMPACTO del web (lado 0 = campo propio, 1 = rival; Android usa zonas
+ * fijas con huecos). Solo monstruos boca arriba que califican, propios
+ * primero: choice 0 en la activación toma targets[0] (duel.cpp:2296-2297).
+ */
+export function equipTargets(state: DuelState, game: Game, cardId: number): number[] {
+  const rule = findEquip(cardId);
+  if (!rule) return [];
+  const codes: number[] = [];
+  for (let rel = 0; rel < 2; rel++) {
+    const side = rel === 0 ? game : otherGame(state, game);
+    const p = playerOf(state, side);
+    if (!p) continue;
+    for (let z = 0; z < p.field.length; z++) {
+      const slot = p.field[z];
+      if (slot.faceUp && equipAccepts(rule, slot)) codes.push(1 + rel * 5 + z);
+    }
+  }
+  return codes;
+}
+
+/**
+ * recompute_equips (duel.cpp:321-410; sin terrain/Chorus/AquaChorus que son
+ * T25): recalcula desde cero equipAtk/equipDef de CADA monstruo del campo
+ * (lo sostenido + los equips atados que califican). El web guarda el bonus
+ * APARTE del stat base (atkOf/defOf lo suman), así que no necesita el
+ * undo/redo en tenths de atk_stored del original: mismo resultado observable.
+ */
+function recomputeEquips(state: DuelState): void {
+  for (const p of state.players.values()) {
+    for (const c of p.field) {
+      c.equipAtk = 0;
+      c.equipDef = 0;
+    }
+  }
+  // Relinquished/TER copian el stat IMPRESO del sostenido; 0 si está boca
+  // abajo; la fuente debe estar boca arriba en el campo (duel.cpp:337-348).
+  for (const held of state.held) {
+    const source = held.source;
+    if (source.zone !== 'field' || !source.faceUp) continue;
+    const bonusAtk = held.card.faceUp ? getCardProps(held.card.id).atk : 0;
+    const bonusDef = held.card.faceUp ? getCardProps(held.card.id).def : 0;
+    source.equipAtk = (source.equipAtk ?? 0) + bonusAtk;
+    source.equipDef = (source.equipDef ?? 0) + bonusDef;
+  }
+  // Equips atados en las filas S/T (duel.cpp:373-389): portador presente y
+  // boca arriba, y calificado por tipo/atributo.
+  for (const p of state.players.values()) {
+    for (const card of p.st) {
+      const host = card.boundHost;
+      if (!host) continue;
+      const rule = findEquip(card.id);
+      if (!rule || host.zone !== 'field' || !host.faceUp) continue;
+      if (!equipAccepts(rule, host)) continue;
+      host.equipAtk = (host.equipAtk ?? 0) + rule.atk;
+      host.equipDef = (host.equipDef ?? 0) + rule.def;
+    }
+  }
+  // apply_slayer_debuff (duel.cpp:370-393): el −500 ATK/DEF por cada
+  // familiar Slate que este monstruo destruyó mientras siga BOCARRIA en el
+  // campo — vive en el contador, así que cada recompute lo vuelve a aplicar.
+  for (const p of state.players.values()) {
+    for (const c of p.field) {
+      if (!c.faceUp) continue;
+      const stacks = c.slayerDebuff ?? 0;
+      if (stacks === 0) continue;
+      c.equipAtk = (c.equipAtk ?? 0) - 500 * stacks;
+      c.equipDef = (c.equipDef ?? 0) - 500 * stacks;
+    }
+  }
+  // Aqua Chorus (duel.cpp:464-483): monstruos con nombre DUPLICADO (cara
+  // arriba, en cualquier lado) ganan +500 ATK y DEF mientras la trampa
+  // permanezca activa.
+  if (continuousActive(state, Continuous.AquaChorus)) {
+    const copies = new Map<number, number>();
+    for (const p of state.players.values()) {
+      for (const c of p.field) if (c.faceUp) copies.set(c.id, (copies.get(c.id) ?? 0) + 1);
+    }
+    for (const p of state.players.values()) {
+      for (const c of p.field) {
+        if (!c.faceUp || (copies.get(c.id) ?? 0) < 2) continue;
+        c.equipAtk = (c.equipAtk ?? 0) + 500;
+        c.equipDef = (c.equipDef ?? 0) + 500;
+      }
+    }
+  }
+}
+
+/**
+ * recompute_terrain (duel.cpp:498-541): la carta de campo ACTIVA aplica su
+ * delta a todos los monstruos BOCARRIA de AMOS lados. El delta anterior se
+ * deshace primero (terrainAtk/terrainDef a 0) y los boca abajo no lo sienten
+ * (duel.cpp:513-525). La carta activa es la del último jugador en jugarla si
+ * aún está en su zona; si no, la que encuentre primero (duel.cpp:501-508).
+ * Termina con recomputeEquips (duel.cpp:540), igual que la referencia.
+ */
+function recomputeTerrain(state: DuelState): void {
+  let active = 0;
+  const af = state.activeFieldPlayer !== undefined ? playerOf(state, state.activeFieldPlayer) : undefined;
+  if (af && af.fieldZone) {
+    active = af.fieldZone.id;
+  } else {
+    for (const p of state.players.values()) {
+      if (p.fieldZone) { active = p.fieldZone.id; break; }
+    }
+  }
+  for (const p of state.players.values()) {
+    for (const c of p.field) {
+      // Deshacer el delta previo (cards sin terreno quedan intactas).
+      c.terrainAtk = 0;
+      c.terrainDef = 0;
+      // Solo los boca arriba sienten el terreno (duel.cpp:523-525).
+      if (active === 0 || !c.faceUp) continue;
+      const def = getCardDef(c.id);
+      if (!def) continue;
+      const effect = terrainEffect(active, def.typeCode, def.attribute, c.position === 'defense');
+      if (effect.atk === 0 && effect.def === 0) continue;
+      c.terrainAtk = effect.atk;
+      c.terrainDef = effect.def;
+    }
+  }
+  recomputeEquips(state); // duel.cpp:540
+}
+
+/**
+ * sweep_circles (duel.cpp:180-256): equips + held + círculos + locks. Un
+ * equip sale cuando su portador desaparece o queda boca abajo (duel.cpp:184-204)
+ * y aplica su EquipLeave; una Spellbinding Circle atada sale cuando su objetivo
+ * ya no está bloqueado (duel.cpp:206-215); el circle_locked se limpia si nadie
+ * la sostiene (duel.cpp:218-225); un lock de monstruo vive mientras la fuente
+ * esté boca arriba y su objetivo bloqueado (duel.cpp:236-254). Termina con
+ * recompute (duel.cpp:255).
+ */
+function sweepEquips(state: DuelState): void {
+  for (const [game, p] of state.players) {
+    for (let i = p.st.length - 1; i >= 0; i--) {
+      const card = p.st[i];
+      if (!card.boundHost || !card.faceUp) continue; // bind_kind != 2 / boca abajo (duel.cpp:166)
+      const host = card.boundHost;
+      if (host.zone === 'field' && host.faceUp) continue; // sigue atado a su portador
+      p.st.splice(i, 1);
+      card.boundHost = undefined;
+      const rule = findEquip(card.id);
+      if (rule && rule.leave === 'DeckTop') {
+        card.zone = 'deck';
+        p.deck.push(card.id); // el tope del mazo web es el FINAL (drawCards usa pop)
+        state.log.push(`${getCardName(card.id)} returns to the top of ${gameName(game)}'s Deck.`);
+      } else {
+        card.zone = 'grave';
+        p.grave.push(card.id);
+        state.log.push(`${getCardName(card.id)} is sent to the Graveyard.`);
+        if (rule && rule.leave === 'Burn500') {
+          const opp = opponentOf(state, game)!;
+          opp.lp = Math.max(0, opp.lp - 500);
+          state.log.push(`${gameName(opp.game)} takes 500 damage. LP: ${opp.lp}.`);
+          checkLifePoints(state, opp.game); // duel.cpp:200
+        }
+      }
+    }
+  }
+  // Spellbinding Circle atada (bind_kind 1): sale con su objetivo (duel.cpp:206-215).
+  const circleBound = new Set<CardInstance>();
+  for (const [game, p] of state.players) {
+    for (let i = p.st.length - 1; i >= 0; i--) {
+      const card = p.st[i];
+      if (card.circleBound === undefined) continue; // no es una Circle
+      const target = card.circleBound;
+      if (target && target.zone === 'field' && target.circleLocked) {
+        circleBound.add(target);
+        continue; // sigue atada a su objetivo bloqueado
+      }
+      p.st.splice(i, 1);
+      card.circleBound = undefined;
+      card.zone = 'grave';
+      p.grave.push(card.id);
+      state.log.push(`${getCardName(card.id)} is sent to the Graveyard.`);
+    }
+  }
+  for (const p of state.players.values()) {
+    for (const c of p.field) {
+      if (c.circleLocked && !circleBound.has(c)) c.circleLocked = false; // duel.cpp:218-225
+    }
+  }
+  for (let i = state.held.length - 1; i >= 0; i--) {
+    const held = state.held[i];
+    const source = held.source;
+    if (source.zone === 'field' && source.faceUp) continue;
+    state.held.splice(i, 1);
+    held.card.zone = 'grave';
+    const gp = playerOf(state, held.owner);
+    if (gp) gp.grave.push(held.card.id);
+    state.log.push(`The held ${getCardName(held.card.id)} is sent to the Graveyard.`);
+  }
+  // Monstruos que bloquean a otro mientras estén boca arriba (duel.cpp:236-254).
+  const lockedBySource = new Set<CardInstance>();
+  for (const p of state.players.values()) {
+    for (const source of p.field) {
+      const target = source.lockTarget;
+      if (target === undefined) continue;
+      if (!source.faceUp || target.zone !== 'field' || !target.attackLocked) {
+        source.lockTarget = undefined;
+        continue;
+      }
+      lockedBySource.add(target);
+    }
+  }
+  for (const p of state.players.values()) {
+    for (const c of p.field) {
+      if (c.attackLocked && !lockedBySource.has(c)) c.attackLocked = false;
+    }
+  }
+  recomputeTerrain(state); // sweep_circles termina en recompute_terrain (duel.cpp:258)
+}
+
+/**
+ * apply_monster_lock (duel.cpp:323-337): el primer monstruo `owner` cuya
+ * primera op es LockOpponentMonster y que aún no sostiene un lock pasa a
+ * mantener `target.attack_locked` mientras esté en el campo.
+ */
+function applyMonsterLock(state: DuelState, owner: Game, target: CardInstance): void {
+  const p = playerOf(state, owner);
+  if (!p) return;
+  for (const source of p.field) {
+    if (source.lockTarget !== undefined) continue;
+    const fx = effectTable.find(source.id);
+    if (!fx || fx.ops.length === 0 || fx.ops[0].kind !== OpKind.LockOpponentMonster) continue;
+    source.lockTarget = target;
+    target.attackLocked = true;
+    state.log.push(`${getCardName(source.id)} prevents ${getCardName(target.id)} from attacking while it is face-up.`);
+    return;
+  }
+}
+
+/** held_monster (duel.hpp:465-466): el monstruo que la fuente sostiene, o null. */
+export function heldMonster(state: DuelState, source: CardInstance): CardInstance | null {
+  const held = state.held.find((e) => e.source === source);
+  return held ? held.card : null;
+}
+
+/**
+ * relinquished_guard (duel.cpp:268-279): mientras Relinquished (730) sostiene
+ * un monstruo, la destrucción le pasa al SOSTENIDO (al cementerio de SU dueño)
+ * y Relinquished vuelve a 0/0. Devuelve true si bloqueó la destrucción.
+ */
+function relinquishedGuard(state: DuelState, holder: CardInstance): boolean {
+  if (!holder.faceUp || holder.id !== 730) return false;
+  const idx = state.held.findIndex((e) => e.source === holder);
+  if (idx < 0) return false;
+  const held = state.held.splice(idx, 1)[0];
+  held.card.zone = 'grave';
+  const gp = playerOf(state, held.owner);
+  if (gp) gp.grave.push(held.card.id);
+  state.log.push(`The held ${getCardName(held.card.id)} is destroyed instead.`);
+  recomputeEquips(state); // Relinquished 0/0 de nuevo (duel.cpp:275)
+  return true;
+}
+
+/** restrict_blocks (duel.cpp:281-289): Thousand-Eyes Restrict boca arriba. */
+function restrictBlocks(state: DuelState, card: CardInstance): boolean {
+  let count = 0;
+  for (const p of state.players.values()) {
+    for (const c of p.field) if (c.faceUp && c.id === 1334) count++;
+  }
+  if (card.faceUp && card.id === 1334) count--;
+  return count > 0;
+}
+
+/**
+ * Activa una magia normal desde la mano (KIND_ACTIVATE_HAND del engine):
+ * solo Main Phase, solo en tu turno, con la precondición cumplida. La carta
+ * sale de la mano antes de resolver y va al cementerio después.
+ */
+// ------------------------------------------ efectos continuos (T25)
+
+/**
+ * continuous.hpp:15-35 — mismo orden del enum C++: los spells van primero
+ * hasta GravekeepersServant, después los traps (continuous.cpp:27-35 usa
+ * `kind <= GravekeepersServant` para el corte).
+ */
+export const Continuous = {
+  None: 'None',
+  Toll: 'Toll',
+  ChainEnergy: 'ChainEnergy',
+  MessengerOfPeace: 'MessengerOfPeace',
+  InsectBarrier: 'InsectBarrier',
+  VengefulBogSpirit: 'VengefulBogSpirit',
+  DarkDoor: 'DarkDoor',
+  CardOfSafeReturn: 'CardOfSafeReturn',
+  GravekeepersServant: 'GravekeepersServant',
+  GravityBind: 'GravityBind',
+  MaskOfRestrict: 'MaskOfRestrict',
+  SolemnWishes: 'SolemnWishes',
+  AquaChorus: 'AquaChorus',
+  MagicThorn: 'MagicThorn',
+  RobbinGoblin: 'RobbinGoblin',
+  LightOfIntervention: 'LightOfIntervention',
+  FairyBox: 'FairyBox',
+} as const;
+export type ContinuousKind = (typeof Continuous)[keyof typeof Continuous];
+
+/** continuous.cpp:5-25 — tabla literal de ids (los ids SON la spec). */
+const CONTINUOUS_KIND: Record<number, ContinuousKind> = {
+  1066: 'Toll',
+  1078: 'ChainEnergy',
+  1131: 'MessengerOfPeace',
+  1352: 'InsectBarrier',
+  1552: 'VengefulBogSpirit',
+  1538: 'DarkDoor',
+  1429: 'CardOfSafeReturn',
+  1063: 'GravekeepersServant',
+  1323: 'GravityBind',
+  1418: 'MaskOfRestrict',
+  1305: 'SolemnWishes',
+  1178: 'AquaChorus',
+  1038: 'MagicThorn',
+  1045: 'RobbinGoblin',
+  1151: 'LightOfIntervention',
+  1424: 'FairyBox',
+};
+
+/** Spells del enum: los kinds hasta GravekeepersServant (continuous.cpp:27-30). */
+const CONTINUOUS_SPELLS = new Set<ContinuousKind>([
+  'Toll', 'ChainEnergy', 'MessengerOfPeace', 'InsectBarrier',
+  'VengefulBogSpirit', 'DarkDoor', 'CardOfSafeReturn', 'GravekeepersServant',
+]);
+
+export function continuousKind(id: number): ContinuousKind {
+  return CONTINUOUS_KIND[id] ?? Continuous.None;
+}
+
+/** continuous.cpp:27-30: magia continua (se activa desde la mano, cara arriba). */
+export function isContinuousSpell(id: number): boolean {
+  const kind = continuousKind(id);
+  return kind !== Continuous.None && CONTINUOUS_SPELLS.has(kind);
+}
+
+/** continuous.cpp:32-35: trampa continua (se setea y se activa en Main propia). */
+export function isContinuousTrap(id: number): boolean {
+  const kind = continuousKind(id);
+  return kind !== Continuous.None && !CONTINUOUS_SPELLS.has(kind);
+}
+
+/**
+ * duel.cpp:469-476: hay una carta cara arriba de `kind` en la fila S/T de
+ * CUALQUIER lado. Solo la fila S/T (el field zone y los held no cuentan).
+ */
+export function continuousActive(state: DuelState, kind: ContinuousKind): boolean {
+  for (const p of state.players.values()) {
+    for (const card of p.st) {
+      if (card.faceUp && continuousKind(card.id) === kind) return true;
+    }
+  }
+  return false;
+}
+
+/** duel.cpp:478-483: variante del lado de `game`. */
+export function continuousActiveFor(state: DuelState, kind: ContinuousKind, game: Game): boolean {
+  const p = playerOf(state, game);
+  if (!p) return false;
+  return p.st.some((card) => card.faceUp && continuousKind(card.id) === kind);
+}
+
+/**
+ * thorn_discard (duel.cpp:609-613): Magic Thorn (1038) cuesta 500 LP por
+ * cada carta que un efecto hace descartar — la controla el RIVAL del que
+ * descarta (continuous_active_for(MagicThorn, 1 - player)), y el que
+ * descarta es quien paga.
+ */
+function thornDiscard(state: DuelState, player: Game, count: number): void {
+  if (count <= 0 || !continuousActiveFor(state, Continuous.MagicThorn, otherGame(state, player))) return;
+  const p = playerOf(state, player);
+  if (!p) return;
+  p.lp = Math.max(0, p.lp - 500 * count);
+  state.log.push(`${gameName(player)} pays ${500 * count} LP to Magic Thorn. LP: ${p.lp}.`);
+  checkLifePoints(state, player); // duel.cpp:612
+}
+
+/**
+ * duel.cpp:485-490 — Chain Energy (1078): jugar o setear una carta de la
+ * mano cuesta 500 LP mientras esté activa; con 500 LP o menos el jugador NO
+ * puede pagar y la acción se rechaza sin tocar nada (lp <= 500 → false).
+ */
+function payHandPlayCost(state: DuelState, game: Game): boolean {
+  if (!continuousActive(state, Continuous.ChainEnergy)) return true;
+  const p = playerOf(state, game);
+  if (!p || p.lp <= 500) return false;
+  p.lp -= 500;
+  state.log.push(`${gameName(game)} pays 500 LP to play a card (Chain Energy). LP: ${p.lp}.`);
+  return true;
+}
+
+/**
+ * duel.cpp:492-505 — continuos que RECHAZAN el ataque del `player`: Gravity
+ * Bind (nivel >= 4), Messenger of Peace (ATK >= 1500), Insect Barrier (los
+ * insectos del RIVAL, activa en `1 - player`), Vengeful Bog Spirit (invocado
+ * o flip-summoned este turno), The Dark Door (un ataque por turno) y Toll
+ * (atacar con 500 LP o menos).
+ */
+function attackBlockedByContinuous(state: DuelState, game: Game, attacker: CardInstance): boolean {
+  const props = getCardProps(attacker.id);
+  if (continuousActive(state, Continuous.GravityBind) && props.level >= 4) return true;
+  if (continuousActive(state, Continuous.MessengerOfPeace) && atkOf(attacker) >= 1500) return true;
+  if (continuousActiveFor(state, Continuous.InsectBarrier, otherGame(state, game)) &&
+      (getCardDef(attacker.id)?.typeCode ?? -1) === 10) {
+    return true;
+  }
+  if (continuousActive(state, Continuous.VengefulBogSpirit) &&
+      (attacker.summonedThisTurn || attacker.flipSummonedThisTurn)) {
+    return true;
+  }
+  if (continuousActive(state, Continuous.DarkDoor) && (state.attacksThisTurn[game] ?? 0) >= 1) return true;
+  if (continuousActive(state, Continuous.Toll) && (playerOf(state, game)?.lp ?? 0) <= 500) return true;
+  return false;
+}
+
+/**
+ * duel.cpp:507-531 — costos de mantenimiento en la Standby Phase PROPIA:
+ * Fairy Box resta 500 LP (y se destruye si no puede, lp > 500), Messenger of
+ * Peace resta 100 LP (idem lp > 100). Solo cartas cara arriba de la fila S/T
+ * del jugador del turno.
+ */
+function standbyEffects(state: DuelState, game: Game): void {
+  const p = playerOf(state, game);
+  if (!p) return;
+  for (const card of [...p.st]) {
+    if (!card.faceUp || continuousKind(card.id) !== Continuous.FairyBox) continue;
+    if (p.lp > 500) {
+      p.lp -= 500;
+      state.log.push(`${gameName(game)} pays 500 LP for Fairy Box. LP: ${p.lp}.`);
+    } else {
+      const idx = p.st.indexOf(card);
+      if (idx >= 0) p.st.splice(idx, 1);
+      card.zone = 'grave';
+      p.grave.push(card.id);
+      state.log.push(`Fairy Box is destroyed: ${gameName(game)} cannot pay its cost.`);
+    }
+  }
+  for (const card of [...p.st]) {
+    if (!card.faceUp || continuousKind(card.id) !== Continuous.MessengerOfPeace) continue;
+    if (p.lp > 100) {
+      p.lp -= 100;
+      state.log.push(`${gameName(game)} pays 100 LP for Messenger of Peace. LP: ${p.lp}.`);
+    } else {
+      const idx = p.st.indexOf(card);
+      if (idx >= 0) p.st.splice(idx, 1);
+      card.zone = 'grave';
+      p.grave.push(card.id);
+      state.log.push(`Messenger of Peace is destroyed: ${gameName(game)} cannot pay its cost.`);
+    }
+  }
+}
+
+/**
+ * duel.cpp:766-784 — al entrar en Main1 tras la Standby, los espíritus
+ * (Aqua Spirit 1517 / Garuda 1519) DEL LADO NO-TURNADO con un monstruo
+ * rival boca arriba encolan su self-trigger OnOpponentStandby (una vez por
+ * id) y se abre la ventana para su controlador.
+ */
+function queueOpponentStandbyTriggers(state: DuelState): void {
+  const turnP = playerOf(state, state.turnPlayer);
+  const owner = opponentOf(state, state.turnPlayer);
+  if (!turnP || !owner) return;
+  const rivalFaceUp = turnP.field.some((c) => c.faceUp); // duel.cpp:769-772
+  const queued: number[] = [];
+  for (const slot of owner.field) {
+    if (!rivalFaceUp || !slot.faceUp) continue;
+    const fx = effectTable.find(slot.id);
+    if (!fx || fx.timing !== EffectTiming.OnOpponentStandby) continue;
+    if (queued.includes(slot.id)) continue; // dedup por id (duel.cpp:779)
+    queued.push(slot.id);
+    state.selfTriggers.push({ player: owner.game, cardId: slot.id });
+  }
+  openNextSelfTrigger(state); // duel.cpp:783
+}
+
+/**
+ * activate_continuous_trap (duel.cpp:638-727): la trampa CONTINUA seteada
+ * se voltea cara arriba en la Main Phase del DUEÑO, sin EffectTable — su
+ * efecto es la regla que continuous_active lee (duel.cpp:683-687). La rama
+ * Gamble (1303) no es continua: se consume y resuelve una moneda
+ * (duel.cpp:710-721); Ceasefire (1150) queda fuera de T29.
+ */
+export function activateContinuousTrap(state: DuelState, game: Game, cardId: number): boolean {
+  if (duelOver(state)) return false;
+  if (state.window) return false; // WindowOpen (duel.cpp:640)
+  if (state.phase !== 'Main1' && state.phase !== 'Main2') return false; // WrongPhase (duel.cpp:641)
+  if (state.turnPlayer !== game) return false; // players_[current_] (duel.cpp:643)
+  const p = playerOf(state, game);
+  if (!p) return false;
+  const idx = p.st.findIndex((c) => c.id === cardId && !c.faceUp);
+  if (idx === -1) return false;
+  const card = p.st[idx];
+  if (card.setThisTurn) return false; // TrapJustSet (duel.cpp:650)
+  if (card.id === 1303) {
+    // Gamble (duel.cpp:710-721): lista solo con rival en 6+ y nosotros en
+    // 2 o menos; la trampa se consume y la moneda decide (resolve_gamble).
+    if (!gambleReady(state, game)) return false; // NoEffect (duel.cpp:713)
+    p.st.splice(idx, 1);
+    card.zone = 'grave';
+    p.grave.push(card.id);
+    state.log.push(`${gameName(game)} activates ${getCardName(cardId)}.`);
+    resolveGamble(state, game);
+    openNextSelfTrigger(state); // duel.cpp:719
+    return true;
+  }
+  if (!isContinuousTrap(card.id)) return false; // NoEffect (duel.cpp:646-648)
+  card.faceUp = true;
+  card.setThisTurn = false;
+  state.log.push(`${gameName(game)} activates ${getCardName(cardId)}.`);
+  recomputeTerrain(state); // ref: recompute_terrain (duel.cpp:686)
+  openNextSelfTrigger(state); // duel.cpp:687
+  return true;
+}
+
+/** gamble_ready (duel.cpp:2247-2249): rival con 6+ cartas y nosotros con <= 2. */
+function gambleReady(state: DuelState, game: Game): boolean {
+  const p = playerOf(state, game);
+  const opp = opponentOf(state, game);
+  if (!p || !opp) return false;
+  return opp.hand.length >= 6 && p.hand.length <= 2;
+}
+
+/**
+ * resolve_gamble (duel.cpp:2251-2259): llamada automática (la mitad del
+ * RNG); acierto → roba hasta 5 cartas, falto → pierde su próximo turno
+ * (skip_next_turn_, consumido en endTurn/duel.cpp:779-784).
+ */
+function resolveGamble(state: DuelState, game: Game): void {
+  const p = playerOf(state, game);
+  if (!p) return;
+  const call = Math.floor(Math.random() * 2); // llamada automática
+  if (tossCoin(state, game, 1303, call) === call) {
+    while (p.hand.length < 5 && !duelOver(state)) drawCards(state, game, 1);
+    state.log.push(`${gameName(game)} called it right and draws until 5 cards.`);
+  } else {
+    state.skipNextTurn[game] = true;
+    state.log.push(`${gameName(game)} called it wrong and will skip its next turn.`);
+  }
+}
+
+// ----------------------------------------- invocación ritual (T27)
+
+/**
+ * rituals.cpp:8-20 — la tabla de rituales (hechizo, monstruo, nivel) leída
+ * del exe en 0x5aa9f0. `level` es el total mínimo de Estrellas de Nivel que
+ * deben ofrecerse como Tributo (campo o mano).
+ */
+export interface RitualRule {
+  spell: number;
+  monster: number;
+  level: number;
+}
+
+const RITUAL_RULES: readonly RitualRule[] = [
+  { spell: 672, monster: 355, level: 7 },
+  { spell: 670, monster: 359, level: 8 },
+  { spell: 669, monster: 363, level: 8 },
+  { spell: 673, monster: 364, level: 6 },
+  { spell: 675, monster: 700, level: 6 }, // Commencement Dance -> Performance of Sword
+  { spell: 676, monster: 701, level: 6 }, // Hamburger Recipe -> Hungry Burger
+  { spell: 678, monster: 703, level: 7 }, // Novox's Prayer -> Skull Guardian
+  { spell: 693, monster: 708, level: 7 },
+  { spell: 691, monster: 709, level: 8 }, // Turtle Oath -> Crab Turtle
+  { spell: 696, monster: 715, level: 7 },
+  { spell: 695, monster: 716, level: 8 },
+  { spell: 699, monster: 717, level: 7 },
+  { spell: 698, monster: 718, level: 6 }, // Revival of Dokurorider -> Dokurorider
+  { spell: 720, monster: 721, level: 8 }, // Dark Magic Ritual -> Magician of Black Chaos
+  { spell: 958, monster: 730, level: 1 }, // Black Illusion Ritual -> Relinquished
+  { spell: 1416, monster: 1411, level: 8 }, // Curse of the Masked Beast -> The Masked Beast
+];
+
+/** find_ritual (rituals.cpp:24-29): la regla de UN hechizo ritual, o null. */
+export function findRitual(spellId: number): RitualRule | null {
+  for (const rule of RITUAL_RULES) {
+    if (rule.spell === spellId) return rule;
+  }
+  return null;
+}
+
+/** plan_ritual (duel.hpp:660-665): lo que una invocación ritual consumiría. */
+export interface RitualPlan {
+  monsterIndex: number;  // el monstruo ritual en la mano
+  fieldZones: number[];  // monstruos propios del campo ofrecidos
+  handIndices: number[]; // monstruos de la mano ofrecidos
+}
+
+export type RitualPlanResult =
+  | { ok: true; plan: RitualPlan }
+  | { ok: false; error: 'NoEffect' | 'InvalidTarget' | 'ZoneFull' };
+
+/**
+ * plan_ritual (duel.cpp:2619-2713): valida y arma el plan de una invocación
+ * ritual con la magia en `spellIndex` de la mano. `choice` 0 deja que el
+ * motor elija los Tributos (los MÁS pocos, Nivel más alto primero, y descarta
+ * los que sobren); si no, 1 + máscara de bits: bit z = zona propia de campo z,
+ * bit 5 + i = carta i de la mano (la mano ANTES de que la magia salga).
+ * Rechazos: NoEffect (el monstruo ritual no está en la mano / no alcanzan las
+ * Estrellas), InvalidTarget (máscara mala) o ZoneFull (sin zona libre).
+ */
+export function planRitual(
+  state: DuelState,
+  game: Game,
+  rule: RitualRule,
+  spellIndex: number,
+  choice: number,
+): RitualPlanResult {
+  const p = playerOf(state, game);
+  if (!p) return { ok: false, error: 'NoEffect' };
+  const monsterIndex = p.hand.findIndex((c, i) => i !== spellIndex && c.id === rule.monster);
+  if (monsterIndex === -1) return { ok: false, error: 'NoEffect' }; // duel.cpp:2630-2633
+  interface Candidate {
+    field: boolean;
+    index: number;
+    level: number;
+  }
+  const candidates: Candidate[] = [];
+  for (let z = 0; z < p.field.length; z++) {
+    candidates.push({ field: true, index: z, level: getCardProps(p.field[z].id).level });
+  }
+  for (let i = 0; i < p.hand.length; i++) {
+    if (i === monsterIndex || i === spellIndex) continue;
+    const def = lookupCard(p.hand[i].id);
+    if (def && !def.isSpell && !def.isTrap) {
+      candidates.push({ field: false, index: i, level: getCardProps(p.hand[i].id).level });
+    }
+  }
+  const bit = (c: Candidate) => 1 << (c.field ? c.index : 5 + c.index);
+  const chosen: Candidate[] = [];
+  if (choice !== 0) {
+    const mask = choice - 1;
+    let known = 0;
+    let total = 0;
+    for (const c of candidates) {
+      known |= bit(c);
+      if ((mask & bit(c)) !== 0) {
+        chosen.push(c);
+        total += c.level;
+      }
+    }
+    if ((mask & ~known) !== 0 || total < rule.level) {
+      return { ok: false, error: 'InvalidTarget' }; // duel.cpp:2664-2667
+    }
+  } else {
+    // El motor elige: orden estable por Nivel descendente, toma los mínimos
+    // que lleguen al total, y descarta lo que sobra empezando por el de
+    // Nivel más bajo (duel.cpp:2668-2689).
+    const sorted = [...candidates].sort((a, b) => b.level - a.level);
+    let total = 0;
+    for (const c of sorted) {
+      if (total >= rule.level) break;
+      chosen.push(c);
+      total += c.level;
+    }
+    if (total < rule.level) return { ok: false, error: 'NoEffect' }; // duel.cpp:2678-2681
+    for (let i = chosen.length - 1; i >= 0; i--) {
+      if (total - chosen[i].level >= rule.level) {
+        total -= chosen[i].level;
+        chosen.splice(i, 1);
+      }
+    }
+  }
+  // Una zona debe quedar libre DESPUÉS de que los ofrecidos de campo salgan
+  // (duel.cpp:2690-2702); el campo web es compacto, así que la "primera zona
+  // libre" es min(liberadas) o el final (misma fórmula que la fusión).
+  const offeredField = chosen.filter((c) => c.field).length;
+  if (MAX_FIELD - p.field.length + offeredField === 0) {
+    return { ok: false, error: 'ZoneFull' };
+  }
+  const plan: RitualPlan = { monsterIndex, fieldZones: [], handIndices: [] };
+  for (const c of chosen) {
+    if (c.field) plan.fieldZones.push(c.index);
+    else plan.handIndices.push(c.index);
+  }
+  return { ok: true, plan };
+}
+
+export function activateHandSpell(state: DuelState, game: Game, cardId: number, choice = 0): boolean {
+  if (duelOver(state)) return false;
+  if (state.phase !== 'Main1' && state.phase !== 'Main2') return false;
+  if (state.turnPlayer !== game) return false;
+  if (state.window) return false; // WindowOpen: una ventana bloquea acciones
+  const p = playerOf(state, game);
+  if (!p) return false;
+  const def = lookupCard(cardId);
+  const idx = p.hand.findIndex((c) => c.id === cardId);
+  if (idx === -1) return false;
+  // Espíritus (duel.cpp:2291-2318): SE INVOCAN ESPECIAL desde la mano
+  // retirando del juego 1 monstruo del Atributo propio del cementerio
+  // (choice = 1 + su posición, 0 = el primero), pagando Chain Energy.
+  const spiritAttribute = SPIRIT_ATTRIBUTES[cardId];
+  if (spiritAttribute !== undefined) {
+    const pool: number[] = [];
+    for (let i = 0; i < p.grave.length; i++) {
+      const d = lookupCard(p.grave[i]);
+      if (d && !d.isSpell && !d.isTrap && d.attribute === spiritAttribute) pool.push(i);
+    }
+    if (pool.length === 0) return false; // NoEffect (duel.cpp:2295)
+    if (p.field.length >= MAX_FIELD) return false; // ZoneFull (duel.cpp:2296-2300)
+    if (choice < 0 || choice > pool.length) return false; // InvalidTarget (duel.cpp:2301)
+    const removed = pool[choice === 0 ? 0 : choice - 1];
+    if (!payHandPlayCost(state, game)) return false; // Chain Energy (duel.cpp:2303)
+    state.log.push(`${gameName(game)} activates ${getCardName(cardId)}.`);
+    p.grave.splice(removed, 1); // removido del juego (duel.cpp:2305)
+    const card = p.hand.splice(idx, 1)[0];
+    card.zone = 'field';
+    card.position = 'attack';
+    card.faceUp = true;
+    card.setThisTurn = false;
+    card.summoningSick = false;
+    card.attacked = false;
+    card.positionChanged = false;
+    card.summonedThisTurn = true;
+    card.specialSummoned = true; // el brillo de una invocación por efecto
+    p.field.push(card);
+    state.log.push(`${gameName(game)} Special Summons ${getCardName(cardId)} by removing a monster from play.`);
+    maybeOpenSummonWindow(state, game, card); // duel.cpp:2317
+    openNextSelfTrigger(state); // duel.cpp:2318
+    return true;
+  }
+  if (!def || !def.isSpell) return false;
+  // Carta de campo (duel.cpp:2397-2412): la activación la manda BOCARRIA a
+  // la zona de campo del jugador; la carta que estuviera ahí sale al
+  // cementerio, se registra el lado activo y el terreno se recalcula en
+  // AMOS lados. Paga Chain Energy ANTES de gastar la mano (duel.cpp:2401).
+  if (isFieldSpell(cardId)) {
+    if (!payHandPlayCost(state, game)) return false; // lp <= 500: rechazo sin mutar
+    const card = p.hand.splice(idx, 1)[0];
+    state.log.push(`${gameName(game)} activates ${getCardName(cardId)}.`);
+    const prev = p.fieldZone;
+    if (prev) {
+      prev.zone = 'grave';
+      p.grave.push(prev.id); // la anterior carta de campo va al cementerio (duel.cpp:2404)
+      state.log.push(`${getCardName(prev.id)} is sent to the Graveyard.`);
+    }
+    card.zone = 'field';
+    card.faceUp = true;
+    card.setThisTurn = false;
+    card.summoningSick = false;
+    p.fieldZone = card;
+    state.fieldCard = cardId;
+    state.activeFieldPlayer = game; // active_field_player_ (duel.cpp:2409)
+    recomputeTerrain(state); // duel.cpp:2410
+    openNextSelfTrigger(state); // duel.cpp:2411
+    return true;
+  }
+  // Carta de equip (T24): kEquips NO vive en la EffectTable; va a la fila S/T
+  // boca arriba ATADA al objetivo — activate_hand_spell del original,
+  // duel.cpp:2289-2324.
+  if (findEquip(cardId) !== null) {
+    const targets = equipTargets(state, game, cardId);
+    if (targets.length === 0) return false; // NoEffect: nadie califica
+    const code = choice === 0 ? targets[0] : choice; // 0 = primer objetivo (propios primero)
+    if (!targets.includes(code)) return false; // InvalidTarget (duel.cpp:2298-2300)
+    if (p.st.length >= MAX_ST) return false; // ZoneFull, ANTES de gastar la mano
+    const rel = Math.floor((code - 1) / 5);
+    const hostSide = rel === 0 ? game : otherGame(state, game);
+    const hostZone = (code - 1) % 5;
+    const host = playerOf(state, hostSide)?.field[hostZone];
+    if (!host) return false; // defensivo: el objetivo ya no está
+    // Chain Energy (duel.cpp:2312): el equip también paga.
+    if (!payHandPlayCost(state, game)) return false;
+    const card = p.hand.splice(idx, 1)[0];
+    state.log.push(`${gameName(game)} activates ${getCardName(cardId)}.`);
+    card.zone = 'field';
+    card.faceUp = true;
+    card.setThisTurn = false;
+    card.summoningSick = false;
+    card.boundHost = host; // bind_kind = 2 (duel.cpp:2318-2320)
+    p.st.push(card);
+    recomputeTerrain(state); // también aplica el equip (duel.cpp:2322)
+    openNextSelfTrigger(state);
+    return true;
+  }
+  // Ritual (duel.cpp:2349-2400): el plan se arma ANTES de pagar; la magia y
+  // los ofrecidos van al cementerio y el monstruo ritual de la mano se invoca
+  // Especial boca arriba en Ataque.
+  const ritual = findRitual(cardId);
+  if (ritual) {
+    const res = planRitual(state, game, ritual, idx, choice);
+    if (!res.ok) return false; // NoEffect / InvalidTarget / ZoneFull (duel.cpp:2354)
+    const plan = res.plan;
+    // Chain Energy (duel.cpp:2355): es uno de los 8 call sites de
+    // pay_hand_play_cost y el rechazo (lp <= 500) no toca nada.
+    if (!payHandPlayCost(state, game)) return false;
+    state.log.push(`${gameName(game)} activates ${getCardName(cardId)}.`);
+    // Materiales de campo → cementerio de SU dueño (duel.cpp:2357-2365).
+    for (const z of plan.fieldZones) {
+      const mat = p.field[z];
+      const graveOwner = playerOf(state, mat.originalOwner ?? game) ?? p;
+      mat.zone = 'grave';
+      graveOwner.grave.push(mat.id);
+    }
+    for (const z of [...plan.fieldZones].sort((a, b) => b - a)) p.field.splice(z, 1);
+    sweepEquips(state); // sweep_circles tras salir los ofrecidos (duel.cpp:2366)
+    // Mano: el hechizo, los ofrecidos y el monstruo ritual (el monstruo NO va
+    // al cementerio, se invoca), todo en índice DESCENDENTE para que cada
+    // splice no desplace a los demás (duel.cpp:2367-2380).
+    const summoned = p.hand[plan.monsterIndex];
+    const leaving = [...plan.handIndices, plan.monsterIndex, idx].sort((a, b) => b - a);
+    for (const i of leaving) {
+      const leavingCard = p.hand[i];
+      if (i !== plan.monsterIndex) {
+        leavingCard.zone = 'grave';
+        p.grave.push(leavingCard.id);
+      }
+      p.hand.splice(i, 1);
+    }
+    // Invocación: cara arriba, Ataque, Invocación Especial con los flags de
+    // turno limpios (duel.cpp:2388-2395).
+    summoned.zone = 'field';
+    summoned.position = 'attack';
+    summoned.faceUp = true;
+    summoned.summoningSick = false;
+    summoned.attacked = false;
+    summoned.setThisTurn = false;
+    summoned.positionChanged = false;
+    summoned.summonedThisTurn = true;
+    summoned.specialSummoned = true; // el brillo de una invocación por efecto
+    const insertAt = plan.fieldZones.length > 0 ? Math.min(...plan.fieldZones) : p.field.length;
+    p.field.splice(insertAt, 0, summoned);
+    state.log.push(`${gameName(game)} Special Summons ${getCardName(ritual.monster)} by Ritual Summon.`);
+    maybeOpenSummonWindow(state, game, summoned); // duel.cpp:2397
+    openNextSelfTrigger(state); // duel.cpp:2398
+    return true;
+  }
+  // Magia continua (duel.cpp:2378-2400): entra BOCARRIA en la fila S/T al
+  // activarse (Chain Energy, Toll, Messenger of Peace, Dark Door, Gravekeeper's
+  // Servant, Card of Safe Return e Insect Barrier — continuous.cpp:11-18).
+  if (isContinuousSpell(cardId)) {
+    if (p.st.length >= MAX_ST) return false; // ZoneFull ANTES de pagar (duel.cpp:2387)
+    if (!payHandPlayCost(state, game)) return false; // Chain Energy (duel.cpp:2388)
+    const card = p.hand.splice(idx, 1)[0];
+    state.log.push(`${gameName(game)} activates ${getCardName(cardId)}.`);
+    card.zone = 'field';
+    card.faceUp = true;
+    card.setThisTurn = false;
+    card.summoningSick = false;
+    card.boundHost = undefined; // sin binding (duel.cpp:2394-2395)
+    p.st.push(card);
+    recomputeTerrain(state); // ref: recompute_terrain (duel.cpp:2397)
+    openNextSelfTrigger(state); // duel.cpp:2398
+    return true;
+  }
+  const effect = effectTable.find(cardId);
+  if (!effect || effect.timing !== EffectTiming.Ignition) return false;
+  if (!requirementMet(state, game, effect.requirement)) return false;
+  // Chain Energy (duel.cpp:2475): la magia normal también paga.
+  if (!payHandPlayCost(state, game)) return false;
+  const card = p.hand.splice(idx, 1)[0];
+  state.log.push(`${gameName(game)} activates ${getCardName(cardId)}.`);
+  resolveEffect(state, game, effect, choice, { sourceId: cardId });
+  card.zone = 'grave';
+  p.grave.push(card.id);
+  // La resolución pudo destruir monstruos con efecto (Dark Hole → Sangan):
+  // los self-triggers encolados se abren al terminar la acción (duel.cpp:1050).
+  openNextSelfTrigger(state);
+  return true;
+}
+
+/**
+ * activate_monster_effect (duel.cpp:539-605): efecto de monstruo activado
+ * desde el campo (timing OnFieldIgnition) en Main Phase del propio turno,
+ * solo boca arriba y con la precondición cumplida. Precondiciones por op:
+ * EquipRivalMonster una vez por turno y solo sin sostener nada (duel.cpp:567-578),
+ * DoubleOwnAtk/Coin una vez por turno (duel.cpp:559-566), OfferOwnMonsters
+ * valida la máscara de choice (duel.cpp:584-596). `choice` llega íntegro al
+ * op (effect_choice_, duel.cpp:598); el sourceIndex nombra la fuente como en
+ * BoostSelfOnFlip/DoubleOwnAtk (su efecto es de UNA op, el índice no se corre).
+ */
+export function activateMonsterEffect(state: DuelState, game: Game, cardId: number, choice = 0): boolean {
+  if (duelOver(state)) return false;
+  if (state.window) return false; // WindowOpen (duel.cpp:541)
+  if (state.phase !== 'Main1' && state.phase !== 'Main2') return false; // WrongPhase
+  if (state.turnPlayer !== game) return false; // solo el jugador del turno (current_)
+  const p = playerOf(state, game);
+  if (!p) return false;
+  const idx = p.field.findIndex((c) => c.id === cardId && c.faceUp);
+  if (idx === -1) return false; // sin fuente o boca abajo (duel.cpp:548-550)
+  const source = p.field[idx];
+  const fx = effectTable.find(cardId);
+  if (!fx || fx.timing !== EffectTiming.OnFieldIgnition) return false;
+  if (!requirementMet(state, game, fx.requirement)) return false;
+  const firstKind = fx.ops.length > 0 ? fx.ops[0].kind : OpKind.Draw;
+  if (firstKind === OpKind.EquipRivalMonster) {
+    if (source.effectUsed) return false; // una vez por turno (duel.cpp:569)
+    if (state.held.some((e) => e.source === source)) return false; // ya sostiene
+    if (choice !== 0) {
+      const oppP = opponentOf(state, game);
+      const target = choice - 1;
+      if (!oppP || target < 0 || target >= oppP.field.length) return false; // InvalidTarget
+    }
+  } else if (firstKind === OpKind.DoubleOwnAtk || firstKind === OpKind.CoinEffect) {
+    if (source.effectUsed) return false; // una vez por turno (duel.cpp:559-566)
+    if (firstKind === OpKind.CoinEffect && (choice < 0 || choice > 2)) return false;
+  } else if (firstKind === OpKind.RescueBattleDead && choice !== 0) {
+    // choice = 1 + índice del candidato; fuera de rango → InvalidTarget
+    // sin consumir nada (duel.cpp:598-601).
+    if (choice > rescueCandidates(state, game).length) return false;
+  } else if (firstKind === OpKind.OfferOwnMonsters && choice !== 0) {
+    // Máscara: bits exactos de los N ofrecidos, todos presentes (duel.cpp:584-596).
+    const mask = choice - 1;
+    const count = fx.ops.reduce((n, o) => (o.kind === OpKind.OfferOwnMonsters ? o.param : n), 0);
+    let bits = 0;
+    let present = 0;
+    for (let z = 0; z < MAX_FIELD; z++) {
+      if ((mask & (1 << z)) === 0) continue;
+      bits++;
+      if (z < p.field.length) present++;
+    }
+    if ((mask & ~0x1f) !== 0 || bits !== count || present !== count) return false;
+  }
+  state.log.push(`${gameName(game)} activates ${getCardName(cardId)}'s effect.`);
+  resolveEffect(state, game, fx, choice, { sourceId: cardId, sourceIndex: idx });
+  openNextSelfTrigger(state);
+  return true;
+}
+
+// ----------------------------------------- ventanas de respuesta (T23)
+
+/** Timing que una ventana de cada kind espera en las trampas seteadas. */
+function windowTiming(kind: 'summon' | 'attack' | 'self'): EffectTiming {
+  if (kind === 'summon') return EffectTiming.OnSummon;
+  if (kind === 'attack') return EffectTiming.OnAttackDeclared;
+  return EffectTiming.OnDestroyedSelf;
+}
+
+/**
+ * maybe_open_summon_window (duel.cpp:1124-1152): tras una invocación cara
+ * arriba, la trampa seteada del OPONENTE con timing OnSummon abre la
+ * ventana. Trap Hole-like (primera op DestroySummonedMonster) solo
+ * responde a ATK >= 1000 y a monstruos que NO son Invocación Especial.
+ */
+function maybeOpenSummonWindow(state: DuelState, summonedPlayer: Game, summoned: CardInstance): void {
+  const owner = otherGame(state, summonedPlayer);
+  const p = playerOf(state, owner);
+  if (!p) return;
+  for (const card of p.st) {
+    if (card.faceUp) continue; // solo cartas seteadas boca abajo
+    const fx = effectTable.find(card.id);
+    if (!fx || fx.timing !== EffectTiming.OnSummon) continue;
+    const trapHoleLike = fx.ops.length > 0 && fx.ops[0].kind === OpKind.DestroySummonedMonster;
+    if (trapHoleLike && (summoned.specialSummoned || getCardProps(summoned.id).atk < 1000)) continue;
+    state.window = { kind: 'summon', player: summonedPlayer, cardId: summoned.id, owner };
+    state.log.push(`Response window opens: ${gameName(owner)} may respond to the summon of ${getCardName(summoned.id)}.`);
+    return;
+  }
+}
+
+/**
+ * open_next_self_trigger (duel.cpp:1154-1167): la cola drena solo en
+ * reposo — una ventana a la vez y nunca con el duelo terminado.
+ */
+function openNextSelfTrigger(state: DuelState): void {
+  if (duelOver(state) || state.window || state.selfTriggers.length === 0) return;
+  const trigger = state.selfTriggers[0];
+  state.window = { kind: 'self', player: trigger.player, cardId: trigger.cardId, owner: trigger.player };
+  state.log.push(`Response window opens: ${gameName(trigger.player)} may activate the effect of ${getCardName(trigger.cardId)}.`);
+}
+
+/**
+ * pending_triggers (duel.cpp:2729-2743): ids de las cartas seteadas del
+ * DUEÑO de la ventana cuyo timing coincide. Candidatos únicamente: la
+ * legalidad de setThisTurn la valida activateSetTrap, no se filtra acá.
+ */
+export function pendingTriggers(state: DuelState): number[] {
+  const w = state.window;
+  if (!w) return [];
+  const p = playerOf(state, w.owner);
+  if (!p) return [];
+  const timing = windowTiming(w.kind);
+  const ids: number[] = [];
+  for (const card of p.st) {
+    if (card.faceUp) continue;
+    const fx = effectTable.find(card.id);
+    if (fx && fx.timing === timing && requirementMet(state, w.owner, fx.requirement)) ids.push(card.id);
+  }
+  return ids;
+}
+
+/** trigger_window (duel.cpp:2920-2936): vista de solo lectura de la ventana abierta. */
+export function triggerWindow(state: DuelState): DuelState['window'] {
+  return state.window;
+}
+
+/**
+ * resume_pending_attack (duel.cpp:3023-3042): el ataque declarado se
+ * marca como gastado si el atacante sigue intacto y el daño se resuelve;
+ * sin retarget (era 2003): objetivo perdido = el ataque se desvanece.
+ */
+function resumePendingAttack(state: DuelState, attackerPlayer: Game, attackerId: number, targetId?: number): void {
+  if (duelOver(state)) return;
+  const p = playerOf(state, attackerPlayer);
+  if (!p) return;
+  const attacker = p.field.find(c => c.id === attackerId && c.zone === 'field' && c.faceUp && c.position === 'attack');
+  if (!attacker) return; // destruido o cambiado: fizzles (fuera de campo)
+  attacker.attacked = true; // el ataque se declaró: gastó su ataque (PIN, duel.hpp:424-430)
+  resolveAttackDamage(state, attackerPlayer, attackerId, targetId);
+  openNextSelfTrigger(state);
+}
+
+/**
+ * activate_set_trap (duel.cpp:2745-2842): activa una trampa seteada del
+ * DUEÑO de la ventana abierta. La carta sale de la fila antes de resolver
+ * y entra al cementerio DESPUÉS; resuelve con el contexto de la ventana y
+ * cierra la ventana. En una ventana de ataque, CancelPendingAttack
+ * (Magic Cylinder) cancela el ataque pendiente: sin daño, pero un
+ * atacante intacto igual gastó su ataque (PIN, effects.hpp:195-206).
+ */
+export function activateSetTrap(state: DuelState, game: Game, cardId: number, choice = 0): boolean {
+  if (duelOver(state)) return false;
+  const w = state.window;
+  if (!w) return false;                 // sin ventana: momento inválido
+  if (w.owner !== game) return false;   // solo el DUEÑO alcanza su fila (duel.cpp:2747-2749)
+  const p = playerOf(state, game);
+  if (!p) return false;
+  const idx = p.st.findIndex(c => c.id === cardId);
+  if (idx === -1) return false;
+  const card = p.st[idx];
+  if (card.setThisTurn) return false;   // TrapJustSet (duel.cpp:2754)
+  const fx = effectTable.find(cardId);
+  if (!fx || fx.timing !== windowTiming(w.kind)) return false; // sin entrada o timing distinto
+  if (!requirementMet(state, game, fx.requirement)) return false;
+  // Elección inválida para los ops que eligen zona: rechazo con la ventana
+  // aún abierta (duel.cpp:2765-2788).
+  const firstKind = fx.ops.length > 0 ? fx.ops[0].kind : OpKind.Draw;
+  const boosts = firstKind === OpKind.BoostOwnMonsterAtk || firstKind === OpKind.BoostOwnMonsterDef;
+  const twoPronged = firstKind === OpKind.DestroyOwnWeakestMonsters;
+  if (choice !== 0 && (boosts || twoPronged)) {
+    const code = choice - 1;
+    if (boosts) {
+      if (code < 0 || code >= p.field.length || !p.field[code]) return false;
+    } else {
+      const a = code % 5;
+      const b = Math.floor(code / 5) % 5;
+      const c = Math.floor(code / 25);
+      const opp = opponentOf(state, game);
+      if (code < 0 || code >= 125 || a === b || !p.field[a] || !p.field[b] || !opp || !opp.field[c]) return false;
+    }
+  }
+  // La carta sale de la fila ANTES de resolver (no puede destruirse a sí
+  // misma); Spellbinding Circle es PERSISTENTE y vuelve atada al atacante
+  // (duel.cpp:2853-2868), el resto va al cementerio después (duel.cpp:2870).
+  const persistent = firstKind === OpKind.LockAttackerWhileFaceUp;
+  p.st.splice(idx, 1);
+  state.log.push(`${gameName(game)} activates ${getCardName(cardId)}.`);
+  resolveEffect(state, game, fx, choice, { sourceId: cardId }); // lee el contexto de la ventana
+  if (persistent) {
+    const w2 = state.window;
+    const bound = w2 && w2.kind === 'attack'
+      ? playerOf(state, w2.player)?.field.find((c) => c.id === w2.cardId && c.zone === 'field') ?? null
+      : null;
+    card.zone = 'field';
+    card.faceUp = true; // queda BOCARRIA (duel.cpp:2865)
+    card.setThisTurn = false;
+    card.circleBound = bound; // bind_kind = 1 atada al objetivo (duel.cpp:2866-2868)
+    p.st.push(card);
+  } else {
+    card.zone = 'grave';
+    p.grave.push(cardId);
+  }
+  // Cierre + resume (duel.cpp:2809-2841).
+  const wasAttackWindow = w.kind === 'attack';
+  const attackPlayer = w.player;
+  const attackCardId = w.cardId;
+  const attackTarget = w.targetId;
+  state.window = undefined; // toda activación cierra su ventana
+  if (wasAttackWindow) {
+    const cancelled = state.pendingAttackCancelled === true;
+    state.pendingAttackCancelled = false; // consumido por ESTA activación
+    if (cancelled) {
+      // Ataque cancelado: resuelve en NADA (sin daño, sin destrucción),
+      // pero un atacante intacto gastó su ataque (duel.cpp:2826-2832).
+      const attackerSide = playerOf(state, attackPlayer);
+      const attacker = attackerSide?.field.find(c => c.id === attackCardId && c.faceUp && c.position === 'attack');
+      if (attacker) attacker.attacked = true;
+      state.log.push(`The attack of ${getCardName(attackCardId)} is cancelled.`);
+    } else {
+      resumePendingAttack(state, attackPlayer, attackCardId, attackTarget);
+    }
+  }
+  // La resolución pudo encolar self-triggers (duel.cpp:2837-2840).
+  openNextSelfTrigger(state);
+  return true;
+}
+
+/**
+ * resolve_trigger_window (duel.cpp:2844-2865): cierra la ventana sin
+ * activar. Un ataque pendiente se reanuda (y resuelve o se desvanece);
+ * en una ventana OnDestroyedSelf, declinar descarta ESE trigger de la
+ * cola (los restantes reabren enseguida, FIFO).
+ */
+export function resolveTriggerWindow(state: DuelState): boolean {
+  if (duelOver(state)) return false;
+  const w = state.window;
+  if (!w) return false;
+  const wasSelf = w.kind === 'self';
+  const wasAttack = w.kind === 'attack';
+  const contextPlayer = w.player;
+  const contextCardId = w.cardId;
+  const owner = w.owner;
+  const attackTarget = w.targetId;
+  state.window = undefined;
+  if (wasSelf && state.selfTriggers.length > 0) state.selfTriggers.shift();
+  state.log.push(`${gameName(owner)} declines to activate.`);
+  if (wasAttack) {
+    state.pendingAttackCancelled = false; // higiene: solo una activación puede cancelar
+    resumePendingAttack(state, contextPlayer, contextCardId, attackTarget);
+  }
+  openNextSelfTrigger(state);
+  return true;
+}
+
+/**
+ * activate_self_trigger (duel.cpp:2867-2918): resuelve el trigger
+ * OnDestroyedSelf en cola de la ventana abierta para su controlador (la
+ * carta ya está en el cementerio), lo saca de la cola y cierra la
+ * ventana; si quedan más, la ventana reabre de inmediato (FIFO).
+ */
+export function activateSelfTrigger(state: DuelState, game: Game, choice = 0): boolean {
+  if (duelOver(state)) return false;
+  const w = state.window;
+  if (!w) return false; // sin ventana: momento inválido
+  if (w.kind !== 'self') return false; // timing distinto (duel.cpp:2873)
+  if (w.owner !== game) return false; // solo el dueño de la ventana
+  const trigger = state.selfTriggers[0];
+  if (!trigger) return false; // defensivo: sin trigger en cola
+  const fx = effectTable.find(trigger.cardId);
+  if (!fx || (fx.timing !== EffectTiming.OnDestroyedSelf &&
+              fx.timing !== EffectTiming.OnBattleDestroyedSelf &&
+              fx.timing !== EffectTiming.OnOpponentStandby)) {
+    return false; // entrada ausente (duel.cpp:2886)
+  }
+  // Elección para los ops que nombran un monstruo rival (duel.cpp:2893-2905):
+  // 0 = auto; con elección la zona debe existir y, para
+  // ChangeRivalPosition, el objetivo debe estar BOCARRIA. Inválida → se
+  // rechaza con la ventana AÚN ABIERTA. Otros ops fuerzan choice = 0.
+  const firstKind = fx.ops.length > 0 ? fx.ops[0].kind : OpKind.GainLife;
+  if (choice !== 0 && (firstKind === OpKind.LockOpponentMonster || firstKind === OpKind.ChangeRivalPosition)) {
+    const zone = choice - 1;
+    const target = opponentOf(state, trigger.player)?.field[zone];
+    if (zone < 0 || zone >= MAX_FIELD || !target ||
+        (firstKind === OpKind.ChangeRivalPosition && !target.faceUp)) {
+      return false; // InvalidTarget: la ventana queda abierta
+    }
+  } else {
+    choice = 0;
+  }
+  state.log.push(`${gameName(game)} activates ${getCardName(trigger.cardId)}'s effect.`);
+  resolveEffect(state, trigger.player, fx, choice, { sourceId: trigger.cardId });
+  state.selfTriggers.shift();
+  state.window = undefined;
+  // Varias destrucciones en una acción: reabre para el siguiente (FIFO).
+  openNextSelfTrigger(state);
+  return true;
+}
+
+export function attack(state: DuelState, attackerId: number, targetId?: number): boolean {
+  if (state.window) return false; // WindowOpen (duel.cpp:3227)
+  const p = playerOf(state, state.turnPlayer);
+  const opp = opponentOf(state, state.turnPlayer);
+  if (!p || !opp || state.phase !== 'Battle') return false;
+  // Attack lock (Swords of Revealing Light, Nightmare's Steelcage).
+  if ((state.attackLocks[state.turnPlayer] ?? 0) > 0) return false;
+  // El que abre el duelo jamás ataca en su primer turno (duel.cpp:3387);
+  // segunda red además del gate de fase de enterBattle (duel.cpp:960).
+  if (state.openingTurn) return false;
+
+  const attacker = p.field.find((c: CardInstance) => c.id === attackerId && c.zone === 'field' && c.faceUp);
+  // Sin gate de summoningSick: en la referencia un monstruo SÍ puede atacar
+  // el turno en que se invoca (duel.cpp:3403 solo mira attacked_this_turn).
+  if (!attacker || attacker.attacked || attacker.position !== 'attack') return false;
+
+  // sweep antes del ataque (duel.cpp:3238/3301): stats frescos, locks y
+  // círculos al día (los locks cuyas fuentes salieron ya se levantaron).
+  sweepEquips(state);
+  // Spellbinding Circle (duel.cpp:3305) y Dark-Eyes Illusionist (duel.cpp:3306):
+  // el rechazo no gasta el ataque ni la ventana.
+  if (attacker.circleLocked || attacker.attackLocked) return false;
+  if (restrictBlocks(state, attacker)) return false; // Thousand-Eyes Restrict (duel.cpp:3244)
+
+  // Validar el objetivo ANTES de abrir ventana: un ataque inválido no
+  // puede abrir ventana ni gastar el ataque (duel.cpp:3251-3267).
+  if (targetId !== undefined) {
+    if (!opp.field.find(c => c.id === targetId && c.zone === 'field')) return false;
+  } else if (opp.field.length > 0) {
+    return false; // ataque directo solo contra fila vacía
+  }
+
+  // Continuos: Gravity Bind, Messenger of Peace, Insect Barrier, Vengeful
+  // Bog Spirit, The Dark Door y Toll rechazan el ataque (duel.cpp:3269-3271);
+  // recién pasada la barrera se cuenta el ataque (duel.cpp:3272).
+  if (attackBlockedByContinuous(state, state.turnPlayer, attacker)) return false;
+  state.attacksThisTurn[state.turnPlayer] = (state.attacksThisTurn[state.turnPlayer] ?? 0) + 1;
+
+  // Continuos que actúan AL DECLARAR el ataque, en el orden de la referencia
+  // (duel.cpp:3411-3437): Toll cobra el peaje al atacante…
+  if (continuousActive(state, Continuous.Toll)) {
+    p.lp -= 500;
+    state.log.push(`${gameName(state.turnPlayer)} pays 500 LP to attack while Toll is face-up. LP: ${p.lp}.`);
+  }
+  // …Fairy Box (1424) del DEFENSOR lanza una moneda: acierto → el atacante
+  // queda en 0 ATK para la batalla (tempAtk lo revierte el barrido de fin
+  // de turno, duel.cpp:3424-3432)…
+  if (continuousActiveFor(state, Continuous.FairyBox, opp.game)) {
+    const call = Math.floor(Math.random() * 2);
+    if (tossCoin(state, opp.game, 1424, call) === call) {
+      const zeroed = atkOf(attacker);
+      attacker.tempAtk = (attacker.tempAtk ?? 0) - zeroed;
+      state.log.push(`${getCardName(attackerId)} has its ATK reduced to 0 by Fairy Box.`);
+    }
+  }
+  // …y Gravekeeper's Servant (1063) del DEFENSOR hace moler al ATACANTE una
+  // carta de su mazo (el tope web es el final del array, duel.cpp:3433-3437).
+  if (continuousActiveFor(state, Continuous.GravekeepersServant, opp.game) && p.deck.length > 0) {
+    const milled = p.deck.pop()!;
+    p.grave.push(milled);
+    state.log.push(`${gameName(state.turnPlayer)} mills ${getCardName(milled)} to the Graveyard (Gravekeeper's Servant).`);
+  }
+
+  // Ventana de respuesta del DEFENSOR (duel.cpp:3301-3327): una trampa
+  // seteada con OnAttackDeclared interrumpe antes de cualquier daño. El
+  // ataque queda PENDIENTE: sin daño y sin marcar al atacante hasta que
+  // la ventana se cierre.
+  for (const card of opp.st) {
+    if (card.faceUp) continue;
+    const fx = effectTable.find(card.id);
+    if (fx && fx.timing === EffectTiming.OnAttackDeclared) {
+      state.pendingAttackCancelled = false; // reset defensivo (duel.cpp:3315)
+      state.window = { kind: 'attack', player: state.turnPlayer, cardId: attackerId, owner: opp.game, targetId };
+      state.log.push(`Response window opens: ${gameName(opp.game)} may respond to the attack of ${getCardName(attackerId)}.`);
+      return true;
+    }
+  }
+
+  attacker.attacked = true;
+  resolveAttackDamage(state, state.turnPlayer, attackerId, targetId);
+  openNextSelfTrigger(state);
+  return true;
+}
+
+/**
+ * lose_battle_life (duel.cpp:810-821): el lado que recibe el daño de
+ * batalla paga; Robbin' Goblin (1045) controlada por el RIVAL del que paga
+ * hace descartar una carta al azar mientras haya daño y mano (duel.cpp:813-820).
+ */
+function loseBattleLife(state: DuelState, player: Game, amount: number): void {
+  if (state.battleShield[player]) return; // Waboku (duel.cpp:811)
+  const p = playerOf(state, player);
+  if (!p) return;
+  p.lp -= amount; // sin clamp: duel.cpp:812 resta directo (el test C++ pinea -500)
+  if (amount > 0 &&
+      continuousActiveFor(state, Continuous.RobbinGoblin, otherGame(state, player)) &&
+      p.hand.length > 0) {
+    const idx = Math.floor(Math.random() * p.hand.length);
+    const card = p.hand.splice(idx, 1)[0];
+    card.zone = 'grave';
+    p.grave.push(card.id);
+    state.log.push(`${gameName(player)} discards ${getCardName(card.id)} (Robbin' Goblin).`);
+  }
+}
+
+/** is_slate_family (duel.cpp:824): Slate Warrior, Electromagnetic Bagworm, Rigras Leever. */
+function isSlateFamily(id: number): boolean {
+  return id >= 1254 && id <= 1256;
+}
+
+/**
+ * apply_slayer_debuff (duel.cpp:270-275): destruir un familiar Slate en
+ * batalla resta 500 ATK y DEF al que lo destruyó; el contador vive en la
+ * carta y recomputeEquips lo re-aplica en cada barrido (duel.cpp:381-382),
+ * así que el debuff es permanente mientras siga en el campo.
+ */
+function applySlayerDebuff(state: DuelState, card: CardInstance): void {
+  card.slayerDebuff = (card.slayerDebuff ?? 0) + 1;
+  state.log.push(`${getCardName(card.id)} loses 500 ATK and DEF for destroying a Slate monster.`);
+  recomputeTerrain(state); // duel.cpp:274
+}
+
+/**
+ * resolve_attack_damage (duel.cpp:3044+): cuerpo de la batalla, sin marcar
+ * el ataque (lo marcan los callers: attack o resumePendingAttack). Las
+ * destrucciones pasan por destroyMonster para encolar self-triggers.
+ */
+function resolveAttackDamage(state: DuelState, attackerPlayer: Game, attackerId: number, targetId?: number): void {
+  const p = playerOf(state, attackerPlayer);
+  const opp = opponentOf(state, attackerPlayer);
+  if (!p || !opp) return;
+  const attacker = p.field.find(c => c.id === attackerId && c.zone === 'field' && c.faceUp);
+  if (!attacker || attacker.position !== 'attack') return; // fuera de campo: fizzles
+  if (targetId !== undefined) {
+    const target = opp.field.find(c => c.id === targetId && c.zone === 'field');
+    if (!target) return; // objetivo desapareció: sin retarget (era 2003)
+    // Volteo previo (duel.cpp:3218-3223): atacar a un monstruo seteado lo
+    // voltea BOCOARRIBO en DEFENSA antes de comparar stats y resuelve su
+    // OnFlipSelf al instante (sin ventana), como un flip summon. La batalla
+    // que sigue aplica las reglas de defensa (ATK vs DEF).
+    const targetWasFaceDown = !target.faceUp;
+    if (targetWasFaceDown) {
+      target.faceUp = true;
+      target.position = 'defense';
+      recomputeTerrain(state); // su DEF cuenta el terreno (duel.cpp:3223)
+      // Era-2003: el efecto Flip resuelve al instante, antes del daño. Puede
+      // devolver/destruir al atacante: si salió del campo la batalla termina
+      // sin daño (ya gastó su ataque).
+      const fx = effectTable.find(target.id);
+      if (fx && fx.timing === EffectTiming.OnFlipSelf) {
+        const tIdx = opp.field.indexOf(target);
+        resolveEffect(state, opp.game, fx, 0, { sourceId: target.id, sourceIndex: tIdx >= 0 ? tIdx : undefined });
+        if (!p.field.includes(attacker)) {
+          state.log.push(`${gameName(attackerPlayer)}'s attack ends: the attacker left the field.`);
+          return;
+        }
+      }
+    }
+    // Wall of Illusion (duel.cpp:2892-2903, battle_after_flip): se calcula
+    // con el defensor ANTES del daño y se cumple DESPUÉS, si el atacante
+    // sigue en el campo y el duelo no terminó. Un ataque directo nunca
+    // llega acá (targetId definido).
+    const wallFx = effectTable.find(target.id);
+    const wall = !!wallFx && wallFx.timing === EffectTiming.OnAttackedSelf &&
+      wallFx.ops.length > 0 && wallFx.ops[0].kind === OpKind.ReturnAttackerToHand;
+    if (target.position === 'defense') {
+      // Rama defensa (duel.cpp:3331-3345): gana → destruye SIN daño de vida;
+      // empata → nadie muere ni paga; pierde → el dueño del ATACANTE paga la
+      // diferencia y el atacante NO se destruye.
+      const aAtk = atkOf(attacker);
+      const dDef = defOf(target);
+      if (aAtk > dDef) {
+        // relinquished_guard: el sostenido muere en vez de Relinquished (duel.cpp:3335).
+        const slayed = isSlateFamily(target.id); // duel.cpp:3334
+        const guarded = relinquishedGuard(state, target);
+        if (!guarded) {
+          destroyMonster(state, opp.game, opp.field.indexOf(target), true); // batalla (duel.cpp:3336)
+          if (slayed) applySlayerDebuff(state, attacker); // duel.cpp:3337
+        }
+        state.log.push(
+          guarded
+            ? `${gameName(attackerPlayer)}'s ${attackerId} is blocked by the held monster.`
+            : `${gameName(attackerPlayer)}'s ${attackerId} destroys ${targetId} (Defense).${targetWasFaceDown ? ' (flipped)' : ''}`,
+        );
+      } else if (aAtk < dDef) {
+        const damage = dDef - aAtk;
+        loseBattleLife(state, p.game, damage);
+        checkLifePoints(state, p.game); // duel.cpp:3342-3343
+        state.log.push(`${gameName(attackerPlayer)}'s ${attackerId} attacks ${targetId} (Defense) but is not destroyed; inflicts ${damage} damage to ${gameName(attackerPlayer)}.`);
+      } else {
+        // Empate (duel.cpp:3345): el defensor sobrevive y no hay daño.
+        state.log.push(`${gameName(attackerPlayer)}'s ${attackerId} attacks ${targetId} (Defense) but neither monster is destroyed.`);
+      }
+    } else {
+      // Ataque a monstruo en ataque (el seteado ya quedó volteado en Defensa).
+      const aAtk = atkOf(attacker);
+      const dAtk = atkOf(target);
+      if (aAtk > dAtk) {
+        // Relinquished con sostenido: reflejo = el controller del ATACANTE
+        // también paga la diferencia (duel.cpp:3199-3210). Se calcula ANTES
+        // del guard, que entierra al sostenido.
+        const reflects = target.id === 730 && heldMonster(state, target) !== null;
+        const slayed = isSlateFamily(target.id); // duel.cpp:3339
+        const guarded = relinquishedGuard(state, target); // el sostenido muere en su lugar
+        if (!guarded) {
+          destroyMonster(state, opp.game, opp.field.indexOf(target), true); // batalla (duel.cpp:3266)
+          if (slayed) applySlayerDebuff(state, attacker); // duel.cpp:3342
+        }
+        const damage = aAtk - dAtk;
+        loseBattleLife(state, opp.game, damage);
+        if (reflects) {
+          const ap = playerOf(state, attackerPlayer)!;
+          ap.lp = Math.max(0, ap.lp - damage);
+          state.log.push(`${gameName(attackerPlayer)} takes ${damage} damage from the held monster. LP: ${ap.lp}.`);
+          checkLifePoints(state, attackerPlayer); // duel.cpp:3271-3272 (primero el atacante)
+        }
+        checkLifePoints(state, opp.game); // duel.cpp:3274: el ÚLTIMO chequeo manda en un 0 simultáneo
+        state.log.push(
+          guarded
+            ? `${gameName(attackerPlayer)}'s ${attackerId} destroys the held monster and inflicts ${damage} damage.${targetWasFaceDown ? ' (flipped)' : ''}`
+            : `${gameName(attackerPlayer)}'s ${attackerId} destroys ${targetId} and inflicts ${damage} damage.${targetWasFaceDown ? ' (flipped)' : ''}`,
+        );
+      } else if (aAtk === dAtk) {
+        destroyMonster(state, p.game, p.field.indexOf(attacker), true);
+        destroyMonster(state, opp.game, opp.field.indexOf(target), true);
+        state.log.push(`${gameName(attackerPlayer)}'s ${attackerId} and ${targetId} are both destroyed.`);
+      } else {
+        const damage = dAtk - aAtk;
+        const slayed = isSlateFamily(attacker.id); // duel.cpp:3351
+        loseBattleLife(state, p.game, damage);
+        destroyMonster(state, p.game, p.field.indexOf(attacker), true); // batalla (duel.cpp:3277)
+        if (slayed) applySlayerDebuff(state, target); // duel.cpp:3353
+        checkLifePoints(state, p.game); // duel.cpp:3279-3280
+        state.log.push(`${gameName(attackerPlayer)}'s ${attackerId} is destroyed by ${targetId}; ${gameName(attackerPlayer)} takes ${damage} damage.`);
+      }
+    }
+    // Wall of Illusion se cumple después del daño (duel.cpp:2901-2903).
+    if (wall && duelResult(state) === 'ongoing' && p.field.includes(attacker)) {
+      returnMonsterToHand(state, attackerPlayer, p.field.indexOf(attacker));
+    }
+  } else {
+    // Ataque directo (sin monstruos en campo del oponente); la fila se
+    // validó ya en attack(), aquí es un guard defensivo en el resume.
+    if (opp.field.length > 0) return;
+    const damage = atkOf(attacker);
+    loseBattleLife(state, opp.game, damage);
+    checkLifePoints(state, opp.game); // duel.cpp:3114-3115
+    state.log.push(`${gameName(attackerPlayer)}'s ${attackerId} attacks directly for ${damage} damage.`);
+  }
+}
+
 export function changeBattlePosition(state: DuelState, game: Game, cardId: number): boolean {
+  if (state.window) return false; // WindowOpen (duel.cpp:995)
+  if (state.phase !== 'Main1' && state.phase !== 'Main2') return false;
+  if (state.turnPlayer !== game) return false;
   const p = playerOf(state, game);
   if (!p) return false;
   const card = p.field.find(c => c.id === cardId && c.zone === 'field');
   if (!card || card.summoningSick || card.attacked) return false;
+  if (card.setThisTurn) return false; // no se voltea el turno en que se seteó
+  if (card.positionChanged) return false; // máx un cambio de posición por turno
+  if (card.circleLocked) return false; // Spellbinding Circle (duel.cpp:1050)
+  // sweep antes del cambio (duel.cpp:1001) y gate de Thousand-Eyes Restrict
+  // (duel.cpp:1005); la propia TER no se bloquea a sí misma.
+  sweepEquips(state);
+  if (restrictBlocks(state, card)) return false;
+  const wasFaceDown = !card.faceUp;
   if (card.position === 'attack') {
     card.position = 'defense';
   } else {
     card.position = 'attack';
   }
   card.faceUp = true; // cambiar de posición voltea boca arriba
+  card.positionChanged = true;
+  if (wasFaceDown) card.flipSummonedThisTurn = true; // flip summon (duel.cpp:1020)
+  recomputeTerrain(state); // Chorus/terreno dependen de la posición (duel.cpp:1127/1163)
   state.log.push(`${gameName(game)} changes battle position of ${cardId} to ${card.position}.`);
+  // Flip summon: el efecto Flip resuelve al instante (sin ventana de respuesta).
+  if (wasFaceDown) {
+    const fx = effectTable.find(card.id);
+    if (fx && fx.timing === EffectTiming.OnFlipSelf) {
+      const idx = p.field.indexOf(card);
+      resolveEffect(state, game, fx, 0, { sourceId: card.id, sourceIndex: idx >= 0 ? idx : undefined });
+    }
+  } else {
+    // Cambio de posición de un YA VOLTEADO (duel.cpp:1176-1197): Crass Clown
+    // (Defensa → Ataque, OnToAttackSelf) y Dream Clown (Ataque → Defensa,
+    // OnToDefenseSelf) resuelven al instante, como un flip.
+    const fx = effectTable.find(card.id);
+    const toAttack = card.position === 'attack';
+    if (fx && ((toAttack && fx.timing === EffectTiming.OnToAttackSelf) ||
+               (!toAttack && fx.timing === EffectTiming.OnToDefenseSelf))) {
+      const idx = p.field.indexOf(card);
+      resolveEffect(state, game, fx, 0, { sourceId: card.id, sourceIndex: idx >= 0 ? idx : undefined });
+    }
+  }
+  // El efecto Flip pudo destruir monstruos con trigger (Man-Eater Bug →
+  // Sangan): los self-triggers encolados se abren al terminar (duel.cpp:1050).
+  openNextSelfTrigger(state);
   return true;
 }
 
-export function endTurn(state: DuelState): void {
+/**
+ * return_borrowed_monsters (duel.cpp:867-890): al fin del turno del
+ * controller, los monstruos robados (Change of Heart, duel.cpp:861) vuelven
+ * a SU dueño — a la primera zona libre o al cementerio si no queda lugar.
+ * Los equips/held siguen al objeto (rebind por identidad, T24).
+ */
+function returnBorrowedMonsters(state: DuelState, controller: Game): void {
+  const p = playerOf(state, controller);
+  if (!p) return;
+  for (let z = p.field.length - 1; z >= 0; z--) {
+    const card = p.field[z];
+    const original = card.originalOwner;
+    if (original === undefined) continue;
+    p.field.splice(z, 1);
+    card.originalOwner = undefined;
+    card.owner = original;
+    const home = playerOf(state, original);
+    if (!home) continue;
+    if (home.field.length < MAX_FIELD) {
+      home.field.push(card);
+      state.log.push(`${gameName(original)} regains control of ${getCardName(card.id)}.`);
+    } else {
+      card.zone = 'grave';
+      home.grave.push(card.id);
+      state.log.push(`${getCardName(card.id)} returns to ${gameName(original)}'s Graveyard (no free Zone).`);
+    }
+  }
+}
+
+export function endTurn(state: DuelState): boolean {
+  if (state.window) return false; // WindowOpen (duel.cpp:789)
+  if (state.phase !== 'Draw' && state.phase !== 'Main1' && state.phase !== 'Main2' && state.phase !== 'Battle' && state.phase !== 'End') return false;
   const nextPlayer = opponentOf(state, state.turnPlayer);
-  if (!nextPlayer) return;
+  if (!nextPlayer) return false;
   const next = nextPlayer.game;
   const p = playerOf(state, state.turnPlayer)!;
   const np = playerOf(state, next)!;
+  // opening_turn_ (duel.cpp:898): el turno de apertura termina con el primer
+  // endTurn — el booleano queda en false para siempre.
+  state.openingTurn = false;
+  // clear_turn_flags (duel.cpp:130-131 → begin_turn:858): cada jugador
+  // recupera su invocación normal al empezar su turno; el web resetea ambos
+  // lados al pasar la mano, igual que el resto de flags de turno.
+  p.normalSummonedThisTurn = false;
+  np.normalSummonedThisTurn = false;
+  // Gamble (duel.cpp:779-784): con el turno del rival salteado, el que
+  // empieza es el jugador ACTUAL (el begin_turn del salteado ni corre).
+  const skipped = state.skipNextTurn[next] === true;
+  if (skipped) {
+    state.skipNextTurn[next] = false;
+    state.log.push(`${gameName(next)}'s next turn is skipped (Gamble).`);
+  }
+  const beginning = skipped ? state.turnPlayer : next;
+  // Karate Man (duel.cpp:849-855): cuyo efecto se usó, muere al fin del turno
+  // ANTES de limpiar los flags (necesita effectUsed todavía).
+  for (let z = p.field.length - 1; z >= 0; z--) {
+    const c = p.field[z];
+    if (!c.faceUp || c.id !== 1112 || !c.effectUsed) continue;
+    destroyMonster(state, state.turnPlayer, z);
+  }
+  // battle_dead_ (duel.cpp:787-788): las muertes de batalla del turno se
+  // olvidan en el inicio de cualquier turno.
+  state.battleDead = {};
   // Resetea estado de turno para ambos jugadores: el actual termina el suyo,
-  // el entrante recupera capacidad de ataque.
-  for (const c of p.field) { c.summoningSick = false; c.attacked = false; }
-  for (const c of np.field) { c.summoningSick = false; c.attacked = false; }
-  state.turnPlayer = next;
+  // el entrante recupera capacidad de ataque y pierde los bonus temporales.
+  for (const c of [...p.field, ...np.field]) {
+    c.summoningSick = false;
+    c.attacked = false;
+    c.tempAtk = 0;
+    c.tempDef = 0;
+    c.setThisTurn = false;
+    c.positionChanged = false;
+    c.effectUsed = false;
+    c.summonedThisTurn = false;
+    c.flipSummonedThisTurn = false;
+  }
+  // Las trampas seteadas este turno responden recién desde el turno del
+  // RIVAL siguiente (duel.cpp:800-802 limpia la fila S/T del jugador que
+  // termina; web ya resetea ambos lados en monstruos, se hace igual acá).
+  for (const card of [...p.st, ...np.st]) {
+    card.setThisTurn = false;
+  }
+  // Escudo de daño de batalla (Waboku): dura "durante el turno en que se
+  // activó" — se limpia en el primer cambio de turno posterior (igual que
+  // battle_damage_shield_ en Android begin_turn, que limpia ambos lados).
+  state.battleShield = {};
+  // Conteo de ataques por turno (duel.cpp:755 attacks_this_turn_[current_] = 0
+  // en begin_turn): cada contador solo se lee en el turno de su dueño, así
+  // limpiar ambos al pasar la mano es equivalente.
+  state.attacksThisTurn = {};
+  // Attack lock: el turno del jugador BLOQUEADO consume el conteo; el primer
+  // turno bloqueado lo limpia SIN decrementar (pending), así un lock de N
+  // bloquea exactamente N turnos suyos. Con un Gamble salteado, el turno que
+  // empieza es el del jugador actual (duel.cpp:779-784 → 795-799).
+  if (state.attackLockPending[beginning]) {
+    state.attackLockPending[beginning] = false;
+  } else if ((state.attackLocks[beginning] ?? 0) > 0) {
+    state.attackLocks[beginning] -= 1;
+  }
+  // Change of Heart termina: los robados vuelven a su dueño (duel.cpp:861).
+  returnBorrowedMonsters(state, state.turnPlayer);
+  // sweep_circles al fin del turno (duel.cpp:743): equips/held/locks pendientes
+  // se resuelven antes de pasar la mano.
+  sweepEquips(state);
+  state.turnPlayer = beginning;
   state.phase = 'Draw';
   state.step = 0;
-  drawCards(state, next, 1);
-  state.log.push(`Turn passes to ${gameName(next)}. Draw phase.`);
+  drawCards(state, beginning, 1);
+  state.log.push(`Turn passes to ${gameName(beginning)}. Draw phase.`);
+  return true;
 }
 
-export function nextPhase(state: DuelState): void {
+export function enterBattle(state: DuelState): boolean {
+  if (state.window) return false; // WindowOpen (duel.cpp:850)
+  if (state.phase !== 'Main1' && state.phase !== 'Main2') return false;
+  // El opener NO tiene Battle Phase en el turno 1 (duel.cpp:955-961): se
+  // rechaza LA FASE, no solo los ataques — attack() conserva su propio
+  // opening_turn_ como segunda red (duel.cpp:3387).
+  if (state.openingTurn) return false;
+  state.phase = 'Battle';
+  state.step = 0;
+  state.log.push(`Phase: Battle.`);
+  return true;
+}
+
+export function enterMain2(state: DuelState): boolean {
+  if (state.window) return false; // WindowOpen (duel.cpp:862)
+  if (state.phase !== 'Battle') return false;
+  state.phase = 'Main2';
+  state.step = 0;
+  state.log.push(`Phase: Main2.`);
+  return true;
+}
+
+export function nextPhase(state: DuelState): boolean {
+  if (state.window) return false; // WindowOpen: una ventana bloquea el avance de fase
   const idx = PHASES.indexOf(state.phase);
   if (idx === PHASES.length - 1) {
-    endTurn(state);
-    return;
+    return endTurn(state);
   }
   state.phase = PHASES[idx + 1];
   state.step = 0;
   state.log.push(`Phase: ${state.phase}.`);
+  // Standby Phase (duel.cpp:763-764): costos de mantenimiento mientras la
+  // fase es Standby.
+  if (state.phase === 'Standby') standbyEffects(state, state.turnPlayer);
+  // Main1 tras la Standby (duel.cpp:765-784): self-triggers OnOpponentStandby.
+  if (state.phase === 'Main1' && PHASES[idx] === 'Standby') queueOpponentStandbyTriggers(state);
+  return true;
+}
+
+// ------------------------------------------- invocación por fusión (T26)
+
+/** kPolymerizationCardId (duel.hpp:29). */
+export const POLYMERIZATION_ID = 1003;
+
+/**
+ * Una receta de fusión: `materials` (2 o 3 ids del catálogo maestro) producen
+ * `result` (fusion.hpp:16-20). `material_count` implícito = materials.length
+ * (solo esos anchos sostiene la data).
+ */
+export interface FusionRecipe {
+  result: number;
+  materials: number[];
+}
+
+// Las 55 recetas medidas del ejecutable (S21.1, fusion.cpp:14-77): 52 de dos
+// materiales (tabla A) y 3 de tres (tabla B). Ids nomás; los nombres viven en
+// el catálogo. TRANSCRIPCIÓN LITERAL de fusion.cpp — nunca editado a mano.
+// OJO: id 0 ES una carta (Blue-Eyes White Dragon): {379, [0,0,0]} es la
+// receta de TRES Blue-Eyes, no un registro vacío.
+const BUILTIN_FUSION_RECIPES: readonly (readonly [number, ...number[]])[] = [
+  // Tabla A: 52 recetas de dos materiales.
+  [14, 141, 292],
+  [29, 23, 99],
+  [36, 37, 38],
+  [42, 159, 160],
+  [68, 3, 15],
+  [85, 4, 200],
+  [91, 25, 90],
+  [114, 1, 103],
+  [132, 146, 209],
+  [167, 156, 199],
+  [188, 207, 281],
+  [214, 23, 243],
+  [216, 21, 81],
+  [222, 386, 646],
+  [229, 188, 250],
+  [271, 12, 100],
+  [293, 171, 295],
+  [369, 411, 511],
+  [384, 94, 119],
+  [388, 235, 279],
+  // El ancla medida: Metal Dragon <= Steel Ogre Grotto #1 + Lesser Dragon.
+  [408, 556, 560],
+  [426, 6, 602],
+  [436, 438, 542],
+  [457, 395, 536],
+  [464, 537, 635],
+  [466, 124, 465],
+  [470, 148, 559],
+  [472, 150, 290],
+  [481, 569, 643],
+  [486, 64, 566],
+  [494, 573, 611],
+  [507, 31, 416],
+  [508, 31, 80],
+  [520, 145, 580],
+  [530, 73, 432],
+  [532, 51, 479],
+  [544, 9, 35],
+  [563, 35, 96],
+  [571, 634, 648],
+  [593, 5, 619],
+  // El MISMO id dos veces es una receta real, no un typo: por eso el matcher
+  // cuenta materiales en vez de comparar conjuntos.
+  [612, 424, 424],
+  [616, 429, 549],
+  [617, 233, 298],
+  [638, 274, 444],
+  [706, 161, 174],
+  [712, 81, 711],
+  [812, 3, 760],
+  [1241, 746, 1240],
+  [1334, 730, 1333],
+  [1404, 1403, 1402],
+  [1445, 1444, 1446],
+  [1526, 1523, 1525],
+  // Tabla B: 3 recetas de tres materiales.
+  [379, 0, 0, 0],
+  [441, 392, 602, 625],
+  [564, 473, 625, 645],
+];
+
+/**
+ * FusionTable (fusion.hpp/cpp): las 55 recetas medidas del build shipped.
+ * `find` es un MULTICONJUNTO: orden-insensible, multiplicidad-sensible — cada
+ * id elegido consume un slot de la receta, así (612, [424,424]) cashea y
+ * (612, [424]) no (fusion.cpp:86-114).
+ */
+export class FusionTable {
+  private readonly list: FusionRecipe[] = [];
+
+  /** Las 55 recetas del build shipped (fusion.cpp:116-120). */
+  static builtin(): FusionTable {
+    const table = new FusionTable();
+    for (const row of BUILTIN_FUSION_RECIPES) {
+      table.add({ result: row[0], materials: row.slice(1) });
+    }
+    return table;
+  }
+
+  add(recipe: FusionRecipe): void {
+    this.list.push(recipe);
+  }
+
+  size(): number {
+    return this.list.length;
+  }
+
+  recipes(): readonly FusionRecipe[] {
+    return this.list;
+  }
+
+  /** La receta que convierte exactamente `materials` en `result`, o null. */
+  find(result: number, materials: number[]): FusionRecipe | null {
+    for (const recipe of this.list) {
+      if (recipe.result !== result) continue;
+      if (recipe.materials.length !== materials.length) continue;
+      // Multiconjunto: cada id del pedido consume un slot de la receta.
+      const slots = [...recipe.materials];
+      let matched = true;
+      for (const id of materials) {
+        const at = slots.indexOf(id);
+        if (at === -1) {
+          matched = false;
+          break;
+        }
+        slots.splice(at, 1);
+      }
+      if (matched) return recipe;
+    }
+    return null;
+  }
+}
+
+export const fusionTable = FusionTable.builtin();
+
+/**
+ * Un ingrediente de fusión: `fromField=false` apunta a un slot de la mano
+ * (índice), `fromField=true` a la fila de monstruos (zona 0..4)
+ * (duel.hpp:214-223). Los materiales pueden venir de la mano Y del campo —
+ * no tienen que estar invocados.
+ */
+export interface FusionMaterialRef {
+  fromField: boolean;
+  index: number;
+}
+
+/** Una fusión que el jugador actual puede hacer YA (duel.hpp:251-255). */
+export interface FusionOption {
+  result: number;
+  count: number;
+  materials: FusionMaterialRef[];
+}
+
+/**
+ * fusion_options (duel.cpp:3384-3452): todas las fusiones legales del
+ * jugador actual, en orden del mazo de fusión. Vacío si el duelo terminó,
+ * hay ventana abierta, no es Main1/Main2, no hay Polymerization en la mano,
+ * o ningún resultado del mazo de fusión puede pagarse con una zona libre.
+ * Los ingredientes se toman de la mano PRIMERO (política S21.5: no se gasta
+ * un cuerpo comprometido en el campo salvo que sea el único); una fila por
+ * candidato del mazo de fusión.
+ */
+export function fusionOptions(state: DuelState, game: Game): FusionOption[] {
+  const options: FusionOption[] = [];
+  if (duelOver(state) || state.window) return options;
+  if (state.phase !== 'Main1' && state.phase !== 'Main2') return options;
+  if (state.turnPlayer !== game) return options; // players_[current_] implícito
+  const p = playerOf(state, game);
+  if (!p) return options;
+  if (!p.hand.some((c) => c.id === POLYMERIZATION_ID)) return options;
+
+  const freeZones = MAX_FIELD - p.field.length;
+  for (const candidate of p.fusionDeck) {
+    for (const recipe of fusionTable.recipes()) {
+      if (recipe.result !== candidate) continue;
+      const usedHand = new Set<number>();
+      const usedZone = new Set<number>();
+      const refs: FusionMaterialRef[] = [];
+      let fieldMaterials = 0;
+      let ok = true;
+      for (const needed of recipe.materials) {
+        // Copia de mano primero (duel.cpp:3400-3404).
+        let picked = -1;
+        for (let i = 0; i < p.hand.length; i++) {
+          if (usedHand.has(i) || p.hand[i].id !== needed) continue;
+          picked = i;
+          break;
+        }
+        if (picked >= 0) {
+          usedHand.add(picked);
+          refs.push({ fromField: false, index: picked });
+          continue;
+        }
+        let zone = -1;
+        for (let z = 0; z < p.field.length; z++) {
+          if (usedZone.has(z) || p.field[z].id !== needed) continue;
+          zone = z;
+          break;
+        }
+        if (zone < 0) {
+          ok = false;
+          break;
+        }
+        usedZone.add(zone);
+        refs.push({ fromField: true, index: zone });
+        fieldMaterials++;
+      }
+      // El resultado necesita una zona: la que ya estaba libre o la que los
+      // materiales de campo vacían (duel.cpp:3443-3446).
+      if (!ok || freeZones + fieldMaterials < 1) continue;
+      options.push({ result: candidate, count: recipe.materials.length, materials: refs });
+      break; // una fila por candidato del mazo de fusión (duel.cpp:3448)
+    }
+  }
+  return options;
+}
+
+/**
+ * fusion_summon (duel.cpp:3456-3579): la invocación especial de
+ * Polymerization con materiales de la mano y/o la fila de monstruos. Un
+ * rechazo NO consume nada. En éxito: Polymerization y todos los materiales
+ * van al cementerio (los de campo salen de su zona), el resultado sale del
+ * mazo de fusión y entra CARA ARRIBA en ATAQUE como Invocación Especial —
+ * la invocación normal del turno sobrevive — en la primera zona libre, y se
+ * abre la ventana OnSummon del rival. NO paga Chain Energy: los 8 call sites
+ * de pay_hand_play_cost (duel.cpp:943/1000/2276/2299/2335/2355/2411/2498)
+ * no incluyen la fusión.
+ */
+export function fusionSummon(
+  state: DuelState,
+  game: Game,
+  resultId: number,
+  materials: FusionMaterialRef[],
+): boolean {
+  if (duelOver(state)) return false; // DuelOver
+  if (state.window) return false; // WindowOpen (duel.cpp:3459)
+  if (state.turnPlayer !== game) return false; // players_[current_] implícito
+  if (state.phase !== 'Main1' && state.phase !== 'Main2') return false; // WrongPhase
+  const p = playerOf(state, game);
+  if (!p) return false;
+
+  // Cada ref debe nombrar una carta física distinta de ESTE jugador: los ids
+  // no bastan, dos copias de un mismo id son cartas distintas (duel.cpp:3465-3493).
+  const handSlots: number[] = [];
+  const fieldZones: number[] = [];
+  for (const ref of materials) {
+    if (ref.fromField) {
+      if (ref.index < 0 || ref.index >= p.field.length) return false;
+      if (fieldZones.includes(ref.index)) return false;
+      fieldZones.push(ref.index);
+    } else {
+      if (ref.index < 0 || ref.index >= p.hand.length) return false;
+      if (handSlots.includes(ref.index)) return false;
+      handSlots.push(ref.index);
+    }
+  }
+
+  // Polymerization debe estar en la mano; qué copia se gasta no es parte del
+  // pedido (duel.cpp:3495-3501).
+  const spellIdx = p.hand.findIndex((c) => c.id === POLYMERIZATION_ID);
+  if (spellIdx === -1) return false;
+
+  // El resultado debe salir del mazo de fusión: nunca se inventa (duel.cpp:3503-3510).
+  const fusionIdx = p.fusionDeck.indexOf(resultId);
+  if (fusionIdx === -1) return false;
+
+  // La receta debe casar con el multiconjunto de ids elegidos (duel.cpp:3512-3520).
+  const ids = materials.map((r) => (r.fromField ? p.field[r.index].id : p.hand[r.index].id));
+  if (fusionTable.find(resultId, ids) === null) return false;
+
+  // Una zona debe quedar libre DESPUÉS de que los materiales de campo salgan:
+  // un campo lleno sigue siendo legal si un ingrediente está en él
+  // (duel.cpp:3522-3534). El campo web es compacto (sin huecos), así que la
+  // "primera zona libre" es la más baja de las que los materiales dejan, o el
+  // final si no hay materiales de campo.
+  if (p.field.length - fieldZones.length >= MAX_FIELD) return false;
+  const insertAt = fieldZones.length > 0 ? Math.min(...fieldZones) : p.field.length;
+
+  // --- Éxito: todo lo que sigue muta (duel.cpp:3536-3578) ---
+  p.fusionDeck.splice(fusionIdx, 1);
+
+  // Materiales de campo → cementerio de SU dueño (duel.cpp:3542-3553); los
+  // ids se empujan en el orden de los refs y el splice va en orden
+  // descendente para que borrar no desplace índices.
+  for (const z of fieldZones) {
+    const mat = p.field[z];
+    const graveOwner = playerOf(state, mat.originalOwner ?? game) ?? p;
+    mat.zone = 'grave';
+    graveOwner.grave.push(mat.id);
+  }
+  for (const z of [...fieldZones].sort((a, b) => b - a)) p.field.splice(z, 1);
+
+  // Mano: el hechizo + los materiales de mano, en índice DESCENDENTE para
+  // que cada erase no desplace a los demás (duel.cpp:3554-3562).
+  const doomed = [...handSlots, spellIdx].sort((a, b) => b - a);
+  for (const idx of doomed) {
+    const card = p.hand[idx];
+    card.zone = 'grave';
+    p.grave.push(card.id);
+    p.hand.splice(idx, 1);
+  }
+
+  // Resultado: cara arriba, ataque, Invocación Especial (la invocación
+  // normal del turno sobrevive) — duel.cpp:3564-3573. summoningSick=false
+  // como toda especial web (duel.ts:582/995): puede atacar este turno
+  // (attacked=false en la referencia).
+  const summoned: CardInstance = {
+    id: resultId,
+    owner: game,
+    zone: 'field',
+    position: 'attack',
+    faceUp: true,
+    summoningSick: false,
+    attacked: false,
+    setThisTurn: false,
+    positionChanged: false,
+    summonedThisTurn: true, // no cambia de posición este turno (duel.cpp:3567)
+    specialSummoned: true,
+  };
+  p.field.splice(insertAt, 0, summoned);
+  state.log.push(`${gameName(game)} Special Summons ${getCardName(resultId)} by Fusion Summon.`);
+  // Una invocación especial sigue abriendo la ventana OnSummon del rival
+  // (duel.cpp:3575-3577).
+  maybeOpenSummonWindow(state, game, summoned);
+  return true;
 }
 
 export function duelResult(state: DuelState): 'ongoing' | Game | 'draw' {
+  // winner_ del reference (duel.cpp:1161-1166): lo fija check_life_points
+  // (LP <= 0 → gana el otro) y la victoria por Exodia en el robo. Este
+  // motor NO tiene empates ("no draws in this engine", duel.cpp:2118).
+  if (state.winner !== undefined) return state.winner;
   const players = [...state.players.values()];
   if (players.length !== 2) return 'ongoing';
   const p1 = players[0];
   const p2 = players[1];
+  // Fallback para estados armados a mano (sin pase por check_life_points):
+  // un solo lado en 0 pierde; ambos en 0 solo puede ser un setup manual.
   if (p1.lp <= 0 && p2.lp <= 0) return 'draw';
   if (p1.lp <= 0) return p2.game;
   if (p2.lp <= 0) return p1.game;
@@ -337,89 +3560,698 @@ export function duelResult(state: DuelState): 'ongoing' | Game | 'draw' {
   return 'ongoing';
 }
 
+// ------------------------------------------- IA completa (T28)
+
 /** Nivel 1..9: ajusta qué tan codiciosa juega la IA (5 = la de siempre). */
 let aiLevelFor: ((game: Game) => number) | null = null;
 export function setAiLevelProvider(provider: (game: Game) => number): void {
   aiLevelFor = provider;
 }
 
-export function aiChooseAction(state: DuelState, game: Game): { kind: string; cardId?: number; targetId?: number } {
-  const p = playerOf(state, game);
-  if (!p) return { kind: 'pass' };
-  const level = Math.max(1, Math.min(9, Math.round(aiLevelFor ? aiLevelFor(game) : 5)));
-  // Nivel bajo: rinde el turno a veces en vez de invocar la mejor carta.
-  if (state.phase === 'Main1' && level <= 3 && Math.random() < 0.3) {
-    return { kind: 'nextPhase' };
-  }
-
-  const opp = opponentOf(state, game)!;
-
-  // En Battle: atacar si hay monstruo listo
-  if (state.phase === 'Battle') {
-    const attacker = p.field.find(c => c.zone === 'field' && c.faceUp && c.position === 'attack' && !c.summoningSick && !c.attacked);
-    if (attacker) {
-      // Preferir atacar monstruo rival débil primero, o directo si no hay campo
-      const oppMonsters = opp.field.filter(c => c.zone === 'field');
-      if (oppMonsters.length > 0) {
-        // Atacar al más débil que pueda destruir, o al más fuerte si no se puede destruir ninguno
-        const atk = atkOf(attacker);
-        const destroyable = oppMonsters.filter(t => atk > atkOf(t));
-        const target = destroyable.length > 0
-          ? destroyable.reduce((a, b) => atkOf(a) < atkOf(b) ? a : b)
-          : oppMonsters.reduce((a, b) => atkOf(a) < atkOf(b) ? a : b);
-        return { kind: 'attack', cardId: attacker.id, targetId: target.id };
-      }
-      // Ataque directo
-      return { kind: 'attack', cardId: attacker.id };
-    }
-    return { kind: 'nextPhase' };
-  }
-
-  // En Main1: invocar el monstruo con mayor ATK (con tributos si hace
-  // falta); si no hay monstruo, colocar una magia/trampa boca abajo.
-  if (state.phase === 'Main1') {
-    if (p.field.length < MAX_FIELD) {
-      const monsters = p.hand.filter(c => {
-        if (c.zone !== 'hand') return false;
-        const def = lookupCard(c.id);
-        if (def === null || def.isSpell || def.isTrap) return false;
-        return p.field.length >= tributesFor(def.level);
-      });
-      if (monsters.length > 0) {
-        // Nivel <=3 elige al azar (errores); nivel >=4 la mejor carta.
-        const best = level <= 3
-          ? monsters[Math.floor(Math.random() * monsters.length)]
-          : monsters.reduce((a, b) => atkOf(a) > atkOf(b) ? a : b);
-        return { kind: 'normalSummon', cardId: best.id };
-      }
-    }
-    if (p.st.length < MAX_ST) {
-      const stCard = p.hand.find(c => {
-        if (c.zone !== 'hand') return false;
-        const def = lookupCard(c.id);
-        return def !== null && (def.isSpell || def.isTrap);
-      });
-      if (stCard) return { kind: 'setSpellTrap', cardId: stCard.id };
-    }
-  }
-
-  return { kind: 'nextPhase' };
+/** Asiento del humano (T30): la IA jamás responde SUS ventanas. null = sin humano. */
+let aiHumanSeat: Game | null = null;
+export function setAiHumanSeat(seat: Game | null): void {
+  aiHumanSeat = seat;
 }
 
-export function applyAIAction(state: DuelState, game: Game): void {
-  const action = aiChooseAction(state, game);
-  switch (action.kind) {
-    case 'normalSummon':
-      if (action.cardId !== undefined) normalSummon(state, game, action.cardId);
-      break;
-    case 'setSpellTrap':
-      if (action.cardId !== undefined) setSpellTrap(state, game, action.cardId);
-      break;
-    case 'attack':
-      if (action.cardId !== undefined) attack(state, action.cardId, action.targetId);
-      break;
-    default:
-      nextPhase(state);
-      break;
+// --- Umbrales de dificultad, literales de ai.cpp:66-87 ---
+const kMinLevelSetsTraps = 2; // nivel >= 2 setea trampas
+const kMinLevelUsesSpells = 3; // nivel >= 3 activa magias de mano
+const kMinLevelContinuousTraps = kMinLevelUsesSpells; // extensión de la tarea: ai.cpp NUNCA llama activate_continuous_trap
+const kMinLevelSmartSelection = 4; // nivel >= 4 elige el de mayor ATK / tributa
+const kMaxLevelAggressiveBattle = 3; // nivel <= 3 ataca con todo
+const kMaxLevelDumbWindows = 2; // nivel <= 2 siempre resuelve ventanas
+const kMinLevelCautiousBattle = 7; // nivel >= 7 solo favorable/directo
+const kWeakMonsterAtk = 1000;
+const kTrapHoleMinAtk = 1500;
+const kMirrorForceMinAtk = 1000;
+const kDominationMargin = 2;
+const kMinLevelSwords = 4;
+const kMinLevelFlipSummon = 3;
+const kMinLevelHeavyStorm = 6;
+const kHeavyStormOppStMin = 3;
+const kGracefulMaxHand = 3;
+const kRingWeakOwnAtk = 1000;
+const kMinLevelFeatherDuster = 6;
+const kFeatherDusterOppStMin = 3;
+const kMinLevelCylinder = 4;
+const kCylinderMinDirectAtk = 500;
+const kMinLevelFusion = 3;
+const kChangeOfHeartMargin = 500;
+
+// --- Ids del catálogo usados por la política (ai.cpp:18-64) ---
+const kPotOfGreed = 1010;
+const kDarkHole = 335;
+const kRaigeki = 336;
+const kMonsterReborn = 1008;
+const kSwordsOfRevealingLight = 347;
+const kConfiscation = 1070;
+const kDelinquentDuo = 1071;
+const kCardDestruction = 1221;
+const kNoblemanOfCrossout = 1157;
+const kHeavyStorm = 1061;
+const kGracefulCharity = 968;
+const kTributeToTheDoomed = 1023;
+const kTwoProngedAttack = 1005;
+const kDeSpell = 1009;
+const kGiantTrunade = 1080;
+const kBackupSoldier = 1147;
+const kReinforcements = 1015;
+const kCastleWalls = 1016;
+const kBlueMedicine = 1006;
+const kSoulOfThePure = 340;
+const kSparks = 342;
+const kHinotama = 343;
+const kFinalFlame = 344;
+const kRaimei = 1007;
+const kTremendousFire = 346;
+const kCannonSoldier = 511;
+const kAmazonArcher = 1432;
+const kRemoveTrap = 1004;
+const kFissure = 1001;
+const kRedMedicine = 338;
+const kGoblinsRemedy = 339;
+const kDianKeto = 341;
+const kChangeOfHeart = 1027;
+const kRingOfDestruction = 939;
+const kMysticalSpaceTyphoon = 1079;
+const kForcefulSentry = 1077;
+const kMagicCylinder = 1214;
+const kHarpiesFeatherDuster = 671;
+
+// Piezas de Exodia (ai.cpp:92-94) y espíritus (spirits.cpp:6-9, find_spirit):
+// nunca se invocan normal; el mapa da el Atributo que su invocación Especial
+// debe remover del cementerio (Attribute::Water = 3, Wind = 6, cards.hpp:15-18).
+const EXODIA_PIECES = new Set([16, 17, 18, 19, 20]);
+const SPIRIT_ATTRIBUTES: Record<number, number> = { 1517: 3, 1519: 6 };
+
+function aiLevel(game: Game): number {
+  return Math.max(1, Math.min(9, Math.round(aiLevelFor ? aiLevelFor(game) : 5)));
+}
+
+/** Memo por turno: acciones rechazadas, invocación normal y fusión usadas. */
+interface AiTurnMemo {
+  owner: Game;
+  failed: Set<string>;
+  summoned: boolean;
+  fused: boolean;
+}
+
+const aiMemos = new WeakMap<DuelState, AiTurnMemo>();
+
+function aiMemo(state: DuelState): AiTurnMemo {
+  let memo = aiMemos.get(state);
+  // Se resetea al entrar en Draw (cambio de turno) o si cambia el asiento.
+  if (!memo || memo.owner !== state.turnPlayer || state.phase === 'Draw') {
+    memo = { owner: state.turnPlayer, failed: new Set(), summoned: false, fused: false };
+    aiMemos.set(state, memo);
   }
+  return memo;
+}
+
+/** max_field_atk (ai.cpp:134-141): mayor ATK real de un campo (0 si vacío). */
+function aiMaxFieldAtk(p: Player): number {
+  let best = 0;
+  for (const c of p.field) best = Math.max(best, atkOf(c));
+  return best;
+}
+
+/**
+ * applyAIAction (T28): UNA decisión por tick — main.ts la llama cada 1200 ms
+ * y los tests la llaman en bucle acotado. Primero responde una ventana abierta
+ * (como su DUEÑO, ai.cpp:718); después dispara un solo paso de la fase actual.
+ */
+export function applyAIAction(state: DuelState, game: Game): void {
+  if (duelResult(state) !== 'ongoing') return;
+  const memo = aiMemo(state); // reset del memo al entrar en Draw
+  if (state.window) {
+    // T30: una ventana DUEÑA del humano espera su prompt; la IA no la toca.
+    if (aiHumanSeat !== null && state.window.owner === aiHumanSeat) return;
+    // Responde el DUEÑO con SU nivel (ai_test.cpp:662-663 enruta por owner).
+    aiRespondWindow(state, state.window.owner);
+    memo.fused = false; // la re-entra por ventana re-habilita fusión (ai.hpp:104-106)
+    return;
+  }
+  if (state.turnPlayer !== game) return; // precondition de run_turn (ai.cpp:165-168)
+  switch (state.phase) {
+    case 'Draw':
+    case 'Standby':
+      nextPhase(state);
+      return;
+    case 'Main1':
+      aiMainPhase(state, game);
+      return;
+    case 'Battle':
+      aiBattlePhase(state, game);
+      return;
+    case 'Main2':
+    case 'End':
+      nextPhase(state); // la IA nunca entra en Main2 (ai.cpp:192); si está, avanza
+      return;
+  }
+}
+
+/**
+ * main_phase (ai.cpp:197-232): orden real del reference — flip → set_traps →
+ * activate_spells → fusion → summon_or_set → (2º pase de magias: el próximo
+ * tick re-evalúa desde arriba) → burn para rematar. Cada paso devuelve true
+ * solo si el motor aplicó UNA acción; si ningún paso actúa, se avanza la fase
+ * (o termina el turno bajo attack lock, ai.cpp:179-183).
+ */
+function aiMainPhase(state: DuelState, game: Game): void {
+  const memo = aiMemo(state);
+  const level = aiLevel(game);
+  if (level >= kMinLevelFlipSummon && aiFlipStep(state, game, memo)) return;
+  if (level >= kMinLevelSetsTraps && aiSetTrapsStep(state, game, memo)) return;
+  if (level >= kMinLevelContinuousTraps && aiContinuousTrapsStep(state, game, memo)) return;
+  if (level >= kMinLevelUsesSpells && aiActivateSpellsStep(state, game, memo)) return;
+  if (level >= kMinLevelFusion && aiFusionStep(state, game, memo)) return;
+  if (aiSummonOrSetStep(state, game, memo)) return;
+  if (aiBurnStep(state, game, memo)) return;
+  // Nada que hacer: attack lock o turno de apertura → el turno termina sin
+  // batalla (ai.cpp:184-188: attack_locked_turns > 0 || opening_turn →
+  // end_turn; la IA nunca entra a Battle en el turno 1).
+  if ((state.attackLocks[game] ?? 0) > 0 || state.openingTurn) {
+    endTurn(state);
+    return;
+  }
+  nextPhase(state); // Main1 → Battle
+}
+
+/** flip_set_monsters (ai.cpp:234-261): voltea UN set con efecto Flip por tick. */
+function aiFlipStep(state: DuelState, game: Game, memo: AiTurnMemo): boolean {
+  const p = playerOf(state, game);
+  if (!p) return false;
+  const seen = new Set<number>();
+  for (const card of p.field) {
+    if (seen.has(card.id)) continue;
+    seen.add(card.id); // addressing por id (T23): solo la primera copia es direccionable
+    if (card.faceUp) continue;
+    if (card.setThisTurn) continue; // regla de era: no se voltea el turno en que se seteó (ai.cpp:251)
+    if (card.positionChanged) continue; // máx un cambio de posición por turno (ai.cpp:252)
+    if (memo.failed.has(`flip:${card.id}`)) continue;
+    // Solo cartas que realmente traen efecto Flip (ai.cpp:256).
+    const fx = effectTable.find(card.id);
+    if (!fx || fx.timing !== EffectTiming.OnFlipSelf) continue;
+    if (changeBattlePosition(state, game, card.id)) return true;
+    memo.failed.add(`flip:${card.id}`); // p.ej. bloqueo de Thousand-Eyes
+  }
+  return false;
+}
+
+/** set_traps (ai.cpp:263-282): setea UNA trampa de la mano por tick. */
+function aiSetTrapsStep(state: DuelState, game: Game, memo: AiTurnMemo): boolean {
+  const p = playerOf(state, game);
+  if (!p || p.st.length >= MAX_ST) return false;
+  for (const card of p.hand) {
+    if (memo.failed.has(`set:${card.id}`)) continue;
+    const def = lookupCard(card.id);
+    if (!def || !def.isTrap) continue; // las magias nunca se setean (ai.cpp:267-276)
+    if (setSpellTrap(state, game, card.id)) return true;
+    memo.failed.add(`set:${card.id}`); // p.ej. Chain Energy sin LP
+  }
+  return false;
+}
+
+/**
+ * Trampas continuas (extensión que pide la tarea; ai.cpp NUNCA llama
+ * activate_continuous_trap): activa una seteada cuyo kind aún no está activo.
+ */
+function aiContinuousTrapsStep(state: DuelState, game: Game, memo: AiTurnMemo): boolean {
+  const p = playerOf(state, game);
+  if (!p) return false;
+  for (const card of p.st) {
+    if (card.faceUp) continue; // ya activa
+    if (card.setThisTurn) continue; // TrapJustSet (duel.cpp:650)
+    if (!isContinuousTrap(card.id)) continue;
+    const kind = continuousKind(card.id);
+    if (kind === Continuous.None) continue;
+    if (continuousActive(state, kind)) continue; // el kind ya está activo en cualquier lado
+    if (memo.failed.has(`ct:${card.id}`)) continue;
+    if (activateContinuousTrap(state, game, card.id)) return true;
+    memo.failed.add(`ct:${card.id}`);
+  }
+  return false;
+}
+
+interface SpellDecision {
+  activate: boolean;
+  choice: number;
+}
+
+/**
+ * Política de magias de mano (ai.cpp:298-470): ritual → equip → campo →
+ * switch por id. `default` nunca activa (magias continuas y efectos
+ * desconocidos quedan fuera, igual que en el reference).
+ */
+function aiSpellPolicy(state: DuelState, game: Game, cardId: number, level: number): SpellDecision {
+  const p = playerOf(state, game);
+  const opp = opponentOf(state, game);
+  if (!p || !opp) return { activate: false, choice: 0 };
+  const def = lookupCard(cardId);
+  if (!def || !def.isSpell) return { activate: false, choice: 0 };
+  const reqMet = () => requirementMet(state, game, effectTable.find(cardId)?.requirement);
+
+  // Ritual: cuando el motor lo permite (ai.cpp:301 can_activate_effect).
+  const ritual = findRitual(cardId);
+  if (ritual) {
+    const idx = p.hand.findIndex((c) => c.id === cardId);
+    return { activate: planRitual(state, game, ritual, idx, 0).ok, choice: 0 };
+  }
+  // Equip: el MONSTRUO PROPIO que más gana; jamás al rival (ai.cpp:302-316).
+  const equip = findEquip(cardId);
+  if (equip) {
+    if (equip.atk + equip.def <= 0) return { activate: false, choice: 0 };
+    let bestAtk = -1;
+    let choice = 0;
+    for (const code of equipTargets(state, game, cardId)) {
+      if (code > 5) continue; // lado rival (ai.cpp:308)
+      const host = p.field[code - 1];
+      if (host && atkOf(host) > bestAtk) {
+        bestAtk = atkOf(host);
+        choice = code;
+      }
+    }
+    return { activate: choice !== 0, choice };
+  }
+  // Magias de campo (ai.cpp:317-332): vale la pena si el terreno favorece
+  // más a nuestros monstruos cara arriba que a los del rival, y no es ya el
+  // nuestro. (El stub anterior cayó con T29 cuando terrain estaba sin portar.)
+  if (isFieldSpell(cardId)) {
+    let ours = 0;
+    let theirs = 0;
+    const terrainSum = (side: Player): number => {
+      let sum = 0;
+      for (const m of side.field) {
+        if (!m.faceUp) continue;
+        const md = getCardDef(m.id);
+        if (!md) continue;
+        const e = terrainEffect(cardId, md.typeCode, md.attribute, m.position === 'defense');
+        sum += e.atk + e.def;
+      }
+      return sum;
+    };
+    ours = terrainSum(p);
+    theirs = terrainSum(opp);
+    const current = p.fieldZone?.id;
+    return { activate: ours > theirs && current !== cardId, choice: 0 };
+  }
+
+  switch (cardId) {
+    case kPotOfGreed:
+      return { activate: true, choice: 0 }; // siempre (ai.cpp:335)
+    case kRaigeki:
+      return { activate: opp.field.length >= 1, choice: 0 };
+    case kDarkHole:
+      return { activate: opp.field.length >= 1 && opp.field.length >= p.field.length, choice: 0 };
+    case kMonsterReborn:
+      return { activate: p.grave.some(isMonsterId) && p.field.length < MAX_FIELD, choice: 0 };
+    case kSwordsOfRevealingLight:
+      return {
+        activate: level >= kMinLevelSwords && opp.field.length >= 1 &&
+          (p.field.length === 0 || aiMaxFieldAtk(p) < aiMaxFieldAtk(opp)),
+        choice: 0,
+      };
+    case kHeavyStorm:
+      return {
+        activate: level >= kMinLevelHeavyStorm && opp.st.length >= kHeavyStormOppStMin && p.st.length === 0,
+        choice: 0,
+      };
+    case kGracefulCharity:
+      return { activate: p.hand.length <= kGracefulMaxHand, choice: 0 };
+    case kHarpiesFeatherDuster:
+      return {
+        activate: level >= kMinLevelFeatherDuster && opp.st.length >= kFeatherDusterOppStMin,
+        choice: 0,
+      };
+    case kTributeToTheDoomed:
+      return {
+        activate: opp.field.length >= 1 && p.hand.length >= 2 && aiMaxFieldAtk(opp) > aiMaxFieldAtk(p),
+        choice: 0,
+      };
+    case kDeSpell:
+      return { activate: opp.st.some((c) => isSpellId(c.id)) && reqMet(), choice: 0 };
+    case kRemoveTrap:
+      return { activate: opp.st.some((c) => c.faceUp && isTrapId(c.id)) && reqMet(), choice: 0 };
+    case kFissure:
+      return { activate: reqMet(), choice: 0 }; // gate = requirement del motor (ai.cpp:416)
+    case kRedMedicine:
+    case kGoblinsRemedy:
+    case kDianKeto:
+    case kBlueMedicine:
+    case kSoulOfThePure: {
+      // Techo = LP inicial (ai.cpp:428 usa 8000 = START_LP del android).
+      const gain = cardId === kRedMedicine ? 500
+        : cardId === kGoblinsRemedy ? 600
+        : cardId === kBlueMedicine ? 400
+        : cardId === kSoulOfThePure ? 800
+        : 1000;
+      return { activate: p.lp + gain <= START_LP, choice: 0 };
+    }
+    case kSparks:
+    case kHinotama:
+    case kFinalFlame:
+    case kRaimei:
+      return { activate: true, choice: 0 }; // daño gratis (ai.cpp:431-436)
+    case kTremendousFire:
+      return { activate: p.lp > 1500, choice: 0 };
+    case kGiantTrunade:
+      return { activate: opp.st.length >= 2 && p.st.length === 0, choice: 0 };
+    case kChangeOfHeart:
+      return {
+        activate: reqMet() && aiMaxFieldAtk(opp) > aiMaxFieldAtk(p) + kChangeOfHeartMargin,
+        choice: 0,
+      };
+    // Nunca (ai.cpp:455-470): cuestan monstruos propios / knowledge de mano.
+    case kTwoProngedAttack:
+    case kBackupSoldier:
+    case kConfiscation:
+    case kDelinquentDuo:
+    case kCardDestruction:
+    case kNoblemanOfCrossout:
+    case kMysticalSpaceTyphoon:
+    case kForcefulSentry:
+      return { activate: false, choice: 0 };
+    default:
+      return { activate: false, choice: 0 }; // efecto desconocido (ai.cpp:467-469)
+  }
+}
+
+/** activate_spells (ai.cpp:284-489): activa UNA magia rentable de la mano por tick. */
+function aiActivateSpellsStep(state: DuelState, game: Game, memo: AiTurnMemo): boolean {
+  const p = playerOf(state, game);
+  if (!p) return false;
+  const level = aiLevel(game);
+  for (const card of p.hand) {
+    if (memo.failed.has(`spell:${card.id}`)) continue;
+    const decision = aiSpellPolicy(state, game, card.id, level);
+    if (!decision.activate) continue;
+    if (activateHandSpell(state, game, card.id, decision.choice)) return true;
+    memo.failed.add(`spell:${card.id}`); // rechazo del motor: no se repite
+    break; // un rechazo corta el escaneo de este tick (ai.cpp:483)
+  }
+  return false;
+}
+
+/** fusion_summon (ai.cpp:499-543): una fusión por pase, upgrade estricto, mayor ATK. */
+function aiFusionStep(state: DuelState, game: Game, memo: AiTurnMemo): boolean {
+  if (memo.fused) return false; // una por pase; la ventana la re-habilita (ai.hpp:104-106)
+  const p = playerOf(state, game);
+  if (!p) return false;
+  const options = fusionOptions(state, game);
+  if (options.length === 0) return false;
+  let best = -1;
+  let bestAtk = -1;
+  for (let i = 0; i < options.length; i++) {
+    const opt = options[i];
+    const resultAtk = getCardProps(opt.result).atk;
+    // Upgrade ESTRICTO: el resultado debe ser más fuerte que CADA material
+    // (ai.cpp:524-530); entre los que pasan gana el mayor ATK y los empates
+    // conservan el orden del Fusion Deck (sin RNG: determinista).
+    let upgrade = true;
+    for (const ref of opt.materials) {
+      const mat = ref.fromField ? p.field[ref.index] : p.hand[ref.index];
+      if (!mat || resultAtk <= atkOf(mat)) {
+        upgrade = false;
+        break;
+      }
+    }
+    if (!upgrade) continue;
+    if (best === -1 || resultAtk > bestAtk) {
+      best = i;
+      bestAtk = resultAtk;
+    }
+  }
+  if (best === -1) return false;
+  const chosen = options[best];
+  if (memo.failed.has(`fusion:${chosen.result}`)) return false;
+  if (fusionSummon(state, game, chosen.result, chosen.materials)) {
+    memo.fused = true;
+    return true;
+  }
+  memo.failed.add(`fusion:${chosen.result}`);
+  return false;
+}
+
+/** summon_or_set_monster (ai.cpp:545-647): UNA invocación normal/set por turno. */
+function aiSummonOrSetStep(state: DuelState, game: Game, memo: AiTurnMemo): boolean {
+  if (memo.summoned) return false; // una por turno (además garantiza normal_summoned_this_turn)
+  const level = aiLevel(game);
+  const p = playerOf(state, game);
+  const opp = opponentOf(state, game);
+  if (!p || !opp) return false;
+  const bodies = p.field.length;
+  const free = MAX_FIELD - bodies;
+  const candidate = (c: CardInstance) => {
+    const def = lookupCard(c.id);
+    if (!def || def.isSpell || def.isTrap) return null;
+    if (def.subtype === 'Ritual') return null; // solo su magia lo invoca (ai.cpp:566)
+    if (SPIRIT_ATTRIBUTES[c.id] !== undefined || EXODIA_PIECES.has(c.id)) return null;
+    if (memo.failed.has(`summon:${c.id}`)) return null;
+    return def;
+  };
+  let chosen: CardInstance | null = null;
+  if (level < kMinLevelSmartSelection) {
+    // nivel <= 3: la PRIMERA jugable sin tributo; nunca tributa (ai.cpp:555-573).
+    if (free > 0) {
+      for (const c of p.hand) {
+        const def = candidate(c);
+        if (def && tributesFor(def.level) === 0) {
+          chosen = c;
+          break;
+        }
+      }
+    }
+  } else {
+    // nivel >= 4: la de MAYOR ATK jugable; el empate se queda con la primera
+    // de la mano (ai.cpp:596-598 usa RNG entre empatadas; acá es determinista).
+    let bestAtk = -1;
+    for (const c of p.hand) {
+      const def = candidate(c);
+      if (!def) continue;
+      const needed = tributesFor(def.level);
+      const playable = needed === 0 ? free > 0 : bodies >= needed;
+      if (!playable) continue;
+      const atk = atkOf(c);
+      if (atk > bestAtk) {
+        bestAtk = atk;
+        chosen = c;
+      }
+    }
+  }
+  if (!chosen) return false;
+  const def = lookupCard(chosen.id)!;
+  const needed = tributesFor(def.level);
+  // Tributos: los cuerpos más débiles primero, empate por zona (ai.cpp:607-619).
+  const zones: number[] = [];
+  if (needed > 0) {
+    const byAtk = p.field.map((c, i) => ({ i, atk: atkOf(c) }));
+    byAtk.sort((a, b) => a.atk - b.atk || a.i - b.i);
+    for (let k = 0; k < needed; k++) zones.push(byAtk[k].i);
+  }
+  // Cuerpo débil (ATK <= 1000, sin tributo): set boca abajo en vez de summon
+  // suicida (ai.cpp:621-639; T62: un empate también setea).
+  let setFaceDown = false;
+  if (needed === 0 && atkOf(chosen) <= kWeakMonsterAtk) {
+    if (level < kMinLevelSmartSelection) {
+      setFaceDown = opp.field.length >= 1;
+    } else {
+      setFaceDown = opp.field.length >= 1 && aiMaxFieldAtk(opp) >= aiMaxFieldAtk(p);
+    }
+  }
+  const ok = setFaceDown
+    ? setMonster(state, game, chosen.id, zones)
+    : normalSummon(state, game, chosen.id, 'attack', zones);
+  if (!ok) {
+    memo.failed.add(`summon:${chosen.id}`);
+    return false;
+  }
+  memo.summoned = true;
+  return true;
+}
+
+/** burn para rematar (ai.cpp:219-230): Cannon Soldier / Amazon Archer. */
+function aiBurnStep(state: DuelState, game: Game, memo: AiTurnMemo): boolean {
+  const p = playerOf(state, game);
+  const opp = opponentOf(state, game);
+  if (!p || !opp) return false;
+  for (const card of p.field) {
+    if (!card.faceUp) continue;
+    const fx = effectTable.find(card.id);
+    if (!fx || fx.timing !== EffectTiming.OnFieldIgnition) continue;
+    const burn = card.id === kCannonSoldier ? 500 : card.id === kAmazonArcher ? 1200 : 0;
+    if (burn <= 0 || opp.lp > burn) continue; // solo para rematar (ai.cpp:225)
+    if (memo.failed.has(`burn:${card.id}`)) continue;
+    if (activateMonsterEffect(state, game, card.id, 0)) return true;
+    memo.failed.add(`burn:${card.id}`);
+    return false; // un intento por tick (ai.cpp:228 rompe el loop)
+  }
+  return false;
+}
+
+/**
+ * battle_phase (ai.cpp:649-716): UN ataque por tick; sin atacantes legales el
+ * turno termina directo, sin Main2 (ai.cpp:192). El pre-check de
+ * attackBlockedByContinuous lo pide la tarea (el loop de ai.cpp:657-714 no lo
+ * tiene y re-elegiría un atacante bloqueado).
+ */
+function aiBattlePhase(state: DuelState, game: Game): void {
+  const memo = aiMemo(state);
+  const level = aiLevel(game);
+  const p = playerOf(state, game);
+  const opp = opponentOf(state, game);
+  if (!p || !opp) {
+    endTurn(state);
+    return;
+  }
+  if ((state.attackLocks[game] ?? 0) > 0 || state.openingTurn) {
+    endTurn(state); // pre-check de lock/turno de apertura (ai.cpp:656/683)
+    return;
+  }
+  const seen = new Set<number>();
+  for (const attacker of p.field) {
+    if (seen.has(attacker.id)) continue;
+    seen.add(attacker.id); // addressing por id: solo la primera copia
+    if (!attacker.faceUp || attacker.position !== 'attack') continue;
+    // Sin gate de summoningSick: ai.cpp:693-695 solo mira face/posición/attacked
+    if (attacker.attacked) continue;
+    if (memo.failed.has(`atk:${attacker.id}`)) continue;
+    // El motor resuelve al PRIMERO cara arriba con ese id: hay que serlo.
+    if (p.field.find((c) => c.id === attacker.id && c.faceUp) !== attacker) continue;
+    if (attackBlockedByContinuous(state, game, attacker)) continue; // GravityBind etc.
+    const ourAtk = atkOf(attacker);
+    // Objetivos: solo la primera copia de cada id (así el lookup por id del
+    // motor resuelve la carta evaluada).
+    const targets: CardInstance[] = [];
+    const seenT = new Set<number>();
+    for (const t of opp.field) {
+      if (seenT.has(t.id)) continue;
+      seenT.add(t.id);
+      targets.push(t);
+    }
+    if (targets.length === 0) {
+      if (attack(state, attacker.id)) return; // directo: lo toma cualquier nivel (ai.cpp:677-678)
+      memo.failed.add(`atk:${attacker.id}`);
+      continue;
+    }
+    // Favorable: ATK propio > stat real (def/boca abajo lee DEF PRE-vuelco,
+    // ai.hpp:137-142); si no, el primer monstruo rival.
+    let favorable: CardInstance | null = null;
+    let first: CardInstance | null = null;
+    for (const t of targets) {
+      if (!first) first = t;
+      if (!favorable) {
+        const realStat = (!t.faceUp || t.position === 'defense') ? defOf(t) : atkOf(t);
+        if (ourAtk > realStat) favorable = t;
+      }
+    }
+    let shouldAttack: boolean;
+    if (level <= kMaxLevelAggressiveBattle) {
+      shouldAttack = true; // agresión tonta (ai.cpp:694-695)
+    } else if (level >= kMinLevelCautiousBattle) {
+      shouldAttack = favorable !== null; // prudente (ai.cpp:696-697)
+    } else {
+      shouldAttack = favorable !== null ||
+        p.field.length >= opp.field.length + kDominationMargin; // 4..6 (ai.cpp:699-700)
+    }
+    if (!shouldAttack) continue; // declinado: se prueba el siguiente (ai.cpp:702-705)
+    const targetId = (favorable ?? first)!.id;
+    if (attack(state, attacker.id, targetId)) return;
+    memo.failed.add(`atk:${attacker.id}`); // rechazo del motor: no se repite
+  }
+  endTurn(state); // sin atacantes: fin de turno, nunca Main2 (ai.cpp:192)
+}
+
+/**
+ * respond_window (ai.cpp:718-881): responde la ventana ABIERTA como su
+ * DUEÑO (con el nivel del dueño). Exactamente una activación o un cierre.
+ */
+function aiRespondWindow(state: DuelState, owner: Game): void {
+  const w = state.window;
+  if (!w) return;
+  const p = playerOf(state, owner);
+  if (!p) {
+    resolveTriggerWindow(state);
+    return;
+  }
+  const level = aiLevel(owner);
+  // Self-triggers (Sangan/Witch/espíritus): SIEMPRE se activan, en todo
+  // nivel (ai.cpp:739-748); choice 0 = auto (duel.cpp:2893-2905).
+  if (w.kind === 'self') {
+    if (!activateSelfTrigger(state, owner, 0)) resolveTriggerWindow(state);
+    return;
+  }
+  // Nivel <= 2: ventanas tontas — siempre declinar (ai.cpp:761).
+  if (level <= kMaxLevelDumbWindows) {
+    resolveTriggerWindow(state);
+    return;
+  }
+  let chosen: number | null = null;
+  let choice = 0;
+  for (const id of pendingTriggers(state)) {
+    const card = p.st.find((c) => c.id === id);
+    if (!card || card.faceUp || card.setThisTurn) continue; // TrapJustSet (ai.cpp:764)
+    let gate = false;
+    if (w.kind === 'summon') {
+      // OnSummon: invocado con ATK >= 1500 o sin cuerpo propio (ai.cpp:766-772).
+      const summonedAtk = getCardProps(w.cardId).atk;
+      gate = summonedAtk >= kTrapHoleMinAtk || p.field.length === 0;
+    } else {
+      // OnAttackDeclared: gate POR CARTA (ai.cpp:773-854).
+      const attackerP = playerOf(state, w.player);
+      const attacker = attackerP?.field.find((c) => c.id === w.cardId && c.faceUp);
+      const attackerAtk = attacker ? atkOf(attacker) : getCardProps(w.cardId).atk;
+      if (id === kRingOfDestruction) {
+        // Sacrifica nuestro más fuerte: solo con cuerpo propio y si el
+        // intercambio conviene (ai.cpp:774-790).
+        const ourStrongest = aiMaxFieldAtk(p);
+        gate = ourStrongest > 0 && (ourStrongest <= kRingWeakOwnAtk || attackerAtk > ourStrongest);
+      } else if (id === kTwoProngedAttack) {
+        gate = false; // cuesta monstruos propios: jamás (ai.cpp:791-792)
+      } else if (id === kReinforcements || id === kCastleWalls) {
+        // Solo si el objetivo ES nuestro y el +500 voltea la batalla
+        // (lead en [0, 500)), ai.cpp:793-812.
+        if (w.targetId !== undefined) {
+          const tIdx = p.field.findIndex((c) => c.id === w.targetId);
+          if (tIdx >= 0) {
+            const target = p.field[tIdx];
+            const defending = !target.faceUp || target.position === 'defense';
+            const wantsAtk = id === kReinforcements;
+            if (wantsAtk !== defending) {
+              const stat = wantsAtk ? atkOf(target) : defOf(target);
+              const lead = attackerAtk - stat;
+              gate = lead >= 0 && lead < 500;
+              if (gate) choice = 1 + tIdx; // choice = 1 + zona (duel.cpp:2765-2771)
+            }
+          }
+        }
+      } else if (id === kMagicCylinder) {
+        // Nivel >= 4 y el ataque es AMENAZANTE (ai.cpp:813-841).
+        if (level >= kMinLevelCylinder) {
+          if (w.targetId === undefined) {
+            gate = attackerAtk >= kCylinderMinDirectAtk;
+          } else {
+            const target = p.field.find((c) => c.id === w.targetId);
+            if (target) {
+              const realStat = (!target.faceUp || target.position === 'defense') ? defOf(target) : atkOf(target);
+              gate = attackerAtk > realStat;
+            }
+          }
+        }
+      } else {
+        // Mirror Force (heurística por defecto, ai.cpp:842-854): algún
+        // atacante cara arriba en ATK con >= 1000.
+        gate = (attackerP?.field ?? []).some(
+          (c) => c.faceUp && c.position === 'attack' && atkOf(c) >= kMirrorForceMinAtk,
+        );
+      }
+    }
+    if (gate) {
+      chosen = id; // primera candidata cuyo gate pasa (ai.cpp:857-860)
+      break;
+    }
+  }
+  if (chosen !== null && activateSetTrap(state, owner, chosen, choice)) return;
+  // Sin gate, o rechazo del motor: cierre defensivo (ai.cpp:872-878).
+  resolveTriggerWindow(state);
 }

@@ -1,0 +1,395 @@
+// Power of Chaos — card effect registry (era 2003), TypeScript puro.
+// Port independiente de poc::duel::EffectTable (effects.hpp/effects.cpp del
+// port Android). Sin WASM, sin reutilizar C++: misma semántica, código nuevo.
+// Superficie: power-of-chaos-web/src/effects.ts — disjunta de power-of-chaos-android/.
+
+/** Cuándo puede dispararse un efecto (mismos valores y reglas que el original). */
+export const EffectTiming = {
+  /** Magia normal activada desde la mano, solo Main Phase. */
+  Ignition: 'Ignition',
+  /** Trampa seteada que se activa tras una invocación del oponente (Trap Hole). */
+  OnSummon: 'OnSummon',
+  /** Trampa seteada que se activa cuando el oponente declara un ataque (Mirror Force). */
+  OnAttackDeclared: 'OnAttackDeclared',
+  /** Efecto de monstruo que se ofrece tras ser destruido (Sangan). */
+  OnDestroyedSelf: 'OnDestroyedSelf',
+  /** Efecto FLIP que resuelve al flip-summon o al ser volteado por ataque. */
+  OnFlipSelf: 'OnFlipSelf',
+  /** El monstruo fue atacado; resuelve después del daño (Wall of Illusion). */
+  OnAttackedSelf: 'OnAttackedSelf',
+  /** "cuando esta carta es enviada al Cementerio por batalla". */
+  OnBattleDestroyedSelf: 'OnBattleDestroyedSelf',
+  /** "cuando esta carta es invocada (excluye Invocación Especial)". */
+  OnSummonedSelf: 'OnSummonedSelf',
+  /** Cambio de posición propietario-elijo (Crass/Dream Clown). */
+  OnToAttackSelf: 'OnToAttackSelf',
+  OnToDefenseSelf: 'OnToDefenseSelf',
+  /** Efecto de monstruo activado desde el campo en Main Phase (Cannon Soldier). */
+  OnFieldIgnition: 'OnFieldIgnition',
+  /** "durante cada Standby Phase de tu oponente" (Aqua Spirit, Garuda). */
+  OnOpponentStandby: 'OnOpponentStandby',
+} as const;
+export type EffectTiming = (typeof EffectTiming)[keyof typeof EffectTiming];
+
+/** Vocabulario fijo de operaciones que el motor entiende. */
+export const OpKind = {
+  Draw: 'Draw',
+  DestroyAllMonsters: 'DestroyAllMonsters',
+  DestroyOpponentMonsters: 'DestroyOpponentMonsters',
+  DestroySummonedMonster: 'DestroySummonedMonster',
+  SpecialSummonFromGraveyard: 'SpecialSummonFromGraveyard',
+  SearchDeckById: 'SearchDeckById',
+  DiscardRandom: 'DiscardRandom',
+  DiscardHandDraw: 'DiscardHandDraw',
+  AttackLock: 'AttackLock',
+  RemoveFaceDownOpponent: 'RemoveFaceDownOpponent',
+  SearchDeckByMaxAtk: 'SearchDeckByMaxAtk',
+  DestroyStrongestOpponentMonster: 'DestroyStrongestOpponentMonster',
+  ReturnStrongestOpponentToHand: 'ReturnStrongestOpponentToHand',
+  ReturnFirstSpellFromGyToHand: 'ReturnFirstSpellFromGyToHand',
+  DestroyAllSpellTraps: 'DestroyAllSpellTraps',
+  DestroyOwnStrongestAndBurnBoth: 'DestroyOwnStrongestAndBurnBoth',
+  DestroyRandomSetSpellTrap: 'DestroyRandomSetSpellTrap',
+  CancelPendingAttack: 'CancelPendingAttack',
+  BurnAttackerOwner: 'BurnAttackerOwner',
+  DestroyOpponentSpellTraps: 'DestroyOpponentSpellTraps',
+  ReturnFirstTrapFromGyToHand: 'ReturnFirstTrapFromGyToHand',
+  DestroyOwnWeakestMonsters: 'DestroyOwnWeakestMonsters',
+  DestroyFirstOpponentSpell: 'DestroyFirstOpponentSpell',
+  ReturnAllSpellTrapsToHand: 'ReturnAllSpellTrapsToHand',
+  ReturnGraveyardMonstersToHand: 'ReturnGraveyardMonstersToHand',
+  TakeControlOfStrongestOpponentMonster: 'TakeControlOfStrongestOpponentMonster',
+  DestroyLowestAtkOpponentFaceUp: 'DestroyLowestAtkOpponentFaceUp',
+  GainLife: 'GainLife',
+  ShieldBattleDamageThisTurn: 'ShieldBattleDamageThisTurn',
+  BoostOwnMonsterAtk: 'BoostOwnMonsterAtk',
+  BoostOwnMonsterDef: 'BoostOwnMonsterDef',
+  ReturnAttackerToHand: 'ReturnAttackerToHand',
+  LockAttackerWhileFaceUp: 'LockAttackerWhileFaceUp',
+  DestroyFaceUpTrap: 'DestroyFaceUpTrap',
+  RevealAllFaceDown: 'RevealAllFaceDown',
+  DealDamage: 'DealDamage',
+  SpecialSummonFromDeckByAttribute: 'SpecialSummonFromDeckByAttribute',
+  SpecialSummonSameNameFromDeck: 'SpecialSummonSameNameFromDeck',
+  SearchDeckByKind: 'SearchDeckByKind',
+  OfferOwnMonsters: 'OfferOwnMonsters',
+  DealDamageHalfOfferedAtk: 'DealDamageHalfOfferedAtk',
+  LockOpponentMonster: 'LockOpponentMonster',
+  RescueBattleDead: 'RescueBattleDead',
+  ChangeRivalPosition: 'ChangeRivalPosition',
+  EquipRivalMonster: 'EquipRivalMonster',
+  BoostSelfOnFlip: 'BoostSelfOnFlip',
+  CoinEffect: 'CoinEffect',
+  FlipAllFaceDownMonsters: 'FlipAllFaceDownMonsters',
+  RevealRivalFaceDown: 'RevealRivalFaceDown',
+  DoubleOwnAtk: 'DoubleOwnAtk',
+  ReviveBothGraveyards: 'ReviveBothGraveyards',
+  DiscardEachOtherHand: 'DiscardEachOtherHand',
+} as const;
+export type OpKind = (typeof OpKind)[keyof typeof OpKind];
+
+/** Qué lado/sujeto consume una operación. */
+export const EffectTarget = {
+  Self: 'Self',
+  Opponent: 'Opponent',
+  Both: 'Both',
+  SummonedMonster: 'SummonedMonster',
+  GraveyardMonster: 'GraveyardMonster',
+} as const;
+export type EffectTarget = (typeof EffectTarget)[keyof typeof EffectTarget];
+
+export interface Operation {
+  kind: OpKind;
+  param: number;
+  target: EffectTarget;
+}
+
+/**
+ * Precondición de una magia activable desde la mano. Cada campo es un mínimo
+ * (0 = sin condición); el default {} conserva el "siempre resuelve" histórico.
+ */
+export interface EffectRequirement {
+  ownMonsters?: number;
+  oppMonsters?: number;
+  oppSpells?: number;
+  ownGyMonsters?: number;
+  ownFreeMonsterZones?: number;
+  anyMonsters?: number;
+  anyGyMonsters?: number;
+  forbidFieldCard?: number;
+  oppFaceUpMonsters?: number;
+  anySpells?: number;
+  faceUpTraps?: number;
+  battleDeadOwn?: number;
+}
+
+export interface CardEffect {
+  timing: EffectTiming;
+  ops: Operation[];
+  requirement?: EffectRequirement;
+}
+
+function op(kind: OpKind, param = 0, target: EffectTarget = EffectTarget.Self): Operation {
+  return { kind, param, target };
+}
+
+/** Registry id de carta -> efecto. Copia fiel de EffectTable::builtin(). */
+export class EffectTable {
+  private effects = new Map<number, CardEffect>();
+
+  find(cardId: number): CardEffect | null {
+    return this.effects.get(cardId) ?? null;
+  }
+
+  define(cardId: number, effect: CardEffect): void {
+    this.effects.set(cardId, effect);
+  }
+
+  /** Starter set con los ids reales del catálogo Power of Chaos (1115 cartas). */
+  static builtin(): EffectTable {
+    const table = new EffectTable();
+    // --- Magias (Ignition, activadas desde la mano) ---
+    table.define(1010, { timing: EffectTiming.Ignition, ops: [op(OpKind.Draw, 2)] }); // Pot of Greed
+    // Prec desde el handler table del original (+c): Dark Hole necesita un
+    // monstruo en cualquier campo (0x552390), Raigeki uno rival (0x5523d0),
+    // Monster Reborn zona libre + monstruo en algún cementerio + sin 1026.
+    table.define(335, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.DestroyAllMonsters, 0, EffectTarget.Both)],
+      requirement: { anyMonsters: 1 },
+    }); // Dark Hole
+    table.define(336, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.DestroyOpponentMonsters, 0, EffectTarget.Opponent)],
+      requirement: { oppMonsters: 1 },
+    }); // Raigeki
+    // Fissure: handler 0x559cf0, filter 0x5509f0 (monstruo rival boca arriba);
+    // toma el de menor ATK sin elección del jugador.
+    table.define(1001, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.DestroyLowestAtkOpponentFaceUp, 0, EffectTarget.Opponent)],
+      requirement: { oppFaceUpMonsters: 1 },
+    }); // Fissure
+    // Curas (handler 0x556a30 compartido; montos del texto de la carta).
+    table.define(338, { timing: EffectTiming.Ignition, ops: [op(OpKind.GainLife, 500)] }); // Red Medicine
+    table.define(339, { timing: EffectTiming.Ignition, ops: [op(OpKind.GainLife, 600)] }); // Goblin's Secret Remedy
+    table.define(341, { timing: EffectTiming.Ignition, ops: [op(OpKind.GainLife, 1000)] }); // Dian Keto
+    // Monstruos que traen otro al morir en batalla (handler 0x55cfe0,
+    // ATK <= 1500, uno por atributo: Tierra 5, Fuego 4, Luz 1, Agua 3,
+    // Viento 6, Oscuro 2).
+    table.define(1108, { timing: EffectTiming.OnBattleDestroyedSelf, ops: [op(OpKind.SpecialSummonFromDeckByAttribute, 5 * 1000 + 150)] }); // Giant Rat
+    table.define(1110, { timing: EffectTiming.OnBattleDestroyedSelf, ops: [op(OpKind.SpecialSummonFromDeckByAttribute, 4 * 1000 + 150)] }); // UFO Turtle
+    table.define(1117, { timing: EffectTiming.OnBattleDestroyedSelf, ops: [op(OpKind.SpecialSummonFromDeckByAttribute, 1 * 1000 + 150)] }); // Shining Angel
+    table.define(1119, { timing: EffectTiming.OnBattleDestroyedSelf, ops: [op(OpKind.SpecialSummonFromDeckByAttribute, 3 * 1000 + 150)] }); // Mother Grizzly
+    table.define(1120, { timing: EffectTiming.OnBattleDestroyedSelf, ops: [op(OpKind.SpecialSummonFromDeckByAttribute, 6 * 1000 + 150)] }); // Flying Kamakiri #1
+    table.define(1123, { timing: EffectTiming.OnBattleDestroyedSelf, ops: [op(OpKind.SpecialSummonFromDeckByAttribute, 2 * 1000 + 150)] }); // Mystic Tomato
+    // Handler 0x55d3e0: un pago y luego cada copia del mismo nombre del mazo.
+    table.define(1114, {
+      timing: EffectTiming.OnBattleDestroyedSelf,
+      ops: [op(OpKind.DealDamage, 500, EffectTarget.Opponent), op(OpKind.SpecialSummonSameNameFromDeck, 0)],
+    }); // Giant Germ
+    table.define(1115, {
+      timing: EffectTiming.OnBattleDestroyedSelf,
+      ops: [op(OpKind.GainLife, 1000), op(OpKind.SpecialSummonSameNameFromDeck, 1)],
+    }); // Nimble Momonga
+    // Payasos de cambio de posición (el dueño elige el objetivo).
+    table.define(94, { timing: EffectTiming.OnToAttackSelf, ops: [op(OpKind.ReturnStrongestOpponentToHand, 0, EffectTarget.Opponent)] }); // Crass Clown
+    table.define(119, { timing: EffectTiming.OnToDefenseSelf, ops: [op(OpKind.DestroyStrongestOpponentMonster, 0, EffectTarget.Opponent)] }); // Dream Clown
+    // Reaper of the Cards: el gemelo de Armed Ninja para cartas Trampa.
+    table.define(83, { timing: EffectTiming.OnFlipSelf, ops: [op(OpKind.DestroyFirstOpponentSpell, 1, EffectTarget.Opponent)] }); // Reaper of the Cards
+    // Invocaciones que buscan una carta ritual en el mazo.
+    table.define(1109, { timing: EffectTiming.OnSummonedSelf, ops: [op(OpKind.SearchDeckByKind, 2)] }); // Senju of the Thousand Hands
+    table.define(1122, { timing: EffectTiming.OnSummonedSelf, ops: [op(OpKind.SearchDeckByKind, 1)] }); // Sonic Bird
+    // Monstruos con efecto activable desde el campo ofreciendo sus monstruos.
+    table.define(88, {
+      timing: EffectTiming.OnFieldIgnition,
+      ops: [op(OpKind.OfferOwnMonsters, 1), op(OpKind.DealDamageHalfOfferedAtk, 0, EffectTarget.Opponent)],
+      requirement: { ownMonsters: 1 },
+    }); // Catapult Turtle
+    table.define(511, {
+      timing: EffectTiming.OnFieldIgnition,
+      ops: [op(OpKind.OfferOwnMonsters, 1), op(OpKind.DealDamage, 500, EffectTarget.Opponent)],
+      requirement: { ownMonsters: 1 },
+    }); // Cannon Soldier
+    table.define(1432, {
+      timing: EffectTiming.OnFieldIgnition,
+      ops: [op(OpKind.OfferOwnMonsters, 2), op(OpKind.DealDamage, 1200, EffectTarget.Opponent)],
+      requirement: { ownMonsters: 2 },
+    }); // Amazon Archer
+    table.define(1442, {
+      timing: EffectTiming.OnFieldIgnition,
+      ops: [op(OpKind.OfferOwnMonsters, 2), op(OpKind.GainLife, 1000)],
+      requirement: { ownMonsters: 2 },
+    }); // Hysteric Fairy
+    // Monstruos que impiden atacar a un monstruo designado mientras estén
+    // boca arriba (el flip elige; la invocación toma el más fuerte).
+    table.define(729, { timing: EffectTiming.OnFlipSelf, ops: [op(OpKind.LockOpponentMonster, 0, EffectTarget.Opponent)] }); // Dark-Eyes Illusionist
+    table.define(1332, { timing: EffectTiming.OnSummonedSelf, ops: [op(OpKind.LockOpponentMonster, 0, EffectTarget.Opponent)] }); // Invitation to a Dark Sleep
+    // Flip de las familias chicas (handlers 0x55d3b0 y 0x55d3e0).
+    table.define(1254, { timing: EffectTiming.OnFlipSelf, ops: [op(OpKind.BoostSelfOnFlip)] }); // Slate Warrior
+    table.define(1307, { timing: EffectTiming.OnFlipSelf, ops: [op(OpKind.SpecialSummonSameNameFromDeck, 3)] }); // Bubonic Vermin
+    // Magias flip: Dark-Piercing Light voltea los monstruos rivales y
+    // dispara sus efectos Flip; Seal of the Ancients cuesta 1000 LP.
+    table.define(349, { timing: EffectTiming.Ignition, ops: [op(OpKind.FlipAllFaceDownMonsters, 1, EffectTarget.Opponent)] }); // Dark-Piercing Light
+    table.define(1183, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.DealDamage, 1000, EffectTarget.Self), op(OpKind.RevealRivalFaceDown, 0, EffectTarget.Opponent)],
+    }); // Seal of the Ancients
+    // Cartas de moneda (field ignition, una vez por turno): la llamada es el
+    // `choice` de la activación.
+    table.define(15, { timing: EffectTiming.OnFieldIgnition, ops: [op(OpKind.CoinEffect, 1)] }); // Time Wizard
+    table.define(428, { timing: EffectTiming.OnFieldIgnition, ops: [op(OpKind.CoinEffect, 2)] }); // Goddess of Whim
+    table.define(742, { timing: EffectTiming.OnFieldIgnition, ops: [op(OpKind.CoinEffect, 3)] }); // Barrel Dragon
+    table.define(1255, { timing: EffectTiming.OnFlipSelf, ops: [op(OpKind.TakeControlOfStrongestOpponentMonster, 7, EffectTarget.Opponent)] }); // Electromagnetic Bagworm
+    table.define(1256, { timing: EffectTiming.OnFlipSelf, ops: [op(OpKind.DiscardEachOtherHand, 0, EffectTarget.Both)] }); // Rigras Leever
+    table.define(1116, { timing: EffectTiming.OnDestroyedSelf, ops: [op(OpKind.ReviveBothGraveyards, 0, EffectTarget.Both)] }); // Spear Cretin
+    table.define(1112, { timing: EffectTiming.OnFieldIgnition, ops: [op(OpKind.DoubleOwnAtk)] }); // Karate Man
+    // Relinquished / Thousand-Eyes Restrict: toman un monstruo rival como
+    // equip (handler 0x5587f0, filter 0x54fc20).
+    table.define(730, {
+      timing: EffectTiming.OnFieldIgnition,
+      ops: [op(OpKind.EquipRivalMonster, 0, EffectTarget.Opponent)],
+      requirement: { oppMonsters: 1 },
+    }); // Relinquished
+    table.define(1334, {
+      timing: EffectTiming.OnFieldIgnition,
+      ops: [op(OpKind.EquipRivalMonster, 0, EffectTarget.Opponent)],
+      requirement: { oppMonsters: 1 },
+    }); // Thousand-Eyes Restrict
+    // Standby Phase de los dos espíritus (su invocación está en spirits).
+    table.define(1517, { timing: EffectTiming.OnOpponentStandby, ops: [op(OpKind.ChangeRivalPosition, 0, EffectTarget.Opponent)] }); // Aqua Spirit
+    table.define(1519, { timing: EffectTiming.OnOpponentStandby, ops: [op(OpKind.ChangeRivalPosition, 0, EffectTarget.Opponent)] }); // Garuda the Wind Spirit
+    // Rescue: ofrecidos desde el campo, devuelven el último monstruo propio
+    // destruido en batalla este turno (mano / tope / fondo del mazo).
+    table.define(1444, {
+      timing: EffectTiming.OnFieldIgnition,
+      ops: [op(OpKind.RescueBattleDead, 0)],
+      requirement: { battleDeadOwn: 1 },
+    }); // The Forgiving Maiden
+    table.define(1430, {
+      timing: EffectTiming.OnFieldIgnition,
+      ops: [op(OpKind.RescueBattleDead, 1)],
+      requirement: { battleDeadOwn: 1 },
+    }); // Lady Panther
+    table.define(1433, {
+      timing: EffectTiming.OnFieldIgnition,
+      ops: [op(OpKind.RescueBattleDead, 2)],
+      requirement: { battleDeadOwn: 1 },
+    }); // Crimson Sentry
+    // Nightmare's Steelcage: nadie ataca durante 2 turnos del oponente.
+    table.define(1230, { timing: EffectTiming.Ignition, ops: [op(OpKind.AttackLock, 2, EffectTarget.Opponent)] }); // Nightmare's Steelcage
+    // Más curas (handlers 0x556990 / 0x556a30; montos del texto).
+    table.define(1006, { timing: EffectTiming.Ignition, ops: [op(OpKind.GainLife, 400)] }); // Blue Medicine
+    table.define(340, { timing: EffectTiming.Ignition, ops: [op(OpKind.GainLife, 800)] }); // Soul of the Pure
+    table.define(1315, { timing: EffectTiming.Ignition, ops: [op(OpKind.GainLife, 1000, EffectTarget.Both)] }); // Rain of Mercy
+    // Daño directo (handler 0x556ad0 compartido por las magias de burn).
+    table.define(342, { timing: EffectTiming.Ignition, ops: [op(OpKind.DealDamage, 200, EffectTarget.Opponent)] }); // Sparks
+    table.define(343, { timing: EffectTiming.Ignition, ops: [op(OpKind.DealDamage, 500, EffectTarget.Opponent)] }); // Hinotama
+    table.define(344, { timing: EffectTiming.Ignition, ops: [op(OpKind.DealDamage, 600, EffectTarget.Opponent)] }); // Final Flame
+    table.define(1007, { timing: EffectTiming.Ignition, ops: [op(OpKind.DealDamage, 300, EffectTarget.Opponent)] }); // Raimei
+    table.define(346, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.DealDamage, 1000, EffectTarget.Opponent), op(OpKind.DealDamage, 500, EffectTarget.Self)],
+    }); // Tremendous Fire
+    // Skelengel: flip, roba 1 (el texto dice "puedes"; el port siempre roba).
+    table.define(539, { timing: EffectTiming.OnFlipSelf, ops: [op(OpKind.Draw, 1)] }); // Skelengel
+    // Waboku: trampa de ventana de ataque; el daño a su dueño es 0 este turno.
+    table.define(1055, { timing: EffectTiming.OnAttackDeclared, ops: [op(OpKind.ShieldBattleDamageThisTurn, 0)] }); // Waboku
+    table.define(1008, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.SpecialSummonFromGraveyard, 0, EffectTarget.GraveyardMonster)],
+      requirement: { ownFreeMonsterZones: 1, anyGyMonsters: 1, forbidFieldCard: 1026 },
+    }); // Monster Reborn
+    table.define(1040, { timing: EffectTiming.Ignition, ops: [op(OpKind.SearchDeckById, 1003)] }); // Fusion Sage
+    // --- Trampas (seteadas; ventanas de trigger) ---
+    table.define(1002, { timing: EffectTiming.OnSummon, ops: [op(OpKind.DestroySummonedMonster, 0, EffectTarget.SummonedMonster)] }); // Trap Hole
+    table.define(1056, { timing: EffectTiming.OnAttackDeclared, ops: [op(OpKind.DestroyOpponentMonsters, 1, EffectTarget.Opponent)] }); // Mirror Force
+    // Staples era T4b-2: efectos de monstruo que se responden tras morir.
+    table.define(47, { timing: EffectTiming.OnDestroyedSelf, ops: [op(OpKind.SearchDeckByMaxAtk, 150)] }); // Sangan
+    table.define(573, { timing: EffectTiming.OnDestroyedSelf, ops: [op(OpKind.SearchDeckByMaxAtk, 150)] }); // Witch of the Black Forest
+    table.define(347, { timing: EffectTiming.Ignition, ops: [op(OpKind.AttackLock, 3, EffectTarget.Opponent)] }); // Swords of Revealing Light
+    table.define(1157, { timing: EffectTiming.Ignition, ops: [op(OpKind.RemoveFaceDownOpponent, 0, EffectTarget.Opponent)] }); // Nobleman of Crossout
+    table.define(1071, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.DiscardRandom, 1, EffectTarget.Opponent), op(OpKind.DiscardRandom, 1, EffectTarget.Self)],
+    }); // Delinquent Duo (orden del original: oponente primero)
+    table.define(1221, { timing: EffectTiming.Ignition, ops: [op(OpKind.DiscardHandDraw, 0, EffectTarget.Both)] }); // Card Destruction
+    table.define(1070, { timing: EffectTiming.Ignition, ops: [op(OpKind.DiscardRandom, 1, EffectTarget.Opponent)] }); // Confiscation
+    // Flip T4b-3 (ids reales del master 1115, sin sustitución).
+    table.define(500, { timing: EffectTiming.OnFlipSelf, ops: [op(OpKind.DestroyStrongestOpponentMonster, 0, EffectTarget.Opponent)] }); // Man-Eater Bug
+    table.define(540, { timing: EffectTiming.OnFlipSelf, ops: [op(OpKind.ReturnStrongestOpponentToHand, 0, EffectTarget.Opponent)] }); // Hane-Hane
+    table.define(427, { timing: EffectTiming.OnFlipSelf, ops: [op(OpKind.ReturnFirstSpellFromGyToHand, 0, EffectTarget.Self)] }); // Magician of Faith
+    // Lote 2 (T4b-4).
+    table.define(1061, { timing: EffectTiming.Ignition, ops: [op(OpKind.DestroyAllSpellTraps, 0, EffectTarget.Both)] }); // Heavy Storm
+    table.define(939, { timing: EffectTiming.OnAttackDeclared, ops: [op(OpKind.DestroyOwnStrongestAndBurnBoth, 0, EffectTarget.Self)] }); // Ring of Destruction
+    table.define(223, { timing: EffectTiming.OnFlipSelf, ops: [op(OpKind.DestroyRandomSetSpellTrap, 0, EffectTarget.Opponent)] }); // Trap Master
+    table.define(1079, { timing: EffectTiming.Ignition, ops: [op(OpKind.DestroyRandomSetSpellTrap, 0, EffectTarget.Opponent)] }); // Mystical Space Typhoon
+    table.define(968, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.Draw, 3), op(OpKind.DiscardRandom, 2, EffectTarget.Self)],
+    }); // Graceful Charity
+    table.define(1077, { timing: EffectTiming.Ignition, ops: [op(OpKind.DiscardRandom, 1, EffectTarget.Opponent)] }); // The Forceful Sentry
+    // Lote 3 (T4b-5).
+    table.define(1214, {
+      timing: EffectTiming.OnAttackDeclared,
+      ops: [op(OpKind.CancelPendingAttack, 0), op(OpKind.BurnAttackerOwner, 0, EffectTarget.Opponent)],
+    }); // Magic Cylinder
+    table.define(101, { timing: EffectTiming.OnFlipSelf, ops: [op(OpKind.ReturnFirstTrapFromGyToHand, 0, EffectTarget.Self)] }); // Mask of Darkness
+    table.define(671, { timing: EffectTiming.Ignition, ops: [op(OpKind.DestroyOpponentSpellTraps, 0, EffectTarget.Opponent)] }); // Harpie's Feather Duster
+    // Lote 4 (mazo default Kaiba/Joey).
+    table.define(1023, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.DiscardRandom, 1, EffectTarget.Self), op(OpKind.DestroyStrongestOpponentMonster, 0, EffectTarget.Opponent)],
+    }); // Tribute to the Doomed
+    table.define(601, {
+      timing: EffectTiming.OnFlipSelf,
+      ops: [op(OpKind.ReturnStrongestOpponentToHand, 0, EffectTarget.Opponent), op(OpKind.ReturnStrongestOpponentToHand, 0, EffectTarget.Opponent)],
+    }); // Penguin Soldier ("hasta 2" -> los dos más fuertes rivales)
+    table.define(1425, { timing: EffectTiming.OnSummon, ops: [op(OpKind.DestroyAllMonsters, 0, EffectTarget.Both)] }); // Torrential Tribute
+    // Lote 5.
+    table.define(1005, {
+      timing: EffectTiming.OnAttackDeclared,
+      ops: [op(OpKind.DestroyOwnWeakestMonsters, 2), op(OpKind.DestroyStrongestOpponentMonster, 0, EffectTarget.Opponent)],
+      requirement: { ownMonsters: 2, oppMonsters: 1 },
+    }); // Two-Pronged Attack
+    table.define(1009, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.DestroyFirstOpponentSpell, 0, EffectTarget.Opponent)],
+      requirement: { anySpells: 1 },
+    }); // De-Spell
+    table.define(468, { timing: EffectTiming.OnFlipSelf, ops: [op(OpKind.DestroyFirstOpponentSpell, 0, EffectTarget.Opponent)] }); // Armed Ninja
+    table.define(1015, {
+      timing: EffectTiming.OnAttackDeclared,
+      ops: [op(OpKind.BoostOwnMonsterAtk, 500)],
+      requirement: { ownMonsters: 1 },
+    }); // Reinforcements
+    table.define(1016, {
+      timing: EffectTiming.OnAttackDeclared,
+      ops: [op(OpKind.BoostOwnMonsterDef, 500)],
+      requirement: { ownMonsters: 1 },
+    }); // Castle Walls
+    table.define(348, { timing: EffectTiming.OnAttackDeclared, ops: [op(OpKind.LockAttackerWhileFaceUp, 0, EffectTarget.Opponent)] }); // Spellbinding Circle
+    table.define(1004, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.DestroyFaceUpTrap, 0, EffectTarget.Both)],
+      requirement: { faceUpTraps: 1 },
+    }); // Remove Trap
+    table.define(1048, { timing: EffectTiming.OnFlipSelf, ops: [op(OpKind.RevealAllFaceDown, 0, EffectTarget.Both)] }); // The Stern Mystic
+    table.define(1049, { timing: EffectTiming.OnAttackedSelf, ops: [op(OpKind.ReturnAttackerToHand, 0, EffectTarget.Opponent)] }); // Wall of Illusion
+    table.define(1080, { timing: EffectTiming.Ignition, ops: [op(OpKind.ReturnAllSpellTrapsToHand, 0, EffectTarget.Both)] }); // Giant Trunade
+    table.define(1147, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.ReturnGraveyardMonstersToHand, 3)],
+      requirement: { ownGyMonsters: 5 },
+    }); // Backup Soldier
+    table.define(1027, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.TakeControlOfStrongestOpponentMonster, 0, EffectTarget.Opponent)],
+      requirement: { oppMonsters: 1, ownFreeMonsterZones: 1 },
+    }); // Change of Heart
+    return table;
+  }
+}
+
+/** Instancia singleton con todas las entradas builtin. */
+export const effectTable = EffectTable.builtin();
