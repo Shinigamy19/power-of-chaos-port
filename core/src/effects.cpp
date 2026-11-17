@@ -416,6 +416,18 @@ EffectTable EffectTable::builtin() {
     table.define(1029, {EffectTiming::ResponseWindow, {}});
     table.define(1030, {EffectTiming::ResponseWindow,
                         {{OpKind::PayLife, 1000, EffectTarget::Self}}});
+    // S24 (Scapegoat 1902): special-summon 4 Sheep Tokens (id 1922, 0/0,
+    // Defense) into the first 4 free monster zones, then lock the controller
+    // out of combat for the turn (handler 0x5603e0 queues effect 0xa5 per
+    // token + effect 0x49 = skip-battle). Precondition: >= 4 free monster
+    // zones (handler 0x554600). No LP or hand cost.
+    table.define(1902, {EffectTiming::Ignition,
+                        {{OpKind::SpecialSummonToken, 0, EffectTarget::Self},
+                         {OpKind::SpecialSummonToken, 0, EffectTarget::Self},
+                         {OpKind::SpecialSummonToken, 0, EffectTarget::Self},
+                         {OpKind::SpecialSummonToken, 0, EffectTarget::Self},
+                         {OpKind::AttackLock, 1, EffectTarget::Self}},
+                        EffectRequirement{0, 0, 0, 0, 4}});
     return table;
 }
 

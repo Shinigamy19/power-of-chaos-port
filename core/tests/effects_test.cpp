@@ -5166,3 +5166,34 @@ TEST(can_activate_effect_offers_only_ignition_rows_for_plain_cards) {
     CHECK(duel.can_activate_effect(0, 1010));
 }
 
+// Scapegoat (1902, spell): Ignition -> special-summon 4 Sheep Tokens (id 1922,
+// 0/0) in Defense into the first 4 free monster zones, then lock the attack
+// for the turn. The precondition needs 4 free zones (handler 0x554600).
+TEST(scapegoat_summons_four_sheep_tokens_in_defense_and_locks_the_attack) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 35, 1000, 1000), {spell(1902)}),
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK(duel.can_activate_effect(0, 1902));
+    const auto idx = hand_index(duel, 0, 1902);
+    CHECK_EQ(duel.activate_hand_spell(idx), ActionError::None);
+    // 4 tokens in the first 4 free zones, all in Defense, 0/0, id 1922.
+    int tokens = 0;
+    for (int z = 0; z < 5; ++z) {
+        const auto &slot = duel.player(0).monster_zones[z];
+        if (slot.has_value() && slot->id == 1922) {
+            ++tokens;
+            CHECK_EQ(slot->position, Position::Defense);
+            CHECK(slot->special_summoned);
+            CHECK_EQ(slot->props.atk(), 0);
+            CHECK_EQ(slot->props.def(), 0);
+        }
+    }
+    CHECK_EQ(tokens, 4);
+    // Scapegoat itself went to the graveyard.
+    bool found = false;
+    for (const auto &c : duel.player(0).graveyard) if (c.id == 1902) found = true;
+    CHECK(found);
+    // Attack locked for this turn.
+    CHECK(duel.attack_locked_turns(0) > 0);
+}
+

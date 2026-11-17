@@ -1555,6 +1555,38 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 check_life_points(owner);
                 break;
             }
+            case OpKind::SpecialSummonToken: {
+                // Scapegoat (1902): one Sheep Token (id 1922, 0/0) into the
+                // first empty monster zone, defense position, as an effect
+                // summon (shine). The precondition (own_free_monster_zones
+                // >= 4) guarantees the zones exist, so this never fails to
+                // place; if the field is full anyway it no-ops (defensive).
+                // The token id/race/attribute come from the catalog (verified
+                // with pocextract: 1922 = "Sheep Token", type 11, 0/0); the
+                // engine has no runtime catalog lookup, so they are hardcoded
+                // here (the token's stats never change).
+                PlayerState &state = players_[owner];
+                int free_zone = -1;
+                for (int z = 0; z < 5 && free_zone < 0; ++z) {
+                    if (!state.monster_zones[z].has_value()) free_zone = z;
+                }
+                if (free_zone < 0) break;
+                CardInstance token{};
+                token.id = 1922;
+                token.position = Position::Defense;
+                token.face_down = false;
+                token.set_this_turn = false;
+                token.summoned_this_turn = true;
+                token.position_changed_this_turn = false;
+                token.attacked_this_turn = false;
+                token.special_summoned = true;
+                token.props = CardProps::from_values(
+                    Attribute::Earth, 1, 5, SubType::Normal, 0, 0);
+                state.monster_zones[free_zone] = token;
+                recompute_terrain();
+                maybe_open_summon_window(current_, free_zone);
+                break;
+            }
             case OpKind::GainLife: {
                 for (int p2 = 0; p2 < 2; ++p2) {
                     const bool hit = op.target == EffectTarget::Both ||

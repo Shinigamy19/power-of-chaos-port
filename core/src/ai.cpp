@@ -20,6 +20,7 @@ constexpr std::uint16_t kDarkHole = 335;
 constexpr std::uint16_t kRaigeki = 336;
 constexpr std::uint16_t kMonsterReborn = 1008;
 constexpr std::uint16_t kPrematureBurial = 1160;
+constexpr std::uint16_t kScapegoat = 1902;  // S24: special-summons 4 Sheep Tokens in Defense, then locks the attack
 constexpr std::uint16_t kFusionSage = 1040;  // documented gap: never activated
 // T4b-2 era staples (real ids).
 constexpr std::uint16_t kSwordsOfRevealingLight = 347;
@@ -440,6 +441,12 @@ int DuelAI::activate_spells(Duel &duel) {
                 case kFissure:
                     // Handler 0x559cf0: the AI plays it whenever the rival has
                     // a face-up monster (the engine requirement is the gate).
+                    activate = duel.can_activate_effect(seat_, card.id);
+                    break;
+                case kScapegoat:
+                    // S24: special-summon 4 Sheep Tokens in Defense + lock the
+                    // attack this turn. Engine requirement is the gate
+                    // (>= 4 free monster zones).
                     activate = duel.can_activate_effect(seat_, card.id);
                     break;
                 case kRedMedicine:

@@ -433,6 +433,13 @@ enum class OpKind : std::uint8_t {
     //   precondition FUN_005540d0 only offers the card while the controller is ABOVE
     //   800 LP, so the payment can never take the controller below 1).
     PayLife,
+    // S24 (Scapegoat 1902): special-summon one Sheep Token (id 1922, 0/0,
+    // Defense) into the controller's first empty monster zone, with the
+    // effect-shine. Repeated N times in ops for N tokens; the
+    // EffectRequirement (own_free_monster_zones >= N) guarantees the zones
+    // exist, so each op always places its token. Appended to keep existing
+    // enum values stable.
+    SpecialSummonToken,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;
