@@ -456,6 +456,23 @@ public:
     // `choice` (0 = automatic) names the target of a summon trigger that needs one:
     // Invitation to a Dark Sleep takes 1 + the rival's monster zone.
     ActionError activate_self_trigger(int choice = 0);
+
+    // --- S23 (L188): response window (Magic Jammer 1029 / Seven Tools 1030) ---
+    // Hand indices of the OPEN response window's owner that can counter the
+    // pending activation (the preconditions were checked when the window
+    // opened; every mutating action is refused while it waits). Empty while
+    // no response window is open. Read-only.
+    std::vector<int> pending_response_cards() const;
+    // Answer the OPEN response window with the counter at hand slot
+    // `counter_index` (the window owner's own hand): pays Magic Jammer's
+    // chosen discard (`discard_index` names the hand card that pays; -1 =
+    // random, the AI path per S23.4) or Seven Tools' 1000 LP, sends the
+    // counter AND the pending activation's card to their graveyards WITHOUT
+    // resolving the pending effect (S23.2), then closes the window (a
+    // set-trap source restores the outer window it interrupted). WrongPhase
+    // when no response window is open; NoEffect when `counter_index` does
+    // not hold a counter matching the pending type.
+    ActionError activate_response(std::size_t counter_index, int discard_index = -1);
     // Rescue monsters: ids of the monsters destroyed in battle this turn that are
     // still in `player`'s graveyard, oldest first; `activate_monster_effect`'s
     // choice 1 + i names one of them (0 = the last).
@@ -527,6 +544,48 @@ private:
         bool flip_in_battle{false};  // OnFlipSelf: a battle waits to finish
         int flip_attacker_atk{0};    // OnFlipSelf: the attacker's ATK when it struck
     };
+
+    // S23 (L188): the activation a response window is holding BACK. The
+    // window opens between "the activation is validated" and "it resolves"
+    // (the port resolves synchronously inside the activate_* calls, so the
+    // window is the interruption point); a decline re-runs that activation,
+    // an acceptance negates it (RE: odd/analysis/duel-effects-re.md,
+    // "Response window ... 2026-11-17").
+    struct ResponsePending {
+        enum class Source : std::uint8_t {
+            HandSpell,       // Duel::activate_hand_spell (deferred at the hand index)
+            ContinuousTrap,  // Duel::activate_continuous_trap (the zone below)
+            SetTrap,         // Duel::activate_set_trap (interrupts an outer window)
+        };
+        bool active{false};
+        Source source{Source::HandSpell};
+        int activator{-1};           // whose activation is pending
+        std::size_t hand_index{0};   // HandSpell: the pending spell's hand slot
+        int choice{0};               // HandSpell: its target choice
+        int zone{-1};                // trap sources: the pending trap's zone (-1 = hand spell)
+        std::uint16_t pending_id{0}; // the pending card (1539 Spiritualism is excluded by id)
+        bool pending_is_spell{false};// true = Jammer's window, false = Seven Tools'
+        TriggerWindow saved_window{};// SetTrap: the outer window to restore on decline/negation
+        bool has_saved_window{false};
+    };
+    ResponsePending response_pending_;
+    // Set only while a decline re-enters its activation: exactly ONE response
+    // window may ever be offered per activation.
+    bool response_skip_open_{false};
+    // S23.1: opens the response window for `1 - activator` when that player
+    // holds a counter whose precondition passes (Jammer vs SPELL pending +
+    // Spiritualism exclusion; Seven Tools vs TRAP pending + LP > 1000, all
+    // validated BEFORE the window opens). Returns false when nothing may
+    // answer - the activation then proceeds exactly as before.
+    bool open_response_window(ResponsePending::Source source, int activator,
+                              std::size_t hand_index, int choice, int zone,
+                              std::uint16_t pending_id, bool pending_is_spell);
+    // S23.1: true when the pending hand spell would really commit (its card
+    // is a SPELL and every branch precondition of activate_hand_spell holds).
+    bool hand_spell_pending_ok(std::size_t hand_index) const;
+    // S23.3 (decline): closes the response window and re-runs the deferred
+    // activation with the one-shot open guard, so it resolves normally.
+    ActionError resume_pending_activation(const ResponsePending &pending);
 
     // True when `effect` is a flip effect whose target the player picks
     // (a single Destroy/Return-strongest op) and the config enables it.
@@ -601,6 +660,11 @@ private:
     // Thousand-Eyes Restrict: no OTHER monster can attack or change position.
     bool restrict_blocks(const CardInstance &card) const;
     void check_life_points(int player);
+    // Megamorph (FUN_00546bf1) compares the two LIFE POINTS every time the
+    // stats are rebuilt: any change of LP rebuilds them, because the monster
+    // it equips flips between double and half of its printed ATK the moment
+    // the two players cross.
+    void life_points_changed();
     // T4b helpers.
     // Opens an OnSummon window for `summoned_player`'s opponent if any of
     // their face-down spell/trap zones holds an OnSummon effect.

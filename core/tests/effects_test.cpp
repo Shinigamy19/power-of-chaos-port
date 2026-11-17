@@ -24,6 +24,13 @@ constexpr std::uint16_t kFusionSage = 1040;      // ROTA substitution
 constexpr std::uint16_t kPolymerization = 1003;  // Fusion Sage's search target
 constexpr std::uint16_t kTrapHole = 1002;
 constexpr std::uint16_t kMirrorForce = 1056;
+// D11 slice: handlers decoded with llvm-objdump (see
+// odd/analysis/duel-effects-re.md). 1447 Jar of Greed draws 1 from its set
+// state in the owner's Main Phase; 1065 Upstart Goblin draws 1 and gives the
+// rival 1000 LP; 960 Negate Attack cancels the pending attack.
+constexpr std::uint16_t kNegateAttack = 960;
+constexpr std::uint16_t kUpstartGoblin = 1065;
+constexpr std::uint16_t kJarOfGreed = 1447;
 // T4b-2: era-staple ids resolved from the same 1115-card master catalog
 // (any pool card is legal for the engine table; see EffectTable::builtin()).
 constexpr std::uint16_t kSangan = 47;
@@ -49,6 +56,12 @@ constexpr std::uint16_t kGiantTrunade = 1080;
 constexpr std::uint16_t kBackupSoldier = 1147;
 // T4 batch 6: control change.
 constexpr std::uint16_t kChangeOfHeart = 1027;
+// S23 (L188): the response-window counters (id -> handler rows verified in
+// odd/analysis/duel-effects-re.md, "Response window ... 2026-11-17").
+constexpr std::uint16_t kMagicJammer = 1029;
+constexpr std::uint16_t kSevenTools = 1030;
+// The pending activation Jammer can NEVER answer (0x401a70(id) != 0x603).
+constexpr std::uint16_t kSpiritualism = 1539;
 
 // Level-4 effect monster (same shape as duel_test.cpp's helper).
 CardInstance vanilla(std::uint16_t id, int atk, int def, int level = 4) {
@@ -397,6 +410,81 @@ TEST(monster_reborn_revives_first_graveyard_monster_in_attack_position) {
     CHECK_EQ(duel.player(0).graveyard[1].id, kMonsterReborn);
 }
 
+// Premature Burial (1160, spell) and Call of the Haunted (1095, trap) share the
+// original's handler FUN_0055c800: a monster of the OWN graveyard goes to a free
+// zone. Premature pays 800 LP, and FUN_005540d0 only offers it while the
+// controller is ABOVE 800 LP.
+TEST(premature_burial_pays_800_and_revives_from_the_own_graveyard) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 35, 1000, 1000),
+                  {spell(1160), spell(kDarkHole), vanilla(9001, 1000, 1000)}),
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9001), Position::Attack, {}),
+             ActionError::None);
+    // Nothing in the graveyard yet: refused without touching anything.
+    CHECK(!duel.can_activate_effect(0, 1160));
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1160)),
+             ActionError::NoEffect);
+    // Dark Hole sends the own monster to the graveyard (the rival has none);
+    // the spell itself lands there too, behind the monster it destroyed.
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kDarkHole)),
+             ActionError::None);
+    CHECK_EQ(duel.player(0).graveyard.size(), 2u);
+    CHECK_EQ(duel.player(0).graveyard[0].id, 9001);
+    CHECK(duel.can_activate_effect(0, 1160));
+    // FUN_005540d0: at 800 LP or below the card is not offered at all.
+    duel.set_life_points(0, 800);
+    CHECK(!duel.can_activate_effect(0, 1160));
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1160)),
+             ActionError::NoEffect);
+    CHECK_EQ(duel.player(0).life_points, 800);   // nothing was paid
+    CHECK_EQ(duel.player(0).graveyard.size(), 2u);
+    duel.set_life_points(0, 4000);
+    CHECK(duel.can_activate_effect(0, 1160));
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1160)), ActionError::None);
+    CHECK_EQ(duel.player(0).life_points, 3200);  // the 800 LP cost
+    // The monster left; Dark Hole and Premature Burial itself are what remains.
+    CHECK_EQ(duel.player(0).graveyard.size(), 2u);
+    CHECK_EQ(duel.player(0).graveyard[0].id, kDarkHole);
+    CHECK_EQ(duel.player(0).graveyard[1].id, 1160);
+    CHECK(duel.monster_slot(0, 0).has_value());
+    CHECK_EQ(duel.monster_slot(0, 0)->id, 9001);
+    CHECK(duel.monster_slot(0, 0)->special_summoned);
+}
+
+// Call of the Haunted is a normal trap: set first, then activated in the owner's
+// own Main Phase, and only while the OWN graveyard holds a monster.
+TEST(call_of_the_haunted_revives_from_the_own_graveyard_in_the_own_main_phase) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 36, 1000, 1000), {trap(1095), vanilla(9001, 1000, 1000)}),
+        uniform_deck(2, 40, 2500, 2500), &test_table());
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 1095)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // back to P0's Main Phase
+    // The graveyard is still empty: the trap is set but never offered.
+    CHECK(duel.set_activatable(0).empty());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9001), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    // The rival destroys the only own monster: now there IS something to revive.
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 2), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);  // 9001 dies
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_activatable(0), std::vector<int>{0});
+    CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);
+    // The monster left the graveyard; the trap itself resolved and went there.
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(0).graveyard[0].id, 1095);
+    CHECK(duel.monster_slot(0, 0).has_value());
+    CHECK_EQ(duel.monster_slot(0, 0)->id, 9001);
+    CHECK(duel.monster_slot(0, 0)->special_summoned);
+    // A normal trap resolves once and leaves for the graveyard.
+    CHECK(!duel.player(0).spell_trap_zones[0].has_value());
+}
+
 TEST(fusion_sage_searches_deck_by_real_card_id) {
     // Deck layout: [Sage, filler x4] = opening hand, then Polymerization on
     // top of the remaining deck.
@@ -434,13 +522,19 @@ TEST(normal_spell_rejected_outside_main_phases_and_for_vanilla_cards) {
         deck_with(uniform_deck(1, 38, 1000, 1000),
                   {spell(kPotOfGreed), vanilla(9001, 1000, 1000)}),
         uniform_deck(2, 40, 1000, 1000), &test_table());
+    // The opener has no Battle Phase, so reach a later own turn first (the
+    // draw of that turn comes with it).
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
     CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9001), Position::Attack,
                                 {}),
              ActionError::None);
     CHECK_EQ(duel.enter_battle(), ActionError::None);
     CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kPotOfGreed)),
              ActionError::WrongPhase);
-    CHECK_EQ(duel.player(0).hand.size(), 4u);  // 5 - the summoned 9001
+    // 6 = the 5-card opening hand + the draw of the turn reached above,
+    // minus the summoned 9001: the refused activation consumes nothing.
+    CHECK_EQ(duel.player(0).hand.size(), 5u);
     // A spell with no table entry returns NoEffect and changes nothing.
     CHECK_EQ(duel.end_turn(), ActionError::None);  // P2 turn
     CHECK_EQ(duel.end_turn(), ActionError::None);  // back to P1 Main1
@@ -2335,7 +2429,8 @@ TEST(skelengel_draws_a_card_when_it_is_flipped) {
     CHECK_EQ(duel.player(0).hand.size(), hand_before + 1);
 }
 
-// Equip spells (values from FUN_005460a0, targets from FUN_0054fc80).
+// Equip spells (values from FUN_005460a0, targets from FUN_0054fc80, dynamic
+// branches from FUN_00546bd3).
 TEST(the_equip_table_matches_the_original) {
     CHECK_EQ(find_equip(300)->race, 15);              // Legendary Sword: Warrior
     CHECK_EQ(find_equip(300)->atk, 300);
@@ -2348,7 +2443,28 @@ TEST(the_equip_table_matches_the_original) {
     CHECK_EQ(find_equip(653)->def, 0);
     CHECK(find_equip(1013) != nullptr);               // Gust Fan
     CHECK(find_equip(335) == nullptr);                // Dark Hole is not an equip
-    CHECK(find_equip(303) == nullptr);                // Axe of Despair: extra clause, not ported
+    // Second half of FUN_005460a0: the helper writes these points with NO
+    // race / attribute check unless the branch shows one.
+    CHECK_EQ(find_equip(303)->atk, 1000);             // Axe of Despair: unconditional
+    CHECK_EQ(find_equip(303)->def, 0);
+    CHECK_EQ(find_equip(312)->atk, 0);                // Horn of Light: DEF only
+    CHECK_EQ(find_equip(312)->def, 800);
+    CHECK_EQ(find_equip(320)->atk, 700);              // Malevolent Nuzzler: unconditional
+    CHECK_EQ(find_equip(650)->atk, 500);              // Kunai with Chain: unconditional
+    CHECK_EQ(find_equip(1058)->atk, -500);            // Ring of Magnetism
+    CHECK_EQ(find_equip(1058)->def, -500);
+    CHECK_EQ(find_equip(1182)->race, 15);             // Sword of Dragon's Soul: Warrior only
+    CHECK_EQ(find_equip(1182)->atk, 700);
+    CHECK_EQ(find_equip(1420)->atk, 1000);            // Mask of Brutality
+    CHECK_EQ(find_equip(1420)->def, -1000);
+    CHECK_EQ(find_equip(1422)->race, 15);             // Lightning Blade: Warrior only
+    CHECK_EQ(find_equip(1422)->atk, 800);
+    // FUN_00546bd3 gives these three their own branch instead of the helper.
+    CHECK(find_equip(656)->bonus == EquipBonus::Megamorph);          // Megamorph
+    CHECK(find_equip(1449)->bonus == EquipBonus::PerFaceUpMonster);  // United We Stand
+    CHECK(find_equip(1450)->bonus == EquipBonus::PerSpellTrapZone);  // Mage Power
+    CHECK(find_equip(657) == nullptr);                // Metalmorph: a TRAP that equips
+    CHECK(find_equip(1242) == nullptr);               // Beast of Gilfer: a MONSTER
 }
 
 TEST(an_equip_attaches_to_a_matching_monster_and_leaves_with_it) {
@@ -2386,6 +2502,132 @@ TEST(an_equip_attaches_to_a_matching_monster_and_leaves_with_it) {
         if (card.props.is_monster()) CHECK_EQ(card.props.atk(), 1000);  // printed stats
     }
     CHECK(in_graveyard);
+}
+
+// The second half of FUN_005460a0: every fixed equip adds EXACTLY the points
+// the helper writes, with the same floor at 0 the port has always applied.
+TEST(the_fixed_equip_values_match_the_measured_helper) {
+    struct Case {
+        std::uint16_t id;
+        int atk;  // expected total on a 1000/800 Warrior
+        int def;
+    };
+    constexpr Case kCases[] = {
+        {303, 2000, 800},      // Axe of Despair: +1000 / +0
+        {312, 1000, 1600},     // Horn of Light: +0 / +800
+        {320, 1700, 800},      // Malevolent Nuzzler: +700 / +0
+        {650, 1500, 800},      // Kunai with Chain: +500 / +0
+        {1058, 500, 300},      // Ring of Magnetism: -500 / -500
+        {1182, 1700, 800},     // Sword of Dragon's Soul: +700, Warrior only
+        {1420, 2000, 0},       // Mask of Brutality: +1000 / -1000 (clamped at 0)
+        {1422, 1800, 800},     // Lightning Blade: +800, Warrior only
+    };
+    for (const Case &c : kCases) {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 36, 1000, 1000),
+                      {spell(c.id), vanilla(9900, 1000, 800)}),
+            uniform_deck(2, 40, 1000, 1000), &test_table());
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, c.id)), ActionError::None);
+        CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), c.atk);
+        CHECK_EQ(duel.monster_slot(0, 0)->props.def(), c.def);
+    }
+    // A Warrior-only equip refuses anything else (FUN_0054fc80 never sees it).
+    Duel fiend = make_duel(
+        deck_with(uniform_deck(1, 36, 1000, 1000),
+                  {spell(1182), monster_of_race(9900, 3, 1000, 800)}),  // Fiend
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(fiend.normal_summon(hand_index(fiend, 0, 9900), Position::Attack, {}),
+             ActionError::None);
+    CHECK(fiend.equip_targets(0, 1182).empty());
+    CHECK_EQ(fiend.activate_hand_spell(hand_index(fiend, 0, 1182)), ActionError::NoEffect);
+    CHECK_EQ(fiend.monster_slot(0, 0)->props.atk(), 1000);  // untouched
+}
+
+// United We Stand (FUN_00546dde with FUN_005431f0(side, 1, 0)): +800 ATK and
+// DEF for every FACE-UP monster of the side OWNING THE EQUIP, recounted
+// whenever the field moves - a face-down monster never counts.
+TEST(united_we_stand_counts_the_own_face_up_monsters) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 33, 1000, 1000),
+                  {spell(1449), vanilla(9900, 1000, 800), vanilla(9901, 1000, 800)}),
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1449)), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1800);  // 1000 + 800 x 1
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1600);  // 800 + 800 x 1
+    // A SET monster is face-down: the count (and the bonus) does not grow.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 9901), {}), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1800);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1600);
+    // Flipping it face-up is the second face-up monster: +800 more.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.change_position(1), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 2600);  // 1000 + 800 x 2
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 2400);  // 800 + 800 x 2
+}
+
+// Mage Power (FUN_00546e1a with FUN_00543480(side, 0, 0, 1)): +500 per occupied
+// Spell/Trap Zone of the side OWNING the equip plus its Field Zone - the equip
+// itself sits in one of them, and a card SET into a zone counts too.
+TEST(mage_power_counts_the_occupied_spell_and_trap_zones) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 35, 1000, 1000),
+                  {spell(1450), spell(303), spell(kDarkHole), vanilla(9900, 1000, 800)}),
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1450)), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1500);  // 1000 + 500 x 1
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1300);  // 800 + 500 x 1
+    // A SET spell fills a second zone and the bonus grows at once.
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kDarkHole)), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 2000);  // 1000 + 500 x 2
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1800);  // 800 + 500 x 2
+    // A second equip is a third zone: Mage Power +1500 and Axe of Despair +1000.
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 303)), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 3500);  // 1000 + 1500 + 1000
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 2300);  // 800 + 1500
+}
+
+// Megamorph (FUN_00546bf1): the ATK is REPLACED by double the printed ATK while
+// the equip's owner trails, by half while ahead, and left alone at equal LP.
+// The comparison runs on EVERY change of LIFE POINTS, so the monster flips the
+// moment the two players cross.
+TEST(megamorph_replaces_the_atk_by_the_life_point_comparison) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 36, 1000, 1000),
+                  {spell(656), spell(1065), vanilla(9900, 1000, 800)}),
+        deck_with(uniform_deck(2, 37, 1000, 1000), {spell(1065), spell(1065)}),
+        &test_table());
+    // Upstart Goblin puts the rival 1000 LP ahead: we are BEHIND.
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1065)), ActionError::None);
+    CHECK_EQ(duel.player(1).life_points, 9000);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 656)), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 2000);  // 2 x printed 1000
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 800);   // DEF never changes
+    // The rival activates Upstart too: now both sit at 9000 - equal LP means
+    // no bonus at all, so the monster falls back to its printed ATK.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 1, 1065)), ActionError::None);
+    CHECK_EQ(duel.player(0).life_points, 9000);
+    CHECK_EQ(duel.player(1).life_points, 9000);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1000);  // equal LP: printed ATK
+    // A second Upstart from the rival puts us AHEAD: the ATK is halved.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 1, 1065)), ActionError::None);
+    CHECK_EQ(duel.player(0).life_points, 10000);
+    CHECK_EQ(duel.player(1).life_points, 9000);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 500);   // floor((1000+1)/2)
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 800);
 }
 
 // The equips with a clause for when they leave the field: Black Pendant burns
@@ -4446,8 +4688,46 @@ TEST(dark_piercing_light_flips_the_rival_monsters_and_their_flip_effects_activat
     CHECK(!duel.monster_slot(0, 0).has_value());                       // ... and destroyed my strongest monster
 }
 
+// FUN_00554010, the Ceasefire activation precondition in Yugi_Pc.exe, returns 1 only when at
+// least one monster on either side is FACE-DOWN: non-zero zone id AND (flags & 2) == 0, where bit
+// 2 of the zone flags marks FACE-UP (see FUN_005431f0), so a cleared bit is face-down. A face-down
+// monster is exactly what Ceasefire flips.
+TEST(ceasefire_activates_with_only_face_down_monsters) {
+    Duel duel = flip_up_duel({trap(1150)});
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 1150)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK(duel.monster_slot(1, 0).has_value());                        // the only monster ...
+    CHECK(duel.monster_slot(1, 0)->face_down);                         // ... is face-down
+    CHECK(duel.monster_slot(0, 0) == std::nullopt);                    // my field is empty
+    CHECK_EQ(duel.set_activatable(0), std::vector<int>{0});            // offered
+    CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);     // and it resolves
+    CHECK(!duel.monster_slot(1, 0)->face_down);                        // flipped up
+    CHECK_EQ(duel.player(1).life_points, 8000 - 500);                  // Man-Eater Bug is an Effect Monster
+}
+
+TEST(ceasefire_cannot_activate_when_every_monster_is_face_up) {
+    Duel duel = relinquished_duel({trap(1150), normal_monster(9932, 1500, 1000)},
+                                  {vanilla(9901, 1800, 1000)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9932), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9901), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 1150)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK(!duel.monster_slot(0, 0)->face_down);                        // both monsters are face-up
+    CHECK(!duel.monster_slot(1, 0)->face_down);
+    CHECK(duel.set_activatable(0).empty());                            // not offered
+    CHECK_EQ(duel.activate_continuous_trap(0), ActionError::NoEffect);  // and refused
+    CHECK_EQ(duel.player(1).life_points, 8000);                        // no damage
+}
+
 TEST(ceasefire_flips_every_face_down_monster_and_burns_500_per_effect_monster) {
-    Duel duel = flip_up_duel({trap(1150), vanilla(9931, 1500, 1000)});
+    // The rival's face-down Man-Eater Bug satisfies FUN_00554010; the opener's Normal monster stays
+    // face-up and, being non-Effect, adds nothing to the damage.
+    Duel duel = flip_up_duel({trap(1150), normal_monster(9932, 1500, 1000)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9932), Position::Attack, {}), ActionError::None);
     CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 1150)), ActionError::None);
     CHECK_EQ(duel.end_turn(), ActionError::None);
     CHECK_EQ(duel.end_turn(), ActionError::None);
@@ -4455,8 +4735,55 @@ TEST(ceasefire_flips_every_face_down_monster_and_burns_500_per_effect_monster) {
     CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);
     CHECK(duel.monster_slot(1, 0).has_value());                        // flipped, its effect did NOT run
     CHECK(!duel.monster_slot(1, 0)->face_down);
+    CHECK(duel.monster_slot(0, 0).has_value());                        // Man-Eater Bug's Flip effect was skipped
     CHECK_EQ(duel.player(1).life_points, 8000 - 500);                  // one Effect Monster on the field
     CHECK(duel.set_activatable(0).empty());                            // the trap went to the Graveyard
+}
+
+// FUN_00542150 answers "is this card an Effect Monster" for the Ceasefire damage count: it accepts
+// SubType Effect (0x541950 returns code 1) and ORs a five-id whitelist
+// (0x4d9/0x2da/0x32c/0x536/0x5f6 = 1241/730/812/1334/1526). A Normal-subtype card with one of
+// those ids is counted as well.
+TEST(ceasefire_counts_a_whitelisted_normal_subtype_id_as_an_effect_monster) {
+    Duel duel = flip_up_duel({trap(1150), monster_with(812, Attribute::Earth, 4, 4, 1500, 1000,
+                                                       SubType::Normal)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 812), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 1150)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);
+    CHECK(duel.monster_slot(0, 0).has_value());                        // Flip effects were skipped
+    // 812 counts through the whitelist although its subtype is Normal; the rival's Man-Eater Bug
+    // (500) counts as an Effect Monster: two monsters, 2 x 500.
+    CHECK_EQ(duel.player(1).life_points, 8000 - 1000);
+}
+
+// FUN_00554160 (Seal of the Ancients' precondition): refuse unless the activator's Life Points are
+// at least 1000 AND the opponent controls a face-down card in any of its 11 zones.
+TEST(seal_of_the_ancients_needs_1000_life_points_and_a_face_down_rival_card) {
+    Duel low = flip_up_duel({spell(1183)});
+    low.set_life_points(0, 999);
+    CHECK_EQ(low.activate_hand_spell(hand_index(low, 0, 1183)), ActionError::NoEffect);
+    CHECK_EQ(low.player(0).life_points, 999);                          // the cost was not paid
+
+    Duel bare = relinquished_duel({spell(1183)}, {vanilla(9901, 1800, 1000)});
+    CHECK_EQ(bare.end_turn(), ActionError::None);
+    CHECK_EQ(bare.normal_summon(hand_index(bare, 1, 9901), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(bare.end_turn(), ActionError::None);
+    CHECK(!bare.monster_slot(1, 0)->face_down);                        // every rival card is face-up
+    CHECK_EQ(bare.activate_hand_spell(hand_index(bare, 0, 1183)), ActionError::NoEffect);
+    CHECK_EQ(bare.player(0).life_points, 8000);                        // the cost was not paid
+}
+
+TEST(seal_of_the_ancients_accepts_a_face_down_rival_spell_or_trap) {
+    Duel duel = relinquished_duel({spell(1183)}, {trap(1056), vanilla(9901, 1800, 1000)});
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, 1056)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK(duel.monster_slot(1, 0) == std::nullopt);                    // no rival monster at all
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1183)), ActionError::None);
+    CHECK_EQ(duel.player(0).life_points, 8000 - 1000);
+    CHECK(duel.activations().back().kind == Duel::ActivationKind::Reveal);
 }
 
 TEST(seal_of_the_ancients_costs_1000_life_points_and_logs_a_reveal) {
@@ -4467,3 +4794,375 @@ TEST(seal_of_the_ancients_costs_1000_life_points_and_logs_a_reveal) {
     CHECK(duel.activations().back().kind == Duel::ActivationKind::Reveal);
     CHECK_EQ(duel.activations().back().player, 0);
 }
+
+// ---------------------------------------------------------------------------
+// D11 slice: Jar of Greed (1447), Upstart Goblin (1065), Negate Attack (960).
+// Handlers read from `Yugi_Pc.exe`: 0x55a230 (Jar of Greed / Pot of Greed
+// dispatch), 0x55bcb0 (Upstart Goblin) and 0x5595f0 with the shared attack
+// precondition 0x553710 (Negate Attack). See odd/analysis/duel-effects-re.md.
+// ---------------------------------------------------------------------------
+
+TEST(jar_of_greed_draws_one_from_its_set_state_and_goes_to_the_graveyard) {
+    Duel duel = continuous_duel({trap(kJarOfGreed)}, {});
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kJarOfGreed)), ActionError::None);
+    CHECK_EQ(duel.player(0).hand.size(), 4u);
+    CHECK_EQ(duel.player(0).deck.size(), 35u);
+    // Set this turn: refused and not offered, like every other set trap.
+    CHECK_EQ(duel.activate_continuous_trap(0), ActionError::TrapJustSet);
+    CHECK(duel.set_activatable(0).empty());
+    activate_set_trap_in_own_turn(duel);
+    // Turn 3 drew the normal draw-phase card; measure right before the effect
+    // so the assertion isolates Jar of Greed's own draw.
+    const std::size_t hand_before = duel.player(0).hand.size();
+    const std::size_t deck_before = duel.player(0).deck.size();
+    CHECK_EQ(duel.set_activatable(0), std::vector<int>{0});
+    CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);
+    // It was NOT flipped face-up: it resolved and left the field.
+    CHECK(!duel.player(0).spell_trap_zones[0].has_value());
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+    if (duel.player(0).graveyard.size() == 1u) {
+        CHECK_EQ(duel.player(0).graveyard[0].id, kJarOfGreed);
+    }
+    CHECK_EQ(duel.player(0).hand.size(), hand_before + 1);  // the drawn card
+    CHECK_EQ(duel.player(0).deck.size(), deck_before - 1);
+    CHECK(duel.set_activatable(0).empty());
+    check_last_activation(duel, 1, 0, kJarOfGreed, Duel::ActivationKind::Trap, 0);
+}
+
+TEST(upstart_goblin_draws_one_and_gives_the_rival_1000_life_points) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kUpstartGoblin)}),
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(duel.player(0).hand.size(), 5u);
+    CHECK_EQ(duel.player(0).deck.size(), 35u);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kUpstartGoblin)),
+             ActionError::None);
+    CHECK_EQ(duel.player(0).hand.size(), 5u);   // played one, drew one
+    CHECK_EQ(duel.player(0).deck.size(), 34u);
+    CHECK_EQ(duel.player(0).life_points, 8000);  // the controller gains nothing
+    CHECK_EQ(duel.player(1).life_points, 9000);  // the RIVAL gains 1000
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+    if (duel.player(0).graveyard.size() == 1u) {
+        CHECK_EQ(duel.player(0).graveyard[0].id, kUpstartGoblin);
+    }
+    check_last_activation(duel, 1, 0, kUpstartGoblin,
+                          Duel::ActivationKind::Spell, -1);
+}
+
+TEST(negate_attack_cancels_the_pending_attack_with_no_damage_or_destruction) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {trap(kNegateAttack)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000),
+                  {vanilla(9010, 2400, 2000)}),
+        &test_table());
+    // P1 turn 1: set Negate Attack (an attack-window trap, never a Main-Phase offer).
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kNegateAttack)),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // P2 turn 2 passes
+    CHECK(duel.set_activatable(0).empty());        // not a Main-Phase activation
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    // P2 turn 4: summon and declare a direct attack -> the attack is PENDING.
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9010), Position::Attack,
+                                {}),
+             ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::None);
+    CHECK(duel.trigger_window_open());
+    CHECK_EQ(duel.player(0).life_points, 8000);
+    CHECK_EQ(duel.player(1).life_points, 8000);
+    if (duel.monster_slot(1, 0).has_value()) {
+        CHECK(!duel.monster_slot(1, 0)->attacked_this_turn);
+    }
+    // P1 activates it: no damage, nothing destroyed, the attack is spent.
+    CHECK_EQ(duel.activate_set_trap(0), ActionError::None);
+    CHECK(!duel.trigger_window_open());
+    CHECK_EQ(duel.player(0).life_points, 8000);
+    CHECK_EQ(duel.player(1).life_points, 8000);
+    CHECK(duel.monster_slot(1, 0).has_value());
+    if (duel.monster_slot(1, 0).has_value()) {
+        CHECK(duel.monster_slot(1, 0)->attacked_this_turn);
+    }
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+    if (duel.player(0).graveyard.size() == 1u) {
+        CHECK_EQ(duel.player(0).graveyard[0].id, kNegateAttack);
+    }
+}
+
+// ------------------------------------------- S23 (L188): response window
+// Magic Jammer (1029) / Seven Tools of the Bandit (1030). Every rule below
+// traces to odd/analysis/duel-effects-re.md, "Response window for Magic
+// Jammer (1029) / Seven Tools of the Bandit (1030) - 2026-11-17"
+// (preconditions 0x553490/0x553520, costs 0x5515a0/0x551390).
+
+namespace {
+
+// P0 holds a Pot of Greed, P1 holds the counter: activating the spell must
+// open the response window for the NON-activator before it resolves.
+Duel duel_with_pending_spell_and_counter(std::uint16_t counter) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kPotOfGreed)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {spell(counter)}),
+        &test_table());
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kPotOfGreed)),
+             ActionError::None);
+    CHECK(duel.trigger_window_open());
+    return duel;
+}
+
+// P0 sets Jar of Greed on turn 1 and activates it on turn 3; P1 holds the
+// counter (Seven Tools answers TRAP activations).
+Duel duel_with_pending_trap_and_seven_tools() {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {trap(kJarOfGreed)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {trap(kSevenTools)}),
+        &test_table());
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kJarOfGreed)),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 -> P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 -> P0 (flag clears)
+    CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);
+    CHECK(duel.trigger_window_open());
+    return duel;
+}
+
+}  // namespace
+
+TEST(response_window_opens_for_magic_jammer_before_a_spell_resolves) {
+    Duel duel = duel_with_pending_spell_and_counter(kMagicJammer);
+    const auto info = duel.trigger_window();
+    CHECK(info.has_value());
+    CHECK(info->timing == EffectTiming::ResponseWindow);  // a NEW window kind
+    CHECK_EQ(info->owner, 1);                             // the non-activator
+    CHECK_EQ(duel.pending_response_cards(),
+             std::vector<int>{static_cast<int>(hand_index(duel, 1, kMagicJammer))});
+    // The pending activation is frozen while the window waits: the spell is
+    // still in the activator's hand and nothing has resolved yet.
+    CHECK_EQ(duel.player(0).hand.size(), 5u);
+    CHECK(duel.player(0).graveyard.empty());
+    CHECK_EQ(duel.player(0).deck.size(), 35u);
+    // The set-zone candidate query stays empty: the answer comes from HAND.
+    CHECK(duel.pending_triggers().empty());
+}
+
+TEST(response_window_is_offered_only_for_the_counter_matching_the_pending_type) {
+    // Jammer against a TRAP activation: no window (0x553490 needs type 0x16
+    // SPELL) - the Jar resolves normally instead.
+    Duel trap_duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {trap(kJarOfGreed)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {spell(kMagicJammer)}),
+        &test_table());
+    CHECK_EQ(trap_duel.set_spell_trap(hand_index(trap_duel, 0, kJarOfGreed)),
+             ActionError::None);
+    CHECK_EQ(trap_duel.end_turn(), ActionError::None);
+    CHECK_EQ(trap_duel.end_turn(), ActionError::None);
+    CHECK_EQ(trap_duel.activate_continuous_trap(0), ActionError::None);
+    CHECK(!trap_duel.trigger_window_open());
+    CHECK_EQ(trap_duel.player(0).graveyard.size(), 1u);  // Jar resolved to the GY
+
+    // Seven Tools against a SPELL activation: no window (0x553520 needs type
+    // 0x15 TRAP) - the Pot resolves normally instead.
+    Duel spell_duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kPotOfGreed)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {trap(kSevenTools)}),
+        &test_table());
+    CHECK_EQ(spell_duel.activate_hand_spell(hand_index(spell_duel, 0, kPotOfGreed)),
+             ActionError::None);
+    CHECK(!spell_duel.trigger_window_open());
+    CHECK_EQ(spell_duel.player(0).hand.size(), 6u);  // Pot drew two
+    CHECK_EQ(spell_duel.player(0).graveyard.size(), 1u);
+}
+
+TEST(response_window_for_seven_tools_needs_more_than_1000_life_points) {
+    // 0x553520: strictly LP > 1000, validated BEFORE the window opens.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {trap(kJarOfGreed)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {trap(kSevenTools)}),
+        &test_table());
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kJarOfGreed)),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    duel.set_life_points(1, 1000);  // exactly 1000: not enough
+    const std::size_t deck_before = duel.player(0).deck.size();
+    CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);
+    CHECK(!duel.trigger_window_open());  // no window at exactly 1000 LP
+    CHECK_EQ(duel.player(1).life_points, 1000);  // nothing paid
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);  // the Jar resolved anyway
+    CHECK_EQ(duel.player(0).deck.size(), deck_before - 1);  // and drew 1
+}
+
+TEST(jammer_never_answers_a_spiritualism_activation) {
+    // 0x553490 also requires the normalized pending id != 0x603 (1539
+    // Spiritualism). Spiritualism itself is NOT ported (no builtin entry):
+    // this test table adds a no-op ignition row only so the pending
+    // activation is legal and the EXCLUSION is what is under test.
+    EffectTable table = EffectTable::builtin();
+    table.define(kSpiritualism, {EffectTiming::Ignition, {}});
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kSpiritualism)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {spell(kMagicJammer)}),
+        &table);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kSpiritualism)),
+             ActionError::None);
+    CHECK(!duel.trigger_window_open());  // Jammer is never offered this one
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);  // it resolved normally
+}
+
+TEST(declining_the_response_window_resolves_the_pending_activation_normally) {
+    Duel duel = duel_with_pending_spell_and_counter(kMagicJammer);
+    CHECK_EQ(duel.resolve_trigger_window(), ActionError::None);  // Omitir
+    CHECK(!duel.trigger_window_open());
+    // S23.3: the activation resolves exactly as if no window had opened.
+    CHECK_EQ(duel.player(0).hand.size(), 6u);  // 5 - Pot + 2 draws
+    CHECK_EQ(duel.player(0).deck.size(), 33u);
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(0).graveyard[0].id, kPotOfGreed);
+    // The counter was not spent.
+    CHECK_EQ(duel.player(1).hand.size(), 5u);
+}
+
+TEST(activating_magic_jammer_negates_the_pending_spell_for_a_chosen_discard) {
+    Duel duel = duel_with_pending_spell_and_counter(kMagicJammer);
+    const int counter = static_cast<int>(hand_index(duel, 1, kMagicJammer));
+    const int discard = static_cast<int>(hand_index(duel, 1, 2));  // filler, chosen by the UI
+    CHECK_EQ(duel.activate_response(counter, discard), ActionError::None);
+    CHECK(!duel.trigger_window_open());
+    // S23.2: the pending activation is NEGATED - the spell goes to the
+    // graveyard WITHOUT resolving (no Pot draws, deck untouched).
+    CHECK_EQ(duel.player(0).hand.size(), 4u);
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(0).graveyard[0].id, kPotOfGreed);
+    CHECK_EQ(duel.player(0).deck.size(), 35u);
+    // The cost: exactly ONE chosen card discarded, and the counter itself
+    // leaves the hand for the graveyard with its activation.
+    CHECK_EQ(duel.player(1).hand.size(), 3u);
+    CHECK_EQ(duel.player(1).graveyard.size(), 2u);
+    CHECK_EQ(duel.player(1).graveyard[0].id, 2);  // the chosen discard first
+    CHECK_EQ(duel.player(1).graveyard[1].id, kMagicJammer);
+}
+
+TEST(activating_seven_tools_pays_1000_and_destroys_the_pending_trap) {
+    Duel duel = duel_with_pending_trap_and_seven_tools();
+    const int counter = static_cast<int>(hand_index(duel, 1, kSevenTools));
+    const std::size_t deck_before = duel.player(0).deck.size();
+    const std::size_t hand_before = duel.player(0).hand.size();
+    const std::size_t counter_hand_before = duel.player(1).hand.size();
+    CHECK_EQ(duel.player(1).life_points, 8000);
+    CHECK_EQ(duel.activate_response(counter, -1), ActionError::None);
+    CHECK(!duel.trigger_window_open());
+    // S23.2: the cost is 1000 LP (effect 0x43); the pending trap is
+    // destroyed into the graveyard without resolving (Jar never drew).
+    CHECK_EQ(duel.player(1).life_points, 7000);
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(0).graveyard[0].id, kJarOfGreed);
+    CHECK(!duel.player(0).spell_trap_zones[0].has_value());
+    CHECK_EQ(duel.player(0).deck.size(), deck_before);   // no draw happened
+    CHECK_EQ(duel.player(0).hand.size(), hand_before);   // nothing gained
+    // The counter card itself also left the hand for the graveyard.
+    CHECK_EQ(duel.player(1).hand.size(), counter_hand_before - 1);
+    CHECK_EQ(duel.player(1).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(1).graveyard[0].id, kSevenTools);
+}
+
+TEST(the_set_zone_path_cannot_close_a_response_window) {
+    // Defensive pin: while a response window waits, the set-zone activation
+    // path must refuse (the answer is activate_response / a decline), or the
+    // deferred activation would never resume.
+    Duel duel = duel_with_pending_spell_and_counter(kMagicJammer);
+    CHECK_EQ(duel.activate_set_trap(0), ActionError::NoEffect);
+    CHECK(duel.trigger_window_open());  // still waiting
+    CHECK_EQ(duel.resolve_trigger_window(), ActionError::None);  // decline resumes it
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(0).graveyard[0].id, kPotOfGreed);
+}
+
+namespace {
+
+// P1 sets Trap Hole; P0 (holding Seven Tools) summons a strong monster on
+// its fifth turn, opening P1's OnSummon window. P1 activating Trap Hole is
+// the SET-TRAP source: the response window interrupts it and saves the
+// outer window.
+Duel duel_with_trap_hole_pending_and_seven_tools() {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1400, 1000),
+                  {vanilla(9100, 2000, 1000), spell(kSevenTools)}),
+        deck_with(uniform_deck(2, 38, 1000, 1000), {trap(kTrapHole)}),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kTrapHole)),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 P1: flag clears
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9100), Position::Attack,
+                                {}),
+             ActionError::None);  // T5 P0: opens P1's OnSummon window
+    CHECK(duel.trigger_window_open());
+    CHECK_EQ(duel.activate_set_trap(0), ActionError::None);  // Trap Hole
+    // S23.1: the response window opened BEFORE the trap resolved, for the
+    // NON-activator (P0), and it saved the outer OnSummon window.
+    CHECK(duel.trigger_window_open());
+    const auto info = duel.trigger_window();
+    CHECK(info.has_value());
+    CHECK(info->timing == EffectTiming::ResponseWindow);
+    CHECK_EQ(info->owner, 0);
+    CHECK_EQ(duel.pending_response_cards(),
+             std::vector<int>{static_cast<int>(hand_index(duel, 0, kSevenTools))});
+    CHECK(duel.monster_slot(0, 0).has_value());  // nothing resolved yet
+    return duel;
+}
+
+}  // namespace
+
+TEST(declining_a_set_trap_response_restores_the_outer_window_and_resolves) {
+    Duel duel = duel_with_trap_hole_pending_and_seven_tools();
+    CHECK_EQ(duel.resolve_trigger_window(), ActionError::None);  // Omitir
+    // The deferred Trap Hole resolves exactly as if no window had opened:
+    // it is spent and the summoned monster dies.
+    CHECK(!duel.trigger_window_open());
+    CHECK(!duel.monster_slot(0, 0).has_value());
+    CHECK_EQ(duel.player(1).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(1).graveyard[0].id, kTrapHole);
+    CHECK_EQ(duel.player(0).life_points, 8000);  // nothing paid
+}
+
+TEST(accepting_seven_tools_negates_the_set_trap_and_restores_the_outer_window) {
+    Duel duel = duel_with_trap_hole_pending_and_seven_tools();
+    const int counter = static_cast<int>(hand_index(duel, 0, kSevenTools));
+    CHECK_EQ(duel.activate_response(counter, -1), ActionError::None);
+    // S23.2: the Trap Hole is destroyed UNRESOLVED (the summon survives)
+    // and its 1000 LP cost is paid.
+    CHECK_EQ(duel.player(0).life_points, 7000);
+    CHECK(duel.monster_slot(0, 0).has_value());
+    CHECK_EQ(duel.player(1).graveyard.size(), 1u);
+    CHECK_EQ(duel.player(1).graveyard[0].id, kTrapHole);
+    CHECK(!duel.player(1).spell_trap_zones[0].has_value());
+    CHECK_EQ(duel.player(0).hand.size(), 5u);  // 6 - the Seven Tools that answered
+    // The OUTER OnSummon window is restored for its owner, who can now
+    // decline it and let the turn continue.
+    const auto info = duel.trigger_window();
+    CHECK(info.has_value());
+    CHECK(info->timing == EffectTiming::OnSummon);
+    CHECK_EQ(info->owner, 1);
+    CHECK_EQ(duel.resolve_trigger_window(), ActionError::None);
+    CHECK(!duel.trigger_window_open());
+    CHECK(duel.monster_slot(0, 0).has_value());
+}
+
+// B1 regression probe (verifier): the S23 Ignition-timing gate in
+// can_activate_effect must not move any PRE-EXISTING answer. Ids chosen to
+// be legal with the builtin table and no field setup.
+TEST(can_activate_effect_offers_only_ignition_rows_for_plain_cards) {
+    Duel duel = make_duel(uniform_deck(1, 40, 1000, 1000),
+                          uniform_deck(2, 40, 1000, 1000), &test_table());
+    // A pre-existing NON-Ignition row is never offered as a hand activation:
+    // 500 (Man-Eater Bug, OnFlipSelf, default requirement) answered TRUE
+    // before the S23 gate; 1095 (Call of the Haunted, OnMainPhaseTrap) is
+    // additionally requirement-gated (no GY monster here).
+    CHECK(!duel.can_activate_effect(0, 500));
+    CHECK(!duel.can_activate_effect(0, 1095));
+    // An Ignition plain spell keeps its old answer (requirement holds).
+    CHECK(duel.can_activate_effect(0, 1010));
+}
+

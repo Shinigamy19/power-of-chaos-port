@@ -38,6 +38,8 @@ constexpr std::uint16_t kMagicianOfFaith = 427;
 constexpr std::uint16_t kMagicCylinder = 1214;
 constexpr std::uint16_t kHarpiesFeatherDuster = 671;
 constexpr std::uint16_t kMaskOfDarkness = 101;
+// S23 (L188): the response-window counters (see duel-effects-re.md).
+constexpr std::uint16_t kMagicJammer = 1029;
 // S21.3: the fusion ids the measured table pairs up (see fusion_test.cpp).
 constexpr std::uint16_t kPolymerization = 1003;
 constexpr std::uint16_t kMetalDragon = 408;    // 408 <= 556 + 560
@@ -2205,4 +2207,49 @@ TEST(ai_without_a_beat_sink_plays_the_same_turn) {
     a.set_beat_sink([](const Duel &) {});
     CHECK_EQ(a.run_turn(with), b.run_turn(without));
     CHECK_EQ(field_has(with, 0, 9100), field_has(without, 0, 9100));
+}
+
+// ------------------------------------------- S23 (L188): response window
+// The AI counters whenever the preconditions hold - the exe calls the same
+// handler as its decision with no want-gate in the reachable snippets
+// (odd/analysis/duel-effects-re.md, "AI side", 2026-11-17). The discarded
+// cost card is an ASSUMPTION (S23.4): RE never traced an AI auto-pick, so
+// the engine picks it at random (discard_index -1).
+
+TEST(ai_respond_window_counters_a_spell_with_magic_jammer) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kPotOfGreed)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {spell(kMagicJammer)}));
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kPotOfGreed)),
+             ActionError::None);
+    CHECK(duel.trigger_window_open());
+    CHECK_EQ(duel.trigger_window()->owner, 1);
+    DuelAI ai(1, AIConfig{5, 42});
+    CHECK_EQ(ai.respond_window(duel), 1);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(!duel.trigger_window_open());  // answered in one call
+    // The Pot was negated: to the graveyard with NO draws (deck untouched).
+    CHECK(graveyard_has(duel, 0, kPotOfGreed));
+    CHECK_EQ(duel.player(0).deck.size(), 35u);
+    // The AI paid Jammer's cost: the counter left its hand and ONE card was
+    // discarded. The discard pick is random (S23.4), so it may legally BE
+    // the Jammer itself - pin the observable effect: every card left the
+    // hand, the counter is in the graveyard, and exactly one discard cost
+    // was paid (hand + GY still account for the whole opening hand).
+    CHECK(graveyard_has(duel, 1, kMagicJammer));
+    CHECK_EQ(duel.player(1).hand.size() + duel.player(1).graveyard.size(), 5u);
+    CHECK(duel.player(1).hand.size() == 3u || duel.player(1).hand.size() == 4u);
+}
+
+TEST(ai_spell_activation_without_a_counter_never_opens_a_window) {
+    // S23.1: the window exists ONLY when the non-activator holds a counter
+    // whose precondition passes; otherwise the activation resolves at once.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kPotOfGreed)}),
+        uniform_deck(2, 40, 1000, 1000));  // no Magic Jammer in hand
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kPotOfGreed)),
+             ActionError::None);
+    CHECK(!duel.trigger_window_open());
+    CHECK_EQ(duel.player(0).hand.size(), 6u);  // Pot drew two right away
+    CHECK_EQ(duel.player(0).deck.size(), 33u);
 }

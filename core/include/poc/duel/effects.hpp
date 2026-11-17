@@ -65,6 +65,18 @@ enum class EffectTiming : std::uint8_t {
     // "During each of your opponent's Standby Phases" (Aqua Spirit, Garuda the Wind
     // Spirit): a self window for the controller; see spirits.hpp.
     OnOpponentStandby,
+    // A set normal trap activated from its own set state during its owner's
+    // Main Phase, with no event window (Jar of Greed, handler 0x55a230: the
+    // activation path is Duel::activate_continuous_trap; it resolves once and
+    // goes to the Graveyard).
+    OnMainPhaseTrap,
+    // S23 (L188): the RESPONSE window counters - Magic Jammer (1029) and
+    // Seven Tools of the Bandit (1030). Their rows live in this timing; they
+    // are activated FROM HAND through Duel::activate_response while a
+    // response window answers a pending spell/trap activation (RE:
+    // odd/analysis/duel-effects-re.md, "Response window ... 2026-11-17").
+    // Appended; existing values keep their positions.
+    ResponseWindow,
 };
 
 // The small fixed op vocabulary the engine understands. Each op documents
@@ -416,6 +428,11 @@ enum class OpKind : std::uint8_t {
     //   0x560880 checks the chooser's own hand size, then raises action 0x53e830). The
     //   original lets the chooser pick the card; the port discards at random.
     DiscardEachOtherHand,
+    // PayLife (param = points): the effect CONTROLLER pays `param` life points as the
+    //   cost of the activation, as the FIRST op (Premature Burial 1160 pays 800; its
+    //   precondition FUN_005540d0 only offers the card while the controller is ABOVE
+    //   800 LP, so the payment can never take the controller below 1).
+    PayLife,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;
@@ -453,6 +470,11 @@ struct EffectRequirement {
     int any_spells{0};            // Spell cards on EITHER side's row (De-Spell, filter 0x550490)
     int face_up_traps{0};         // face-up Trap cards on EITHER row (Remove Trap, filter 0x550a40)
     int battle_dead_own{0};       // own monsters destroyed in battle this turn and still in the graveyard
+    // FUN_00554160 (Seal of the Ancients): the controller's Life Points must reach this figure, and
+    // the opponent must control at least this many face-down cards across its 11 zones (5 monsters,
+    // 5 Spell/Trap, 1 Field) - non-zero zone id AND (flags & 2) == 0, i.e. not face-up.
+    int own_lp_min{0};
+    int opp_face_down_cards{0};
 };
 
 struct CardEffect {

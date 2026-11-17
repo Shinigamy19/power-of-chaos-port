@@ -299,8 +299,11 @@ TEST(duel_the_opening_player_cannot_attack_on_the_first_turn) {
                                     {vanilla(9086, 1500, 1500)}));
     CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9085), Position::Attack, {}),
              ActionError::None);
-    CHECK_EQ(duel.enter_battle(), ActionError::None);
-    CHECK_EQ(duel.attack(0, -1), ActionError::AttackLocked);
+    // The opener never gets a Battle Phase: entering it is refused outright
+    // (user report), so the duel stays in Main 1 and the attack gate below
+    // is unreachable on this turn.
+    CHECK_EQ(duel.enter_battle(), ActionError::AttackLocked);
+    CHECK_EQ(duel.attack(0, -1), ActionError::WrongPhase);  // never left Main 1
     CHECK_EQ(duel.player(1).life_points, 8000);
     // The second player's first turn: attacking is allowed.
     CHECK_EQ(duel.end_turn(), ActionError::None);
@@ -517,6 +520,12 @@ TEST(enter_main2_is_legal_only_from_battle_and_the_turn_ends_from_main2) {
     d1.insert(d1.end(), 35, vanilla(1, 1000, 1000));
     Duel duel = make_duel(std::move(d1), uniform_deck(2, 40, 1000, 1000));
 
+    // The opener has no Battle Phase (enter_battle refuses it), so reach a
+    // later turn of the same player before the Main2 sequence; the extra
+    // draw comes with that turn.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+
     // Rejected in Main1.
     CHECK_EQ(duel.enter_main2(), ActionError::WrongPhase);
     CHECK(duel.phase() == Phase::Main1);
@@ -536,7 +545,9 @@ TEST(enter_main2_is_legal_only_from_battle_and_the_turn_ends_from_main2) {
     // normal summon. Monster set is pinned in the flip-in-Main2 test
     // (only one normal summon/set per turn).
     CHECK_EQ(duel.activate_hand_spell(2), ActionError::NoEffect);
-    CHECK_EQ(duel.player(0).hand.size(), 5u);  // rejected activation frees nothing
+    // 6 = the 5-card opening hand + the draw of the turn reached above,
+    // minus the summoned 9001: the rejected activation frees nothing.
+    CHECK_EQ(duel.player(0).hand.size(), 6u);
     CHECK_EQ(duel.normal_summon(0, Position::Attack, {}), ActionError::None);
     // end_turn from Main2 works and hands over to the opponent's Main1.
     CHECK_EQ(duel.end_turn(), ActionError::None);

@@ -1,5 +1,7 @@
 package com.reaprojects.poc.engine
 
+import com.reaprojects.poc.data.CatalogCard
+import com.reaprojects.poc.ui.PopupPresenter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -152,6 +154,50 @@ class DuelStateParseTest {
         assertEquals("self", w.kind)
         assertEquals(47, w.card)
         assertEquals(emptyList<Int>(), w.zones)
+    }
+
+    @Test
+    fun `S23 response window parses kind zones and hand candidate cards`() {
+        // A response window (Magic Jammer / Seven Tools) carries the
+        // responder's HAND candidates: `zones` = hand indices, `cards` =
+        // their ids (poc_jni.cpp serializes both for kind "response").
+        val response = sample.replace(
+            Regex("\"window\":\\{[^}]*\\}"),
+            "\"window\":{\"open\":true,\"owner\":0,\"kind\":\"response\"," +
+                "\"zones\":[1,3],\"cards\":[1029,1029]}",
+        )
+        val w = DuelState.parse(response).window
+        assertTrue(w.open)
+        assertEquals("response", w.kind)
+        assertEquals(listOf(1, 3), w.zones)
+        assertEquals(listOf(1029, 1029), w.cards)
+        // A producer without the key (every older window kind) parses as no candidates.
+        assertEquals(emptyList<Int>(), DuelState.parse(sample).window.cards)
+    }
+
+    @Test
+    fun `hand_activatable false under a monster id parses and never gates the monster popup`() {
+        // A1 contract: hand_activatable is the per-hand-card ACTIVATION
+        // gate (spells); a false under a MONSTER id must parse without
+        // greying the monster popup, which is gated by canAct alone.
+        val withMonsterFlag = sample
+            .replace("\"hand\":[[1010,335],[336]]", "\"hand\":[[7,1010],[336]]")
+            .replace("\"end_turn\":true}", "\"end_turn\":true,\"hand_activatable\":[false,true]}")
+        val s = DuelState.parse(withMonsterFlag)
+        assertEquals(listOf(false, true), s.canAct.handActivatable)
+        val monster = CatalogCard(
+            id = 7, name = "Gemini Elf", attribute = "Dark", level = 4,
+            typeCode = "Monster", subType = "Normal", atk = 2050, def = 1500,
+        )
+        val items = PopupPresenter.forHandCard(
+            monster,
+            CanAct(summon = true, setMonster = true, handActivatable = listOf(false)),
+        )
+        assertEquals(
+            listOf(PopupPresenter.ACTION_SUMMON, PopupPresenter.ACTION_SET_MONSTER),
+            items.map { it.id },
+        )
+        assertTrue(items.all { it.enabled })
     }
 
     @Test

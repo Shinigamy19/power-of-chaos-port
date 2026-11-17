@@ -38,7 +38,10 @@
 //  "control_changes":[{"seq":n,"from":0|1,"to":0|1,"id":n}],  // T123: a
 //                                                  // monster changed side
 //  "can_act":{"summon","set_monster","set_st","activate_spell",
-//             "enter_battle","attack","change_pos","end_turn"}
+//             "enter_battle","attack","change_pos","end_turn",
+//             "attack_locked"}                        // every attack is
+//             // refused this turn: Swords/continuous attack lock or the
+//             // opener's first turn; the popup greys "Atacar" for it
 // }
 // can_act is computed for seat 0 (the human) while it is their turn with
 // no trigger window open. change_pos is ALSO true for a face-down monster
@@ -295,6 +298,7 @@ struct CanAct {
     bool attack = false;
     bool change_pos = false;
     bool end_turn = false;
+    bool attack_locked = false;
 };
 
 CanAct compute_can_act(const Duel &duel, int seat) {
@@ -356,6 +360,10 @@ CanAct compute_can_act(const Duel &duel, int seat) {
     out.activate_spell = main_phase && hand_spell;
     out.enter_battle = phase == Phase::Main1;
     out.attack = phase == Phase::Battle && has_face_up_attacker;
+    // The two gates of Duel::attack that are TURN-global, not per monster:
+    // the Swords-style attack lock and the opener's first turn. The UI must
+    // not offer an attack the engine answers with AttackLocked.
+    out.attack_locked = duel.attack_locked_turns(seat) > 0 || duel.opening_turn();
     out.change_pos = main_phase && has_changeable;
     out.end_turn = main_phase || phase == Phase::Battle;
     return out;
@@ -755,26 +763,55 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
             case poc::duel::EffectTiming::OnDestroyedSelf: kind = "self"; break;
             // A flip effect waiting for its owner to pick the target.
             case poc::duel::EffectTiming::OnFlipSelf: kind = "flip"; break;
+            // S23: the response window (Magic Jammer / Seven Tools) - its
+            // candidates are HAND cards, serialized below as hand indices.
+            case poc::duel::EffectTiming::ResponseWindow: kind = "response"; break;
             default: break;
         }
         json += "\"open\":true,\"owner\":" + std::to_string(window->owner == viewer ? 0 : 1) +
                 ",\"kind\":\"" + kind + "\",\"card\":" +
                 std::to_string(window->timing == poc::duel::EffectTiming::OnFlipSelf
                                    ? window->flip_card_id
-                                   : window->self_card_id) +
-                ",\"zones\":[";
-        // A trap set this turn is a candidate for the engine but cannot be
-        // activated yet (TrapJustSet): do not offer it, or the player gets a
-        // window it cannot answer. With no zone left the host closes it.
-        bool first_zone = true;
-        for (const int zone : duel.pending_triggers()) {
-            const auto &slot = duel.player(window->owner).spell_trap_zones[zone];
-            if (slot.has_value() && slot->set_this_turn) continue;
-            if (!first_zone) json += ",";
-            first_zone = false;
-            json += std::to_string(zone);
+                                   : window->self_card_id);
+        if (window->timing == poc::duel::EffectTiming::ResponseWindow) {
+            // S23: the responder's candidates as HAND indices plus their
+            // card ids (never set zones - a response is answered from the
+            // hand). The ids follow the hand row's masking rule: the OTHER
+            // seat sees 0s (LAN parity; single-player never reads them,
+            // the popup only shows for the window's own owner).
+            const std::vector<int> counters = duel.pending_response_cards();
+            const auto &hand = duel.player(window->owner).hand;
+            json += ",\"zones\":[";
+            for (std::size_t i = 0; i < counters.size(); ++i) {
+                if (i > 0) json += ",";
+                json += std::to_string(counters[i]);
+            }
+            json += "],\"cards\":[";
+            for (std::size_t i = 0; i < counters.size(); ++i) {
+                if (i > 0) json += ",";
+                const int index = counters[i];
+                const bool visible = window->owner == viewer && index >= 0 &&
+                                     index < static_cast<int>(hand.size());
+                json += std::to_string(visible
+                                           ? hand[static_cast<std::size_t>(index)].id
+                                           : 0);
+            }
+            json += "]}";
+        } else {
+            json += ",\"zones\":[";
+            // A trap set this turn is a candidate for the engine but cannot be
+            // activated yet (TrapJustSet): do not offer it, or the player gets a
+            // window it cannot answer. With no zone left the host closes it.
+            bool first_zone = true;
+            for (const int zone : duel.pending_triggers()) {
+                const auto &slot = duel.player(window->owner).spell_trap_zones[zone];
+                if (slot.has_value() && slot->set_this_turn) continue;
+                if (!first_zone) json += ",";
+                first_zone = false;
+                json += std::to_string(zone);
+            }
+            json += "]}";
         }
-        json += "]}";
     } else {
         json += "\"open\":false,\"owner\":-1,\"kind\":\"none\",\"zones\":[]}";
     }
@@ -824,7 +861,8 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
             ",\"enter_battle\":" + (can.enter_battle ? "true" : "false") +
             ",\"attack\":" + (can.attack ? "true" : "false") +
             ",\"change_pos\":" + (can.change_pos ? "true" : "false") +
-            ",\"end_turn\":" + (can.end_turn ? "true" : "false");
+            ",\"end_turn\":" + (can.end_turn ? "true" : "false") +
+            ",\"attack_locked\":" + (can.attack_locked ? "true" : "false");
     // Per hand card: does the original's activation precondition hold right
     // now (Dark Hole needs a monster, Raigeki an opponent monster...)? The UI
     // greys "Activar" for the ones that do not.
@@ -968,6 +1006,11 @@ Java_com_reaprojects_poc_engine_NativeEngine_action(JNIEnv *env, jobject /* this
     } else if (k == "activate_self") {
         // T120: the window owner activates the queued destroyed-card effect.
         error = duel.activate_self_trigger(static_cast<int>(b));  // b = chosen target (summon locks)
+    } else if (k == "activate_response") {
+        // S23: answer the response window with the counter at hand slot `a`;
+        // `b` is Magic Jammer's chosen discard (-1 = random, the AI path;
+        // Seven Tools ignores it and pays 1000 LP).
+        error = duel.activate_response(static_cast<std::size_t>(a), static_cast<int>(b));
     } else if (k == "activate_monster") {
         // A face-up monster's field effect (a = own zone, b = 1 + mask of the monsters offered).
         error = duel.activate_monster_effect(a, static_cast<int>(b));

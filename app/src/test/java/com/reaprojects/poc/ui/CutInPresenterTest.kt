@@ -654,4 +654,21 @@ class CutInPresenterTest {
         now += 5_000
         assertNull("another spell has no voice", p.onEvent(PocEvent.CardActivated(1, 9999, "spell", -1)))
     }
+
+    @Test
+    fun `the human activating Swords of Revealing Light plays the activate scene too`() {
+        // Handler 0x401ca0 raises the activate scene for card 347 (user report:
+        // the scene never appeared when the human cast Swords); a plain human
+        // spell keeps the rival's reaction_o1 bust.
+        val p = reactions()
+        val swords = p.onEvent(PocEvent.CardActivated(0, 347, "spell", -1))
+        assertNotNull(swords)
+        assertEquals("yugi/gofu", swords!!.scene!!.key)
+        assertEquals(CutInPresenter.REACTION_MS, swords.durationMs)
+        now += 5_000
+        assertEquals(
+            "yugi/reaction_o1",
+            p.onEvent(PocEvent.CardActivated(0, 5, "spell", -1))!!.scene!!.key,
+        )
+    }
 }

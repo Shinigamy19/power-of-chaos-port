@@ -247,6 +247,14 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private var tributeNeeded = -1       // >= 0 while choosing tributes
     private var tributeAction = ""       // KIND_SUMMON or KIND_SET_MONSTER
     private var attackMode = false
+    /**
+     * S23 (L188): Magic Jammer's discard step. While a response window is
+     * waiting and the human pressed Activar, this holds the counter's HAND
+     * index; the next hand tap names the ONE card that pays the cost
+     * (the original posts request 0xf0a1 with no card id - the selection is
+     * the UI's, S23.2). Cleared when the pick is sent or the window closes.
+     */
+    private var responseCounterIndex = -1
     // One-tap battle entry (bug fixed on device, L24): ATACAR/Atacar in
     // Main1 enters the Battle phase first, then this flag drops straight
     // into attack mode when the refreshed battle-phase state arrives.
@@ -343,7 +351,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             val ref = DuelFrame.hitZone(fx, fy)
             if (ref != null && ref.player == 0 && ref.monsterRow) {
                 val monster = st.mon[0].getOrNull(ref.zone)
-                if (monster != null && !monster.down && (st.canAct.attack || st.canAct.enterBattle)) return "atk"
+                if (monster != null && PopupPresenter.canAttackWith(monster, st.canAct)) return "atk"
             }
         }
         return null
@@ -422,7 +430,6 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         }
     }
     private lateinit var hintBar: TextView
-    private lateinit var opponentOverlay: TextView
     private lateinit var muteButton: TextView
 
     private var currentPopup: View? = null
@@ -979,17 +986,6 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         // original reference) and is removed; taps route through
         // frameContainer -> onEmptyTap -> onPillTap.
 
-        opponentOverlay = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            setBackgroundColor(0x99000000.toInt())
-            textSize = 24f
-            gravity = Gravity.CENTER
-            text = "Turno del oponente..."
-            visibility = View.GONE
-        }
-        lockAspect(opponentOverlay)
-        frameContainer.addView(opponentOverlay, frameLayout(160f, 270f, 480f, 60f))
-
         // Cut-in overlay (T11f/S11.3): bust art + floating damage number.
         // Added BELOW the popup host (z-order rule: the interactive popup
         // host sits ABOVE the non-blocking cut-in) and it is never
@@ -1487,6 +1483,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 controller.activateSet(item.id.substringAfterLast(':').toInt())
             } else if (item.id.startsWith("${PopupPresenter.ACTION_ACTIVATE_TRAP}:")) {
                 activateTrapFromWindow(item.id.substringAfterLast(':').toInt())
+            } else if (item.id.startsWith("${PopupPresenter.ACTION_ACTIVATE_RESPONSE}:")) {
+                activateResponseFromWindow(item.id.substringAfterLast(':').toInt())
             } else if (RevivePresenter.parsePick(item.id) != null) {
                 // Monster Reborn, step 2: the position of the picked monster.
                 val (index, side) = RevivePresenter.parsePick(item.id)!!
@@ -1681,6 +1679,40 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val (zone, index) = RescuePickPresenter.parse(id) ?: return false
         controller.activateMonster(zone, RescuePickPresenter.choice(index))
         return true
+    }
+
+    /**
+     * S23 (L188): "Activar" on a response window. Seven Tools of the Bandit
+     * pays its 1000 LP at activation, so it answers at once; Magic Jammer
+     * costs a CHOSEN discard, so the human first picks the hand card that
+     * pays it (S23.2 - the original's request 0xf0a1 carries no card id).
+     */
+    private fun activateResponseFromWindow(counterIndex: Int) {
+        // B1: hard stop for a session without the response intent (the LAN
+        // DuelSession implementations). The popup already withholds Activar
+        // there, so this guard is what keeps the Jammer discard-mode arming
+        // from ever engaging on such a session - its later hand tap would
+        // otherwise be swallowed by an early return.
+        if (controller !is DuelController) return
+        val st = state ?: return
+        val position = st.window.zones.indexOf(counterIndex)
+        val id = st.window.cards.getOrNull(position) ?: return
+        if (id == MAGIC_JAMMER_ID) {
+            responseCounterIndex = counterIndex
+            dismissPopup()
+            refreshHint()
+        } else {
+            activateResponse(counterIndex, -1)
+        }
+    }
+
+    /**
+     * The single-player response intent. [DuelSession] (the LAN surface) is
+     * out of S23 scope and carries no such call, so other sessions keep the
+     * Omitir decline only - see the comment on DuelController.activateResponse.
+     */
+    private fun activateResponse(counterIndex: Int, discardIndex: Int) {
+        (controller as? DuelController)?.activateResponse(counterIndex, discardIndex)
     }
 
     /** "Activar" in a summon/destroyed trigger window; Invitation to a Dark Sleep designates a target. */
@@ -2070,8 +2102,18 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 }
             }
             attackMode && player == 0 && monsterRow -> {
-                // L67c: shared arming rule (attacker + Directo on empty).
-                armAttackMode(zone)
+                // L67c: shared arming rule (attacker + Directo on empty). Only a
+                // monster that can attack right now re-arms the attacker; an empty
+                // or illegal zone keeps the current arm - arming it anyway made
+                // the target tap answer InvalidTarget / CannotAttack* (no sword,
+                // toast) behind a silently armed battle FX.
+                val own = state.mon[0].getOrNull(zone)
+                if (own != null && PopupPresenter.canAttackWith(own, state.canAct)) {
+                    armAttackMode(zone)
+                } else {
+                    refreshHint()
+                    refreshField()
+                }
             }
             attackMode && player == 1 && monsterRow && attackFromZone >= 0 -> {
                 val victim = state.mon[1].getOrNull(zone)
@@ -2117,6 +2159,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 if (!state.window.open) {
                     val items = PopupPresenter.forOwnMonster(
                         state.canAct,
+                        state.mon[0].getOrNull(zone),
                         activatable = zone in state.canAct.monsterActivatable,
                     )
                     if (items.isNotEmpty()) {
@@ -2140,6 +2183,16 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private fun selectHand(index: Int) {
         if (demoMode) return  // no human input during auto-play
         val state = state ?: return
+        // S23.2: Magic Jammer's cost pick - while the discard step is armed
+        // the tap names the ONE hand card that pays for the counter instead
+        // of opening the hand popup.
+        if (responseCounterIndex >= 0) {
+            val counter = responseCounterIndex
+            responseCounterIndex = -1
+            refreshHint()
+            activateResponse(counter, index)
+            return
+        }
         // S21.6: during a fusion the tap PICKS a material instead of opening
         // the normal card popup.
         val fusion = fusionSelection
@@ -2331,6 +2384,19 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val items = if (state.window.kind == DuelController.KIND_SELF_WINDOW) {
             // T120: destroyed-card trigger (Sangan, Witch): name the card.
             PopupPresenter.forSelfWindow(catalogById[state.window.card]?.name ?: "Efecto")
+        } else if (state.window.kind == DuelController.KIND_RESPONSE_WINDOW) {
+            // S23: the candidates are HAND indices with their ids (never
+            // set zones); each Activar names its own counter. B1: only the
+            // single-player controller carries the response intent, so any
+            // other session (LAN) is offered the decline alone instead of
+            // an Activar that would silently no-op.
+            PopupPresenter.forResponseWindow(
+                state.window.zones,
+                state.window.cards,
+                answerable = controller is DuelController,
+            ) { id ->
+                catalogById[id]?.name ?: "Carta"
+            }
         } else {
             PopupPresenter.forWindow(state.window.zones) { zone ->
                 state.st[0].getOrNull(zone)?.let { catalogById[it.id]?.name } ?: "Trampa"
@@ -2496,7 +2562,6 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         }
         if (lpMe.lp == state.lp[0]) orbMe.lp = state.lp[0]
         if (lpOpp.lp == state.lp[1]) orbOpp.lp = state.lp[1]
-        opponentOverlay.visibility = if (state.current == 1 && !state.over) View.VISIBLE else View.GONE
         renderPhasePills(state)
         renderBanner(state)
         renderTurnChange(state)
@@ -2522,6 +2587,11 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         }
         if (!(state.window.open && state.window.kind == KIND_SUMMON_WINDOW)) {
             summonPrompt = false
+        }
+        if (!(state.window.open && state.window.kind == DuelController.KIND_RESPONSE_WINDOW)) {
+            // S23: the discard step dies with its window (a decline, a
+            // negation or a LAN peer answer all land here).
+            responseCounterIndex = -1
         }
         pickRequest?.let { pick ->
             val stale = if (pick.windowBound) !state.window.open else state.current != 0 || state.over
@@ -2779,6 +2849,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             "activate_monster" -> controller.activateMonster(a, b)
             "flip_target" -> controller.chooseFlipTarget(a)
             "resolve_window" -> controller.resolveWindow()
+            // S23: the recorded response answer (a counter hand index, b the
+            // Jammer discard) - without this branch a replay would stall on
+            // the open response window.
+            "activate_response" -> activateResponse(a, b)
             "end_turn" -> controller.endTurn()
             "fusion_summon" -> {
                 // parts: fusion_summon result 0:idx 1:idx ...
@@ -3877,6 +3951,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             attackMode && attackFromZone < 0 -> "Toca tu monstruo para atacar."
             attackMode -> "Toca el monstruo enemigo objetivo."
             changeMode -> "Toca tu monstruo para cambiar su posición."
+            responseCounterIndex >= 0 ->
+                "Magic Jammer: toca una carta de tu mano para descartarla."
             else -> null
         }
         if (text == null) {
@@ -3989,6 +4065,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         const val EXTRA_AI_LEVEL = "ai_level"
         private const val KIND_SUMMON_WINDOW = "summon"
         private const val ACTION_ACTIVATE_SET = "act_set"
+        /** S23: Magic Jammer (1029) is the only counter whose cost is a chosen discard. */
+        private const val MAGIC_JAMMER_ID = 1029
         const val EXTRA_FULL_DECK = "full_deck"
 
         /**

@@ -172,29 +172,32 @@ class CutInPresenter(
         val hasActivationLog = events.any { it is PocEvent.CardActivated }
         for (event in events) {
             when (event) {
-                is PocEvent.CardActivated -> if (originalReactions && event.side == 0) {
-                    when (event.kind) {
-                        "spell" -> others += opponentReaction(0)
-                        "trap" -> others += opponentReaction(1)
-                        else -> Unit
-                    }
-                } else if (originalReactions && event.side == 1 && (event.kind == "spell" || event.kind == "trap")) {
-                    // The rival's own activation: Swords of Revealing Light raises the `activate` scene, the
-                    // other cards only a voice line (exe handlers 0x401ca0 / 0x401e00).
-                    if (event.cardId == SWORDS_OF_REVEALING_LIGHT) {
-                        val scene = CutInScenes.activate(game)
-                        if (scene != null) {
-                            others += Candidate(
-                                artPath = scene.primaryPath,
-                                scene = scene,
-                                text = null,
-                                durationMs = REACTION_MS,
-                                detailCardId = null,
-                                summon = false,
-                            )
+                is PocEvent.CardActivated -> if (originalReactions && (event.kind == "spell" || event.kind == "trap")) {
+                    // Swords of Revealing Light raises the `activate` scene for EITHER
+                    // seat's own activation (exe handler 0x401ca0, card-based rule; the
+                    // human's cast used to fall into reaction_o1 and the scene never
+                    // showed - user report). The other cards keep the seat split: the
+                    // rival reacts to the human's plays (o1/o2), the rival's own
+                    // activations are voice only (handlers 0x401ca0 / 0x401e00).
+                    when {
+                        event.cardId == SWORDS_OF_REVEALING_LIGHT -> {
+                            val scene = CutInScenes.activate(game)
+                            if (scene != null) {
+                                others += Candidate(
+                                    artPath = scene.primaryPath,
+                                    scene = scene,
+                                    text = null,
+                                    durationMs = REACTION_MS,
+                                    detailCardId = null,
+                                    summon = false,
+                                )
+                            }
                         }
-                    } else {
-                        rivalActivationVoice(event.cardId, event.kind == "trap")?.let { voice ->
+                        event.side == 0 -> when (event.kind) {
+                            "spell" -> others += opponentReaction(0)
+                            else -> others += opponentReaction(1)  // trap
+                        }
+                        else -> rivalActivationVoice(event.cardId, event.kind == "trap")?.let { voice ->
                             others += Candidate(
                                 artPath = null,
                                 scene = null,

@@ -775,6 +775,37 @@ int DuelAI::respond_window(Duel &duel) {
         return actions;
     }
 
+    // S23 (L188): response window (Magic Jammer / Seven Tools). The exe
+    // calls the same card handler as its decision with NO want-gate in the
+    // reachable snippets, so the evidenced behavior is "the AI counters
+    // whenever the preconditions hold" - no level gate (odd/analysis/
+    // duel-effects-re.md, "AI side": the function containing 0x5787a0 was
+    // not read from its entry, so an upstream level/strategic gate cannot
+    // be excluded yet - declared debt in S23.4). The window only opens
+    // while a counter is held and its precondition passed, so a non-empty
+    // candidate list always means "counter". ASSUMPTION (S23.4): the card
+    // Jammer discards is picked at random (activate_response(-1)).
+    if (info->timing == EffectTiming::ResponseWindow) {
+        const std::vector<int> counters = duel.pending_response_cards();
+        if (!counters.empty()) {
+            const ActionError error = duel.activate_response(
+                static_cast<std::size_t>(counters.front()), -1);
+            note(error);
+            ++actions;
+            if (error != ActionError::None && duel.trigger_window_open()) {
+                note(duel.resolve_trigger_window());  // defensive close
+                ++actions;
+            }
+        } else {
+            // Defensive: a response window with no candidate cannot happen
+            // (the window only opens while one is held); decline instead of
+            // deadlocking.
+            note(duel.resolve_trigger_window());
+            ++actions;
+        }
+        return actions;
+    }
+
     // First activatable candidate whose per-CARD gate passes:
     // pending_triggers already matches the window timing, so only the
     // set-this-turn rule (TrapJustSet) and the card's own heuristic can

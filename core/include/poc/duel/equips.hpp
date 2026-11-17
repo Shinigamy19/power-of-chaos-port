@@ -12,14 +12,33 @@ namespace poc::duel {
 // accepts any FACE-UP monster of EITHER field that matches. The values equal
 // the cards' own text.
 //
+// How the points are computed. `Static` reads them from EquipRule; the other
+// three are recomputed from the live state every time Duel::recompute_equips
+// runs, exactly like FUN_00546bd3 does in the original (the dispatch there
+// sends 656 / 1449 / 1450 to their own branch instead of FUN_005460a0).
+enum class EquipBonus : std::uint8_t {
+    Static,             // a fixed amount, read from FUN_005460a0
+    PerFaceUpMonster,   // United We Stand 1449: +800 per own face-up monster
+                        // (FUN_005431f0 with (side, 1, 0), side = the equip's)
+    PerSpellTrapZone,   // Mage Power 1450: +500 per occupied Spell/Trap Zone of
+                        // the equip's side plus its Field Zone (FUN_00543480)
+    Megamorph,          // 656: the host's ATK becomes double / half of its
+                        // printed ATK by the LIFE POINTS comparison
+                        // (FUN_00546bf1: FUN_00445810, FUN_0053fbd0)
+};
+
 // Not ported (an OPTIONAL clause when the card goes to the graveyard, or
-// special logic): Axe of Despair 303, Horn of Light 312, Malevolent Nuzzler 320,
-// Cocoon of Evolution 71, Magical
-// Labyrinth 651, Megamorph 656, Metalmorph 657, 7 Completed 962, Germ Infection
-// 1046, Paralyzing Potion 1047, Ring of Magnetism 1058, Stim-Pack 1060, Sword
-// of Dragon's Soul 1182, Fairy Meteor Crush 1313, Mask of the Accursed 1419,
-// Mask of Brutality 1420, Lightning Blade 1422, United We Stand 1449, Mage
-// Power 1450, Cyclon Laser 1540, Ekibyo Drakmord 1548, Dragonic Attack 1550.
+// special logic): Cocoon of Evolution 71 (its stats are FORCED, not added:
+// FUN_00546eb4 sets 0 / 2000 on the host), Magical Labyrinth 651, Metalmorph
+// 657 (a TRAP that equips: the port only places equips from the hand),
+// Scroll of Bewitchment 1448 (rewrites the host's attribute), 7 Completed 962,
+// Germ Infection 1046, Paralyzing Potion 1047, Stim-Pack 1060 (needs the
+// per-Standby-Phase counter the original keeps at card+0xa119e2), Fairy Meteor
+// Crush 1313 (no stat change: FUN_00546d9a falls through to the default), Mask
+// of the Accursed 1419, Ekibyo Drakmord 1548, Cyclon Laser 1540 (only equips
+// to Gradius 1339 and no deck carries it), Dragonic Attack 1550 (changes the
+// host's RACE). Beast of Gilfer 1242 is a MONSTER that equips itself from the
+// graveyard, so it never reaches this table.
 // What the card does when it is sent from the field to the graveyard because
 // the monster it equips left (the cards' own text).
 enum class EquipLeave : std::uint8_t {
@@ -32,9 +51,10 @@ struct EquipRule {
     std::uint16_t id;
     int race;       // CardProps::type_code the monster must have, 0 = any
     int attribute;  // CardProps::attribute_raw the monster must have, -1 = any
-    int atk;        // points added to ATK
-    int def;        // points added to DEF
+    int atk;        // points added to ATK (ignored by a dynamic EquipBonus)
+    int def;        // points added to DEF (ignored by a dynamic EquipBonus)
     EquipLeave leave{EquipLeave::None};
+    EquipBonus bonus{EquipBonus::Static};
 };
 
 // The rule of an equip card, or nullptr when `card_id` is not a ported equip.

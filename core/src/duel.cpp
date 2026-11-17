@@ -31,6 +31,24 @@ bool return_first_gy_card_of_kind(PlayerState &state, bool want_trap) {
     return true;
 }
 
+// FUN_00542150: "is this card an Effect Monster?" for Ceasefire's damage count. It answers 0 for
+// every non-monster type code (>= 0x15), 1 when FUN_00541950 returns subtype code 1 (SubType
+// Effect), and otherwise ORs a five-id whitelist (0x4d9/0x2da/0x32c/0x536/0x5f6 =
+// 1241/730/812/1334/1526). See odd/analysis/duel-effects-re.md.
+bool ceasefire_effect_monster(const CardInstance &card) {
+    if (card.props.sub_type == SubType::Effect) return true;
+    switch (card.id) {
+        case 730:   // Relinquished
+        case 812:
+        case 1241:
+        case 1334:  // Thousand-Eyes Restrict
+        case 1526:
+            return true;
+        default:
+            return false;
+    }
+}
+
 }  // namespace
 
 const char *engine_version() {
@@ -98,7 +116,10 @@ void Duel::draw_or_lose(int player, bool check_exodia) {
     }
     state.hand.push_back(state.deck.front());
     state.deck.erase(state.deck.begin());
-    if (continuous_active_for(Continuous::SolemnWishes, player)) state.life_points += 500;
+    if (continuous_active_for(Continuous::SolemnWishes, player)) {
+        state.life_points += 500;
+        life_points_changed();  // Megamorph: an LP gain may cross the rival's
+    }
     if (check_exodia && holds_all_exodia(player)) {
         over_ = true;
         winner_ = player;
@@ -370,22 +391,75 @@ void Duel::recompute_equips() {
             slot->equip_def += (def_after - def_before) * 10;
         }
     }
-    for (const auto &side : players_) {
-        for (const auto &slot : side.spell_trap_zones) {
+    // The equips bound to a monster. A fixed rule adds its measured points; the
+    // dynamic ones (their own branch in FUN_00546bd3) are counted from the live
+    // field with the side of the PLAYER OWNING THE EQUIP CARD: the original
+    // passes the side read out of the equip's own zone to FUN_005431f0 /
+    // FUN_00543480, so an equip laid on a rival's monster still counts YOUR
+    // monsters and YOUR zones. Megamorph cannot share this pass - it REPLACES
+    // the ATK instead of adding to it - so it runs after every fixed equip.
+    std::vector<std::array<int, 3>> megamorphs;  // equip side, host side, host zone
+    for (int equip_side = 0; equip_side < 2; ++equip_side) {
+        for (const auto &slot : players_[equip_side].spell_trap_zones) {
             if (!slot.has_value() || slot->bind_kind != 2 || slot->bound_zone < 0) continue;
             const EquipRule *rule = find_equip(slot->id);
             auto &host = players_[slot->bound_side].monster_zones[slot->bound_zone];
             if (rule == nullptr || !host.has_value() || host->face_down) continue;
             if (!equip_accepts(*rule, host->props)) continue;
+            if (rule->bonus == EquipBonus::Megamorph) {
+                megamorphs.push_back({equip_side, slot->bound_side, slot->bound_zone});
+                continue;
+            }
+            int atk = rule->atk;
+            int def = rule->def;
+            if (rule->bonus == EquipBonus::PerFaceUpMonster) {
+                // United We Stand: FUN_005431f0(side, face_up = 1, ...) x800.
+                int face_up = 0;
+                for (const auto &other : players_[equip_side].monster_zones) {
+                    if (other.has_value() && !other->face_down) ++face_up;
+                }
+                atk = def = 800 * face_up;
+            } else if (rule->bonus == EquipBonus::PerSpellTrapZone) {
+                // Mage Power: FUN_00543480(side, 0, 0, 1) counts zones 5..10,
+                // the five Spell/Trap Zones plus the Field Zone (the equip
+                // itself sits in one of them, so it counts too).
+                int zones = players_[equip_side].field_zone.has_value() ? 1 : 0;
+                for (const auto &other : players_[equip_side].spell_trap_zones) {
+                    if (other.has_value()) ++zones;
+                }
+                atk = def = 500 * zones;
+            }
             const int atk_before = static_cast<int>(host->props.atk_stored);
             const int def_before = static_cast<int>(host->props.def_stored);
-            const int atk_after = std::max(0, atk_before + rule->atk / 10);
-            const int def_after = std::max(0, def_before + rule->def / 10);
+            const int atk_after = std::max(0, atk_before + atk / 10);
+            const int def_after = std::max(0, def_before + def / 10);
             host->props.atk_stored = static_cast<std::uint16_t>(atk_after);
             host->props.def_stored = static_cast<std::uint16_t>(def_after);
             host->equip_atk += (atk_after - atk_before) * 10;
             host->equip_def += (def_after - def_before) * 10;
         }
+    }
+    // Megamorph (FUN_00546bf1): the ATK is REPLACED, never increased - double
+    // the printed ATK while the equip's owner trails the rival, half of it
+    // while ahead, untouched at equal LP. The printed ATK is FUN_00445810
+    // (the card's own points, no modifier), so every tracked bonus is taken
+    // off the live value first; the result is stored as this equip's delta so
+    // the next recompute undoes it like any other equip.
+    for (const auto &m : megamorphs) {
+        const int equip_side = m[0];
+        auto &host = players_[m[1]].monster_zones[m[2]];
+        if (!host.has_value() || host->face_down) continue;
+        const int own = players_[equip_side].life_points;
+        const int rival = players_[1 - equip_side].life_points;
+        if (own == rival) continue;  // FUN_00546c4d: equal LP adds nothing
+        const int current = static_cast<int>(host->props.atk_stored) * 10;
+        const int printed = current - host->equip_atk - host->terrain_atk - host->temp_atk;
+        const int target = own < rival ? printed * 2 : (printed + 1) / 2;  // FUN_0053fbd0
+        if (target == current) continue;
+        const int atk_before = static_cast<int>(host->props.atk_stored);
+        const int atk_after = std::max(0, atk_before + (target - current) / 10);
+        host->props.atk_stored = static_cast<std::uint16_t>(atk_after);
+        host->equip_atk += (atk_after - atk_before) * 10;
     }
     // Aqua Chorus: monsters that share a name with another face-up monster on
     // the field (either side) get +500 ATK and DEF.
@@ -486,6 +560,7 @@ bool Duel::pay_hand_play_cost(int player) {
     if (!continuous_active(Continuous::ChainEnergy)) return true;
     if (players_[player].life_points <= 500) return false;  // cannot pay
     players_[player].life_points -= 500;
+    life_points_changed();  // Megamorph: Chain Energy may cross the rival's LP
     return true;
 }
 
@@ -528,6 +603,7 @@ void Duel::standby_effects(int player) {
             slot.reset();
         }
     }
+    life_points_changed();  // Megamorph: the standby costs may cross the rival's LP
 }
 
 void Duel::thorn_discard(int player, int count) {
@@ -643,14 +719,48 @@ ActionError Duel::activate_continuous_trap(int zone) {
     auto &slot = players_[current_].spell_trap_zones[zone];
     const bool gamble = slot.has_value() && slot->id == 1303;
     const bool ceasefire = slot.has_value() && slot->id == 1150;
+    // A set normal trap with a Main-Phase timing (Jar of Greed): it resolves
+    // once and leaves the field, unlike the continuous traps below.
+    const CardEffect *main_trap = nullptr;
+    if (slot.has_value() && effects_ != nullptr) {
+        const CardEffect *effect = effects_->find(slot->id);
+        if (effect != nullptr && effect->timing == EffectTiming::OnMainPhaseTrap &&
+            requirement_met(current_, effect->requirement)) {
+            main_trap = effect;
+        }
+    }
     if (!slot.has_value() || !slot->face_down ||
-        (!is_continuous_trap(slot->id) && !gamble && !ceasefire)) {
+        (!is_continuous_trap(slot->id) && !gamble && !ceasefire &&
+         main_trap == nullptr)) {
         return ActionError::NoEffect;
     }
     if (slot->set_this_turn) return ActionError::TrapJustSet;
+    // S23.1 (L188): the NON-activator may counter this TRAP activation with
+    // Seven Tools of the Bandit (1030) before it resolves. set_activatable
+    // re-checks exactly the readiness this function would apply below
+    // (continuous / Gamble / Ceasefire / main-phase trap + requirement), so
+    // an activation that would be refused never opens a window.
+    if (!response_skip_open_) {
+        const std::vector<int> ready = set_activatable(current_);
+        if (std::find(ready.begin(), ready.end(), zone) != ready.end() &&
+            open_response_window(ResponsePending::Source::ContinuousTrap,
+                                 current_, 0, 0, zone, slot->id, false)) {
+            return ActionError::None;
+        }
+    }
+    if (main_trap != nullptr) {
+        log_activation(current_, slot->id, ActivationKind::Trap, zone);
+        players_[current_].graveyard.push_back(*slot);
+        slot.reset();
+        resolve_effect(current_, *main_trap);
+        recompute_terrain();
+        open_next_self_trigger();
+        return ActionError::None;
+    }
     if (ceasefire) {
         // Ceasefire: flip every face-down monster (Flip effects do not activate), then 500 damage to
-        // the opponent for each Effect Monster on the field. Timing as a Main Phase trap is an assumption.
+        // the opponent for each Effect Monster on the field (FUN_0055deb0 + FUN_005542150).
+        // Timing as a Main Phase trap is an assumption.
         if (!ceasefire_ready()) return ActionError::NoEffect;
         log_activation(current_, 1150, ActivationKind::Trap, zone);
         players_[current_].graveyard.push_back(*slot);
@@ -659,7 +769,7 @@ ActionError Duel::activate_continuous_trap(int zone) {
         int effect_monsters = 0;
         for (const auto &side : players_) {
             for (const auto &monster : side.monster_zones) {
-                if (monster.has_value() && monster->props.sub_type == SubType::Effect) ++effect_monsters;
+                if (monster.has_value() && ceasefire_effect_monster(*monster)) ++effect_monsters;
             }
         }
         players_[1 - current_].life_points -= 500 * effect_monsters;
@@ -694,9 +804,16 @@ std::vector<int> Duel::set_activatable(int player) const {
     if (phase_ != Phase::Main1 && phase_ != Phase::Main2) return zones;
     for (int z = 0; z < 5; ++z) {
         const auto &slot = players_[player].spell_trap_zones[z];
-        if (slot.has_value() && slot->face_down && !slot->set_this_turn &&
-            (is_continuous_trap(slot->id) || (slot->id == 1303 && gamble_ready(player)) ||
-             (slot->id == 1150 && ceasefire_ready()))) {
+        if (!slot.has_value() || !slot->face_down || slot->set_this_turn) continue;
+        bool main_trap = false;
+        if (effects_ != nullptr) {
+            const CardEffect *effect = effects_->find(slot->id);
+            main_trap = effect != nullptr &&
+                        effect->timing == EffectTiming::OnMainPhaseTrap &&
+                        requirement_met(player, effect->requirement);
+        }
+        if (is_continuous_trap(slot->id) || (slot->id == 1303 && gamble_ready(player)) ||
+            (slot->id == 1150 && ceasefire_ready()) || main_trap) {
             zones.push_back(z);
         }
     }
@@ -849,6 +966,11 @@ ActionError Duel::enter_battle() {
     if (over_) return ActionError::DuelOver;
     if (window_.open) return ActionError::WindowOpen;
     if (phase_ != Phase::Main1) return ActionError::WrongPhase;
+    // The opener has NO Battle Phase at all in the original (user report:
+    // "en el primer turno me dejo pasar al battle phase y eso en el original
+    // no pasa"). The PHASE itself is refused, not only the attacks - attack()
+    // keeps its own opening_turn_ gate as a second net.
+    if (opening_turn_) return ActionError::AttackLocked;
     phase_ = Phase::Battle;
     return ActionError::None;
 }
@@ -987,6 +1109,7 @@ ActionError Duel::set_spell_trap(std::size_t hand_index) {
     placed.bind_kind = 0;         // a card back from the field carries no binding
     placed.bound_side = placed.bound_zone = -1;
     state.spell_trap_zones[empty_zone] = placed;
+    recompute_terrain();  // Mage Power counts the newly occupied zone
     return ActionError::None;
 }
 
@@ -1117,6 +1240,16 @@ void Duel::check_life_points(int player) {
         over_ = true;
         winner_ = 1 - player;
     }
+    life_points_changed();  // Megamorph re-reads the LP comparison (idempotent)
+}
+
+void Duel::life_points_changed() {
+    // Megamorph (FUN_00546bf1) reads the LIFE POINTS comparison while the
+    // stats are rebuilt, so a change of LP has to rebuild them: the monster
+    // it equips flips between double and half of its printed ATK the moment
+    // the two players cross. The rebuild undoes and reapplies everything it
+    // tracks, so calling it with nothing changed is a no-op.
+    recompute_equips();
 }
 
 // --- T4b: effects and trigger windows ---
@@ -1413,12 +1546,22 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 if (best >= 0) destroy_monster(side, best);  // normal funnel
                 break;
             }
+            case OpKind::PayLife: {
+                // The activation cost, paid BEFORE the rest of the effect
+                // (Premature Burial: the precondition already proved the
+                // controller can pay). check_life_points also rebuilds the
+                // stats, because Megamorph reads the LP comparison.
+                players_[owner].life_points -= op.param;
+                check_life_points(owner);
+                break;
+            }
             case OpKind::GainLife: {
                 for (int p2 = 0; p2 < 2; ++p2) {
                     const bool hit = op.target == EffectTarget::Both ||
                                      (op.target == EffectTarget::Opponent ? p2 != owner : p2 == owner);
                     if (hit) players_[p2].life_points += op.param;
                 }
+                life_points_changed();  // Megamorph: a gain may cross the rival's LP
                 break;
             }
             case OpKind::DealDamage: {
@@ -2160,13 +2303,22 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
             }
         }
     }
+    // An effect may have moved MONSTERS around (a revive, a stolen monster, a
+    // destruction) or changed the LIFE POINTS, and both feed the dynamic
+    // equips: United We Stand and Mage Power count the field, Megamorph the LP.
+    // Rebuilding is idempotent, and the ops that changed LP already did it.
+    if (!over_) recompute_equips();
     return revived_zone;
 }
 
 bool Duel::ceasefire_ready() const {
+    // FUN_00554010 (the Ceasefire activation precondition in Yugi_Pc.exe) returns 1 only when a
+    // monster on either side is FACE-DOWN: it needs a non-zero zone id AND (flags & 2) == 0, where
+    // bit 2 of the zone flags marks FACE-UP (see FUN_005431f0), so a cleared bit is face-down. A
+    // field of only face-up monsters cannot activate Ceasefire.
     for (const auto &side : players_) {
         for (const auto &slot : side.monster_zones) {
-            if (slot.has_value()) return true;
+            if (slot.has_value() && slot->face_down) return true;
         }
     }
     return false;
@@ -2269,6 +2421,17 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
         return ActionError::None;
     }
     if (!card.props.is_spell()) return ActionError::InvalidCardType;
+    // S23.1 (L188): the NON-activator may counter this SPELL activation with
+    // Magic Jammer (1029) before it resolves. The port resolves synchronously
+    // below, so the response window is the interruption point: opening it
+    // defers the whole activation (a decline re-runs it, an acceptance
+    // negates it). Reaching this line means the spirit special-summon branch
+    // did not apply, so the pending card really is a SPELL (type 0x16).
+    if (!response_skip_open_ && hand_spell_pending_ok(hand_index) &&
+        open_response_window(ResponsePending::Source::HandSpell, current_,
+                             hand_index, choice, -1, card.id, true)) {
+        return ActionError::None;
+    }
     if (is_field_spell(card.id)) {
         // A field spell goes face-up into the player's field zone; a card
         // already there is replaced (it goes to the graveyard). Its effect
@@ -2567,6 +2730,19 @@ bool Duel::requirement_met(int player, const EffectRequirement &req) const {
         }
         if (up < req.opp_face_up_monsters) return false;
     }
+    if (req.own_lp_min > 0 && players_[player].life_points < req.own_lp_min) return false;
+    if (req.opp_face_down_cards > 0) {
+        const PlayerState &rival = players_[other];
+        int down = 0;
+        for (const auto &slot : rival.monster_zones) {
+            if (slot.has_value() && slot->face_down) ++down;
+        }
+        for (const auto &slot : rival.spell_trap_zones) {
+            if (slot.has_value() && slot->face_down) ++down;
+        }
+        if (rival.field_zone.has_value() && rival.field_zone->face_down) ++down;
+        if (down < req.opp_face_down_cards) return false;
+    }
     if (req.forbid_field_card != 0) {
         for (int side = 0; side < 2; ++side) {
             for (const auto &slot : players_[side].monster_zones) {
@@ -2723,7 +2899,13 @@ bool Duel::can_activate_effect(int player, std::uint16_t card_id) const {
     if (effects_ == nullptr) return true;
     const CardEffect *effect = effects_->find(card_id);
     if (effect == nullptr) return true;
-    return requirement_met(player, effect->requirement);
+    // S23: a PLAIN card resolves only through an Ignition entry -
+    // activate_hand_spell refuses every other timing with NoEffect, so an
+    // "Activar" offered for a ResponseWindow row (1029/1030) would always
+    // be rejected. (Branch cards - spirits, rituals, equips, placed spells -
+    // never reach this lookup.)
+    return effect->timing == EffectTiming::Ignition &&
+           requirement_met(player, effect->requirement);
 }
 
 std::vector<int> Duel::pending_triggers() const {
@@ -2742,11 +2924,268 @@ std::vector<int> Duel::pending_triggers() const {
     return zones;
 }
 
+// --------------------------------------------------- S23 (L188): response window
+// Magic Jammer (1029) / Seven Tools of the Bandit (1030). Every rule below
+// traces to odd/analysis/duel-effects-re.md, "Response window for Magic
+// Jammer (1029) / Seven Tools of the Bandit (1030) - 2026-11-17":
+// id -> handler rows 1029 = [0x55aa80 | pre 0x553490 | cost 0x5515a0],
+// 1030 = [0x55aa80 | pre 0x553520 | cost 0x551390]; pending type 0x16 =
+// SPELL, 0x15 = TRAP (confirmed against the port's own cards.py).
+constexpr std::uint16_t kMagicJammer = 1029;
+constexpr std::uint16_t kSevenTools = 1030;
+// The pending activation Jammer can never answer (0x401a70(id) != 0x603).
+constexpr std::uint16_t kSpiritualism = 1539;
+
+bool Duel::hand_spell_pending_ok(std::size_t hand_index) const {
+    const PlayerState &state = players_[current_];
+    if (hand_index >= state.hand.size()) return false;
+    const CardInstance &card = state.hand[hand_index];
+    // Only a SPELL activation is pending for Jammer (type 0x16). The spirit
+    // special-summon branch runs earlier in activate_hand_spell and never
+    // reaches the response check; this re-check is defensive.
+    if (!card.props.is_spell()) return false;
+    // Chain Energy refuses the whole activation (pay_hand_play_cost), so it
+    // must not open a window either.
+    if (continuous_active(Continuous::ChainEnergy) && state.life_points <= 500) {
+        return false;
+    }
+    // Reuse the public precondition query for the branch gates (equip /
+    // ritual / continuous targets, EffectRequirement)...
+    if (!can_activate_effect(current_, card.id)) return false;
+    // ...plus the one case it intentionally does not cover: a PLAIN spell
+    // needs a table entry with Ignition timing (activate_hand_spell returns
+    // NoEffect without it; can_activate_effect returns true for unknown
+    // cards on purpose - it drives the UI grey-out).
+    const bool placed = is_field_spell(card.id) || find_equip(card.id) != nullptr ||
+                        find_ritual(card.id) != nullptr || is_continuous_spell(card.id);
+    if (!placed) {
+        const CardEffect *effect = effects_ != nullptr ? effects_->find(card.id) : nullptr;
+        if (effect == nullptr || effect->timing != EffectTiming::Ignition) return false;
+    }
+    // ASSUMPTION (documented): per-choice target codes (equip pick, revive
+    // slot, boost zone) are validated by the branch itself when the deferred
+    // activation resumes. The window opens on the card-level gates - the RE
+    // calls its own first check "pending record non-null" and never
+    // re-validates the activator's targets in the response preconditions
+    // (duel-effects-re.md, "Preconditions").
+    return true;
+}
+
+bool Duel::open_response_window(ResponsePending::Source source, int activator,
+                                std::size_t hand_index, int choice, int zone,
+                                std::uint16_t pending_id, bool pending_is_spell) {
+    // One window at a time: never stack a response on another response.
+    if (window_.open && window_.timing == EffectTiming::ResponseWindow) return false;
+    const int responder = 1 - activator;  // the original: the responder is
+                                          // ALWAYS the non-activator
+    const PlayerState &other = players_[responder];
+    // S23.1: the counter must sit in the responder's HAND ("sostiene en la
+    // mano") and carry its builtin ResponseWindow row - a vanilla duel with
+    // no table never opens a window.
+    const std::uint16_t wanted = pending_is_spell ? kMagicJammer : kSevenTools;
+    bool holds = false;
+    for (const CardInstance &card : other.hand) {
+        if (card.id == wanted) {
+            holds = true;
+            break;
+        }
+    }
+    if (!holds) return false;
+    const CardEffect *counter = effects_ != nullptr ? effects_->find(wanted) : nullptr;
+    if (counter == nullptr || counter->timing != EffectTiming::ResponseWindow) return false;
+    if (pending_is_spell) {
+        // 0x553490: >= 1 card to discard via 0x5521a0(side, 1) - holding the
+        // Jammer already guarantees >= 1 card. The Anti-Spell Fragrance 1180
+        // variant (">= 1 NON-spell card") is skipped: ASF itself is not
+        // ported (no 1180 anywhere in the engine), declared assumption.
+        // And the pending is never Spiritualism (0x401a70(id) != 0x603).
+        if (pending_id == kSpiritualism) return false;
+    } else {
+        // 0x553520: responder LP > 1000 STRICTLY, validated BEFORE the
+        // window opens (the same pattern as the port's Premature gate).
+        if (other.life_points <= 1000) return false;
+    }
+    ResponsePending pending;
+    pending.active = true;
+    pending.source = source;
+    pending.activator = activator;
+    pending.hand_index = hand_index;
+    pending.choice = choice;
+    pending.zone = zone;
+    pending.pending_id = pending_id;
+    pending.pending_is_spell = pending_is_spell;
+    // A set-trap activation interrupts an OUTER window (OnSummon /
+    // OnAttackDeclared...): save it so decline and negation can restore it.
+    pending.has_saved_window = window_.open;
+    pending.saved_window = window_;
+    response_pending_ = pending;
+    window_ = TriggerWindow{};
+    window_.open = true;
+    window_.timing = EffectTiming::ResponseWindow;
+    window_.owner = responder;  // the non-activator answers
+    return true;
+}
+
+std::vector<int> Duel::pending_response_cards() const {
+    std::vector<int> out;
+    if (!window_.open || window_.timing != EffectTiming::ResponseWindow ||
+        !response_pending_.active) {
+        return out;
+    }
+    const std::uint16_t wanted =
+        response_pending_.pending_is_spell ? kMagicJammer : kSevenTools;
+    const PlayerState &state = players_[window_.owner];
+    for (std::size_t i = 0; i < state.hand.size(); ++i) {
+        if (state.hand[i].id == wanted) out.push_back(static_cast<int>(i));
+    }
+    return out;
+}
+
+ActionError Duel::resume_pending_activation(const ResponsePending &pending) {
+    // Exactly ONE response window per activation: the re-entry must not
+    // offer a second one.
+    response_skip_open_ = true;
+    ActionError error = ActionError::None;
+    switch (pending.source) {
+        case ResponsePending::Source::HandSpell:
+            error = activate_hand_spell(pending.hand_index, pending.choice);
+            break;
+        case ResponsePending::Source::ContinuousTrap:
+            error = activate_continuous_trap(pending.zone);
+            break;
+        case ResponsePending::Source::SetTrap:
+            window_ = pending.saved_window;  // the outer window resumes first
+            error = activate_set_trap(pending.zone, pending.choice);
+            break;
+    }
+    response_skip_open_ = false;
+    return error;
+}
+
+ActionError Duel::activate_response(std::size_t counter_index, int discard_index) {
+    if (over_) return ActionError::DuelOver;
+    // Same contract as activate_set_trap: no response window -> wrong timing.
+    if (!window_.open || window_.timing != EffectTiming::ResponseWindow) {
+        return ActionError::WrongPhase;
+    }
+    if (!response_pending_.active) return ActionError::NoEffect;  // defensive
+    const int responder = window_.owner;
+    PlayerState &other = players_[responder];
+    if (counter_index >= other.hand.size()) return ActionError::HandIndexOutOfRange;
+    const std::uint16_t counter_id = other.hand[counter_index].id;
+    const bool vs_spell = response_pending_.pending_is_spell;
+    const std::uint16_t wanted = vs_spell ? kMagicJammer : kSevenTools;
+    const CardEffect *effect = effects_ != nullptr ? effects_->find(counter_id) : nullptr;
+    if (counter_id != wanted || effect == nullptr ||
+        effect->timing != EffectTiming::ResponseWindow) {
+        return ActionError::NoEffect;  // that card cannot answer this pending
+    }
+    // Re-check the opening preconditions (every mutating action was refused
+    // while the window waited, so the state is frozen - defensive only).
+    if (vs_spell) {
+        if (other.hand.empty() || response_pending_.pending_id == kSpiritualism) {
+            return ActionError::NoEffect;
+        }
+    } else if (other.life_points <= 1000) {
+        return ActionError::NoEffect;
+    }
+
+    const ResponsePending pending = response_pending_;
+    // --- S23.2: the cost ---
+    if (vs_spell) {
+        // Jammer discards ONE card (0x5515a0, id 1029 -> edi = 1). The human
+        // names it (discard_index, the original's request 0xf0a1 carries NO
+        // card id - the selection is the UI's); -1 = random, the AI path
+        // (ASSUMPTION S23.4: the exe's AI auto-pick was never traced, so the
+        // engine picks uniformly from its own RNG, like DiscardRandom).
+        if (discard_index < -1 ||
+            (discard_index >= 0 &&
+             static_cast<std::size_t>(discard_index) >= other.hand.size())) {
+            return ActionError::HandIndexOutOfRange;
+        }
+        std::size_t discard;
+        if (discard_index >= 0) {
+            discard = static_cast<std::size_t>(discard_index);
+        } else {
+            std::uniform_int_distribution<std::size_t> pick(0, other.hand.size() - 1);
+            discard = pick(rng_);
+        }
+        if (discard == counter_index) {
+            // The Jammer pays with itself: one move satisfies cost + activation.
+            other.graveyard.push_back(other.hand[discard]);
+            other.hand.erase(other.hand.begin() + static_cast<long>(discard));
+        } else {
+            // The cost card reaches the graveyard first (0xf0a1 precedes the
+            // negation effects 0xb0/0xb1); erase the LATER index first so the
+            // earlier one stays valid.
+            other.graveyard.push_back(other.hand[discard]);
+            other.graveyard.push_back(other.hand[counter_index]);
+            if (discard > counter_index) {
+                other.hand.erase(other.hand.begin() + static_cast<long>(discard));
+                other.hand.erase(other.hand.begin() + static_cast<long>(counter_index));
+            } else {
+                other.hand.erase(other.hand.begin() + static_cast<long>(counter_index));
+                other.hand.erase(other.hand.begin() + static_cast<long>(discard));
+            }
+        }
+        thorn_discard(responder, 1);  // a discard costs the same as every other one
+    } else {
+        // Seven Tools pays 1000 LP through the table's PayLife op (effect
+        // 0x43); the LP precondition proved the responder can pay.
+        resolve_effect(responder, *effect);
+        other.graveyard.push_back(other.hand[counter_index]);
+        other.hand.erase(other.hand.begin() + static_cast<long>(counter_index));
+    }
+    // --- S23.2: the pending activation is NEGATED - its effect never
+    // resolves and its card ends in the graveyard (spell sent / trap
+    // destroyed). The pending activation IS logged: it happened (the
+    // original announces it before the counter answers).
+    if (pending.zone >= 0) {
+        log_activation(pending.activator, pending.pending_id, ActivationKind::Trap,
+                       pending.zone);
+    } else {
+        log_activation(pending.activator, pending.pending_id, ActivationKind::Spell, -1);
+    }
+    PlayerState &activator_side = players_[pending.activator];
+    if (pending.source == ResponsePending::Source::HandSpell) {
+        if (pending.hand_index < activator_side.hand.size()) {
+            activator_side.graveyard.push_back(
+                activator_side.hand[pending.hand_index]);
+            activator_side.hand.erase(activator_side.hand.begin() +
+                                      static_cast<long>(pending.hand_index));
+        }
+    } else if (pending.zone >= 0 && pending.zone < 5) {
+        auto &slot = activator_side.spell_trap_zones[pending.zone];
+        if (slot.has_value()) {
+            activator_side.graveyard.push_back(*slot);
+            slot.reset();
+        }
+    }
+    log_activation(responder, counter_id,
+                   vs_spell ? ActivationKind::Spell : ActivationKind::Trap, -1);
+    // --- close; a set-trap source restores the outer window it interrupted,
+    // otherwise drain any self-trigger queued while the window waited. ---
+    window_ = TriggerWindow{};
+    response_pending_ = ResponsePending{};
+    if (pending.has_saved_window) {
+        window_ = pending.saved_window;
+    } else {
+        open_next_self_trigger();
+    }
+    return ActionError::None;
+}
+
 ActionError Duel::activate_set_trap(int zone, int choice) {
     if (over_) return ActionError::DuelOver;
     // "Owner-only" is structural: `zone` indexes the window owner's row,
     // so only the owner's cards can be reached. No window -> wrong timing.
     if (!window_.open) return ActionError::WrongPhase;
+    // S23: a response window is answered from HAND through activate_response
+    // (or declined through resolve_trigger_window); the set-zone path must
+    // not close it, or the deferred activation would never resume.
+    if (window_.timing == EffectTiming::ResponseWindow) {
+        return ActionError::NoEffect;
+    }
     if (zone < 0 || zone >= 5) return ActionError::InvalidTarget;
     PlayerState &state = players_[window_.owner];
     auto &slot = state.spell_trap_zones[zone];
@@ -2785,6 +3224,16 @@ ActionError Duel::activate_set_trap(int zone, int choice) {
                 return ActionError::InvalidTarget;
             }
         }
+    }
+
+    // S23.1 (L188): the NON-activator may counter this TRAP activation with
+    // Seven Tools of the Bandit (1030) before it resolves. The outer window
+    // (this one) is saved by open_response_window and restored on decline
+    // and on negation, so its event keeps waiting for its owner's answer.
+    if (!response_skip_open_ && slot->props.is_trap() &&
+        open_response_window(ResponsePending::Source::SetTrap, window_.owner,
+                             0, 0, zone, slot->id, false)) {
+        return ActionError::None;
     }
 
     const bool persistent =
@@ -2844,6 +3293,16 @@ ActionError Duel::activate_set_trap(int zone, int choice) {
 ActionError Duel::resolve_trigger_window() {
     if (over_) return ActionError::DuelOver;
     if (!window_.open) return ActionError::WrongPhase;
+    // S23.3 (L188): declining the response window resumes the deferred
+    // activation - it resolves exactly as if the window had never opened.
+    // No timeout exists anywhere in the port: the decline is caller-driven,
+    // like every other window (RE: "No timeout site found").
+    if (window_.timing == EffectTiming::ResponseWindow) {
+        const ResponsePending pending = response_pending_;
+        response_pending_ = ResponsePending{};
+        window_ = TriggerWindow{};
+        return resume_pending_activation(pending);
+    }
     const bool was_attack_window =
         window_.timing == EffectTiming::OnAttackDeclared;
     // T4b-2: declining an OnDestroyedSelf window discards THAT queued

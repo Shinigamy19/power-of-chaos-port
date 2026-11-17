@@ -15,16 +15,24 @@ package com.reaprojects.poc.engine
  *          "special":bool}|null x5] x2],
  *  "st":[[{"id","down":bool}|null x5] x2],
  *  "gy":[[ids...],[ids...]],
- *  "window":{"open":bool,"owner":-1|0|1,"kind":"none"|"summon"|"attack","zones":[...]},
+ *  "window":{"open":bool,"owner":-1|0|1,"kind":"none"|"summon"|"attack"|
+ *            "self"|"flip"|"response","zones":[...],"cards":[...]},
  *  "can_act":{"summon","set_monster","set_st","activate_spell","enter_battle",
- *             "attack","change_pos","end_turn"}
+ *             "attack","change_pos","end_turn","attack_locked"}
  * }
  * ```
  *
+ * For a "response" window (S23) `zones` holds the responder's HAND indices
+ * and `cards` their ids; every other kind keeps `zones` as set-zone indices
+ * and omits `cards` (it parses as empty).
+ *
  * `mon`/`st` row 0 = the human player (seat 0), row 1 = the opponent.
  * `can_act` is computed by the engine for seat 0 while it is their turn
- * with no window open. Face-down cards still carry real id/atk/def (local
- * single-player data); the UI must not display hidden values.
+ * with no window open. `attack_locked` says every attack is refused this
+ * turn (Swords-style attack lock or the opener's first turn); it is a
+ * newer key, so a producer that omits it parses as false. Face-down cards
+ * still carry real id/atk/def (local single-player data); the UI must not
+ * display hidden values.
  */
 data class ZoneMonster(
     val id: Int,
@@ -63,6 +71,13 @@ data class WindowInfo(
     val zones: List<Int> = emptyList(),
     /** T120: card id of a "self" window (destroyed-card trigger); 0 otherwise. */
     val card: Int = 0,
+    /**
+     * S23: for a "response" window (Magic Jammer / Seven Tools), the card
+     * ids of the responder's HAND candidates, parallel to [zones] (which
+     * hold HAND indices for this kind, not set zones). Empty for every
+     * other kind, and empty when the producer omits the key.
+     */
+    val cards: List<Int> = emptyList(),
 ) {
     companion object {
         val CLOSED = WindowInfo()
@@ -78,6 +93,13 @@ data class CanAct(
     val attack: Boolean = false,
     val changePos: Boolean = false,
     val endTurn: Boolean = false,
+    /**
+     * The engine refuses every attack this turn: an attack lock (Swords of
+     * Revealing Light, Nightmare's Steelcage, a continuous card) or the
+     * opener's first turn. The popup greys "Atacar" for it instead of
+     * offering an attack the engine would reject with a toast.
+     */
+    val attackLocked: Boolean = false,
     /** Per own hand card: the original's activation precondition holds (absent = true). */
     val handActivatable: List<Boolean> = emptyList(),
     /**
@@ -220,6 +242,9 @@ data class DuelState(
                     kind = window["kind"] as String,
                     zones = (window["zones"] as List<*>).map { int(it) },
                     card = (window["card"] as? Number)?.toInt() ?: 0,
+                    // S23: only a response window carries candidate ids; an
+                    // older producer without the key parses as empty.
+                    cards = (window["cards"] as? List<*>)?.map { int(it) } ?: emptyList(),
                 ),
                 canAct = CanAct(
                     summon = bool(canAct["summon"]),
@@ -230,6 +255,8 @@ data class DuelState(
                     attack = bool(canAct["attack"]),
                     changePos = bool(canAct["change_pos"]),
                     endTurn = bool(canAct["end_turn"]),
+                    // Optional newer key: a producer without it means "no lock".
+                    attackLocked = canAct["attack_locked"] as? Boolean ?: false,
                     handActivatable = (canAct["hand_activatable"] as? List<*>)
                         ?.map { it as? Boolean ?: true } ?: emptyList(),
                     handTargets = (canAct["hand_targets"] as? List<*>)?.map { row ->

@@ -109,9 +109,16 @@ EffectTable EffectTable::builtin() {
     // Ancients costs 1000 LP and only shows the rival's face-down cards (Ceasefire, a trap, is in duel.cpp).
     table.define(349, {EffectTiming::Ignition,                 // Dark-Piercing Light
                        {{OpKind::FlipAllFaceDownMonsters, 1, EffectTarget::Opponent}}});
-    table.define(1183, {EffectTiming::Ignition,                // Seal of the Ancients
-                        {{OpKind::DealDamage, 1000, EffectTarget::Self},
-                         {OpKind::RevealRivalFaceDown, 0, EffectTarget::Opponent}}});
+    // FUN_00554160: LP >= 1000 and a face-down rival card in any of its 11 zones.
+    {
+        EffectRequirement seal_requirement;
+        seal_requirement.own_lp_min = 1000;
+        seal_requirement.opp_face_down_cards = 1;
+        table.define(1183, {EffectTiming::Ignition,            // Seal of the Ancients
+                            {{OpKind::DealDamage, 1000, EffectTarget::Self},
+                             {OpKind::RevealRivalFaceDown, 0, EffectTarget::Opponent}},
+                            seal_requirement});
+    }
     // Coin cards (field ignition, once per turn): the call is the activation's `choice`.
     table.define(15, {EffectTiming::OnFieldIgnition,           // Time Wizard
                       {{OpKind::CoinEffect, 1, EffectTarget::Self}}});
@@ -194,6 +201,32 @@ EffectTable EffectTable::builtin() {
                         {{OpKind::SpecialSummonFromGraveyard, 0,
                           EffectTarget::GraveyardMonster}},
                         EffectRequirement{0, 0, 0, 0, 1, 0, 1, 1026}});
+    // Premature Burial (spell) and Call of the Haunted (trap) share the original's
+    // handler FUN_0055c800 and its precondition FUN_00553b80: at least one monster
+    // in the OWN graveyard and a free monster zone. Premature adds FUN_005540d0,
+    // which only offers the card while the controller is ABOVE 800 LP (the port
+    // reads own_lp_min as "at least", so 801) and pays 800 as its cost. Like every
+    // other normal trap in the port, Call of the Haunted is set first and activated
+    // in the owner's own Main Phase, with the first own graveyard monster taken
+    // (the original shows a chooser; see OpKind::SpecialSummonFromGraveyard).
+    {
+        EffectRequirement premature_requirement;
+        premature_requirement.own_gy_monsters = 1;
+        premature_requirement.own_free_monster_zones = 1;
+        premature_requirement.own_lp_min = 801;
+        table.define(1160, {EffectTiming::Ignition,    // Premature Burial
+                            {{OpKind::PayLife, 800, EffectTarget::Self},
+                             {OpKind::SpecialSummonFromGraveyard, 0,
+                              EffectTarget::GraveyardMonster}},
+                            premature_requirement});
+        EffectRequirement haunted_requirement;
+        haunted_requirement.own_gy_monsters = 1;
+        haunted_requirement.own_free_monster_zones = 1;
+        table.define(1095, {EffectTiming::OnMainPhaseTrap,  // Call of the Haunted
+                            {{OpKind::SpecialSummonFromGraveyard, 0,
+                              EffectTarget::GraveyardMonster}},
+                            haunted_requirement});
+    }
     table.define(1040, {EffectTiming::Ignition,      // Fusion Sage (see effects.hpp)
                         {{OpKind::SearchDeckById, 1003, EffectTarget::Self}}});
     // Traps (set; trigger windows).
@@ -203,6 +236,21 @@ EffectTable EffectTable::builtin() {
     table.define(1056, {EffectTiming::OnAttackDeclared,  // Mirror Force
                         {{OpKind::DestroyOpponentMonsters, 1,
                           EffectTarget::Opponent}}});
+    // D11 slice. Upstart Goblin (handler 0x55bcb0): draw 1 for the activator,
+    // then the RIVAL gains 1000 LP. Jar of Greed (0x55a230 dispatches by id:
+    // the shared draw path runs once for 539/1010/1447 and twice only for
+    // 1010 Pot of Greed): a set normal trap activated in the owner's Main
+    // Phase that draws 1 and then leaves the field.
+    table.define(1065, {EffectTiming::Ignition,      // Upstart Goblin
+                        {{OpKind::Draw, 1, EffectTarget::Self},
+                         {OpKind::GainLife, 1000, EffectTarget::Opponent}}});
+    table.define(1447, {EffectTiming::OnMainPhaseTrap,  // Jar of Greed
+                        {{OpKind::Draw, 1, EffectTarget::Self}}});
+    // Negate Attack (handler 0x5595f0 under the shared attack precondition
+    // 0x553710): only animations, no state change beyond cancelling the
+    // pending attack.
+    table.define(960, {EffectTiming::OnAttackDeclared,  // Negate Attack
+                       {{OpKind::CancelPendingAttack, 0, EffectTarget::Self}}});
     // T4b-2 era staples (real master-catalog ids; substitutions: none —
     // all seven cards exist in the 1115-card catalog, see effects.hpp).
     // Effect monsters: self-destruction triggers (answered through
@@ -356,6 +404,18 @@ EffectTable EffectTable::builtin() {
                         {{OpKind::TakeControlOfStrongestOpponentMonster, 0,
                           EffectTarget::Opponent}},
                         EffectRequirement{0, 1, 0, 0, 1}});
+    // S23 (L188): the response-window counters. Their rows carry the
+    // ResponseWindow timing; the activation itself is NOT an ordinary effect
+    // path - Duel::activate_response pays the cost and negates the pending
+    // activation while the window is open (handler 0x55aa80, costs
+    // 0x5515a0/0x551390, odd/analysis/duel-effects-re.md, "Response window
+    // ... 2026-11-17"). 1030 carries PayLife 1000 (the original's effect
+    // 0x43) so its cost reuses the existing op; 1029's chosen discard has no
+    // op: the original posts UI request 0xf0a1 WITHOUT a card id and the UI
+    // picks the card (S23.2).
+    table.define(1029, {EffectTiming::ResponseWindow, {}});
+    table.define(1030, {EffectTiming::ResponseWindow,
+                        {{OpKind::PayLife, 1000, EffectTarget::Self}}});
     return table;
 }
 

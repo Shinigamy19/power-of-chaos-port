@@ -3,6 +3,7 @@ package com.reaprojects.poc.ui
 import com.reaprojects.poc.data.CatalogCard
 import com.reaprojects.poc.engine.CanAct
 import com.reaprojects.poc.engine.DuelState
+import com.reaprojects.poc.engine.ZoneMonster
 
 /**
  * T11c/S11 (L31): the original's interaction is a CONTEXTUAL POPUP with
@@ -28,6 +29,8 @@ object PopupPresenter {
     const val ACTION_RESOLVE_WINDOW = "resolve_window"
     const val ACTION_ACTIVATE_TRAP = "activate_trap"
     const val ACTION_ACTIVATE_SELF = "activate_self"
+    /** S23: answer a response window (`<action>:<hand index>` of the counter). */
+    const val ACTION_ACTIVATE_RESPONSE = "activate_response"
 
     /** Aqua Spirit and Garuda the Wind Spirit. */
     val SPIRIT_IDS = setOf(1517, 1519)
@@ -66,14 +69,17 @@ object PopupPresenter {
     }
 
     /**
-     * Popup for a tapped OWN face-up monster: Atacar / Cambiar from
-     * `can_act` - both listed with enabled flags (like the hand popup),
-     * shown only when at least one is legal. Atacar is also enabled in
-     * Main1 through `enter_battle` (the one-tap battle entry fixed on
-     * device in L24: `can_act.attack` is only true INSIDE battle).
+     * Popup for a tapped OWN monster: Atacar / Cambiar from `can_act` -
+     * both listed with enabled flags (like the hand popup), shown only
+     * when at least one is legal. Atacar is also enabled in Main1 through
+     * `enter_battle` (the one-tap battle entry fixed on device in L24:
+     * `can_act.attack` is only true INSIDE battle), and it is gated per
+     * monster by [canAttackWith] so the popup never offers an attack the
+     * engine would reject (`CannotAttackFaceDown`, `CannotAttackDefense`,
+     * `AlreadyAttacked`, `AttackLocked`).
      */
-    fun forOwnMonster(canAct: CanAct, activatable: Boolean = false): List<PopupItem> {
-        val canAttack = canAct.attack || canAct.enterBattle
+    fun forOwnMonster(canAct: CanAct, monster: ZoneMonster?, activatable: Boolean = false): List<PopupItem> {
+        val canAttack = canAttackWith(monster, canAct)
         if (!canAttack && !canAct.changePos && !activatable) return emptyList()
         val items = mutableListOf(
             PopupItem(ACTION_ATTACK, "Atacar", canAttack),
@@ -83,6 +89,23 @@ object PopupPresenter {
         if (activatable) items += PopupItem(ACTION_ACTIVATE_MONSTER, "Activar", true)
         return items
     }
+
+    /**
+     * Whether [monster] could declare an attack right now. The `can_act`
+     * flags are global (some monster may attack / the phase may start), so
+     * the popup must also check the per-monster gates of `Duel::attack`
+     * the state snapshot exposes (face-up, attack position, not already
+     * attacked) plus the turn-level refusal ([CanAct.attackLocked]: Swords
+     * of Revealing Light, a continuous card, the opener's first turn).
+     * Without the gate the popup offered attacks the engine answered with
+     * `CannotAttackFaceDown` / `CannotAttackDefense` / `AlreadyAttacked` /
+     * `AttackLocked` - and the toast arrived only after the battle sword
+     * was armed and cancelled again (bug 2).
+     */
+    fun canAttackWith(monster: ZoneMonster?, canAct: CanAct): Boolean =
+        !canAct.attackLocked &&
+            (canAct.attack || canAct.enterBattle) &&
+            monster != null && !monster.down && monster.pos == "atk" && !monster.attacked
 
     /** Trap-activation window: one "Activar: <name>" per candidate zone + Omitir. */
     fun forWindow(zones: List<Int>, nameOf: (Int) -> String): List<PopupItem> =
@@ -94,6 +117,33 @@ object PopupPresenter {
         PopupItem(ACTION_ACTIVATE_SELF, "Activar: $cardName", true),
         PopupItem(ACTION_RESOLVE_WINDOW, "Omitir", true),
     )
+
+    /**
+     * S23: response window (Magic Jammer / Seven Tools). [zones] holds the
+     * responder's HAND indices, [cards] their ids (parallel lists from
+     * `window.zones`/`window.cards`); each Activar names its own counter,
+     * Omitir declines and lets the pending activation resolve (S23.3).
+     * The original's response dialog art was never measured - reusing this
+     * popup style is the declared assumption of S23.5.
+     *
+     * B1: [answerable] is false on a session that carries no response
+     * intent (the LAN DuelSession implementations - see
+     * DuelController.activateResponse). Those sessions still MUST see the
+     * window (the engine blocks until it is answered), but Activar would
+     * be a silent no-op there, so only the decline item is offered.
+     */
+    fun forResponseWindow(
+        zones: List<Int>,
+        cards: List<Int>,
+        answerable: Boolean,
+        nameOf: (Int) -> String,
+    ): List<PopupItem> {
+        if (!answerable) return listOf(PopupItem(ACTION_RESOLVE_WINDOW, "Omitir", true))
+        return zones.indices.mapNotNull { i ->
+            val cardId = cards.getOrNull(i) ?: return@mapNotNull null
+            PopupItem("$ACTION_ACTIVATE_RESPONSE:${zones[i]}", "Activar: ${nameOf(cardId)}", true)
+        } + PopupItem(ACTION_RESOLVE_WINDOW, "Omitir", true)
+    }
 
     /**
      * Popup for tapping an EMPTY field area: the original-style

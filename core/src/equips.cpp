@@ -15,27 +15,40 @@ constexpr EquipRule kEquips[] = {
     {300, 15, kNoAttr, 300, 300},   // Legendary Sword
     {301, kAny, 2, 400, -200},      // Sword of Dark Destruction
     {302, 3, kNoAttr, 300, 300},    // Dark Energy
+    {303, kAny, kNoAttr, 1000, 0},  // Axe of Despair: unconditional (FUN_00546111)
     {304, 10, kNoAttr, 300, 300},   // Laser Cannon Armor
     {306, kAny, 1, 400, -200},      // Elf's Light
     {307, 11, kNoAttr, 300, 300},   // Beast Fangs
     {308, kAny, 3, 400, -200},      // Steel Shell
     {309, 13, kNoAttr, 300, 300},   // Vile Germs
     {311, 17, kNoAttr, 300, 300},   // Silver Bow and Arrow
+    {312, kAny, kNoAttr, 0, 800},   // Horn of Light: DEF only (FUN_005461a0)
     {314, 1, kNoAttr, 300, 300},    // Dragon Treasure
     {315, 19, kNoAttr, 300, 300},   // Electro-Whip
     {318, 12, kNoAttr, 300, 300},   // Mystical Moon
+    {320, kAny, kNoAttr, 700, 0},   // Malevolent Nuzzler: unconditional (FUN_00546393)
     {321, 2, kNoAttr, 300, 300},    // Violet Crystal
     {322, 18, kNoAttr, 300, 300},   // Book of Secret Arts
     {324, 7, kNoAttr, 300, 300},    // Machine Conversion Factory
     {325, 9, kNoAttr, 300, 300},    // Raise Body Heat
     {326, 16, kNoAttr, 300, 300},   // Follow Wind
     {327, 14, kNoAttr, 300, 300},   // Power of Kaishin
+    {650, kAny, kNoAttr, 500, 0},   // Kunai with Chain: unconditional (FUN_0054621c)
     {653, kAny, 4, 700, 0},         // Salamandra
+    // FUN_00546bd3 sends Megamorph to its own branch instead of FUN_005460a0.
+    {656, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::Megamorph},  // Megamorph
     {1012, kAny, 4, 400, -200},     // Burning Spear
     {1013, kAny, 6, 400, -200},     // Gust Fan
     {310, kAny, kNoAttr, 500, 0, EquipLeave::Burn500},    // Black Pendant
     {313, kAny, kNoAttr, 700, 700, EquipLeave::DeckTop},  // Horn of the Unicorn
     {1042, kAny, kNoAttr, 500, 500, EquipLeave::DeckTop}, // Sword of Deep-Seated
+    {1058, kAny, kNoAttr, -500, -500},  // Ring of Magnetism (FUN_0054635f)
+    {1182, 15, kNoAttr, 700, 0},        // Sword of Dragon's Soul: Warrior (FUN_00546384)
+    {1420, kAny, kNoAttr, 1000, -1000}, // Mask of Brutality (FUN_0054639a)
+    {1422, 15, kNoAttr, 800, 0},        // Lightning Blade: Warrior (FUN_005463d1)
+    // FUN_00546bd3 gives these two their own branch instead of FUN_005460a0.
+    {1449, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::PerFaceUpMonster},  // United We Stand
+    {1450, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::PerSpellTrapZone},  // Mage Power
 };
 
 }  // namespace

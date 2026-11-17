@@ -259,6 +259,9 @@ TEST(fusion_summon_consumes_one_card_per_ingredient_slot) {
 
 TEST(fusion_summon_is_a_main_phase_action) {
     Duel duel = make_fusion_duel();
+    // The opener has no Battle Phase: reach a later own turn first.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
     CHECK_EQ(duel.enter_battle(), ActionError::None);
     CHECK_EQ(duel.fusion_summon(kMetalDragon, materials_for(duel)),
              ActionError::WrongPhase);
@@ -444,6 +447,9 @@ TEST(fusion_options_needs_polymerization_and_a_matching_hand) {
 
 TEST(fusion_options_is_empty_outside_the_main_phases_and_with_a_full_field) {
     Duel battle = make_fusion_duel();
+    // The opener has no Battle Phase: reach a later own turn first.
+    CHECK_EQ(battle.end_turn(), ActionError::None);
+    CHECK_EQ(battle.end_turn(), ActionError::None);
     CHECK_EQ(battle.enter_battle(), ActionError::None);
     CHECK(battle.fusion_options().empty());
 

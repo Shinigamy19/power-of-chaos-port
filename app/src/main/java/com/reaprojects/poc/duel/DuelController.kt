@@ -138,6 +138,19 @@ class DuelController(
 
     override fun activateSelf(choice: Int) = submit(KIND_ACTIVATE_SELF, 0, choice)
 
+    /**
+     * S23 (L188): answer the response window with the counter at hand slot
+     * [counterIndex]. [discardIndex] is Magic Jammer's chosen discard (the
+     * hand card that pays the cost; -1 = random, the engine-side AI pick);
+     * Seven Tools ignores it and pays 1000 LP.
+     *
+     * Deliberately NOT on [DuelSession]: the LAN sessions carry no response
+     * intent (their surfaces are out of S23 scope), so the duel screen casts
+     * to this class and a LAN responder can still decline through Omitir.
+     */
+    fun activateResponse(counterIndex: Int, discardIndex: Int) =
+        submit(KIND_ACTIVATE_RESPONSE, counterIndex, discardIndex)
+
     override fun activateSet(zone: Int) = submit(KIND_ACTIVATE_SET, zone, 0)
 
     override fun activateMonster(zone: Int, choice: Int) = submit(KIND_ACTIVATE_MONSTER, zone, choice)
@@ -319,6 +332,9 @@ class DuelController(
         const val KIND_RESOLVE_WINDOW = "resolve_window"
         const val KIND_ACTIVATE_SELF = "activate_self"
         const val KIND_SELF_WINDOW = "self"
+        /** S23: the response window kind and its answer intent (see activateResponse). */
+        const val KIND_RESPONSE_WINDOW = "response"
+        const val KIND_ACTIVATE_RESPONSE = "activate_response"
         const val KIND_ACTIVATE_SET = "activate_set"
         const val KIND_ACTIVATE_MONSTER = "activate_monster"
         const val KIND_FLIP_WINDOW = "flip"
