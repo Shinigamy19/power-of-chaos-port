@@ -31,15 +31,25 @@ import kotlin.math.roundToInt
  *   `title/title_e.bmp`, joey `title/title_1_e.bmp` (all 800x600 24bpp,
  *   stretched to fill - documented simplification of the original 4:3
  *   fullscreen).
- * - logo overlay (top-center, layered over the background): kaiba
- *   `title/titlelogo_e.png` (RGBA alpha) and joey `title/joey_logo.bmp`
- *   (24bpp green-screen, `#00FF00` keyed out through
- *   [ChromeArt.loadColorKey]); yugi needs no overlay because its logo is
- *   already part of `title2e.bmp`.
+ * - logo overlay (top-center, layered over the background), drawn ONLY
+ *   where the pack's background art carries no painted name (user rule
+ *   "no duplicar el logo", [TitlePresenter.titleLogoOverlay]): kaiba
+ *   `title/titlelogo_e.png` (RGBA alpha) - its `title_e` background has
+ *   no name at all; joey's `title_1_e` bakes the whole "POWER OF CHAOS /
+ *   JOEY THE PASSION" sign (user capture, confirmed on the background)
+ *   and yugi's `title2g` bakes its own, so those two packs draw NO
+ *   overlay (previously joey doubled its name: painted sign plus the
+ *   green-keyed `title/joey_logo.bmp` through [ChromeArt.loadColorKey]).
+ *   The overlay's size and placement are unchanged.
  * - menu (T12): ONE original block image `title/menu_s_ani0` with all
  *   five Spanish labels baked in (yugi/kaiba 347x240, joey 400x250;
- *   `menu_e_ani0` as pack fallback) rendered at NATIVE aspect - the
- *   original ships no per-entry art, so each entry owns a transparent
+ *   `menu_e_ani0` as pack fallback) stretched onto the background's
+ *   baked square with [TitlePresenter.canvasRect] - the SAME per-axis
+ *   transform the background's `FIT_XY` uses, so the block fills its
+ *   whole title.txt rect (the square `title_e` bakes at 227,330 +
+ *   347x240) on every aspect (user report: "adapta el menu a que use
+ *   todo el cuadrado"); the original ships no per-entry art, so each
+ *   entry owns a transparent
  *   hit row over the block sized by [TitlePresenter.rowFor] (measured
  *   text bands), keeping `contentDescription = entry.label` for
  *   accessibility/uiautomator. Press shows the `ani1` glow frame as an
@@ -49,11 +59,19 @@ import kotlin.math.roundToInt
  *   click artifact the user reported; joey's frame is full-size). When
  *   no block resolves, the previous styled text-button column is kept
  *   as fallback.
+ * - background animations (S11.1, user report "pone las animaciones en
+ *   el background como el original"): [TitleMenuView] draws kaiba's
+ *   eleven `ti_ef_*` effect families (CP932 `title.txt` anchors, packed
+ *   frame counts, see [TitlePresenter.titleEffects]) over the background
+ *   and under the logo/menu, cycling each family's frames at
+ *   [TITLE_EFFECT_FPS]; yugi and joey ship no `ti_ef_*` files and get no
+ *   layer. The layer is attached between the background and the logo in
+ *   [buildUi].
  * - duel submenu (T14): clicking MODO DUELO does NOT jump to the RPS â€”
  *   the original opens its duel-mode submenu, so the block swaps in
  *   place to `title/menu_s_duel` (yugi/kaiba) or `title/menu_s_d_ani0`
  *   (joey â€” its rest frame, no `_duel` file) with the same
- *   placement/aspect mechanics. Its rows carry `contentDescription =
+ *   whole-square placement mechanics (see [placeBlock]). Its rows carry `contentDescription =
  *   DuelEntry.label`; press swaps in the `menu_s_d_ani1` glow, placed
  *   over the rest art at [TitlePresenter.duelGlowRect] (yugi/kaiba
  *   glow frames are SMALLER overlays per title.txt anchors; joey's are
@@ -68,26 +86,32 @@ import kotlin.math.roundToInt
  *   Joey's baked copper "Rango del Duelista" plate is a rank display
  *   (not a row) and gets no hit slice.
  *
- * Layout note (T15, L38 aspect policy): the block is ANCHORED at its
- * original title.txt coords â€” [TitlePresenter.blockOrigin] /
- * [TitlePresenter.duelBlockOrigin], the block's true top-left on the
- * 800x600 canvas â€” scaled per-axis onto the fullscreen-stretched
- * background (the same mapping its FIT_XY scaling applies). The T12
- * centered column is gone: the original places the block in the LOWER
- * half (y 320-343), below the logo ("tÃ­tulo arriba y menÃº abajo", the
- * user's report against the original screenshots), which the centered
- * column overlapped for yugi (its logo is baked into the background
- * with no overlay; kaiba/joey only looked right by coincidence). The
- * block keeps its bitmap aspect at the native 800-canvas width
- * proportion (347/800, 400/800), capped to the height budget left
- * from the anchor to the screen bottom so it never clips on 16:9;
- * when the cap shrinks it, the block keeps the anchor's original
- * horizontal CENTERING (the title.txt x IS the centered position of
- * the block). Row fractions, glow mechanics and contentDescription
- * are unchanged. The styled text-button FALLBACK column is anchored
- * at the same origin, so it also sits below the logo (clamped up only
- * when the column would fall off the screen bottom; the fallback
- * never triggers with the real bundles).
+ * Layout note (T15/L38, revised by the whole-square rule): the block is
+ * ANCHORED at its original title.txt coords - [TitlePresenter.blockOrigin]
+ * / [TitlePresenter.duelBlockOrigin], the block's true top-left on the
+ * 800x600 canvas - and mapped PER-AXIS onto the view through
+ * [TitlePresenter.canvasRect] (x*viewW/800, y*viewH/600, size the same
+ * way): the exact transform the fullscreen background's FIT_XY applies,
+ * so the block covers the background's baked square edge to edge on
+ * EVERY aspect (user report "adapta el menu a que use todo el cuadrado";
+ * kaiba's `title_e` bakes the empty square at exactly 227,330 + 347x240
+ * - measured dense-blue interior 229..571 x 333..565 - and
+ * `menu_s_ani0` IS that rect). The previous T15 placement preserved the
+ * block's aspect and capped it to the height budget from the anchor to
+ * the screen bottom: on 16:9 that shrank the block OUT of the square
+ * (the reported narrow panel beside the empty square), and it was
+ * computed from `displayMetrics` instead of the view it is drawn in, so
+ * a window that differs from the display pushed it further off the
+ * square. The mapping now runs in VIEW space (re-measured by the layout
+ * listener in [buildUi]; `displayMetrics` only before the first layout).
+ * The block stays in the LOWER half (y 320-343), below the logo
+ * ("título arriba y menú abajo", the user's report against the original
+ * screenshots) - the T15 centered-column fix still holds because the
+ * anchor itself does not move. Row fractions, glow mechanics and
+ * contentDescription are unchanged. The styled text-button FALLBACK
+ * column is anchored at the same origin (clamped up only when it would
+ * fall off the view bottom; the fallback never triggers with the real
+ * bundles, which always ship `menu_s_ani0`).
  *
  * "Duelo Individual" goes through the RPS flow (S11.6) with the
  * persisted options (Opciones: AI difficulty 1..9, Joey-only Full
@@ -103,6 +127,10 @@ class TitleActivity : PortActivity() {
 
     /** Holds whichever block is visible (main menu or duel submenu). */
     private lateinit var stage: android.widget.FrameLayout
+
+    /** View size the current stage was placed for (whole-square mapping). */
+    private var renderedWidth = 0
+    private var renderedHeight = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -132,11 +160,26 @@ class TitleActivity : PortActivity() {
             }
         })
 
-        // Logo overlay (top-center) layered over the background where it
-        // is not already baked in (yugi has none). It no longer pushes a
-        // centered column: the block anchors at its own title.txt origin
-        // below it (T15).
-        val logoPath = TITLE_LOGO[game]
+        // Background animations (S11.1): kaiba's ti_ef_* effect families
+        // cycling over the background, UNDER the logo and the menu; the
+        // view attaches only for packs that ship them (kaiba only).
+        if (presenter.titleEffects().isNotEmpty()) {
+            root.addView(
+                TitleMenuView(this, presenter, chrome),
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                ),
+            )
+        }
+
+        // Logo overlay (top-center) layered over the background, drawn
+        // ONLY where the background carries no painted name (user rule
+        // "no duplicar el logo" - see [TitlePresenter.titleLogoOverlay]):
+        // kaiba has none painted, joey/yugi bake theirs. It no longer
+        // pushes a centered column: the block anchors at its own
+        // title.txt origin below it (T15).
+        val logoPath = presenter.titleLogoOverlay()
         val logo = logoPath?.let { chrome.loadColorKey(it) }
         if (logo != null) {
             root.addView(ImageView(this).apply {
@@ -161,8 +204,27 @@ class TitleActivity : PortActivity() {
                 FrameLayout.LayoutParams.WRAP_CONTENT,
             ),
         )
+        // The stage is first built against the display metrics; the layout
+        // listener below re-places it if the view actually lays out to a
+        // different size (whole-square placement runs in VIEW space).
+        val metrics = resources.displayMetrics
+        renderedWidth = metrics.widthPixels
+        renderedHeight = metrics.heightPixels
         renderStage()
         setContentView(root)
+        // Re-place the block whenever the laid-out size differs from the
+        // one the current stage was built for, so the block always shares
+        // the background's FIT_XY mapping - even when the window is not
+        // the full display (the reported right-edge panel).
+        root.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+            val w = r - l
+            val h = b - t
+            if (w > 0 && h > 0 && (w != renderedWidth || h != renderedHeight)) {
+                renderedWidth = w
+                renderedHeight = h
+                renderStage()
+            }
+        }
     }
 
     /**
@@ -203,8 +265,9 @@ class TitleActivity : PortActivity() {
     }
 
     /**
-     * The original menu block: one bitmap-sized container at native
-     * aspect holding the art plus one transparent hit row per entry
+     * The original menu block: one container sized to the background's
+     * baked square (whole-square placement, see [placeBlock]) holding the
+     * art stretched with it, plus one transparent hit row per entry
      * (fractions measured from the art's own text bands - see
      * [TitlePresenter]). While a row is pressed the `ani1` glow frame
      * shows as an OVERLAY at [TitlePresenter.menuGlowRect] (T16 - the
@@ -220,7 +283,10 @@ class TitleActivity : PortActivity() {
         val (width, height) = placement.width to placement.height
 
         val image = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
+            // FIT_XY: the container IS the background's square rect, so
+            // the art stretches with the square exactly like the
+            // background does (whole-square rule).
+            scaleType = ImageView.ScaleType.FIT_XY
             setImageBitmap(art)
         }
         val container = FrameLayout(this).apply {
@@ -262,9 +328,10 @@ class TitleActivity : PortActivity() {
     }
 
     /**
-     * The duel-submenu block (T14): same native-aspect container, rows
-     * from [TitlePresenter.duelRowFor], and the `d_ani1` glow frame as
-     * an OVERLAY positioned by [TitlePresenter.duelGlowRect] (yugi's
+     * The duel-submenu block (T14): same whole-square container as the
+     * main block (see [placeBlock]), rows from
+     * [TitlePresenter.duelRowFor], and the `d_ani1` glow frame as an
+     * OVERLAY positioned by [TitlePresenter.duelGlowRect] (yugi's
      * and kaiba's glow frames are smaller than the rest block per the
      * title.txt anchors; joey's rect covers the whole block, i.e. a
      * full replacement). A press shows the overlay, release restores
@@ -275,7 +342,9 @@ class TitleActivity : PortActivity() {
         val (width, height) = placement.width to placement.height
 
         val image = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
+            // FIT_XY: stretched with the background's square, like the
+            // main block (whole-square rule).
+            scaleType = ImageView.ScaleType.FIT_XY
             setImageBitmap(art)
         }
         val container = FrameLayout(this).apply {
@@ -358,36 +427,31 @@ class TitleActivity : PortActivity() {
     }
 
     /**
-     * T15 placement math, shared by the main block and the duel
-     * submenu: the block is anchored at its title.txt frame origin
-     * ([Games.menuBlockOrigin]/[Games.duelBlockOrigin]) scaled per-axis
-     * onto the fullscreen-stretched background (its FIT_XY mapping â€”
-     * the title screen has no per-axis container transform), so it
-     * sits exactly where the original painted it: lower half, below the
-     * logo. Size keeps the T12 rules â€” original 800-canvas width
-     * proportion (347/800, 400/800), native bitmap aspect â€” capped to
-     * the height budget left from the anchor to the screen bottom so
-     * the block never clips on 16:9 (the original 4:3 block is 40% of
-     * the canvas height; on tall screens the anchor + cap restore that
-     * vertical proportion instead of the oversized centered column).
-     * When the cap shrinks the block, it keeps the anchor's original
-     * horizontal CENTERING: the title.txt x IS the centered position
-     * ((800-347)/2 = 227, (800-400)/2 = 200).
+     * Whole-square placement (user report "adapta el menu a que use todo
+     * el cuadrado"), shared by the main block and the duel submenu: the
+     * block's title.txt origin AND native size are mapped PER-AXIS onto
+     * the current view through [TitlePresenter.canvasRect] - the exact
+     * transform the fullscreen background's FIT_XY applies - so the block
+     * covers the background's baked square edge to edge on every aspect
+     * (kaiba `title_e`'s square == `menu_s_ani0`'s 347x240 rect ==
+     * title.txt `227330`). The pre-fix T15 math (aspect preserved + a
+     * height cap + `displayMetrics`) shrank the block OUT of that square
+     * on 16:9 - the reported narrow panel beside the empty square - and
+     * could place it off the square whenever the window was not the
+     * display. [renderedWidth]/[renderedHeight] hold the size the stage
+     * is placed for (display metrics until the first layout, then the
+     * view itself - see [buildUi]).
      */
     private fun placeBlock(art: Bitmap, origin: Games.BlockOrigin): BlockPlacement {
-        val dm = resources.displayMetrics
-        val sx = dm.widthPixels / 800f
-        val sy = dm.heightPixels / 600f
-        var width = art.width * sx
-        var height = width * art.height / art.width
-        val top = (origin.y * sy).roundToInt()
-        val budget = dm.heightPixels - top - dp(24)
-        if (budget > 0 && height > budget) {
-            height = budget.toFloat()
-            width = height * art.width / art.height
-        }
-        val left = ((origin.x + art.width / 2f) * sx).roundToInt() - (width / 2f).roundToInt()
-        return BlockPlacement(left.coerceAtLeast(0), top, width.roundToInt(), height.roundToInt())
+        val rect = presenter.canvasRect(
+            origin.x, origin.y, art.width, art.height, renderedWidth, renderedHeight,
+        )
+        return BlockPlacement(
+            rect.left.roundToInt(),
+            rect.top.roundToInt(),
+            rect.width.roundToInt(),
+            rect.height.roundToInt(),
+        )
     }
 
     /**
@@ -398,15 +462,15 @@ class TitleActivity : PortActivity() {
      * always ship `menu_s_ani0`).
      */
     private fun fallbackPlacement(origin: Games.BlockOrigin): BlockPlacement {
-        val dm = resources.displayMetrics
         // Styled buttons: dp(240) wide + dp(10) side margins, dp(60)
         // tall + dp(4) top/bottom margins (see menuView/duelMenuView).
+        // Left/top use the SAME view-space canvas mapping as the block.
         val rows = if (presenter.submenuOpen) presenter.duelEntries.size else presenter.entries.size
         val columnH = rows * dp(68)
-        val top = (origin.y * dm.heightPixels / 600f).roundToInt()
-            .coerceAtMost(dm.heightPixels - columnH - dp(12))
+        val top = (origin.y * renderedHeight / 600f).roundToInt()
+            .coerceAtMost(renderedHeight - columnH - dp(12))
             .coerceAtLeast(0)
-        val left = (origin.x * dm.widthPixels / 800f).roundToInt()
+        val left = (origin.x * renderedWidth / 800f).roundToInt()
         return BlockPlacement(left, top, dp(260), columnH)
     }
 
@@ -646,10 +710,7 @@ class TitleActivity : PortActivity() {
             "joey" to "title/title_1_e",
         )
 
-        /** Logo overlays; yugi is absent (baked into its background). */
-        private val TITLE_LOGO = mapOf(
-            "kaiba" to "title/titlelogo_e",
-            "joey" to "title/joey_logo",
-        )
+        // The logo overlay moved to [TitlePresenter.titleLogoOverlay]
+        // (the "no duplicar el logo" rule is per pack and JVM-tested).
     }
 }

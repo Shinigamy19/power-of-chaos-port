@@ -81,6 +81,94 @@ data class MenuRow(val top: Float, val bottom: Float)
 data class DuelGlowRect(val left: Float, val top: Float, val right: Float, val bottom: Float)
 
 /**
+ * Tick rate of the title-background `ti_ef_*` effect families, in frames
+ * per second. DECLARED ASSUMPTION (see [TitleEffect]): no footage of the
+ * original kaiba title screen exists to measure it (all 20 clips in
+ * `E:/Port` were scanned - only the YUGI title appears, and yugi ships no
+ * `ti_ef_*`), `title.txt` carries no timing, and the bounded
+ * `Kaiba_Pc.exe` probe did not reach the timer (imports + `title.txt`
+ * xrefs at VA 0x4692F0/0x469340, no `timeGetTime`/`GetTickCount` call in
+ * the title code window 0x466000..0x46D000, no vtable pointer into it).
+ * 30 fps is the effect tick measured elsewhere in this engine
+ * (`ActivateFxPresenter` "once per rendered 30 fps frame",
+ * `SummonFxPresenter` "the original runs these effects at 30 fps",
+ * `AffectIconPresenter` "per 30 fps frame").
+ */
+const val TITLE_EFFECT_FPS = 30
+
+/**
+ * One background ANIMATION family of the title screen (kaiba's `ti_ef_*`,
+ * S11.1): [family] is the packed file prefix (`ti_ef_a` .. `ti_ef_k`),
+ * [x]/[y] the CP932 `title.txt` XXXYYY anchor on the 800x600 canvas,
+ * [width]/[height] the packed BMP size, [frames] how many indexed frames
+ * the bundle ships (`_00.._05`; `ti_ef_d` only `_00.._04`; the
+ * single-frame `ti_ef_k` ships one unindexed file).
+ *
+ * The frames are OPAQUE patches the original draws over the background at
+ * the anchor - verified from the packed BMPs: frame strips show the
+ * effect advancing (electric arcs walking a circuit trace, indicator
+ * lights pulsing) and the rest frame of several families is
+ * pixel-identical to the static `title_e` crop - so the port cycles them
+ * in packed order and loops. Only kaiba ships these families.
+ */
+data class TitleEffect(
+    val family: String,
+    val x: Int,
+    val y: Int,
+    val width: Int,
+    val height: Int,
+    val frames: Int,
+) {
+    /**
+     * Packed relative path of [frame], wrapping into range: indexed
+     * families use the `_00`..`_05` two-digit naming (`title/ti_ef_a_03`),
+     * single-frame families keep their bare file name (`title/ti_ef_k`).
+     */
+    fun framePath(frame: Int): String {
+        if (frames <= 1) return "title/$family"
+        val index = ((frame % frames) + frames) % frames
+        val suffix = if (index < 10) "0$index" else "$index"
+        return "title/${family}_$suffix"
+    }
+
+    /**
+     * Frame to show [elapsedMs] after the layer started: the time-based
+     * index `(ms * fps / 1000) % frames` (so a 6-frame family loops every
+     * 200 ms at [TITLE_EFFECT_FPS]), floored to 0 before the start.
+     */
+    fun frameAt(elapsedMs: Long): Int {
+        if (elapsedMs <= 0 || frames <= 0) return 0
+        return ((elapsedMs * TITLE_EFFECT_FPS / 1000) % frames).toInt()
+    }
+}
+
+/**
+ * A rect on the 800x600 title canvas mapped onto the screen, in view
+ * pixels. Produced by [TitlePresenter.canvasRect].
+ */
+data class CanvasRect(val left: Float, val top: Float, val width: Float, val height: Float)
+
+/**
+ * Kaiba's eleven `ti_ef_*` background effect families in CP932
+ * `title.txt` line order (anchors XXXYYY), with sizes and frame counts
+ * from the packed BMP headers (`_00.._05` = 6, `ti_ef_d` `_00.._04` = 5,
+ * `ti_ef_k` one unindexed frame). Yugi/Joey ship none.
+ */
+private val KAIBA_TITLE_EFFECTS = listOf(
+    TitleEffect("ti_ef_a", 0, 271, 64, 32, 6),
+    TitleEffect("ti_ef_b", 128, 244, 24, 24, 6),
+    TitleEffect("ti_ef_c", 188, 302, 24, 24, 6),
+    TitleEffect("ti_ef_d", 164, 458, 24, 32, 5),
+    TitleEffect("ti_ef_k", 666, 372, 48, 48, 1),
+    TitleEffect("ti_ef_e", 667, 152, 96, 64, 6),
+    TitleEffect("ti_ef_f", 635, 238, 24, 24, 6),
+    TitleEffect("ti_ef_g", 744, 318, 56, 48, 6),
+    TitleEffect("ti_ef_h", 41, 203, 48, 48, 6),
+    TitleEffect("ti_ef_i", 89, 182, 32, 32, 6),
+    TitleEffect("ti_ef_j", 121, 182, 32, 32, 6),
+)
+
+/**
  * Title menu navigation + ORIGINAL menu-block art mapping (S11.1/T11b,
  * art fidelity T12, duel submenu T14); JVM-testable, [TitleActivity]
  * only renders what this returns.
@@ -228,6 +316,35 @@ class TitlePresenter(private val game: String) {
     fun blockOrigin(): Games.BlockOrigin = Games.menuBlockOrigin(game)
 
     /**
+     * Maps an 800x600 canvas rect onto the screen with the SAME transform
+     * the fullscreen background gets (its `FIT_XY` stretch): per-axis
+     * `x*viewWidth/800`, `y*viewHeight/600`. The menu block and the
+     * `ti_ef_*` effects must use this mapping to sit exactly where the
+     * original painted them on any aspect - the kaiba menu block thereby
+     * fills the whole square the background bakes (its dashed frame sits
+     * at exactly 227,330 + 347x240, measured dense-blue interior
+     * 229..571 x 333..565, == title.txt `menu_?_ani0.bmp 227330` ==
+     * `menu_s_ani0`'s own 347x240). The pre-fix placement (T15) preserved
+     * the block's aspect and capped it to the screen-bottom budget, which
+     * shrank it OUT of that square on any non-4:3 view (the reported
+     * narrow panel beside the empty square) and used `displayMetrics`
+     * instead of the view it is drawn in.
+     */
+    fun canvasRect(
+        x: Int,
+        y: Int,
+        width: Int,
+        height: Int,
+        viewWidth: Int,
+        viewHeight: Int,
+    ): CanvasRect = CanvasRect(
+        x * viewWidth / 800f,
+        y * viewHeight / 600f,
+        width * viewWidth / 800f,
+        height * viewHeight / 600f,
+    )
+
+    /**
      * Glow frame shown while a row is pressed (down state) of the MAIN
      * block: `ani1` — the first glow frame of the SAME block, whose
      * five text bands align with `ani0`'s (verified per game). T16: it
@@ -299,6 +416,39 @@ class TitlePresenter(private val game: String) {
         }
         val ordinal = entry.ordinal
         return MenuRow(bounds[ordinal], bounds[ordinal + 1])
+    }
+
+    // --------------------------------- background effects + logo rule
+
+    /**
+     * Background ANIMATION families of this pack's title screen, in
+     * `title.txt` line order: kaiba ships the eleven `ti_ef_*` families
+     * (anchors from the CP932 `title.txt`, sizes/frames from the packed
+     * BMP headers); yugi and joey ship no `ti_ef_*` files at all, so their
+     * lists are empty and no effect layer is drawn - matching the user's
+     * report that only kaiba plays animations in its title background.
+     * See [TitleEffect] for the frame model and [TITLE_EFFECT_FPS] for the
+     * declared cadence assumption.
+     */
+    fun titleEffects(): List<TitleEffect> = when (game) {
+        "kaiba" -> KAIBA_TITLE_EFFECTS
+        else -> emptyList()
+    }
+
+    /**
+     * Pack logo overlay path drawn over the title background, or null when
+     * the pack's own background art already paints the name (user rule
+     * "no duplicar el logo"): kaiba's `title_e` carries NO painted name,
+     * so the port draws `title/titlelogo_e` (the overlay was added for
+     * exactly that reason, web log L16); joey's `title_1_e` bakes the
+     * whole "POWER OF CHAOS / JOEY THE PASSION" sign (user capture of the
+     * title screen, confirmed by reading the background) and yugi's
+     * `title2g` bakes its own name, so both packs show exactly one name -
+     * the background's. The overlay's size/placement are unchanged.
+     */
+    fun titleLogoOverlay(): String? = when (game) {
+        "kaiba" -> "title/titlelogo_e"
+        else -> null
     }
 
     // --------------------------------------------------- T14 submenu

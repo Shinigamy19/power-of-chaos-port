@@ -442,6 +442,133 @@ class TitlePresenterTest {
         assertFalse("second back falls through to the system", presenter.onBack())
     }
 
+    // --------------------------------- background effects (ti_ef_*)
+
+    @Test
+    fun `kaiba ships eleven title background effects at their title txt anchors`() {
+        // CP932 `title.txt` (kaiba) lists the `ti_ef_*` effect families with
+        // XXXYYY canvas coords; sizes and frame counts come from the packed
+        // BMP headers: a..c and e..j ship `_00.._05` (6 frames), d ships
+        // `_00.._04` (5), k is one unindexed frame. Order is the title.txt
+        // line order (k sits between d and e). These are the animations the
+        // original plays in the title background (user report: "pone las
+        // animaciones en el background").
+        val expected = listOf(
+            TitleEffect("ti_ef_a", 0, 271, 64, 32, 6),
+            TitleEffect("ti_ef_b", 128, 244, 24, 24, 6),
+            TitleEffect("ti_ef_c", 188, 302, 24, 24, 6),
+            TitleEffect("ti_ef_d", 164, 458, 24, 32, 5),
+            TitleEffect("ti_ef_k", 666, 372, 48, 48, 1),
+            TitleEffect("ti_ef_e", 667, 152, 96, 64, 6),
+            TitleEffect("ti_ef_f", 635, 238, 24, 24, 6),
+            TitleEffect("ti_ef_g", 744, 318, 56, 48, 6),
+            TitleEffect("ti_ef_h", 41, 203, 48, 48, 6),
+            TitleEffect("ti_ef_i", 89, 182, 32, 32, 6),
+            TitleEffect("ti_ef_j", 121, 182, 32, 32, 6),
+        )
+        assertEquals(expected, TitlePresenter("kaiba").titleEffects())
+    }
+
+    @Test
+    fun `only kaiba ships title background effects`() {
+        // Bundle inventory: yugi's and joey's `title/` folders ship no
+        // `ti_ef_*` files at all, so those two title screens draw no
+        // effect layer.
+        assertTrue(TitlePresenter("yugi").titleEffects().isEmpty())
+        assertTrue(TitlePresenter("joey").titleEffects().isEmpty())
+    }
+
+    @Test
+    fun `effect frame paths follow the packed file naming`() {
+        val effects = TitlePresenter("kaiba").titleEffects()
+        val a = effects.first { it.family == "ti_ef_a" }
+        assertEquals("title/ti_ef_a_00", a.framePath(0))
+        assertEquals("title/ti_ef_a_05", a.framePath(5))
+        assertEquals("title/ti_ef_a_00", a.framePath(6)) // the loop wraps
+        val k = effects.first { it.family == "ti_ef_k" }
+        // Single-frame families ship one unindexed file (`ti_ef_k.bmp`).
+        assertEquals("title/ti_ef_k", k.framePath(0))
+        assertEquals("title/ti_ef_k", k.framePath(7))
+    }
+
+    @Test
+    fun `effect frames advance once per effect tick and loop at the family length`() {
+        val effects = TitlePresenter("kaiba").titleEffects()
+        val a = effects.first { it.family == "ti_ef_a" } // 6 frames
+        val d = effects.first { it.family == "ti_ef_d" } // 5 frames
+        val k = effects.first { it.family == "ti_ef_k" } // 1 frame
+        // TITLE_EFFECT_FPS = 30 (declared assumption, see [TitleEffect]):
+        // index = (ms * fps / 1000) % frames, so a 6-frame family loops
+        // every 200 ms and a 5-frame family every 166.67 ms.
+        assertEquals(0, a.frameAt(0))
+        assertEquals(1, a.frameAt(34))
+        assertEquals(5, a.frameAt(199))
+        assertEquals(0, a.frameAt(200))
+        assertEquals(0, a.frameAt(400)) // two full cycles
+        assertEquals(4, d.frameAt(166))
+        assertEquals(0, d.frameAt(167))
+        assertEquals(0, k.frameAt(10_000)) // one frame: always frame 0
+        assertEquals(0, a.frameAt(-1)) // clock-skew guard
+    }
+
+    // ------------------------------------- whole-square block placement
+
+    @Test
+    fun `menu block rect maps the title txt anchor through the background's stretch`() {
+        // The background is drawn FIT_XY over the whole view, so the square
+        // it bakes (kaiba `title_e`: dashed frame at exactly 227,330 +
+        // 347x240 - measured dense-blue interior 229..571 x 333..565 - and
+        // `menu_s_ani0` is that same 347x240 rect, title.txt `227330`)
+        // lands at (x*vw/800, y*vh/600, w*vw/800, h*vh/600). The menu
+        // block must map to that SAME rect on every aspect so it fills the
+        // whole square; the previous aspect-preserving height cap shrank
+        // it out of the square on 16:9 (the reported narrow panel that did
+        // not cover the square).
+        val p = TitlePresenter("kaiba")
+        val origin = p.blockOrigin() // 227,330
+        // 4:3 view: the native rect, exactly the old verified placement.
+        assertEquals(
+            CanvasRect(227f, 330f, 347f, 240f),
+            p.canvasRect(origin.x, origin.y, 347, 240, 800, 600),
+        )
+        // 16:9 fullscreen: the block stretches WITH the background square.
+        val wide = p.canvasRect(origin.x, origin.y, 347, 240, 2400, 1080)
+        assertEquals(681f, wide.left, 0.001f)
+        assertEquals(594f, wide.top, 0.001f)
+        assertEquals(1041f, wide.width, 0.001f)
+        assertEquals(432f, wide.height, 0.001f)
+        // Its right edge lands on the square's right edge (574 * vw/800).
+        assertEquals(574f * 2400f / 800f, wide.left + wide.width, 0.001f)
+        // Portrait window: still exactly the square, never clipped.
+        val portrait = p.canvasRect(origin.x, origin.y, 347, 240, 1080, 2400)
+        assertEquals(306.45f, portrait.left, 0.01f)
+        assertEquals(1320f, portrait.top, 0.001f)
+        assertEquals(468.45f, portrait.width, 0.01f)
+        assertEquals(960f, portrait.height, 0.001f)
+        assertTrue(portrait.top + portrait.height <= 2400f)
+        // The duel submenu maps the same way (yugi 227,343 + 347x216).
+        val duel = TitlePresenter("yugi").canvasRect(227, 343, 347, 216, 1920, 1080)
+        assertEquals(544.8f, duel.left, 0.01f)
+        assertEquals(617.4f, duel.top, 0.01f)
+        assertEquals(832.8f, duel.width, 0.01f)
+        assertEquals(388.8f, duel.height, 0.01f)
+    }
+
+    // ---------------------------------------- no-duplicate logo rule
+
+    @Test
+    fun `the logo overlay is drawn only where the background lacks its painted name`() {
+        // Per-pack background inspection (user report "no duplicar el
+        // logo"): kaiba's `title_e` carries NO painted name, so the port
+        // must draw `titlelogo_e` (web log L16 added it for that reason);
+        // joey's `title_1_e` bakes the whole "POWER OF CHAOS / JOEY THE
+        // PASSION" sign and yugi's `title2g` bakes its own, so both show
+        // exactly one name - the background's.
+        assertEquals("title/titlelogo_e", TitlePresenter("kaiba").titleLogoOverlay())
+        assertNull(TitlePresenter("joey").titleLogoOverlay())
+        assertNull(TitlePresenter("yugi").titleLogoOverlay())
+    }
+
     @Test
     fun `coming-soon messages name the exact unbuilt feature`() {
         // These modes need engine scope that does not exist yet (tournament

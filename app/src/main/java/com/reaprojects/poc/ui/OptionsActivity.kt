@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.media.AudioManager
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.View
@@ -32,8 +33,13 @@ import java.io.File
  *    it (the opponent's deck climbs with the streaks, see OpponentChooser).
  *  - A hint line lists the keyboard map ([PcInputPresenter]).
  *  - SOUND slider (`op_sound`, anchors decoded at x=222 and x=557, y=417):
- *    tapping OR dragging the track stores the volume in the `poc_audio`
- *    preferences that the duel's audio director reads; the knob follows.
+ *    tapping OR dragging the track stores the volume in `poc_audio` (the knob
+ *    reads it back) and pushes it onto STREAM_MUSIC, which both the SoundPool
+ *    SFX (USAGE_GAME) and the BGM MediaPlayer follow; the knob follows.
+ *  - `cartas prohibidas` (Joey only): tapping the baked stamp toggles the
+ *    `op_limited` overlay and persists `limited` in `poc_options` -
+ *    presentation only, no rule consumes the flag yet (the original's
+ *    semantics are not pinned from the shipped assets).
  *  - BACK returns to the title.
  *
  * The AI-difficulty / full-deck controls the old dialog exposed remain
@@ -65,6 +71,7 @@ class OptionsActivity : PortActivity() {
     }
 
     private fun buildUi() {
+        val geo = OptionFrame.forGame(game)
         root = FrameLayout(this).apply {
             isClickable = true
             contentDescription = "Opciones"
@@ -80,13 +87,18 @@ class OptionsActivity : PortActivity() {
         frameContainer = FrameLayout(this)
         root.addView(frameContainer, frameParams(0f, 0f, 800f, 600f))
 
-        val base = chrome.load("title/op_s_base")
+        val base = chrome.load(geo.panel)
         frameContainer.addView(
             ImageView(this).apply {
                 scaleType = ImageView.ScaleType.FIT_XY
-                if (base != null) setImageBitmap(wipedBase(base))
+                // The panel bakes its own value labels: Yugi/Kaiba wipe one
+                // band with the parchment blend, Joey erases its baked rows
+                // pixel-wise (see OptionGeometry.eraseRegions).
+                if (base != null) {
+                    setImageBitmap(applyRegions(base, geo))
+                }
             },
-            frameParams(OptionFrame.base),
+            frameParams(geo.base),
         )
 
         // MODO TACTIL / MODO PC: the two plates of the original's pair.
@@ -98,25 +110,30 @@ class OptionsActivity : PortActivity() {
             contentDescription = "Modo PC"
             setOnClickListener { selectMode(pc = true) }
         }
-        frameContainer.addView(touchPlateView, frameParams(OptionFrame.touchPlate))
-        frameContainer.addView(pcPlateView, frameParams(OptionFrame.pcPlate))
+        frameContainer.addView(touchPlateView, frameParams(geo.touchPlate))
+        frameContainer.addView(pcPlateView, frameParams(geo.pcPlate))
         refreshPlates()
 
         frameContainer.addView(
             PlateView(this, PcInputPresenter.HINT).apply { flatColor = INK },
-            frameParams(OptionFrame.hintRect),
+            frameParams(geo.hintRect),
         )
 
         // Sound slider: the knob position reflects the stored volume.
         // op_sound.bmp is a sheet: two arrow buttons and the thumb (15x21, the
         // third cell), normal on top and pressed below. Only the thumb moves.
+        // joey's thumb sits on a green matte (its corners measure (6,255,11),
+        // quantised to ~(0,255,8) by the RGB_565 decode), so the crop is keyed
+        // with its own corner colour when that corner is matte - yugi/kaiba
+        // thumbs are opaque art and stay untouched.
         val knob = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_XY
-            chrome.load("title/op_sound")?.let {
-                setImageBitmap(Bitmap.createBitmap(it, OptionFrame.THUMB_X, 0, OptionFrame.KNOB_W.toInt(), OptionFrame.KNOB_H.toInt()))
+            chrome.load("title/op_sound")?.let { sheet ->
+                val thumb = Bitmap.createBitmap(sheet, geo.thumbX, 0, geo.knobW.toInt(), geo.knobH.toInt())
+                setImageBitmap(keyMatte(thumb))
             }
         }
-        frameContainer.addView(knob, frameParams(OptionFrame.knob(volume())))
+        frameContainer.addView(knob, frameParams(geo.knob(volume())))
         knobView = knob
 
         val track = View(this).apply {
@@ -126,21 +143,24 @@ class OptionsActivity : PortActivity() {
         frameContainer.addView(
             track,
             frameParams(
-                OptionFrame.sliderLeft,
-                OptionFrame.sliderY - 30f,
-                OptionFrame.sliderRight - OptionFrame.sliderLeft,
+                geo.sliderLeft,
+                geo.sliderY - 30f,
+                geo.sliderRight - geo.sliderLeft,
                 60f,
             ),
         )
-        val updateVolume: (Float) -> Unit = { frameX ->
-            setVolume(OptionFrame.volumeAt(frameX))
-            knobView.layoutParams = frameParams(OptionFrame.knob(volume()))
+        val updateVolume: (Float) -> Unit = { localX ->
+            // The touch arrives in frame units (the container's scale is
+            // inverted during dispatch): track-left + local-x is the frame
+            // position, so no further scaling applies here.
+            setVolume(geo.volumeForTouch(track.left.toFloat(), localX))
+            knobView.layoutParams = frameParams(geo.knob(volume()))
             knobView.requestLayout()
         }
-        track.setOnTouchListener { v, ev ->
+        track.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                    updateVolume(toFrameX(v, ev.x))
+                    updateVolume(ev.x)
                     true
                 }
                 else -> false
@@ -149,15 +169,21 @@ class OptionsActivity : PortActivity() {
         // Keep the knob itself non-blocking so drags reach the track.
         knob.isClickable = false
 
-        addArt(OptionFrame.back, "title/op_s_back").apply {
-            isClickable = true
-            contentDescription = "Volver"
-            setOnClickListener { finish() }
+        // The original's Joey script ships no BACK art (it leaves with Esc), so
+        // the plate is only added for the packs that have one.
+        geo.back?.let { backRect ->
+            addArt(backRect, "title/op_s_back").apply {
+                isClickable = true
+                contentDescription = "Volver"
+                setOnClickListener { finish() }
+            }
         }
 
-        // Joey's Full Deck (a port-only row, the original keeps it elsewhere).
+        // Joey's Full Deck row: the original carries it on its `op_?_cardset0`
+        // (FULL) plate at 432,381 (162x72); the port keeps its own label there
+        // and only Joey's geometry defines the row (null elsewhere).
         val gameOptions = gameOptions()
-        if (game == "joey") {
+        geo.fullDeck?.let { deckRect ->
             fun deckLabel() = "Full Deck: ${if (gameOptions.fullDeck()) "SI" else "NO"}"
             val fullDeck = PlateView(this, deckLabel()).apply {
                 flatColor = INK
@@ -167,7 +193,34 @@ class OptionsActivity : PortActivity() {
                     label = deckLabel()
                 }
             }
-            frameContainer.addView(fullDeck, frameParams(430f, 443f, 190f, 26f))
+            frameContainer.addView(fullDeck, frameParams(deckRect))
+        }
+
+        // Joey's "cartas prohibidas" row: option.txt draws `op_limited`
+        // (557514, 40x40) inside the baked stamp, so tapping the stamp marks
+        // it and the overlay appears. Presentation only - what the original's
+        // toggle changes is not pinned from the shipped assets, so nothing
+        // else consumes the stored flag.
+        val limitedRow = geo.limitedRow
+        val limitedMark = geo.limitedMark
+        if (limitedRow != null && limitedMark != null) {
+            val prefs = getSharedPreferences(GameOptions.PREFS_NAME, MODE_PRIVATE)
+            fun marked() = prefs.getBoolean(KEY_LIMITED, false)
+            val mark = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_XY
+                chrome.load("title/op_limited")?.let { setImageBitmap(keyMatte(it)) }
+                visibility = if (marked()) View.VISIBLE else View.INVISIBLE
+            }
+            frameContainer.addView(mark, frameParams(limitedMark))
+            val row = View(this).apply {
+                isClickable = true
+                contentDescription = "Cartas prohibidas"
+                setOnClickListener {
+                    prefs.edit().putBoolean(KEY_LIMITED, !marked()).apply()
+                    mark.visibility = if (marked()) View.VISIBLE else View.INVISIBLE
+                }
+            }
+            frameContainer.addView(row, frameParams(limitedRow))
         }
 
         setContentView(root)
@@ -188,13 +241,93 @@ class OptionsActivity : PortActivity() {
     }
 
     /**
+     * Keys [src] with its own corner colour when that corner is joey's green
+     * chroma matte - the art ships (6,255,11), quantised to ~(0,255,8) by the
+     * RGB_565 decode, so one fixed key colour would miss it. Yugi/kaiba art is
+     * opaque and passes through unchanged.
+     */
+    private fun keyMatte(src: Bitmap): Bitmap {
+        val corner = src.getPixel(0, 0)
+        return if (OptionFrame.isGreenMatte(corner)) ChromeArt.chromaKey(src, corner) else src
+    }
+
+    /** Applies the panel's baked-label removals in order (band blend, then text erase). */
+    private fun applyRegions(src: Bitmap, geo: OptionGeometry): Bitmap {
+        var out = src
+        for (region in geo.clearRegions) out = wipedBase(out, region)
+        for (region in geo.eraseRegions) out = eraseText(out, region)
+        return out
+    }
+
+    /**
+     * Erases the baked text of one region WITHOUT touching the parchment: each
+     * row keeps its own lightest pixel (the parchment) and only the darker
+     * pixels of that row are repainted with it, feathered at the region's
+     * borders. The band blend of [wipedBase] cannot be used here - Joey's
+     * values are free-standing text, so there is no clean column to sample.
+     */
+    private fun eraseText(src: Bitmap, region: FrameRect): Bitmap {
+        val out = src.copy(Bitmap.Config.ARGB_8888, true)
+        val left = region.left.toInt().coerceIn(0, out.width - 1)
+        val right = region.right.toInt().coerceIn(left + 1, out.width)
+        val top = region.top.toInt().coerceIn(0, out.height - 1)
+        val bottom = region.bottom.toInt().coerceIn(top + 1, out.height)
+        // The colour the labels sit on: the region's DOMINANT colour (a
+        // 16-quantised histogram, averaged) - that is the parchment of the
+        // panel section, not the brightest highlight of the row.
+        val counts = HashMap<Int, Int>()
+        val sums = HashMap<Int, IntArray>()
+        for (y in top until bottom) {
+            for (x in left until right) {
+                val c = out.getPixel(x, y)
+                val key = ((c shr 16) and 0xF0) or ((c shr 8) and 0xF0) or (c and 0xF0)
+                counts[key] = (counts[key] ?: 0) + 1
+                val s = sums.getOrPut(key) { IntArray(3) }
+                s[0] += (c shr 16) and 0xFF
+                s[1] += (c shr 8) and 0xFF
+                s[2] += c and 0xFF
+            }
+        }
+        var bestKey = -1
+        var bestCount = 0
+        for ((key, n) in counts) if (n > bestCount) {
+            bestCount = n
+            bestKey = key
+        }
+        if (bestKey < 0) return out
+        val sum = sums[bestKey]!!
+        val bgR = sum[0] / bestCount
+        val bgG = sum[1] / bestCount
+        val bgB = sum[2] / bestCount
+        val bgLum = bgR + bgG + bgB
+        val keep = bgLum - 45  // parchment texture variation stays
+        val feather = 8f
+        for (y in top until bottom) {
+            for (x in left until right) {
+                val old = out.getPixel(x, y)
+                val lum = ((old shr 16) and 0xFF) + ((old shr 8) and 0xFF) + (old and 0xFF)
+                if (lum >= keep) continue  // already background-like
+                val edge = minOf(x - left, right - 1 - x, y - top, bottom - 1 - y).toFloat()
+                val k = (edge / feather).coerceIn(0f, 1f)
+                fun lerp(shift: Int, v: Int): Int =
+                    (((old shr shift) and 0xFF) * (1f - k) + v * k).toInt().coerceIn(0, 255)
+                out.setPixel(
+                    x,
+                    y,
+                    (0xFF shl 24) or (lerp(16, bgR) shl 16) or (lerp(8, bgG) shl 8) or lerp(0, bgB),
+                )
+            }
+        }
+        return out
+    }
+
+    /**
      * The panel without the labels the original baked in (PANTALLA, the two
      * plates and the bit row): each row of that band is filled with a blend
      * of the parchment on its two sides. Everything else is untouched.
      */
-    private fun wipedBase(src: Bitmap): Bitmap {
+    private fun wipedBase(src: Bitmap, region: FrameRect): Bitmap {
         val out = src.copy(Bitmap.Config.ARGB_8888, true)
-        val region = OptionFrame.clearRegion
         val left = region.left.toInt()
         val right = region.right.toInt().coerceAtMost(out.width - OptionFrame.CLEAR_EDGE)
         val span = (right - left).coerceAtLeast(1)
@@ -296,20 +429,25 @@ class OptionsActivity : PortActivity() {
         return view
     }
 
-    /** Maps a view's local x to the 800x600 frame (the container is scaled). */
-    private fun toFrameX(view: View, localX: Float): Float {
-        val sx = if (frameContainer.scaleX > 0f) frameContainer.scaleX else 1f
-        return view.left / sx + localX / sx
-    }
-
     // ------------------------------------------------------------ prefs
 
     private fun volume(): Float =
         getSharedPreferences(PREFS_AUDIO, MODE_PRIVATE).getFloat(KEY_VOLUME, 0.8f)
 
+    /**
+     * Stores the volume (the knob reads it back) and applies it to the music
+     * stream: the SoundPool SFX (USAGE_GAME) and the BGM MediaPlayer both
+     * follow STREAM_MUSIC, so the slider is audible immediately.
+     */
     private fun setVolume(value: Float) {
-        getSharedPreferences(PREFS_AUDIO, MODE_PRIVATE).edit()
-            .putFloat(KEY_VOLUME, value.coerceIn(0f, 1f)).apply()
+        val v = value.coerceIn(0f, 1f)
+        getSharedPreferences(PREFS_AUDIO, MODE_PRIVATE).edit().putFloat(KEY_VOLUME, v).apply()
+        val audio = getSystemService(AudioManager::class.java)
+        audio.setStreamVolume(
+            AudioManager.STREAM_MUSIC,
+            OptionFrame.streamIndexFor(v, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)),
+            0,
+        )
     }
 
     private fun applyImmersive(on: Boolean) {
@@ -357,6 +495,9 @@ class OptionsActivity : PortActivity() {
         private const val INK = 0xFF4A2410.toInt()
         private const val PREFS_AUDIO = "poc_audio"
         private const val KEY_VOLUME = "volume"
+
+        /** `poc_options` flag behind the "cartas prohibidas" stamp (Joey). */
+        private const val KEY_LIMITED = "limited"
 
         fun start(context: Context, game: String) {
             context.startActivity(
