@@ -5,6 +5,9 @@
 //
 //   node --experimental-strip-types tools/extract/extract.ts [--game yugi|kaiba|joey] [--chrome-only]
 //
+// Los frames de FX (duel/effect/*, font/damage00, bust_up/*) se extraen con
+// extract-fx.ts, que escribe en assets/<game>/fx/ sin tocar content.ts.
+//
 // Variables de entorno:
 //   POC_INSTALL_DIR  raiz de la instalacion (por defecto la ruta habitual).
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';

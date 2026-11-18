@@ -1,7 +1,7 @@
 // Punto de entrada del port web — conecta UI con el motor de duelo.
 // Solo se ejecuta en contexto de navegador (document definido).
 // Superficie disjunta de power-of-chaos-android/ y feat/fusion-deck.
-import { createUI, render, handleClick, handleHover, handleKey, maybeAwardReward, deckGestureDown, deckGestureMove, deckGestureUp, deckWheel, handleDeckLongPress } from './ui.js';
+import { createUI, render, handleClick, handleHover, handleKey, maybeAwardReward, maybeAutoSaveReplay, tickStart, deckGestureDown, deckGestureMove, deckGestureUp, deckWheel, handleDeckLongPress } from './ui.js';
 import { duelResult, applyAIAction, setAiLevelProvider, setAiHumanSeat } from './duel.js';
 import { loadOptions, gameKey } from './content.js';
 
@@ -26,12 +26,30 @@ if (typeof document !== 'undefined') {
   // Opciones (dificultad 1..9 por juego) alimentan a la IA.
   setAiLevelProvider((game) => loadOptions()[gameKey(game)].level);
 
-  function frame() {
+  let lastFrameAt = 0;
+
+  function frame(now: number) {
+    const dtMs = lastFrameAt === 0 ? 0 : Math.max(0, now - lastFrameAt);
+    lastFrameAt = now;
     maybeAwardReward(ui);
+    maybeAutoSaveReplay(ui);
+    tickStart(ui, now);
+    const duel = ui.duel;
+    if (duel) {
+      // T31: drenaje incremental del sink aditivo; fxConsumed es estable
+      // porque fxPush nunca hace shift (tope = dejar de append).
+      const events = duel.fxEvents ?? [];
+      while (ui.fxConsumed < events.length) {
+        ui.fx.enqueue(events[ui.fxConsumed++]);
+      }
+      ui.fxDraws = ui.fx.advance(dtMs);
+    } else {
+      ui.fxDraws = [];
+    }
     render(ui);
     requestAnimationFrame(frame);
   }
-  frame();
+  requestAnimationFrame(frame);
 
   function toCanvasCoords(ev: MouseEvent): { x: number; y: number } {
     const rect = canvas.getBoundingClientRect();

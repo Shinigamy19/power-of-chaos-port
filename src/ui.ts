@@ -18,7 +18,14 @@ import { isFieldSpell } from './terrain.js';
 import { Game } from './catalog.js';
 import { getCardArtAsset, getCardName, getCardDescription, lookupCard, gameKey, allCards, loadSavedDeck, loadOptions, saveOptions, saveDeck, loadCollection, addToCollection, getRewardPool, type GameOptions, poolMaskById, gameBit, editorMaps, type EditorMaps, loadWorkingDeck, loadCollectionMap, saveCollectionMap, topUpCollection, saveWorkingDeck, decodeImportedDeck, encodeExportDeck, starterDeck, deckPlanNotice, getLastDeckNotice, getCpuDecks } from './content.js';
 import { TRUNK, trunkScroll, trunkThumbTop, trunkRowAt, trunkRowTop, trunkTopZoneItem, trunkMaxFirst } from './trunk.js';
+import { FxSystem, type FxDraw, type FxAnchor } from './fx.js';
+import { createStartScene, nextLine, sceneLayers, elapsedMs, shouldAdvance, TALK_PERIOD_MS, type StartScene } from './start.js';
 import { DeckEditorPresenter, DeckValidator, DeckStore, DeckBytes, browserStorage, type DeckCategory, type DeckModel, type DetailRow, type LoadResult } from './deck.js';
+import {
+  type ReplayStorage, type ReplayEntry, type ReplayData,
+  serializeReplay, listReplays, loadReplay, saveReplay, replayLabel,
+  makeReplayFileName, uniqueReplayName,
+} from './replay.js';
 
 const SURFACE_WIDTH = 1280;
 const SURFACE_HEIGHT = 720;
@@ -103,7 +110,7 @@ const TITLE_DUELAR = { x: 287.5, w: 300, y: 462, h: 42 } as const;
 export interface UI {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
-  screen: 'select' | 'menu' | 'duelSub' | 'rps' | 'duel' | 'options' | 'deck' | 'collection' | 'tournament';
+  screen: 'select' | 'menu' | 'duelSub' | 'start' | 'rps' | 'duel' | 'options' | 'deck' | 'collection' | 'tournament' | 'replay';
   duel: DuelState | null;
   selectedCardId: number | null;
   hoveredCardId: number | null;
@@ -169,6 +176,24 @@ export interface UI {
   awarded: boolean;
   /** Popup de acciones de carta abierto (T38): filas con rects ya calculados. */
   cardPopup: CardPopupState | null;
+  /** T31: motor de FX reloj; main.ts lo alimenta con fxEvents y advance(dt). */
+  fx: FxSystem;
+  /** T31: operaciones data-only del frame actual, resueltas a píxeles por drawFx. */
+  fxDraws: FxDraw[];
+  /** T31: índice de fxEvents ya enviados a fx (drain incremental en main.ts). */
+  fxConsumed: number;
+  /** T33: escena de discurso previa al RPS (null fuera de esa pantalla). */
+  start: StartScene | null;
+  /** T32: visor de repeticiones (solo lectura del log, sin re-drive). */
+  replayList: ReplayEntry[];
+  replayIndex: number;
+  replayDetail: { name: string; text: string } | null;
+  replayScroll: number;
+  /** Semilla y primer jugador del duelo actual, para la cabecera del replay. */
+  replaySeed: number;
+  replayStartingPlayer: number;
+  /** Ya se guardó el replay del duelo actual (evita duplicados por frame). */
+  replayAutoSaved: boolean;
 }
 
 export function createUI(canvas: HTMLCanvasElement): UI {
@@ -195,6 +220,17 @@ export function createUI(canvas: HTMLCanvasElement): UI {
     tournamentActive: false,
     awarded: false,
     cardPopup: null,
+    fx: new FxSystem(),
+    fxDraws: [],
+    fxConsumed: 0,
+    start: null,
+    replayList: [],
+    replayIndex: 0,
+    replayDetail: null,
+    replayScroll: 0,
+    replaySeed: 0,
+    replayStartingPlayer: 0,
+    replayAutoSaved: false,
   };
   preloadImages(ui);
   return ui;
@@ -533,6 +569,110 @@ function drawPhaseBanner(ui: UI, game: Game, phase: string, ownTurn: boolean): v
   }
 }
 
+// --- FX de duelo (T31) -------------------------------------------------------
+
+/** Resuelve un ancla semántica del motor FX a un punto de pantalla 1280×720. */
+function fxAnchorScreen(a: FxAnchor): { x: number; y: number } {
+  switch (a.kind) {
+    case 'center':
+      return { x: SX(BANNER_CX), y: SY(BANNER_CY) };
+    case 'point':
+      return { x: SX(a.x), y: SY(a.y) };
+    case 'lp':
+      return { x: SX(LP_RIGHT), y: SY(a.side === 1 ? LP_TOP_OPP : LP_TOP_ME) };
+    case 'zone': {
+      const r = zoneRect(a.side === 1 ? 1 : 0, Math.max(0, Math.min(4, a.zone)), (a.row ?? 'monster') === 'monster');
+      return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    }
+  }
+}
+
+/** Sprite FX: carga bajo demanda; si falta el arte devuelve null para fallback. */
+function fxImage(ui: UI, game: Game, rel: string): HTMLImageElement | null {
+  const path = assetPath(gameKey(game), `fx/${rel}`);
+  loadImage(ui, path);
+  return getImage(ui, game, `fx/${rel}`);
+}
+
+/**
+ * Dibuja las operaciones data-only del frame actual dentro de una banda de z.
+ * renderDuel llama cuatro veces (campo, banner, LP, victoria) para conservar el
+ * orden de capas del original sin duplicar operaciones: cada op cae en una sola
+ * banda. Cada FxDraw se resuelve a píxeles aquí (el motor FX es puro, sin
+ * canvas). Si falta una imagen, deja un rectángulo de color en su lugar para
+ * que el duelo nunca crashee ni quede vacío.
+ */
+function drawFx(ui: UI, duel: DuelState, zMin: number, zMax: number): void {
+  if (ui.fxDraws.length === 0) return;
+  const { ctx } = ui;
+  const game = ui.duelGame ?? duel.turnPlayer;
+  for (const op of ui.fxDraws) {
+    if (op.z < zMin || op.z >= zMax) continue;
+    const anchor = fxAnchorScreen(op.anchor);
+    const cx = anchor.x + SS(op.dx);
+    const cy = anchor.y + SS(op.dy);
+    const w = SS(op.w);
+    const h = SS(op.h);
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, op.alpha));
+    if (op.rotation) {
+      ctx.translate(cx, cy);
+      ctx.rotate(op.rotation);
+      ctx.translate(-cx, -cy);
+    }
+    if (op.op === 'sprite') {
+      const img = op.asset ? fxImage(ui, game, op.asset) : null;
+      if (img) ctx.drawImage(img, cx - w / 2, cy - h / 2, w, h);
+      else drawRect(ctx, cx - w / 2, cy - h / 2, w, h, op.color ?? '#3E3EFF', true);
+    } else if (op.op === 'rect') {
+      drawRect(ctx, cx - w / 2, cy - h / 2, w, h, op.color ?? 'rgba(62,62,255,0.5)', true);
+    } else {
+      centerText(ctx, op.text ?? '', cx, cy, op.color ?? '#ffffff', SS(18), true);
+    }
+    ctx.restore();
+  }
+}
+
+// --- Escena de discurso previa al RPS (T33) ---------------------------------
+
+/** Compone las capas del script del original en el frame virtual 800x600. */
+function renderStart(ui: UI): void {
+  const scene = ui.start;
+  if (!scene) return;
+  const ms = elapsedMs(scene, performance.now());
+  for (const layer of sceneLayers(scene.game, scene.line, ms, scene.talkStep)) {
+    const img = fxImage(ui, scene.game, layer.asset);
+    if (!img) continue;
+    ui.ctx.drawImage(img, SX(layer.x), SY(layer.y), SX(layer.w), SY(layer.h));
+  }
+}
+
+function advanceToRps(ui: UI): void {
+  ui.start = null;
+  ui.rpsChoice = -1;
+  ui.rpsCpu = -1;
+  ui.rpsPhase = 'choose';
+  ui.rpsMsg = '';
+  ui.screen = 'rps';
+}
+
+/** Tap: pasa a la siguiente línea; tras la última entrega al RPS. */
+function advanceStartLine(ui: UI): void {
+  const scene = ui.start;
+  if (!scene) return;
+  const next = nextLine(scene.line);
+  if (next === null) advanceToRps(ui);
+  else scene.line = next;
+}
+
+/** Habla cada 260 ms y auto-avanza a los 7400 ms; lo llama main.ts. */
+export function tickStart(ui: UI, now: number): void {
+  const scene = ui.start;
+  if (scene === null || ui.screen !== 'start') return;
+  scene.talkStep = Math.floor(elapsedMs(scene, now) / TALK_PERIOD_MS);
+  if (shouldAdvance(scene, now)) advanceToRps(ui);
+}
+
 // --- Render -----------------------------------------------------------------
 
 export function render(ui: UI): void {
@@ -546,6 +686,10 @@ export function render(ui: UI): void {
   if (screen === 'menu' || screen === 'duelSub') {
     renderMenu(ui, screen === 'duelSub');
     if (ui.soonMsg) drawSoon(ui, ui.soonMsg);
+    return;
+  }
+  if (screen === 'start') {
+    renderStart(ui);
     return;
   }
   if (screen === 'rps') {
@@ -566,6 +710,10 @@ export function render(ui: UI): void {
   }
   if (screen === 'tournament') {
     renderTournament(ui);
+    return;
+  }
+  if (screen === 'replay') {
+    renderReplay(ui);
     return;
   }
   if (!duel) return;
@@ -841,6 +989,149 @@ function renderOptions(ui: UI): void {
   if (key !== 'joey') centerText(ctx, 'Full Deck es opción de Joey en el original', 640, SS(430), '#aaa', SS(11));
   drawText(ctx, 'Silenciar sonido: no aplica en el port web (sin audio)', SX(240), SY(455), '#888', SS(11));
   titleButton(ctx, SX(250), SY(495), SS(300), SS(42), 'VOLVER', 'idle');
+}
+
+// ===== Modo Repetición (T32): visor de log, sin re-drive ====================
+// Equivalente al ReplayActivity del Android: lista replay_*.txt y muestra el
+// texto grabado. El web guarda automáticamente al terminar un duelo.
+
+/** localStorage implementa la interfaz ReplayStorage que espera replay.ts. */
+function replayStorage(): ReplayStorage | undefined {
+  return typeof localStorage === 'undefined' ? undefined : localStorage;
+}
+
+/**estampa yyyyMMdd_HHmmss, igual al fallback de DuelActivity.saveReplayFile.*/
+function replayStamp(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+/** Abre el visor cargando la lista desde storage (lo más reciente primero). */
+function openReplayViewer(ui: UI): void {
+  ui.replayList = listReplays(replayStorage());
+  ui.replayIndex = 0;
+  ui.replayDetail = null;
+  ui.replayScroll = 0;
+  ui.screen = 'replay';
+}
+
+function openSelectedReplay(ui: UI): void {
+  if (ui.replayIndex < 0 || ui.replayIndex >= ui.replayList.length) return;
+  const name = ui.replayList[ui.replayIndex].name;
+  const text = loadReplay(replayStorage(), name);
+  if (text === null) return;
+  ui.replayDetail = { name, text };
+  ui.replayScroll = 0;
+}
+
+/** Se llama cada frame; guarda UNA vez el replay cuando el duelo termina. */
+export function maybeAutoSaveReplay(ui: UI): void {
+  const duel = ui.duel;
+  if (!duel || ui.replayAutoSaved || ui.screen !== 'duel') return;
+  const result = duelResult(duel);
+  if (result === 'ongoing' || ui.duelGame === null) return;
+  const human = ui.duelGame;
+  const opponent = human === Game.Yugi ? Game.Kaiba : human === Game.Kaiba ? Game.Joey : Game.Yugi;
+  const winner = result === 'draw' ? -1 : result === human ? 0 : 1;
+  const data: ReplayData = {
+    game: gameKey(human),
+    winner,
+    seed: ui.replaySeed,
+    startingPlayer: ui.replayStartingPlayer,
+    actions: duel.replayActions ?? [],
+  };
+  const storage = replayStorage();
+  const existing = listReplays(storage).map((e) => e.name);
+  const fileName = uniqueReplayName(existing, makeReplayFileName(replayStamp()));
+  saveReplay(storage, fileName, serializeReplay(data));
+  ui.replayAutoSaved = true;
+}
+
+const REPLAY_LIST = { x: 170, y0: 150, w: 460, h: 34, pitch: 38, max: 9 } as const;
+const REPLAY_LIST_OPEN = { x: 230, y: 530, w: 160, h: 42 } as const;
+const REPLAY_LIST_BACK = { x: 410, y: 530, w: 160, h: 42 } as const;
+const REPLAY_DETAIL = { x: 100, y: 152, w: 520, h: 360, lineH: 19 } as const;
+const REPLAY_SCROLL_UP = { x: 640, y: 152, w: 48, h: 40 } as const;
+const REPLAY_SCROLL_DOWN = { x: 640, y: 472, w: 48, h: 40 } as const;
+const REPLAY_DETAIL_BACK = { x: 480, y: 540, w: 240, h: 42 } as const;
+
+function replayVisibleLines(): number {
+  return Math.floor(REPLAY_DETAIL.h / REPLAY_DETAIL.lineH);
+}
+
+function renderReplay(ui: UI): void {
+  const { ctx } = ui;
+  const game = ui.menuGame ?? Game.Yugi;
+  const bg = getImage(ui, game, 'chrome/title_bg.png') ?? getImage(ui, game, 'chrome/title.png');
+  if (bg) ctx.drawImage(bg, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
+  else drawRect(ctx, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT, '#1a1410');
+
+  if (ui.replayDetail) {
+    centerText(ctx, replayLabel(ui.replayDetail.name), 640, SS(100), '#ffd700', SS(24), true);
+    drawRect(ctx, SX(REPLAY_DETAIL.x), SY(REPLAY_DETAIL.y), SS(REPLAY_DETAIL.w), SS(REPLAY_DETAIL.h), 'rgba(10,8,4,0.9)', true);
+    drawRect(ctx, SX(REPLAY_DETAIL.x), SY(REPLAY_DETAIL.y), SS(REPLAY_DETAIL.w), SS(REPLAY_DETAIL.h), '#d4af37', false, 2);
+    const lines = ui.replayDetail.text.split(/\r?\n/);
+    const visible = replayVisibleLines();
+    ctx.font = `${SS(12)}px monospace`;
+    ctx.fillStyle = '#fff';
+    for (let i = 0; i < visible && ui.replayScroll + i < lines.length; i++) {
+      ctx.fillText(lines[ui.replayScroll + i], SX(REPLAY_DETAIL.x + 8), SY(REPLAY_DETAIL.y + 15 + i * REPLAY_DETAIL.lineH));
+    }
+    const maxScroll = Math.max(0, lines.length - visible);
+    titleButton(ctx, SX(REPLAY_SCROLL_UP.x), SY(REPLAY_SCROLL_UP.y), SS(REPLAY_SCROLL_UP.w), SS(REPLAY_SCROLL_UP.h), '▲', ui.replayScroll > 0 ? 'idle' : 'disabled');
+    titleButton(ctx, SX(REPLAY_SCROLL_DOWN.x), SY(REPLAY_SCROLL_DOWN.y), SS(REPLAY_SCROLL_DOWN.w), SS(REPLAY_SCROLL_DOWN.h), '▼', ui.replayScroll < maxScroll ? 'idle' : 'disabled');
+    titleButton(ctx, SX(REPLAY_DETAIL_BACK.x), SY(REPLAY_DETAIL_BACK.y), SS(REPLAY_DETAIL_BACK.w), SS(REPLAY_DETAIL_BACK.h), 'VOLVER', 'idle');
+    return;
+  }
+
+  centerText(ctx, 'MODO REPETICIÓN', 640, SS(95), '#ffd700', SS(26), true);
+  centerText(ctx, `${ui.replayList.length} grabación(es)`, 640, SS(125), '#ccc', SS(13));
+  if (ui.replayList.length === 0) {
+    centerText(ctx, 'No hay grabaciones guardadas.', 640, SS(300), '#fff', SS(16));
+    centerText(ctx, 'Termina un duelo y se guardará una automáticamente.', 640, SS(330), '#aaa', SS(12));
+  } else {
+    const count = Math.min(REPLAY_LIST.max, ui.replayList.length);
+    for (let i = 0; i < count; i++) {
+      const state = i === ui.replayIndex ? 'selected' : 'idle';
+      titleButton(ctx, SX(REPLAY_LIST.x), SY(REPLAY_LIST.y0 + i * REPLAY_LIST.pitch), SS(REPLAY_LIST.w), SS(REPLAY_LIST.h), replayLabel(ui.replayList[i].name), state);
+    }
+    if (ui.replayList.length > REPLAY_LIST.max) {
+      centerText(ctx, `... y ${ui.replayList.length - REPLAY_LIST.max} más`, 640, SS(REPLAY_LIST.y0 + REPLAY_LIST.max * REPLAY_LIST.pitch + 2), '#aaa', SS(11));
+    }
+  }
+  titleButton(ctx, SX(REPLAY_LIST_OPEN.x), SY(REPLAY_LIST_OPEN.y), SS(REPLAY_LIST_OPEN.w), SS(REPLAY_LIST_OPEN.h), 'ABRIR', ui.replayList.length > 0 ? 'idle' : 'disabled');
+  titleButton(ctx, SX(REPLAY_LIST_BACK.x), SY(REPLAY_LIST_BACK.y), SS(REPLAY_LIST_BACK.w), SS(REPLAY_LIST_BACK.h), 'VOLVER', 'idle');
+}
+
+function handleReplayClick(ui: UI, x: number, y: number): void {
+  if (ui.replayDetail) {
+    if (inRect(x, y, SX(REPLAY_DETAIL_BACK.x), SY(REPLAY_DETAIL_BACK.y), SS(REPLAY_DETAIL_BACK.w), SS(REPLAY_DETAIL_BACK.h))) {
+      ui.replayDetail = null;
+      ui.replayScroll = 0;
+      return;
+    }
+    const maxScroll = Math.max(0, ui.replayDetail.text.split(/\r?\n/).length - replayVisibleLines());
+    if (inRect(x, y, SX(REPLAY_SCROLL_UP.x), SY(REPLAY_SCROLL_UP.y), SS(REPLAY_SCROLL_UP.w), SS(REPLAY_SCROLL_UP.h))) {
+      ui.replayScroll = Math.max(0, ui.replayScroll - 6);
+    } else if (inRect(x, y, SX(REPLAY_SCROLL_DOWN.x), SY(REPLAY_SCROLL_DOWN.y), SS(REPLAY_SCROLL_DOWN.w), SS(REPLAY_SCROLL_DOWN.h))) {
+      ui.replayScroll = Math.min(maxScroll, ui.replayScroll + 6);
+    }
+    return;
+  }
+  const count = Math.min(REPLAY_LIST.max, ui.replayList.length);
+  for (let i = 0; i < count; i++) {
+    if (inRect(x, y, SX(REPLAY_LIST.x), SY(REPLAY_LIST.y0 + i * REPLAY_LIST.pitch), SS(REPLAY_LIST.w), SS(REPLAY_LIST.h))) {
+      ui.replayIndex = i;
+      openSelectedReplay(ui);
+      return;
+    }
+  }
+  if (inRect(x, y, SX(REPLAY_LIST_OPEN.x), SY(REPLAY_LIST_OPEN.y), SS(REPLAY_LIST_OPEN.w), SS(REPLAY_LIST_OPEN.h))) {
+    openSelectedReplay(ui);
+  } else if (inRect(x, y, SX(REPLAY_LIST_BACK.x), SY(REPLAY_LIST_BACK.y), SS(REPLAY_LIST_BACK.w), SS(REPLAY_LIST_BACK.h))) {
+    ui.screen = 'duelSub';
+  }
 }
 
 // ===== Constructor de deck: paridad con el original (S11Frame) ==============
@@ -2696,10 +2987,14 @@ function renderDuel(ui: UI, duel: DuelState): void {
   drawCrystal(ui, playerGame, me.lp, CRYSTAL_ME);
   drawLp(ui, oppGame, opp?.lp ?? 4000, LP_TOP_OPP);
   drawLp(ui, playerGame, me.lp, LP_TOP_ME);
+  // T31: LP roll sobre los cristales (z 22).
+  drawFx(ui, duel, 22, 30);
 
   // Fases + banner.
   drawPhaseSpine(ui, playerGame, duel.phase, duel.turnPlayer);
   drawPhaseBanner(ui, playerGame, duel.phase, ownTurn);
+  // T31: banners de fase/turno tras el spine (z 19..21).
+  drawFx(ui, duel, 19, 22);
 
   // Mano rival (dorsos cortados arriba, mitad inferior visible).
   const oppBack = getImage(ui, oppGame, 'cards/back.png');
@@ -2751,6 +3046,8 @@ function renderDuel(ui: UI, duel: DuelState): void {
       }
     }
   }
+  // T31: batalla/destrucción/invocación/cut-in sobre las zonas (z < 19).
+  drawFx(ui, duel, -Infinity, 19);
 
   // Detalle del panel (selección / inspeccionada).
   const inspected = ui.inspectedId ?? ui.selectedCardId;
@@ -2805,6 +3102,8 @@ function renderDuel(ui: UI, duel: DuelState): void {
     drawRect(ctx, SX(250), SY(330), SX(300), SY(44), '#d4af37', false, 2);
     centerText(ctx, 'ESPACIO para volver al menú', SX(400), SY(360), '#d4af37', SS(14));
   }
+  // T31: secuencia de victoria sobre el overlay de resultado (z >= 30).
+  drawFx(ui, duel, 30, Infinity);
 }
 
 // --- Interacción ------------------------------------------------------------
@@ -2909,6 +3208,14 @@ const SOON_TEXT: Record<string, string> = {
 };
 
 export function handleClick(ui: UI, x: number, y: number): void {
+  if (ui.screen === 'start') {
+    advanceStartLine(ui);
+    return;
+  }
+  if (ui.screen === 'replay') {
+    handleReplayClick(ui, x, y);
+    return;
+  }
   if (ui.screen === 'select') {
     if (ui.soonMsg) { ui.soonMsg = null; return; }
     for (const g of TITLE_GAMES) {
@@ -2949,17 +3256,17 @@ export function handleClick(ui: UI, x: number, y: number): void {
       pressRow(ui, true, row, () => {
         const label = labels[row];
         if (label === 'Duelo Individual') {
-          ui.rpsChoice = -1;
-          ui.rpsCpu = -1;
-          ui.rpsPhase = 'choose';
-          ui.rpsMsg = '';
-          ui.screen = 'rps';
+          // T33: el discurso del rival precede al RPS, como en el original.
+          ui.start = createStartScene(ui.menuGame ?? Game.Yugi, performance.now());
+          ui.screen = 'start';
         } else if (label === 'Torneo') {
           ui.tournamentOpponents = [];
           ui.tournamentRound = 0;
           ui.tournamentWins = 0;
           ui.tournamentActive = false;
           ui.screen = 'tournament';
+        } else if (label === 'Modo Repetición') {
+          openReplayViewer(ui);
         } else {
           ui.soonMsg = SOON_TEXT[label] ?? 'Próximamente';
         }
@@ -3044,6 +3351,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
       const opp = opps[0];
       ui.duelGame = game;
       ui.duel = newDuel(game, opp, game);
+      resetDuelFx(ui);
       ui.selectedCardId = null;
       ui.cardPopup = null;
       ui.screen = 'duel';
@@ -3074,6 +3382,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
           const opp = ui.tournamentOpponents[ui.tournamentRound] as Game;
           ui.duelGame = game;
           ui.duel = newDuel(game, opp, game);
+          resetDuelFx(ui);
           ui.selectedCardId = null;
           ui.screen = 'duel';
         }
@@ -3289,16 +3598,29 @@ function playRps(ui: UI, choice: number): void {
   startDuel(ui, game, humanWins ? game : opponent);
 }
 
+/** Reinicia timelines y sink consumido al crear un duelo nuevo. */
+function resetDuelFx(ui: UI): void {
+  ui.fx.reset();
+  ui.fxDraws = [];
+  ui.fxConsumed = 0;
+}
+
 export function startDuel(ui: UI, gameId: Game, first?: Game): void {
   // Oponente: el siguiente juego del ciclo (Yugi→Kaiba→Joey→Yugi).
   const opponent: Game = gameId === Game.Yugi ? Game.Kaiba : gameId === Game.Kaiba ? Game.Joey : Game.Yugi;
   ui.duelGame = gameId;
   ui.duel = newDuel(gameId, opponent, first);
+  resetDuelFx(ui);
   ui.screen = 'duel';
   ui.selectedCardId = null;
   ui.cardPopup = null;
   ui.hoveredCardId = null;
   ui.awarded = false;
+  // T32: cada duelo nuevo arranca sin replay guardado y con la cabecera
+  // lista para el ganador del RPS (first ?? gameId ocupa el asiento 0).
+  ui.replayAutoSaved = false;
+  ui.replaySeed = 0;
+  ui.replayStartingPlayer = (first ?? gameId) === gameId ? 0 : 1;
   // La primera carta de la mano llena el panel, como en el original.
   const firstCard = ui.duel.players.get(gameId)?.hand[0];
   ui.inspectedId = firstCard ? firstCard.id : null;
@@ -3325,6 +3647,26 @@ export function maybeAwardReward(ui: UI): void {
 }
 
 export function handleKey(ui: UI, key: string): void {
+  if (ui.screen === 'start') {
+    if (key === ' ' || key === 'Enter' || key === 'Escape') advanceStartLine(ui);
+    return;
+  }
+  if (ui.screen === 'replay') {
+    if (ui.replayDetail) {
+      const lines = ui.replayDetail.text.split(/\r?\n/);
+      const maxScroll = Math.max(0, lines.length - replayVisibleLines());
+      if (key === 'Escape') { ui.replayDetail = null; ui.replayScroll = 0; }
+      else if (key === 'ArrowUp') ui.replayScroll = Math.max(0, ui.replayScroll - 1);
+      else if (key === 'ArrowDown') ui.replayScroll = Math.min(maxScroll, ui.replayScroll + 1);
+    } else {
+      const last = Math.max(0, ui.replayList.length - 1);
+      if (key === 'Escape') ui.screen = 'duelSub';
+      else if (key === 'ArrowUp') ui.replayIndex = Math.max(0, ui.replayIndex - 1);
+      else if (key === 'ArrowDown') ui.replayIndex = Math.min(last, ui.replayIndex + 1);
+      else if (key === ' ' || key === 'Enter') openSelectedReplay(ui);
+    }
+    return;
+  }
   if (ui.screen === 'select') {
     if (key === ' ' && ui.selectedGame !== null) {
       ui.menuGame = ui.selectedGame;
@@ -3397,6 +3739,7 @@ export function handleKey(ui: UI, key: string): void {
             const opp = ui.tournamentOpponents[ui.tournamentRound] as Game;
             ui.duelGame = game;
             ui.duel = newDuel(game, opp, game);
+            resetDuelFx(ui);
             ui.selectedCardId = null;
             ui.cardPopup = null;
             ui.screen = 'duel';

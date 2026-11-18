@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  newDuel, activateHandSpell, normalSummon, resolveEffect, findRitual, planRitual,
+  newDuel, activateHandSpell, normalSummon, setMonster, activateSelfTrigger,
+  resolveEffect, findRitual, planRitual,
   type CardInstance, type Phase,
 } from '../src/duel';
 import { effectTable, OpKind } from '../src/effects';
@@ -330,5 +331,46 @@ describe('SearchDeckByKind param 1 = ritual spell (duel.cpp:1920-1930)', () => {
     // La magia ritual (arriba) NO califica para param 2: se salta al monstruo.
     expect(p1.hand.map((c) => c.id)).toEqual([SWORD]);
     expect(p1.deck).toEqual([DANCE]);
+  });
+});
+
+describe('OnSummonedSelf trigger window (duel.cpp:1063-1071 / effects_test.cpp:3176)', () => {
+  it('Sonic Bird normal summoned opens a self window and searching the ritual spell resolves it', () => {
+    const { d, p1 } = ritualDuel({ hand: [SONIC_BIRD] });
+    p1.deck = [WAR_LION, DANCE, POLY];
+    expect(normalSummon(d, Game.Yugi, SONIC_BIRD)).toBe(true);
+    // La invocación cara arriba encola el self-trigger y abre la ventana.
+    expect(d.window?.kind).toBe('self');
+    expect(d.selfTriggers).toEqual([{ player: Game.Yugi, cardId: SONIC_BIRD }]);
+    expect(activateSelfTrigger(d, Game.Yugi)).toBe(true);
+    expect(p1.hand.map((c) => c.id)).toContain(DANCE);
+    expect(d.window).toBeUndefined();
+    expect(d.selfTriggers).toEqual([]);
+  });
+
+  it('Senju normal summoned searches the ritual MONSTER through the same self window', () => {
+    const { d, p1 } = ritualDuel({ hand: [SENJU] });
+    p1.deck = [SWORD, DANCE];
+    expect(normalSummon(d, Game.Yugi, SENJU)).toBe(true);
+    expect(d.window?.kind).toBe('self');
+    expect(activateSelfTrigger(d, Game.Yugi)).toBe(true);
+    expect(p1.hand.map((c) => c.id)).toContain(SWORD);
+  });
+
+  it('a SET Sonic Bird is not a summon: no self-trigger, no window', () => {
+    const { d } = ritualDuel({ hand: [SONIC_BIRD] });
+    expect(setMonster(d, Game.Yugi, SONIC_BIRD)).toBe(true);
+    expect(d.window).toBeUndefined();
+    expect(d.selfTriggers).toEqual([]);
+  });
+
+  it('Light of Intervention forces the set face-up, so Sonic Bird still triggers (duel.cpp:1050-1071)', () => {
+    const { d, p1 } = ritualDuel({ hand: [SONIC_BIRD] });
+    p1.deck = [WAR_LION, DANCE, POLY];
+    p1.st.push(stFaceUpCard(1151, Game.Yugi)); // Light of Intervention
+    expect(setMonster(d, Game.Yugi, SONIC_BIRD)).toBe(true);
+    expect(d.window?.kind).toBe('self');
+    expect(activateSelfTrigger(d, Game.Yugi)).toBe(true);
+    expect(p1.hand.map((c) => c.id)).toContain(DANCE);
   });
 });
