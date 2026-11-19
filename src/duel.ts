@@ -831,6 +831,72 @@ export function requirementMet(state: DuelState, owner: Game, req?: EffectRequir
   return true;
 }
 
+export interface TargetChoice {
+  /** Valor de `choice` a pasar a activateHandSpell (1 + zona, o 1 + lado*5 + zona). */
+  choice: number;
+  /** Texto para la fila del popup de selección. */
+  label: string;
+}
+
+/**
+ * Enumera los targets legales que el jugador puede elegir para el efecto de
+ * una carta (filtros +8 del original, duel-effect-facets.md). Devuelve [] para
+ * efectos sin selección. La codificación de `choice` es la que entienden los
+ * ops de resolveEffect: 1+zona (monstruos) o 1+lado*5+zona (S/T).
+ */
+export function targetChoices(state: DuelState, owner: Game, cardId: number): TargetChoice[] {
+  const effect = effectTable.find(cardId);
+  if (!effect) return [];
+  const oppGame = otherGame(state, owner);
+  const out: TargetChoice[] = [];
+  for (const o of effect.ops) {
+    switch (o.kind) {
+      case OpKind.DestroyStrongestOpponentMonster:
+      case OpKind.ReturnStrongestOpponentToHand:
+      case OpKind.TakeControlOfStrongestOpponentMonster: {
+        const p = playerOf(state, oppGame)!;
+        for (let z = 0; z < p.field.length; z++) {
+          out.push({ choice: 1 + z, label: `${getCardName(p.field[z].id)} (zona ${z + 1})` });
+        }
+        break;
+      }
+      case OpKind.DestroyLowestAtkOpponentFaceUp: {
+        const p = playerOf(state, oppGame)!;
+        for (let z = 0; z < p.field.length; z++) {
+          if (p.field[z].faceUp) out.push({ choice: 1 + z, label: `${getCardName(p.field[z].id)} (zona ${z + 1})` });
+        }
+        break;
+      }
+      case OpKind.DestroyFirstOpponentSpell: {
+        const wantTrap = o.param === 1;
+        for (const [side, g] of [[1, oppGame], [0, owner]] as const) {
+          const p = playerOf(state, g)!;
+          for (let z = 0; z < p.st.length; z++) {
+            const c = p.st[z];
+            if (wantTrap ? isTrapId(c.id) : isSpellId(c.id)) {
+              out.push({ choice: 1 + side * 5 + z, label: `${side === 1 ? 'Rival' : 'Propia'}: ${getCardName(c.id)}` });
+            }
+          }
+        }
+        break;
+      }
+      case OpKind.DestroyFaceUpTrap: {
+        for (const [side, g] of [[1, oppGame], [0, owner]] as const) {
+          const p = playerOf(state, g)!;
+          for (let z = 0; z < p.st.length; z++) {
+            const c = p.st[z];
+            if (c.faceUp && isTrapId(c.id)) {
+              out.push({ choice: 1 + side * 5 + z, label: `${side === 1 ? 'Rival' : 'Propia'}: ${getCardName(c.id)}` });
+            }
+          }
+        }
+        break;
+      }
+    }
+  }
+  return out;
+}
+
 export interface EffectRun {
   /** Elección del jugador (codificación por op, ver effects.hpp). */
   choice?: number;

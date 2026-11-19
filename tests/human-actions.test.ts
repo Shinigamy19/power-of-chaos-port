@@ -192,4 +192,15 @@ describe('T38 card action popup (pure action model)', () => {
     expect(rows.length).toBeGreaterThan(0);
     expect(rows[rows.length - 1].label).toBe('Omitir');
   });
+
+  it('spell with player targets (Fissure 1001) offers one Activar fila per target with its choice', () => {
+    const { d } = mainDuel({ hand: [1001] });
+    const p2 = d.players.get(Game.Kaiba)!;
+    p2.field.push(fieldCard(61, Game.Kaiba), fieldCard(63, Game.Kaiba));
+    const rows = cardActions(d, Game.Yugi, { kind: 'hand', cardId: 1001 });
+    const targetRows = rows.filter((r) => r.action.type === 'activateAt');
+    expect(targetRows.length).toBe(2);
+    expect(targetRows.map((r) => (r.action as { choice: number }).choice)).toEqual([1, 2]);
+    expect(rows.some((r) => r.action.type === 'activate')).toBe(false); // sin fila única
+  });
 });

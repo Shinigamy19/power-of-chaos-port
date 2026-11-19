@@ -8,7 +8,7 @@ import {
   changeBattlePosition, duelResult, pendingTriggers, resolveTriggerWindow,
   activateSetTrap, activateSelfTrigger,
   activateHandSpell, activateMonsterEffect, activateContinuousTrap,
-  fusionOptions, fusionSummon, findEquip, equipTargets, findRitual, planRitual,
+  fusionOptions, fusionSummon, findEquip, equipTargets, findRitual, planRitual, targetChoices,
   isContinuousSpell, isContinuousTrap, Continuous, continuousActive,
   tributesFor, requirementMet, POLYMERIZATION_ID, MAX_FIELD, MAX_ST,
   type CardInstance, type Player, type FusionMaterialRef,
@@ -2664,6 +2664,7 @@ export type CardAction =
   | { type: 'summon'; cardId: number }
   | { type: 'setMonster'; cardId: number }
   | { type: 'activate'; cardId: number }
+  | { type: 'activateAt'; cardId: number; choice: number }
   | { type: 'setST'; cardId: number }
   | { type: 'effect'; cardId: number }
   | { type: 'changePos'; cardId: number }
@@ -2832,8 +2833,17 @@ export function cardActions(duel: DuelState | null, human: Game | null, ctx: Car
       return rows;
     }
     // PopupPresenter.kt:58-61: magia → Activar (si el motor la aceptaría) + Set.
+    // Filtros +8 del original: si el efecto tiene targets elegibles por el
+    // jugador, una fila por target (choice), si no la fila única "Activar".
     if (handActivatableNow(duel, human, ctx.cardId, p)) {
-      rows.push({ label: 'Activar', action: { type: 'activate', cardId: ctx.cardId } });
+      const targets = targetChoices(duel, human, ctx.cardId);
+      if (targets.length > 0) {
+        for (const t of targets) {
+          rows.push({ label: `Activar: ${t.label}`, action: { type: 'activateAt', cardId: ctx.cardId, choice: t.choice } });
+        }
+      } else {
+        rows.push({ label: 'Activar', action: { type: 'activate', cardId: ctx.cardId } });
+      }
     }
     if (setStOk) rows.push({ label: 'Set', action: { type: 'setST', cardId: ctx.cardId } });
     return rows;
@@ -2924,6 +2934,7 @@ function applyCardAction(ui: UI, action: CardAction): void {
     case 'summon': normalSummon(duel, human, action.cardId); break; // auto-tributo: zonas primeras (duel.ts:342-345)
     case 'setMonster': setMonster(duel, human, action.cardId); break; // ídem
     case 'activate': activateHandSpell(duel, human, action.cardId, 0); break; // choice 0 = equip primero / ritual auto
+    case 'activateAt': activateHandSpell(duel, human, action.cardId, action.choice); break; // target elegido (filtros +8)
     case 'setST': setSpellTrap(duel, human, action.cardId); break;
     case 'effect': activateMonsterEffect(duel, human, action.cardId, 0); break;
     case 'changePos': changeBattlePosition(duel, human, action.cardId); break;
