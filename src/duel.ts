@@ -1010,9 +1010,12 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
       }
       case OpKind.DestroyStrongestOpponentMonster: {
         // MAYOR ATK real de cualquier posición (los set cuentan); empates →
-        // zona más baja; no-op con campo rival vacío.
+        // zona más baja; no-op con campo rival vacío. Con choice del jugador
+        // (filtro +8 del original) se respeta la zona elegida.
         const p = playerOf(state, oppGame)!;
-        const best = strongestIndex(p);
+        const best = choice !== 0
+          ? (choiceCode >= 0 && choiceCode < p.field.length ? choiceCode : -1)
+          : strongestIndex(p);
         if (best >= 0) destroyMonster(state, oppGame, best);
         break;
       }
@@ -1040,14 +1043,20 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
       }
       case OpKind.DestroyLowestAtkOpponentFaceUp: {
         // Fissure: solo boca arriba, MENOR ATK; empates → zona más baja.
+        // Con choice se respeta la zona elegida, que debe estar boca arriba.
         const p = playerOf(state, oppGame)!;
-        const lowest = lowestFaceUpIndex(p);
+        const lowest = choice !== 0
+          ? (choiceCode >= 0 && choiceCode < p.field.length && p.field[choiceCode].faceUp ? choiceCode : -1)
+          : lowestFaceUpIndex(p);
         if (lowest >= 0) destroyMonster(state, oppGame, lowest);
         break;
       }
       case OpKind.ReturnStrongestOpponentToHand: {
+        // Hane-Hane: con choice se respeta la zona elegida (filtro +8).
         const p = playerOf(state, oppGame)!;
-        const best = strongestIndex(p);
+        const best = choice !== 0
+          ? (choiceCode >= 0 && choiceCode < p.field.length ? choiceCode : -1)
+          : strongestIndex(p);
         if (best >= 0) returnMonsterToHand(state, oppGame, best);
         break;
       }
