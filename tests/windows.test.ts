@@ -132,14 +132,14 @@ describe('response windows T23', () => {
     expect(pendingTriggers(d)).toContain(1214);
     const attacker = p1.field[0];
     expect(attacker.attacked).toBe(false); // pendiente: sin marcar aún
-    expect(p1.lp).toBe(4000);
-    expect(p2.lp).toBe(4000);
+    expect(p1.lp).toBe(8000);
+    expect(p2.lp).toBe(8000);
     expect(d.pendingAttackCancelled).toBeFalsy(); // reset al abrir (duel.cpp:3315)
     expect(activateSetTrap(d, Game.Kaiba, 1214)).toBe(true);
     expect(d.window).toBeUndefined();
     expect(attacker.attacked).toBe(true); // PIN: el ataque se declaró y gastó su ataque
-    expect(p2.lp).toBe(4000); // sin daño de batalla
-    expect(p1.lp).toBe(4000 - 1300); // Magic Cylinder quema al atacante (ATK 1300)
+    expect(p2.lp).toBe(8000); // sin daño de batalla
+    expect(p1.lp).toBe(8000 - 1300); // Magic Cylinder quema al atacante (ATK 1300)
     expect(p2.grave).toContain(1214);
     expect(p2.st.length).toBe(0);
     expect(d.pendingAttackCancelled).toBeFalsy(); // flag consumido al cerrar
@@ -158,8 +158,8 @@ describe('response windows T23', () => {
     expect(resolveTriggerWindow(d)).toBe(true);
     expect(d.window).toBeUndefined();
     expect(attacker.attacked).toBe(true);
-    expect(p2.lp).toBe(4000 - 1300); // el ataque directo resuelve normal
-    expect(p1.lp).toBe(4000); // sin quema: la trampa no se activó
+    expect(p2.lp).toBe(8000 - 1300); // el ataque directo resuelve normal
+    expect(p1.lp).toBe(8000); // sin quema: la trampa no se activó
     expect(p2.st.length).toBe(1); // la trampa no se gastó al declinar
     expect(p2.grave.length).toBe(0);
   });
@@ -182,8 +182,8 @@ describe('response windows T23', () => {
     expect(p1.field.length).toBe(0); // los monstruos en posición de ataque del atacante mueren
     expect(p1.grave).toContain(61);
     expect(p2.field.length).toBe(1); // el defensor sobrevive
-    expect(p1.lp).toBe(4000); // sin daño de batalla
-    expect(p2.lp).toBe(4000);
+    expect(p1.lp).toBe(8000); // sin daño de batalla
+    expect(p2.lp).toBe(8000);
   });
 
   it('Sangan destroyed by battle queues a self-trigger; activating searches a monster with 1500 ATK or less', () => {
@@ -205,7 +205,7 @@ describe('response windows T23', () => {
     expect(d.selfTriggers.length).toBe(1);
     expect(d.log.some((l) => l.includes('Response window opens'))).toBe(true);
     // El daño normal de la batalla YA se aplicó antes de abrir la ventana.
-    expect(p1.lp).toBe(4000 - 950);
+    expect(p1.lp).toBe(8000 - 950);
     expect(p2.field[0].attacked).toBe(true);
     expect(activateSelfTrigger(d, Game.Yugi)).toBe(true);
     expect(d.window).toBeUndefined();

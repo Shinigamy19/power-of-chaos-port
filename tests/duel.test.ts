@@ -4,6 +4,14 @@ import { Game } from '../src/catalog';
 import { lookupCard } from '../src/content';
 
 describe('duel T3', () => {
+  it('starts both players at 8000 LP like the original (FUN_0054c570 writes 8000 to both LP globals)', () => {
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    const p1 = d.players.get(Game.Yugi)!;
+    const p2 = d.players.get(Game.Kaiba)!;
+    expect(p1.lp).toBe(8000);
+    expect(p2.lp).toBe(8000);
+  });
+
   it('starts with Draw phase and 5 cards per hand', () => {
     const d = newDuel(Game.Yugi, Game.Kaiba);
     expect(d.phase).toBe('Draw');
@@ -11,7 +19,7 @@ describe('duel T3', () => {
     const p2 = d.players.get(Game.Kaiba)!;
     expect(p1.hand.length).toBe(5);
     expect(p2.hand.length).toBe(5);
-    expect(p1.lp).toBe(4000);
+    expect(p1.lp).toBe(8000);
     expect(d.turnPlayer).toBe(Game.Yugi);
   });
 
@@ -99,7 +107,7 @@ describe('duel T3', () => {
     const attacker = p1.field.find(c => c.id === summoned)!;
     attacker.summoningSick = false;
     expect(attack(d, attacker.id)).toBe(true);
-    expect(p2.lp).toBeLessThan(4000);
+    expect(p2.lp).toBeLessThan(8000);
     expect(attacker.attacked).toBe(true);
   });
 

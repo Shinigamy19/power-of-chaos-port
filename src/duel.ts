@@ -18,7 +18,9 @@ export type Phase = (typeof PHASES)[number];
 export const MAX_HAND = 6;
 export const MAX_FIELD = 5;
 export const MAX_ST = 5;
-export const START_LP = 4000;
+// LP inicial del original: FUN_0054c570 escribe 8000 a ambos globals de LP
+// (DAT_00a11944 / DAT_00a12698); el port Android usa 8000 (duel.cpp:58-60).
+export const START_LP = 8000;
 
 export interface CardInstance {
   id: number;

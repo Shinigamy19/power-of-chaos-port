@@ -9,7 +9,7 @@ import { Game } from '../src/catalog';
 /**
  * Port de power-of-chaos-android/core/tests/duel_test.cpp (T34/S5).
  * Cada caso conserva su origen (archivo + nombre/TEST). Diferencias de modelo
- * documentadas: START_LP 4000 (C++ 8000), el web inicia en fase 'Draw'
+ * documentadas: el web inicia en fase 'Draw'
  * (Android begin_turn aterriza en Main1, duel.cpp:867-869) y los cuerpos se
  * ajustan al catálogo real (el C++ usa vanillas sintéticas).
  */
@@ -66,7 +66,7 @@ describe('parity duel (duel_test.cpp)', () => {
     expect(enterBattle(d)).toBe(true);
     expect(attack(d, 837, 61)).toBe(true);
     expect(p2.field.length).toBe(0); // destruido
-    expect(p2.lp).toBe(4000 - 600); // 1900-1300 (C++: 8000-500)
+    expect(p2.lp).toBe(8000 - 600); // 1900-1300 (C++: 8000-500)
     expect(p2.grave).toContain(61);
     expect(p1.field.length).toBe(1);
     expect(p1.field[0].attacked).toBe(true);
@@ -87,10 +87,10 @@ describe('parity duel (duel_test.cpp)', () => {
     expect(enterBattle(d)).toBe(true);
     expect(attack(d, 837, 63)).toBe(true);
     expect(p2.field.length).toBe(0); // destruido
-    expect(p2.lp).toBe(4000); // SIN daño de vida en la rama defensa (duel.cpp:3333)
+    expect(p2.lp).toBe(8000); // SIN daño de vida en la rama defensa (duel.cpp:3333)
     expect(p2.grave).toContain(63);
     expect(p1.field.length).toBe(1);
-    expect(p1.lp).toBe(4000);
+    expect(p1.lp).toBe(8000);
   });
 
   it('winning attacker survives with a second monster present [duel_test.cpp:190]', () => {
@@ -109,7 +109,7 @@ describe('parity duel (duel_test.cpp)', () => {
     expect(enterBattle(d)).toBe(true);
     expect(attack(d, 77, 40)).toBe(true);
     expect(p2.field.length).toBe(0); // defensor destruido
-    expect(p2.lp).toBe(4000 - 300); // 1700-1400
+    expect(p2.lp).toBe(8000 - 300); // 1700-1400
     expect(p2.grave).toContain(40);
     expect(p1.field.length).toBe(2); // ganador + second intact
     expect(atkOf(p1.field[0])).toBe(1700);
@@ -130,10 +130,10 @@ describe('parity duel (duel_test.cpp)', () => {
     expect(enterBattle(d)).toBe(true);
     expect(attack(d, 195, 795)).toBe(true);
     expect(p1.field.length).toBe(0); // atacante destruido
-    expect(p1.lp).toBe(4000 - 1400); // 2400-1000
+    expect(p1.lp).toBe(8000 - 1400); // 2400-1000
     expect(p1.grave).toContain(195);
     expect(p2.field.length).toBe(1); // defensor intacto
-    expect(p2.lp).toBe(4000);
+    expect(p2.lp).toBe(8000);
   });
 
   it('equal attack destroys both without damage [duel_test.cpp:234]', () => {
@@ -149,8 +149,8 @@ describe('parity duel (duel_test.cpp)', () => {
     expect(attack(d, 9, 50)).toBe(true);
     expect(p1.field.length).toBe(0); // ambos destruidos
     expect(p2.field.length).toBe(0);
-    expect(p1.lp).toBe(4000); // sin daño
-    expect(p2.lp).toBe(4000);
+    expect(p1.lp).toBe(8000); // sin daño
+    expect(p2.lp).toBe(8000);
     expect(p1.grave).toContain(9);
     expect(p2.grave).toContain(50);
   });
@@ -183,8 +183,8 @@ describe('parity duel (duel_test.cpp)', () => {
     expect(attack(d, 9, 1504)).toBe(true);
     expect(p1.field.length).toBe(1); // atacante sobrevive
     expect(p2.field.length).toBe(1); // defensor sobrevive
-    expect(p1.lp).toBe(4000 - 500); // 2000-1500
-    expect(p2.lp).toBe(4000);
+    expect(p1.lp).toBe(8000 - 500); // 2000-1500
+    expect(p2.lp).toBe(8000);
   });
 
   it('the opening player cannot attack on the first turn [duel_test.cpp:295]', () => {
@@ -197,12 +197,12 @@ describe('parity duel (duel_test.cpp)', () => {
     expect(enterBattle(d)).toBe(false); // AttackLocked: turno de apertura (duel.cpp:960)
     expect(d.phase).toBe('Main1'); // nunca salió de Main1
     expect(attack(d, 837)).toBe(false); // WrongPhase (duel.cpp:3380)
-    expect(p2.lp).toBe(4000);
+    expect(p2.lp).toBe(8000);
     // Segunda red (duel.cpp:3387): attack() rechaza en el turno de apertura aunque
     // la fase sea Battle (fixture fuerza la fase para aislar ese gate).
     d.phase = 'Battle';
     expect(attack(d, 837)).toBe(false); // AttackLocked: opening_turn_
-    expect(p2.lp).toBe(4000);
+    expect(p2.lp).toBe(8000);
     d.phase = 'Main1';
     // El segundo jugador YA puede atacar en su primer turno (duel_test.cpp:308-313).
     endTurn(d); toMain1(d);
@@ -211,13 +211,13 @@ describe('parity duel (duel_test.cpp)', () => {
     expect(enterBattle(d)).toBe(true);
     expect(attack(d, 40, 837)).toBe(true); // invoca y ataca en el mismo turno
     expect(p2.field.length).toBe(0); // 1400 < 1900: el atacante muere
-    expect(p2.lp).toBe(4000 - 500); // paga 1900-1400
+    expect(p2.lp).toBe(8000 - 500); // paga 1900-1400
     // El turno 2 del opener: atacar directo es legal (duel_test.cpp:315-317).
     endTurn(d); toMain1(d);
     expect(enterBattle(d)).toBe(true);
     expect(attack(d, 837)).toBe(true); // directo: campo rival vacío
     expect(p1.field[0].attacked).toBe(true);
-    expect(p2.lp).toBe(4000 - 500 - 1900);
+    expect(p2.lp).toBe(8000 - 500 - 1900);
   });
 
   it('direct attack is rejected while the defender has a monster [duel_test.cpp:322]', () => {
@@ -231,7 +231,7 @@ describe('parity duel (duel_test.cpp)', () => {
     expect(normalSummon(d, Game.Yugi, 837)).toBe(true);
     expect(enterBattle(d)).toBe(true);
     expect(attack(d, 837)).toBe(false); // InvalidTarget: solo directo con fila vacía (duel.cpp:3415-3418)
-    expect(p2.lp).toBe(4000);
+    expect(p2.lp).toBe(8000);
     expect(p1.field[0].attacked).toBe(false); // el rechazo no gastó el ataque
     expect(attack(d, 837, 40)).toBe(true); // el objetivo legal sigue funcionando
     expect(p1.field[0].attacked).toBe(true);
@@ -250,7 +250,7 @@ describe('parity duel (duel_test.cpp)', () => {
     expect(attack(d, 837)).toBe(true); // directo: campo de Kaiba vacío
     expect(attack(d, 837)).toBe(false); // AlreadyAttacked
     expect(p1.field[0].attacked).toBe(true);
-    expect(p2.lp).toBe(4000 - 1900);
+    expect(p2.lp).toBe(8000 - 1900);
   });
 
   it('change position once per turn after the summon turn [duel_test.cpp:354]', () => {
@@ -311,11 +311,11 @@ describe('parity duel (duel_test.cpp)', () => {
     {
       const { p1, p2 } = battle(837, 63);
       expect(p2.field.length).toBe(0);
-      expect(p2.lp).toBe(4000);
+      expect(p2.lp).toBe(8000);
       expect(p2.grave).toContain(63);
       expect(p1.field.length).toBe(1);
       expect(p1.field[0].attacked).toBe(true);
-      expect(p1.lp).toBe(4000);
+      expect(p1.lp).toBe(8000);
       expect(p1.grave.length).toBe(0);
     }
     // (b) atacante pierde: 1000 vs set (500/2000) → DEF 2000 > 1000 → nadie muere,
@@ -324,8 +324,8 @@ describe('parity duel (duel_test.cpp)', () => {
       const { p1, p2 } = battle(195, 1504);
       expect(p1.field.length).toBe(1); // atacante sobrevive
       expect(p2.field.length).toBe(1); // defensor sobrevive
-      expect(p1.lp).toBe(4000 - 1000); // 2000-1000
-      expect(p2.lp).toBe(4000);
+      expect(p1.lp).toBe(8000 - 1000); // 2000-1000
+      expect(p2.lp).toBe(8000);
       expect(p2.field[0].faceUp).toBe(true); // volteado
       expect(p2.field[0].position).toBe('defense');
       expect(p2.field[0].id).toBe(1504);
@@ -337,8 +337,8 @@ describe('parity duel (duel_test.cpp)', () => {
       const { p1, p2 } = battle(9, 45);
       expect(p1.field.length).toBe(1);
       expect(p2.field.length).toBe(1);
-      expect(p1.lp).toBe(4000);
-      expect(p2.lp).toBe(4000);
+      expect(p1.lp).toBe(8000);
+      expect(p2.lp).toBe(8000);
       expect(p1.grave.length).toBe(0);
       expect(p2.grave.length).toBe(0);
     }
@@ -348,9 +348,9 @@ describe('parity duel (duel_test.cpp)', () => {
       const { p1, p2 } = battle(446, 837);
       expect(p2.field.length).toBe(0);
       expect(p2.grave).toContain(837);
-      expect(p2.lp).toBe(4000);
+      expect(p2.lp).toBe(8000);
       expect(p1.field.length).toBe(1);
-      expect(p1.lp).toBe(4000);
+      expect(p1.lp).toBe(8000);
       expect(p1.grave.length).toBe(0);
     }
   });
@@ -415,8 +415,8 @@ describe('parity duel (duel_test.cpp)', () => {
     expect(d.phase).toBe('Draw'); // modelo web (Android: Main1 al iniciar)
     expect(p1.hand.length).toBe(5);
     expect(p2.hand.length).toBe(5); // el que abre no roba (first_player_skips_draw)
-    expect(p1.lp).toBe(4000);
-    expect(p2.lp).toBe(4000);
+    expect(p1.lp).toBe(8000);
+    expect(p2.lp).toBe(8000);
     expect(duelResult(d)).toBe('ongoing');
     expect(endTurn(d)).toBe(true);
     expect(d.turnPlayer).toBe(Game.Yugi);

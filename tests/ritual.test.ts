@@ -140,7 +140,7 @@ describe('plan_ritual (duel.cpp:2619-2713)', () => {
     const weak = ritualDuel({ hand: [DANCE, SWORD, LESSER_DRAGON] });
     expect(planRitual(weak.d, Game.Yugi, findRitual(DANCE)!, 0, 0)).toEqual({ ok: false, error: 'NoEffect' });
     expect(snapshot(weak.p1, weak.d.log.length)).toEqual({
-      hand: [DANCE, SWORD, LESSER_DRAGON], field: [], grave: [], lp: 4000, logLen: weak.d.log.length,
+      hand: [DANCE, SWORD, LESSER_DRAGON], field: [], grave: [], lp: 8000, logLen: weak.d.log.length,
     });
   });
 
@@ -219,7 +219,7 @@ describe('ritual summon path (duel.cpp:2349-2400)', () => {
   it('pays Chain Energy at the ritual site (duel.cpp:2355, one of the 8 pay sites): -500 LP', () => {
     const { d, p1 } = ritualDuel({ hand: [DANCE, SWORD, BLUE_EYES], st: [CHAIN_ENERGY] });
     expect(activateHandSpell(d, Game.Yugi, DANCE)).toBe(true);
-    expect(p1.lp).toBe(3500);
+    expect(p1.lp).toBe(7500);
     expect(d.log.some((l) => l.includes('pays 500 LP'))).toBe(true);
   });
 

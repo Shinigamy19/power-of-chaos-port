@@ -8,7 +8,7 @@ import { Game } from '../src/catalog';
 /**
  * Port de power-of-chaos-android/core/tests/fusion_test.cpp (T34/S5).
  * Cada caso conserva su origen (archivo + nombre/TEST). Diferencias de modelo
- * documentadas: START_LP 4000 (C++ 8000) y el web inicia en fase 'Draw'
+ * documentadas: el web inicia en fase 'Draw'
  * (Android begin_turn aterriza en Main1). Los ids son los reales del mazo
  * medido: Polymerization 1003, Steel Ogre Grotto #1 556, Lesser Dragon 560,
  * Metal Dragon 408 (fusion.cpp / generated content).

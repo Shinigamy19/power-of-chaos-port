@@ -77,7 +77,7 @@ describe('continuous effects T25', () => {
     // Sin Chain Energy activa no se paga nada.
     p1.hand.push(handCard(500, Game.Yugi));
     expect(normalSummon(d, Game.Yugi, 500)).toBe(true);
-    expect(p1.lp).toBe(4000);
+    expect(p1.lp).toBe(8000);
     // Con Chain Energy activa la invocación normal cuesta 500 LP.
     p1.st.push(stFaceUpCard(1078, Game.Yugi));
     expect(continuousActive(d, 'ChainEnergy')).toBe(true);
@@ -88,7 +88,7 @@ describe('continuous effects T25', () => {
     d.phase = 'Main1'; // el web aterriza en Draw; Android en Main1 (duel.cpp:869)
     p1.hand.push(handCard(171, Game.Yugi));
     expect(normalSummon(d, Game.Yugi, 171)).toBe(true);
-    expect(p1.lp).toBe(3500);
+    expect(p1.lp).toBe(7500);
     expect(p1.field.some((c) => c.id === 171)).toBe(true);
     // Otro turno: el rechazo de abajo debe probar el PAGO de Chain Energy
     // (lp <= 500), no el flag de invocación del T36 (duel.cpp:981).
@@ -105,10 +105,10 @@ describe('continuous effects T25', () => {
     expect(p1.hand.length).toBe(handBefore);
     expect(p1.field.length).toBe(fieldBefore);
     // El set también paga (duel.cpp:981) y también se rechaza.
-    p1.lp = 4000;
+    p1.lp = 8000;
     p1.hand.push(handCard(1002, Game.Yugi));
     expect(setSpellTrap(d, Game.Yugi, 1002)).toBe(true);
-    expect(p1.lp).toBe(3500);
+    expect(p1.lp).toBe(7500);
     p1.lp = 500;
     p1.hand.push(handCard(1056, Game.Yugi));
     const hand2 = p1.hand.length;
@@ -118,10 +118,10 @@ describe('continuous effects T25', () => {
     expect(p1.hand.length).toBe(hand2);
     expect(p1.st.length).toBe(st2);
     // setMonster pasa por tribute_summon: también paga (duel.cpp:924).
-    p1.lp = 4000;
+    p1.lp = 8000;
     p1.hand.push(handCard(47, Game.Yugi));
     expect(setMonster(d, Game.Yugi, 47)).toBe(true);
-    expect(p1.lp).toBe(3500);
+    expect(p1.lp).toBe(7500);
     // Otro turno: el rechazo de abajo prueba el PAGO, no el flag (duel.cpp:981).
     expect(endTurn(d)).toBe(true);
     expect(endTurn(d)).toBe(true);
@@ -144,7 +144,7 @@ describe('continuous effects T25', () => {
     // Ignition: Pot of Greed (duel.cpp:2475).
     p1.hand.push(handCard(1010, Game.Yugi));
     expect(activateHandSpell(d, Game.Yugi, 1010)).toBe(true);
-    expect(p1.lp).toBe(3500);
+    expect(p1.lp).toBe(7500);
     expect(p1.hand.some((c) => c.id === 1010)).toBe(false);
     expect(p1.grave).toContain(1010);
     // Rechazo con 500 LP o menos: nada cambia.
@@ -157,11 +157,11 @@ describe('continuous effects T25', () => {
     expect(p1.hand.length).toBe(hand2);
     expect(p1.grave.length).toBe(grave2);
     // Equip (duel.cpp:2312).
-    p1.lp = 4000;
+    p1.lp = 8000;
     p1.field.push(fieldCard(171, Game.Yugi));
     p1.hand.push(handCard(300, Game.Yugi));
     expect(activateHandSpell(d, Game.Yugi, 300)).toBe(true);
-    expect(p1.lp).toBe(3500);
+    expect(p1.lp).toBe(7500);
     expect(p1.st.some((c) => c.id === 300 && c.faceUp)).toBe(true);
   });
 
@@ -176,19 +176,19 @@ describe('continuous effects T25', () => {
     expect(p1.st.length).toBe(1);
     expect(p1.st[0].faceUp).toBe(true); // BOCARRIA al instante (duel.cpp:2392)
     expect(p1.grave).not.toContain(1078); // no va al cementerio
-    expect(p1.lp).toBe(4000);
+    expect(p1.lp).toBe(8000);
     // Con ella activa, una segunda copia se paga a sí misma (duel.cpp:2388).
     p1.hand.push(handCard(1078, Game.Yugi));
     expect(activateHandSpell(d, Game.Yugi, 1078)).toBe(true);
-    expect(p1.lp).toBe(3500);
+    expect(p1.lp).toBe(7500);
     expect(p1.st.length).toBe(2);
     // Fila llena: ZoneFull ANTES de pagar (duel.cpp:2387-2388).
     for (let i = 0; i < 3; i++) p1.st.push(stSetCard(1002, Game.Yugi));
-    p1.lp = 4000;
+    p1.lp = 8000;
     p1.hand.push(handCard(1078, Game.Yugi));
     const handBefore = p1.hand.length;
     expect(activateHandSpell(d, Game.Yugi, 1078)).toBe(false);
-    expect(p1.lp).toBe(4000); // sin pago
+    expect(p1.lp).toBe(8000); // sin pago
     expect(p1.hand.length).toBe(handBefore);
   });
 
@@ -202,15 +202,15 @@ describe('continuous effects T25', () => {
     p1.st.push(stFaceUpCard(1323, Game.Yugi));
     expect(attack(d, 61)).toBe(false);
     expect(p1.field[0].attacked).toBe(false); // sin gastar el ataque
-    expect(p2.lp).toBe(4000);
+    expect(p2.lp).toBe(8000);
     // Nivel 3 no lo siente (>= 4 en duel.cpp:493).
     p1.field.push(fieldCard(476, Game.Yugi)); // Alinsection, nivel 3, ATK 950
     expect(attack(d, 476)).toBe(true);
-    expect(p2.lp).toBe(4000 - 950);
+    expect(p2.lp).toBe(8000 - 950);
     // Sale de la fila: el atacante de nivel 4 vuelve a poder.
     p1.st.splice(p1.st.findIndex((c) => c.id === 1323), 1);
     expect(attack(d, 61)).toBe(true);
-    expect(p2.lp).toBe(4000 - 950 - 1300);
+    expect(p2.lp).toBe(8000 - 950 - 1300);
   });
 
   it('Messenger of Peace blocks ATK >= 1500 and Insect Barrier blocks the rival insects (duel.cpp:494-497)', () => {
@@ -224,7 +224,7 @@ describe('continuous effects T25', () => {
     p1.st.push(stFaceUpCard(1131, Game.Yugi));
     expect(attack(d, 62)).toBe(false);
     expect(attack(d, 61)).toBe(true); // ATK 1300 < 1500 pasa
-    expect(p2.lp).toBe(4000 - 1300);
+    expect(p2.lp).toBe(8000 - 1300);
     // Insect Barrier en el lado del DEFENSOR (duel.cpp:495: 1 - player).
     const d2 = newDuel(Game.Yugi, Game.Kaiba);
     d2.phase = 'Battle';
@@ -236,7 +236,7 @@ describe('continuous effects T25', () => {
     q2.st.push(stFaceUpCard(1352, Game.Kaiba));
     expect(attack(d2, 476)).toBe(false);
     expect(attack(d2, 61)).toBe(true);
-    expect(q2.lp).toBe(4000 - 1300);
+    expect(q2.lp).toBe(8000 - 1300);
   });
 
   it('Vengeful Bog Spirit blocks a monster flip-summoned this turn (duel.cpp:498-501)', () => {
@@ -256,7 +256,7 @@ describe('continuous effects T25', () => {
     // Sin Bog Spirit el mismo monstruo ataca (salió de la fila).
     p1.st.splice(p1.st.findIndex((c) => c.id === 1552), 1);
     expect(attack(d, 47)).toBe(true);
-    expect(p2.lp).toBe(4000 - 1000); // Sangan ATK 1000
+    expect(p2.lp).toBe(8000 - 1000); // Sangan ATK 1000
   });
 
   it('The Dark Door allows only one attack per turn while face-up (duel.cpp:502)', () => {
@@ -270,11 +270,11 @@ describe('continuous effects T25', () => {
     expect(attack(d, 61)).toBe(true);
     expect(attack(d, 62)).toBe(false); // segundo ataque del turno: bloqueado
     expect(p1.field.find((c) => c.id === 62)!.attacked).toBe(false);
-    expect(p2.lp).toBe(4000 - 1300);
+    expect(p2.lp).toBe(8000 - 1300);
     // Sin Dark Door el segundo ataque pasa.
     p1.st.splice(p1.st.findIndex((c) => c.id === 1538), 1);
     expect(attack(d, 62)).toBe(true);
-    expect(p2.lp).toBe(4000 - 1300 - 1950);
+    expect(p2.lp).toBe(8000 - 1300 - 1950);
   });
 
   it('Toll blocks attacking with 500 LP or less (duel.cpp:503)', () => {
@@ -290,7 +290,7 @@ describe('continuous effects T25', () => {
     expect(p1.lp).toBe(500);
     p1.lp = 501;
     expect(attack(d, 61)).toBe(true); // pasa el límite (el cobro por atacar es otro efecto)
-    expect(p2.lp).toBe(4000 - 1300);
+    expect(p2.lp).toBe(8000 - 1300);
   });
 
   it('standby pays Messenger of Peace 100 LP or destroys it at the Standby Phase (duel.cpp:518-530)', () => {
@@ -299,7 +299,7 @@ describe('continuous effects T25', () => {
     p1.st.push(stFaceUpCard(1131, Game.Yugi));
     expect(nextPhase(d)).toBe(true); // Draw → Standby
     expect(d.phase).toBe('Standby');
-    expect(p1.lp).toBe(3900);
+    expect(p1.lp).toBe(7900);
     expect(p1.st.length).toBe(1); // sigue en pie
     // 101 LP: paga 100 → 1 (lp > 100, duel.cpp:524).
     const d2 = newDuel(Game.Yugi, Game.Kaiba);
@@ -325,7 +325,7 @@ describe('continuous effects T25', () => {
     const p1 = d.players.get(Game.Yugi)!;
     p1.st.push(stFaceUpCard(1424, Game.Yugi));
     expect(nextPhase(d)).toBe(true); // Draw → Standby
-    expect(p1.lp).toBe(3500);
+    expect(p1.lp).toBe(7500);
     expect(p1.st.length).toBe(1);
     // 500 LP exactos: no puede pagar (lp > 500) → destruida.
     const d2 = newDuel(Game.Yugi, Game.Kaiba);

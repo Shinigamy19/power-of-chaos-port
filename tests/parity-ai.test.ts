@@ -9,7 +9,7 @@ import { Game } from '../src/catalog';
 /**
  * Port de power-of-chaos-android/core/tests/ai_test.cpp (T34/S5).
  * Cada caso conserva su origen (archivo + nombre/TEST). Diferencias de modelo
- * documentadas: START_LP 4000 (C++ 8000), el web inicia en fase 'Draw'
+ * documentadas: el web inicia en fase 'Draw'
  * (Android begin_turn aterriza en Main1), los cuerpos usan ids reales del
  * catálogo (el C++ usa vanillas sintéticas) y `run_turn` del C++ se modela
  * como un loop de `applyAIAction` hasta entregar el turno.
@@ -83,8 +83,8 @@ describe('parity ai (ai_test.cpp)', () => {
     expect(d.window).toBeUndefined();
     expect(p1.field.length).toBe(0); // el atacante fue destruido
     expect(p2.grave).toContain(1056); // la trampa se gastó
-    expect(p1.lp).toBe(4000); // el ataque se anuló sin daño
-    expect(p2.lp).toBe(4000);
+    expect(p1.lp).toBe(8000); // el ataque se anuló sin daño
+    expect(p2.lp).toBe(8000);
   });
 
   it('battle level 4-6 attacks with the domination margin [ai_test.cpp:564]', () => {
@@ -116,16 +116,16 @@ describe('parity ai (ai_test.cpp)', () => {
       expect(p1.field.some((c) => c.id === 61)).toBe(false); // el atacante murió
       expect(p1.field.length).toBe(2); // 1200 + el 1300 invocado por la IA
       expect(p2.field.length).toBe(1); // el 2000 sobrevive
-      expect(p1.lp).toBe(4000 - 700); // 2000-1300 (el 61 real tiene ATK 1300; C++: 8000-600 con su 1400 sintético)
-      expect(p2.lp).toBe(4000);
+      expect(p1.lp).toBe(8000 - 700); // 2000-1300 (el 61 real tiene ATK 1300; C++: 8000-600 con su 1400 sintético)
+      expect(p2.lp).toBe(8000);
     }
     // 2 vs 1: sin margen → declina TODOS los ataques, nada muere.
     {
       const { p1, p2 } = craft(false);
       expect(p1.field.length).toBe(2);
       expect(p2.field.length).toBe(1);
-      expect(p1.lp).toBe(4000);
-      expect(p2.lp).toBe(4000);
+      expect(p1.lp).toBe(8000);
+      expect(p2.lp).toBe(8000);
     }
   });
 
@@ -186,7 +186,7 @@ describe('parity ai (ai_test.cpp)', () => {
     toMain1(d);
     const p1 = d.players.get(Game.Yugi)!;
     const p2 = d.players.get(Game.Kaiba)!;
-    // Cuerpos DÉBILES distintos (suma 3300 < 4000: los cinco ataques caben
+    // Cuerpos DÉBILES distintos (suma 3300 < 8000: los cinco ataques caben
     // sin terminar el duelo; ids distintos porque el motor addressa por id).
     p1.hand = [601, 171, 500, 1504, 539].map((id) => handCard(id, Game.Yugi));
     p1.deck = Array.from({ length: 35 }, () => 1002); // robos = trampas: nunca se invocan
@@ -201,7 +201,7 @@ describe('parity ai (ai_test.cpp)', () => {
     // T3: locked 1 de 3 → Main1 y fin de turno, SIN batalla y SIN daño.
     runAiTurn(d, Game.Yugi);
     expect(d.turnPlayer).toBe(Game.Kaiba);
-    expect(p2.lp).toBe(4000); // ningún ataque ocurrió
+    expect(p2.lp).toBe(8000); // ningún ataque ocurrió
     expect(d.attackLocks[Game.Yugi]).toBe(3); // el primer turno bloqueado conserva 3
     expect(p1.field.length).toBe(2); // invocó en Main1 (539 + la IA)
     endTurn(d); // T4 Kaiba pasa
@@ -209,7 +209,7 @@ describe('parity ai (ai_test.cpp)', () => {
     // T5: locked 2 de 3 (decrementado en el propio begin de Yugi).
     expect(d.attackLocks[Game.Yugi]).toBe(2);
     runAiTurn(d, Game.Yugi);
-    expect(p2.lp).toBe(4000);
+    expect(p2.lp).toBe(8000);
     expect(d.attackLocks[Game.Yugi]).toBe(2);
     expect(p1.field.length).toBe(3);
     endTurn(d); // T6 Kaiba pasa
@@ -217,7 +217,7 @@ describe('parity ai (ai_test.cpp)', () => {
     // T7: locked 3 de 3.
     expect(d.attackLocks[Game.Yugi]).toBe(1);
     runAiTurn(d, Game.Yugi);
-    expect(p2.lp).toBe(4000);
+    expect(p2.lp).toBe(8000);
     expect(p1.field.length).toBe(4);
     endTurn(d); // T8 Kaiba pasa
 
@@ -229,7 +229,7 @@ describe('parity ai (ai_test.cpp)', () => {
     expect(p1.field.length).toBe(5); // el quinto invocado en T9
     // 900+750+700+500+450 = 3300 de daño directo: solo si los CINCO
     // (incluido el recién invocado) atacaron — el C++ pinneaba 5×1400.
-    expect(p2.lp).toBe(4000 - 3300);
+    expect(p2.lp).toBe(8000 - 3300);
     expect(duelResult(d)).toBe('ongoing'); // 700 LP: el duelo siguió
   });
 

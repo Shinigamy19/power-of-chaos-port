@@ -79,7 +79,7 @@ describe('equip cards T24', () => {
     d.phase = 'Battle';
     d.openingTurn = false; // fixture Battle forzado: el opener no ataca (duel.cpp:3387)
     expect(attack(d, 171)).toBe(true); // campo rival vacío: directo
-    expect(p2.lp).toBe(4000 - 1000); // daño = ATK real con el equip
+    expect(p2.lp).toBe(8000 - 1000); // daño = ATK real con el equip
   });
 
   it('targets: face-up matching monsters of either field, own first; bad choice and no target refuse', () => {
@@ -163,8 +163,8 @@ describe('equip cards T24', () => {
     expect(atkOf(p1.field[0])).toBe(1500);
     expect(destroyMonster(d, Game.Yugi, 0)).toBe(true);
     expect(p1.grave).toContain(310);
-    expect(p2.lp).toBe(4000 - 500); // duel.cpp:180-183: quema al RIVAL del controller del equip
-    expect(p1.lp).toBe(4000);
+    expect(p2.lp).toBe(8000 - 500); // duel.cpp:180-183: quema al RIVAL del controller del equip
+    expect(p1.lp).toBe(8000);
   });
 
   it('Horn of the Unicorn (DeckTop): returns to the top of the controller deck and is drawn again', () => {
@@ -274,8 +274,8 @@ describe('equip cards T24', () => {
     expect(atkOf(p1.field[0])).toBe(0); // vuelve a 0/0 (duel.cpp:275)
     expect(d.held.length).toBe(0);
     expect(p2.grave).toContain(61); // el sostenido muere en el cementerio de SU dueño
-    expect(p1.lp).toBe(4000 - 650); // el controller de Relinquished paga la diferencia
-    expect(p2.lp).toBe(4000 - 650); // reflejo: el controller del atacante también (duel.cpp:3199-3210)
+    expect(p1.lp).toBe(8000 - 650); // el controller de Relinquished paga la diferencia
+    expect(p2.lp).toBe(8000 - 650); // reflejo: el controller del atacante también (duel.cpp:3199-3210)
     expect(p2.field.length).toBe(1); // el atacante sigue vivo
     expect(p2.field[0].id).toBe(62);
     expect(p2.field[0].attacked).toBe(true); // gastó su ataque
@@ -292,8 +292,8 @@ describe('equip cards T24', () => {
     p2.field.push(fieldCard(62, Game.Kaiba));
     expect(attack(d, 62, 1334)).toBe(false); // AttackLocked (duel.cpp:3244)
     expect(p2.field[0].attacked).toBe(false); // no gastó el ataque
-    expect(p1.lp).toBe(4000);
-    expect(p2.lp).toBe(4000);
+    expect(p1.lp).toBe(8000);
+    expect(p2.lp).toBe(8000);
     d.phase = 'Main1';
     expect(changeBattlePosition(d, Game.Kaiba, 62)).toBe(false); // CannotChangeYet (duel.cpp:1005)
     expect(p2.field[0].position).toBe('attack'); // sin cambios

@@ -11,7 +11,7 @@ import { lookupCard } from '../src/content';
 /**
  * Port de power-of-chaos-android/core/tests/effects_test.cpp (T34/S5).
  * Cada caso conserva su origen (archivo + nombre/TEST). Diferencias de modelo
- * documentadas: START_LP 4000 (C++ 8000), el web inicia en fase 'Draw'
+ * documentadas: el web inicia en fase 'Draw'
  * (Android begin_turn aterriza en Main1, duel.cpp:867-869) y los cuerpos se
  * ajustan al catálogo real (el C++ usa vanillas sintéticas).
  */
@@ -69,13 +69,13 @@ describe('parity effects (effects_test.cpp)', () => {
     expect(enterBattle(d)).toBe(true);
     expect(attack(d, 837, 195)).toBe(true); // 1900 into 1000 → ventana OnAttackDeclared
     expect(d.window?.kind).toBe('attack');
-    expect(p1.lp).toBe(4000); // sin daño todavía (pendiente)
+    expect(p1.lp).toBe(8000); // sin daño todavía (pendiente)
     expect(activateSetTrap(d, Game.Kaiba, 1055)).toBe(true);
     expect(d.window).toBeUndefined();
     expect(p2.field.length).toBe(0); // el monstruo IGUAL muere
     expect(p2.grave).toContain(195);
-    expect(p2.lp).toBe(4000); // pero sin daño de vida (battleShield, duel.cpp:811)
-    expect(p1.lp).toBe(4000);
+    expect(p2.lp).toBe(8000); // pero sin daño de vida (battleShield, duel.cpp:811)
+    expect(p1.lp).toBe(8000);
     expect(p1.field[0].attacked).toBe(true);
   });
 
@@ -99,7 +99,7 @@ describe('parity effects (effects_test.cpp)', () => {
     expect(enterBattle(d)).toBe(true); // entrar a Battle es legal
     expect(attack(d, 40)).toBe(false); // AttackLocked (duel.cpp:3387)
     expect(p2.field[0].attacked).toBe(false); // el rechazo es gratis
-    expect(p1.lp).toBe(4000);
+    expect(p1.lp).toBe(8000);
 
     // T3 Yugi (caster): jamás bloqueado.
     endTurn(d); toMain1(d);
@@ -125,7 +125,7 @@ describe('parity effects (effects_test.cpp)', () => {
     expect(d.attackLocks[Game.Kaiba]).toBe(0);
     expect(enterBattle(d)).toBe(true);
     expect(attack(d, 40)).toBe(true); // directo: campo de Yugi vacío
-    expect(p1.lp).toBe(4000 - 1400);
+    expect(p1.lp).toBe(8000 - 1400);
   });
 
   it('tribute to the doomed discards one card and destroys the strongest rival [effects_test.cpp:755]', () => {
@@ -276,10 +276,10 @@ describe('parity effects (effects_test.cpp)', () => {
     expect(enterBattle(d)).toBe(true);
     expect(attack(d, 795)).toBe(true); // directo: campo de Yugi vacío → ventana
     expect(d.window?.kind).toBe('attack');
-    expect(p1.lp).toBe(4000); // sin daño mientras la ventana está abierta
+    expect(p1.lp).toBe(8000); // sin daño mientras la ventana está abierta
     expect(resolveTriggerWindow(d)).toBe(true); // declinar → el ataque se reanuda
     expect(d.window).toBeUndefined();
-    expect(p1.lp).toBe(4000 - 2400); // daño normal T4a
+    expect(p1.lp).toBe(8000 - 2400); // daño normal T4a
     expect(p2.field[0].attacked).toBe(true);
     expect(attack(d, 795)).toBe(false); // AlreadyAttacked
   });
@@ -332,13 +332,13 @@ describe('parity effects (effects_test.cpp)', () => {
     // (reglas de defensa, duel.cpp:3331-3345).
     expect(p2.field.length).toBe(0);
     expect(p2.grave).toContain(500);
-    expect(p2.lp).toBe(4000);
+    expect(p2.lp).toBe(8000);
     // Sangan murió con el efecto de vuelco ANTES del paso de daño.
     expect(p1.grave).toContain(47);
     expect(p1.field.length).toBe(1); // el atacante sobrevive
     expect(p1.field[0].id).toBe(601);
     expect(p1.field[0].attacked).toBe(true);
-    expect(p1.lp).toBe(4000);
+    expect(p1.lp).toBe(8000);
     // La self-trigger encolada abre DESPUÉS de que la batalla terminó.
     expect(d.window?.kind).toBe('self');
     expect(d.window?.owner).toBe(Game.Yugi);
@@ -371,14 +371,14 @@ describe('parity effects (effects_test.cpp)', () => {
     expect(enterBattle(d)).toBe(true);
     expect(attack(d, 61, 1049)).toBe(true);
     // 1300 into 1850 DEF: daño normal al ATACANTE…
-    expect(p1.lp).toBe(4000 - 550); // 1850-1300 (C++: 8000-250)
+    expect(p1.lp).toBe(8000 - 550); // 1850-1300 (C++: 8000-250)
     // …y DESPUÉS el atacante vuelve a la mano de SU dueño (duel.cpp:2892-2903).
     expect(p1.field.length).toBe(0);
     expect(p1.hand.some((c) => c.id === 61)).toBe(true);
     expect(p1.grave.length).toBe(0); // no murió: volvió a la mano
     expect(p2.field.length).toBe(1); // el muro se queda en el campo
     expect(p2.field[0].id).toBe(1049);
-    expect(p2.lp).toBe(4000);
+    expect(p2.lp).toBe(8000);
     expect(duelResult(d)).toBe('ongoing');
   });
 

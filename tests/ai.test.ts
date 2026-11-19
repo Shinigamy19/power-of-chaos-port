@@ -209,7 +209,7 @@ describe('IA completa T28', () => {
   it('heals only when the whole gain fits under the starting LP (ai.cpp:428)', () => {
     setAiLevelProvider(() => 5);
     const a = main1Duel();
-    a.p1.lp = 4000; // ya al tope: la cura se desperdiciaría
+    a.p1.lp = 8000; // ya al tope: la cura se desperdiciaría
     a.p1.hand = [handCard(338, Game.Yugi)]; // Red Medicine +500
     applyAIAction(a.d, Game.Yugi);
     expect(a.p1.hand.length).toBe(1);
@@ -217,10 +217,10 @@ describe('IA completa T28', () => {
     expect(a.d.phase).toBe('Battle');
 
     const b = main1Duel();
-    b.p1.lp = 3500;
+    b.p1.lp = 7500;
     b.p1.hand = [handCard(338, Game.Yugi)];
     applyAIAction(b.d, Game.Yugi);
-    expect(b.p1.lp).toBe(4000);
+    expect(b.p1.lp).toBe(8000);
     expect(b.p1.grave).toContain(338);
   });
 
@@ -341,7 +341,7 @@ describe('IA completa T28', () => {
     p2.hand = [];
     p2.field = [];
     applyAIAction(d, Game.Yugi);
-    expect(p2.lp).toBe(4000 - 1700);
+    expect(p2.lp).toBe(8000 - 1700);
     expect(p1.field[0].attacked).toBe(true);
     expect(d.log.some((l) => l.includes('attacks directly'))).toBe(true);
   });
@@ -359,7 +359,7 @@ describe('IA completa T28', () => {
     p2.hand = [];
     p2.field = [];
     applyAIAction(d, Game.Yugi);
-    expect(p2.lp).toBe(4000 - 700); // solo el lv3 ataca
+    expect(p2.lp).toBe(8000 - 700); // solo el lv3 ataca
     expect(p1.field[0].attacked).toBe(false);
     expect(p1.field[1].attacked).toBe(true);
     applyAIAction(d, Game.Yugi);
@@ -380,7 +380,7 @@ describe('IA completa T28', () => {
     a2.field = [fieldCard(77, Game.Kaiba)]; // 1700: desfavorable
     applyAIAction(a, Game.Yugi);
     expect(a1.field.length).toBe(0); // destruido en el intercambio
-    expect(a1.lp).toBe(4000 - 1000);
+    expect(a1.lp).toBe(8000 - 1000);
 
     // nivel 7: solo favorable/directo (ai.cpp:696-697)
     setAiLevelProvider(() => 7);
@@ -396,7 +396,7 @@ describe('IA completa T28', () => {
     applyAIAction(b, Game.Yugi);
     expect(b1.field.length).toBe(1);
     expect(b1.field[0].attacked).toBe(false);
-    expect(b1.lp).toBe(4000);
+    expect(b1.lp).toBe(8000);
     expect(b.turnPlayer).toBe(Game.Kaiba); // y termina el turno sin atacar
   });
 
@@ -419,7 +419,7 @@ describe('IA completa T28', () => {
     expect(d.window).toBeUndefined();
     expect(p2.field.length).toBe(0); // el atacante fue destruido
     expect(p1.grave).toContain(1056);
-    expect(p2.lp).toBe(4000); // sin daño de batalla
+    expect(p2.lp).toBe(8000); // sin daño de batalla
   });
 
   it('difficulty level <= 3: summons the first no-tribute monster and never tributes', () => {
@@ -472,7 +472,7 @@ describe('IA completa T28', () => {
     expect(atkOf(p1.field[0])).toBe(1800); // 1300 + 500
     expect(p1.grave).toContain(1015);
     expect(p2.grave).toContain(77); // 1700 < 1800: el atacante pierde
-    expect(p2.lp).toBe(4000 - 100);
+    expect(p2.lp).toBe(8000 - 100);
   });
 
   it('bounded deterministic full-turn smoke: two complete turns, no infinite loop', () => {

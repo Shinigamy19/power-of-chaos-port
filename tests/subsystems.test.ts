@@ -67,7 +67,7 @@ describe('T29 subsistemas: monedas (CoinEffect)', () => {
     forceCoinResults(d, [0]); // sale Cara...
     expect(activateMonsterEffect(d, Game.Yugi, 15, 2)).toBe(true); // ...y se pidió Cruz: fallo
     expect(p1.field).toHaveLength(0);
-    expect(p1.lp).toBe(4000 - Math.floor(1800 / 2));
+    expect(p1.lp).toBe(8000 - Math.floor(1800 / 2));
     expect(duelResult(d)).toBe('ongoing');
   });
 
@@ -214,7 +214,7 @@ describe('T29 subsistemas: monster lock / círculos', () => {
     expect(activateSetTrap(d, Game.Kaiba, 348)).toBe(true);
     expect(p2.st).toHaveLength(1); // persistente: queda BOCARRIA en el campo (duel.cpp:2863-2868)
     expect(p2.st[0].faceUp).toBe(true);
-    expect(p2.lp).toBe(4000 - 1300); // el ataque NO se cancela: se reanuda y resuelve
+    expect(p2.lp).toBe(8000 - 1300); // el ataque NO se cancela: se reanuda y resuelve
     // Dos cambios de turno: el bloqueo vive mientras la trampa esté.
     endTurn(d); // → Kaiba
     endTurn(d); // → Yugi
@@ -272,7 +272,7 @@ describe('T29 subsistemas: espíritus', () => {
     p1.grave.push(1517); // material AGUA (la propia copia es Water)
     p1.st.push({ ...stSetCard(1078, Game.Yugi), faceUp: true }); // Chain Energy
     expect(activateHandSpell(d, Game.Yugi, 1517)).toBe(true);
-    expect(p1.lp).toBe(3500); // la invocación especial paga el costo (duel.cpp:2303)
+    expect(p1.lp).toBe(7500); // la invocación especial paga el costo (duel.cpp:2303)
     expect(p1.grave).toHaveLength(0); // el material se retira del juego
     expect(p1.hand).toHaveLength(0);
     const summoned = p1.field.find((c) => c.id === 1517)!;
@@ -390,12 +390,12 @@ describe('T29 preservación del flujo ordinario', () => {
     const p2 = d.players.get(Game.Kaiba)!;
     p1.hand.push(handCard(47, Game.Yugi));
     expect(normalSummon(d, Game.Yugi, 47)).toBe(true);
-    expect(p1.lp).toBe(4000); // sin Chain Energy no se paga nada
+    expect(p1.lp).toBe(8000); // sin Chain Energy no se paga nada
     p1.field.push(fieldCard(61, Game.Yugi)); // ya en campo (sin sickness)
     d.phase = 'Battle';
     d.openingTurn = false; // fixture Battle forzado: el opener no ataca (duel.cpp:3387)
     expect(attack(d, 61)).toBe(true); // ataque directo
-    expect(p2.lp).toBe(4000 - 1300);
+    expect(p2.lp).toBe(8000 - 1300);
     expect(endTurn(d)).toBe(true);
     expect(d.turnPlayer).toBe(Game.Kaiba);
     expect(p2.hand.length).toBe(6); // el entrante robó

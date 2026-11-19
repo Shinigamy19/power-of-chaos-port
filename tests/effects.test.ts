@@ -90,10 +90,10 @@ describe('effects T22', () => {
     expect(activateHandSpell(d, Game.Yugi, 336)).toBe(false);
     // Red Medicine: +500 LP.
     expect(activateHandSpell(d, Game.Yugi, 338)).toBe(true);
-    expect(p1.lp).toBe(4500);
+    expect(p1.lp).toBe(8500);
     // Sparks: opponent -200 LP.
     expect(activateHandSpell(d, Game.Yugi, 342)).toBe(true);
-    expect(p2.lp).toBe(3800);
+    expect(p2.lp).toBe(7800);
     // Now a rival monster exists -> Raigeki resolves.
     p2.field.push({ id: 62, owner: Game.Kaiba, zone: 'field', position: 'attack', faceUp: true, summoningSick: false, attacked: false });
     expect(activateHandSpell(d, Game.Yugi, 336)).toBe(true);

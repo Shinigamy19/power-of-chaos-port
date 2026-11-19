@@ -152,12 +152,12 @@ describe('T37 field spell activation (duel.cpp:2322-2337)', () => {
     expect(p1.hand.some((c) => c.id === 334)).toBe(false);
     expect(p1.fieldZone?.id).toBe(334);
     expect(d.fieldCard).toBe(334);
-    expect(p1.lp).toBe(4000);
+    expect(p1.lp).toBe(8000);
     // Con Chain Energy activa cuesta 500 (uno de los 8 pay sites).
     p1.st.push(stFaceUpCard(1078, Game.Yugi));
     p1.hand.push(handCard(329, Game.Yugi));
     expect(activateHandSpell(d, Game.Yugi, 329)).toBe(true);
-    expect(p1.lp).toBe(3500);
+    expect(p1.lp).toBe(7500);
     expect(p1.fieldZone?.id).toBe(329);
     // lp <= 500: rechazo sin gastar nada.
     p1.lp = 500;
@@ -269,8 +269,8 @@ describe('T37 continuous leftovers', () => {
     p1.field.push(fieldCard(61, Game.Yugi));
     p1.st.push(stFaceUpCard(1066, Game.Yugi));
     expect(attack(d, 61)).toBe(true);
-    expect(p1.lp).toBe(4000 - 500); // el atacante paga el peaje
-    expect(p2.lp).toBe(4000 - 1300); // el daño se aplica igual
+    expect(p1.lp).toBe(8000 - 500); // el atacante paga el peaje
+    expect(p2.lp).toBe(8000 - 1300); // el daño se aplica igual
   });
 
   it('Fairy Box: a right call zeroes the attacker ATK for the battle (duel.cpp:3349-3357)', () => {
@@ -285,7 +285,7 @@ describe('T37 continuous leftovers', () => {
     forceCoinResults(d, [0]); // moneda 0 == llamada 0 → acierta
     expect(attack(d, 61)).toBe(true);
     expect(atkOf(p1.field[0])).toBe(0);
-    expect(p2.lp).toBe(4000); // 0 de daño
+    expect(p2.lp).toBe(8000); // 0 de daño
     // Moneda fallada: el ataque pasa normal.
     const d2 = newDuel(Game.Yugi, Game.Kaiba);
     d2.phase = 'Battle';
@@ -297,7 +297,7 @@ describe('T37 continuous leftovers', () => {
     forceCoinResults(d2, [1]); // moneda 1 != llamada 0 → falla
     expect(attack(d2, 61)).toBe(true);
     expect(atkOf(q1.field[0])).toBe(1300);
-    expect(q2.lp).toBe(4000 - 1300);
+    expect(q2.lp).toBe(8000 - 1300);
   });
 
   it("Gravekeeper's Servant mills the attacker's deck (duel.cpp:3358-3362)", () => {
@@ -315,7 +315,7 @@ describe('T37 continuous leftovers', () => {
     expect(p1.deck.length).toBe(deck - 1); // el ATACANTE muela su mazo
     expect(p1.grave.length).toBe(grave + 1);
     expect(p2.deck.length).toBe(oppDeck); // el del defensor no se toca
-    expect(p2.lp).toBe(4000 - 1300);
+    expect(p2.lp).toBe(8000 - 1300);
   });
 
   it('Solemn Wishes gains 500 LP on every draw (duel.cpp:119)', () => {
@@ -324,12 +324,12 @@ describe('T37 continuous leftovers', () => {
     const p2 = d.players.get(Game.Kaiba)!;
     p1.st.push(stFaceUpCard(1305, Game.Yugi));
     drawCards(d, Game.Yugi, 1);
-    expect(p1.lp).toBe(4500);
+    expect(p1.lp).toBe(8500);
     drawCards(d, Game.Yugi, 1);
-    expect(p1.lp).toBe(5000);
+    expect(p1.lp).toBe(9000);
     // Sin la carta: nada cambia.
     drawCards(d, Game.Kaiba, 1);
-    expect(p2.lp).toBe(4000);
+    expect(p2.lp).toBe(8000);
   });
 
   it('Card of Safe Return draws 1 on a Special Summon from the Graveyard (duel.cpp:1308)', () => {
@@ -367,7 +367,7 @@ describe('T37 continuous leftovers', () => {
     expect(attack(d, 61)).toBe(true);
     expect(p2.hand.length).toBe(hand - 1);
     expect(p2.grave.length).toBe(grave + 1);
-    expect(p2.lp).toBe(4000 - 1300);
+    expect(p2.lp).toBe(8000 - 1300);
     // Sin la carta: nadie descarta.
     const d2 = newDuel(Game.Yugi, Game.Kaiba);
     d2.phase = 'Battle';
@@ -390,7 +390,7 @@ describe('T37 continuous leftovers', () => {
     const hand = p2.hand.length;
     expect(activateHandSpell(d, Game.Yugi, 1070)).toBe(true);
     expect(p2.hand.length).toBe(hand - 1);
-    expect(p2.lp).toBe(4000 - 500); // paga el que descarta
+    expect(p2.lp).toBe(8000 - 500); // paga el que descarta
     // Sin Magic Thorn: el descarte no cuesta LP.
     const d2 = newDuel(Game.Yugi, Game.Kaiba);
     d2.phase = 'Main1';
@@ -400,7 +400,7 @@ describe('T37 continuous leftovers', () => {
     const hand2 = q2.hand.length;
     expect(activateHandSpell(d2, Game.Yugi, 1070)).toBe(true);
     expect(q2.hand.length).toBe(hand2 - 1);
-    expect(q2.lp).toBe(4000);
+    expect(q2.lp).toBe(8000);
   });
 
   it('Mask of Restrict refuses any Tribute while face-up (duel.cpp:936-938)', () => {
