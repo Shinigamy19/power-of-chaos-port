@@ -875,19 +875,19 @@ function menuRowsFor(key: string, submenu: boolean): MenuRow[] {
   return DUEL_ROWS_YUGI;
 }
 
-// Colocación del bloque (placeBlock de Android): ancho×sx, alto por aspecto,
-// cap al fondo con margen 24, y centro horizontal = centro de pantalla (640).
+// Colocación del bloque (placeBlock de Android, post-fix T15). El bloque va en
+// el cuadrado title.txt 227,330 + 347x240 mapeado con escala POR EJE
+// (x*W/800, y*H/600, width*W/800, height*H/600), SIN cap de altura. El cap
+// previo encogía el bloque fuera del cuadrado en vistas no-4:3 y dejaba los
+// textos horneados ("Modo Duelo", ...) alargados y desplazados - el bug
+// reportado. Equivalente a TitlePresenter.canvasRect (TitleActivity.kt:445).
 function menuBlockPlacement(block: HTMLImageElement, origin: { x: number; y: number }): { x: number; y: number; w: number; h: number } {
-  let W = block.naturalWidth * SC_X;
-  let H = block.naturalHeight * SC_X;
-  const by = SY(origin.y);
-  const budget = SURFACE_HEIGHT - by - 24 * SC_Y;
-  if (budget > 0 && H > budget) {
-    H = budget;
-    W = (H * block.naturalWidth) / block.naturalHeight;
-  }
-  const cx = SURFACE_WIDTH / 2; // 640
-  return { x: cx - W / 2, y: by, w: W, h: H };
+  return {
+    x: SX(origin.x),
+    y: SY(origin.y),
+    w: SX(block.naturalWidth),
+    h: SY(block.naturalHeight),
+  };
 }
 
 function renderMenu(ui: UI, submenu: boolean): void {
