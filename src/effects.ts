@@ -71,6 +71,8 @@ export const OpKind = {
   LockAttackerWhileFaceUp: 'LockAttackerWhileFaceUp',
   DestroyFaceUpTrap: 'DestroyFaceUpTrap',
   RevealAllFaceDown: 'RevealAllFaceDown',
+  /** Ceasefire 1150: flip todos los boca abajo SIN disparar Flip + 500 LP por monstruo de efecto. */
+  Ceasefire: 'Ceasefire',
   DealDamage: 'DealDamage',
   SpecialSummonFromDeckByAttribute: 'SpecialSummonFromDeckByAttribute',
   SpecialSummonSameNameFromDeck: 'SpecialSummonSameNameFromDeck',
@@ -135,6 +137,9 @@ export interface CardEffect {
   /** Si se define, solo niega este id de hechizo (White Hole 1019->Dark Hole 335,
    *  Anti Raigeki 1022->Raigeki 336). undefined = cualquier hechizo (Jammer 1029). */
   countersSpellId?: number;
+  /** Respuesta táctica NO-negante a un hechizo (Ceasefire 1150 -> Swords 347):
+   *  la trampa hace su efecto pero el hechizo NO se niega. REA FUN_0057fb00. */
+  tacticalSpellId?: number;
 }
 
 function op(kind: OpKind, param = 0, target: EffectTarget = EffectTarget.Self): Operation {
@@ -322,6 +327,10 @@ export class EffectTable {
     table.define(1022, { timing: EffectTiming.OnSpellActivation, ops: [], counterSpell: true, countersSpellId: 336 });
     // Gryphon Wing 1062 (0x426) contra Harpie's Feather Duster 671 (0x29f), sin coste.
     table.define(1062, { timing: EffectTiming.OnSpellActivation, ops: [], counterSpell: true, countersSpellId: 671 });
+    // Ceasefire 1150: trampa táctica NO-negante (fuera de la familia 0x55aa80).
+    // Voltea boca abajo sin Flip + 500 LP por Effect monster (REA 0x55deb0/0x554010,
+    // port de duel.cpp:760-779 del reference Android).
+    table.define(1150, { timing: EffectTiming.OnAttackDeclared, ops: [op(OpKind.Ceasefire)], requirement: { anyMonsters: 1 }, tacticalSpellId: 347 });
     // Staples era T4b-2: efectos de monstruo que se responden tras morir.
     table.define(47, { timing: EffectTiming.OnDestroyedSelf, ops: [op(OpKind.SearchDeckByMaxAtk, 150)] }); // Sangan
     table.define(573, { timing: EffectTiming.OnDestroyedSelf, ops: [op(OpKind.SearchDeckByMaxAtk, 150)] }); // Witch of the Black Forest

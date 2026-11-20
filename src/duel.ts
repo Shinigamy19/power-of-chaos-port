@@ -167,6 +167,8 @@ export interface DuelState {
     owner: Game;
     /** Ventana de ataque: id del objetivo; undefined = ataque directo. */
     targetId?: number;
+    /** Respuesta táctica (ej. Ceasefire vs Swords): la trampa NO niega el hechizo. */
+    tactical?: boolean;
   };
   /** Ataques ya declarados este turno por jugador (duel.cpp attacks_this_turn_, The Dark Door). */
   attacksThisTurn: Record<number, number>;
@@ -1474,6 +1476,32 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         }
         break;
       }
+      case OpKind.Ceasefire: {
+        // REA 0x55deb0 / reference duel.cpp:760-779: flip TODOS los boca abajo
+        // SIN activar efectos Flip, luego 500 LP al rival por monstruo de efecto.
+        const effectMonster = (c: CardInstance): boolean => {
+          const d = lookupCard(c.id);
+          if (d?.subtype === 'Effect') return true;
+          return [730, 812, 1241, 1334, 1526].includes(c.id); // whitelist del reference
+        };
+        for (const g of [owner, oppGame]) {
+          const p = playerOf(state, g)!;
+          for (const c of p.field) {
+            if (!c.faceUp) {
+              c.faceUp = true; // sin OnFlipSelf (los Flip NO se activan)
+              state.log.push(`${getCardName(c.id)} is flipped face-up by Ceasefire.`);
+            }
+          }
+        }
+        let count = 0;
+        for (const g of [owner, oppGame]) count += playerOf(state, g)!.field.filter(effectMonster).length;
+        const victim = playerOf(state, oppGame)!;
+        victim.lp -= 500 * count; // sin clamp (igual que el engine, duel.cpp:775)
+        state.log.push(`Ceasefire: ${count} Effect Monster(s), ${gameName(oppGame)} loses ${500 * count} LP.`);
+        checkLifePoints(state, oppGame);
+        recomputeTerrain(state);
+        break;
+      }
       case OpKind.RevealAllFaceDown:
       case OpKind.RevealRivalFaceDown: {
         // Solo información: sin cambio de estado (el UI los lista).
@@ -2775,22 +2803,50 @@ function maybeOpenSummonWindow(state: DuelState, summonedPlayer: Game, summoned:
  * El hechizo queda pendiente: se resuelve al declinar o se niega si responde.
  */
 const kMagicJammer = 1029;
+/** Cuenta monstruos de efecto en AMBOS campos (REA FUN_00542150 / whitelist del
+ *  reference duel.cpp:38). Usado por Ceasefire y por el gate del dispatcher. */
+function effectMonsterCount(state: DuelState): number {
+  const isEffect = (c: CardInstance): boolean => {
+    const d = lookupCard(c.id);
+    if (d?.subtype === 'Effect') return true;
+    return [730, 812, 1241, 1334, 1526].includes(c.id);
+  };
+  let n = 0;
+  for (const g of [Game.Yugi, Game.Kaiba]) {
+    const p = playerOf(state, g);
+    if (p) n += p.field.filter(isEffect).length;
+  }
+  return n;
+}
+
+interface SpellResponse { id: number; tactical: boolean }
 /** Contramagia seteada y legal que puede responder a `spellId` (REA 0x57fb00/0x55aa80).
  *  Contramagias dedicadas (1019->Dark Hole, 1022->Raigeki) tienen prioridad sobre
  *  el Jammer genérico (1029 = cualquier hechizo, con coste de descarte). */
-function counterForSpell(state: DuelState, responder: Game, spellId: number): number | null {
+function counterForSpell(state: DuelState, responder: Game, spellId: number): SpellResponse | null {
   const p = playerOf(state, responder);
   if (!p) return null;
   const set = p.st.filter((c) => !c.faceUp && !c.setThisTurn);
-  // 1) dedicadas por id de hechizo (sin coste)
+  // 1) negantes dedicadas por id de hechizo (sin coste) -> prioridad
   for (const id of [1019, 1022, 1062]) {
     const fx = effectTable.find(id);
-    if (fx?.counterSpell && fx.countersSpellId === spellId && set.some((c) => c.id === id)) return id;
+    if (fx?.counterSpell && fx.countersSpellId === spellId && set.some((c) => c.id === id)) {
+      return { id, tactical: false };
+    }
   }
-  // 2) genérica Magic Jammer (coste: 1 no-hechizo, 0x5521a0(side,1))
+  // 2) respuesta TÁCTICA no-negante (Ceasefire 1150 vs Swords 347, REA 0x15b):
+  //    gate LP propio < (monstruos de efecto) * 500.
+  for (const id of [1150]) {
+    const fx = effectTable.find(id);
+    if (fx?.tacticalSpellId === spellId && set.some((c) => c.id === id) && fx.requirement &&
+        requirementMet(state, responder, fx.requirement) && p.lp < effectMonsterCount(state) * 500) {
+      return { id, tactical: true };
+    }
+  }
+  // 3) genérica Magic Jammer (coste: 1 no-hechizo, 0x5521a0(side,1))
   if (set.some((c) => c.id === kMagicJammer) &&
       p.hand.some((c) => { const d = lookupCard(c.id); return !d || !d.isSpell; })) {
-    return kMagicJammer;
+    return { id: kMagicJammer, tactical: false };
   }
   return null;
 }
@@ -2798,11 +2854,11 @@ function counterForSpell(state: DuelState, responder: Game, spellId: number): nu
 function maybeOpenSpellWindow(state: DuelState, spellPlayer: Game, spellId: number, choice: number): void {
   if (state.window) return;
   const owner = otherGame(state, spellPlayer);
-  const counter = counterForSpell(state, owner, spellId);
-  if (counter === null) return;
+  const response = counterForSpell(state, owner, spellId);
+  if (response === null) return;
   state.pendingSpell = { player: spellPlayer, cardId: spellId, choice };
-  state.window = { kind: 'spell', player: spellPlayer, cardId: spellId, owner };
-  state.log.push(`Response window opens: ${gameName(owner)} may counter ${getCardName(spellId)} with ${getCardName(counter)}.`);
+  state.window = { kind: 'spell', player: spellPlayer, cardId: spellId, owner, tactical: response.tactical };
+  state.log.push(`Response window opens: ${gameName(owner)} may ${response.tactical ? 'respond to' : 'counter'} ${getCardName(spellId)} with ${getCardName(response.id)}.`);
 }
 
 /**
@@ -2877,7 +2933,11 @@ export function activateSetTrap(state: DuelState, game: Game, cardId: number, ch
   const card = p.st[idx];
   if (card.setThisTurn) return false;   // TrapJustSet (duel.cpp:2754)
   const fx = effectTable.find(cardId);
-  if (!fx || fx.timing !== windowTiming(w.kind)) return false; // sin entrada o timing distinto
+  // En una ventana spell táctica, la trampa responde aunque su timing normal
+  // sea otro (Ceasefire 1150 = OnAttackDeclared, REA 0x15b no-negante).
+  const timingOk = fx && (fx.timing === windowTiming(w.kind) ||
+    (w.kind === 'spell' && w.tactical === true && fx.tacticalSpellId !== undefined));
+  if (!timingOk || !fx) return false; // sin entrada o timing distinto
   if (!requirementMet(state, game, fx.requirement)) return false;
   // Elección inválida para los ops que eligen zona: rechazo con la ventana
   // aún abierta (duel.cpp:2765-2788).
@@ -2906,9 +2966,13 @@ export function activateSetTrap(state: DuelState, game: Game, cardId: number, ch
   // Contra-magia (REA 0x55aa80): Magic Jammer niega el hechizo pendiente.
   // El hechizo ya fue al cementerio al activarse; NO se resuelve. Coste:
   // descartar 1 carta NO-hechizo de la mano (0x5521a0(side,1), choice=1+zona).
-  if (fx.counterSpell && state.pendingSpell) {
-    // Solo Magic Jammer 1029 descarta (FUN_005515a0: id 0x405 -> 1; los
-    // dedicados 1019/1022 caen en default = sin coste).
+  if (fx.tacticalSpellId !== undefined && state.pendingSpell) {
+    // Respuesta TÁCTICA: la trampa hace su efecto (Ceasefire) pero NO niega
+    // el hechizo; pendingSpell se deja y se resuelve al cerrar la ventana.
+    state.log.push(`${getCardName(cardId)} responds to ${getCardName(state.pendingSpell.cardId)} without negating it.`);
+  } else if (fx.counterSpell && state.pendingSpell) {
+    // Negación: el hechizo NO resuelve. Solo Magic Jammer 1029 descarta
+    // (FUN_005515a0: id 0x405 -> 1; dedicados 1019/1022 -> sin coste).
     if (cardId === kMagicJammer) {
       const code = choice > 0 ? choice - 1 : 0;
       const discard = p.hand[code];
@@ -2939,10 +3003,18 @@ export function activateSetTrap(state: DuelState, game: Game, cardId: number, ch
   }
   // Cierre + resume (duel.cpp:2809-2841).
   const wasAttackWindow = w.kind === 'attack';
+  const wasTacticalSpell = w.kind === 'spell' && w.tactical === true;
   const attackPlayer = w.player;
   const attackCardId = w.cardId;
   const attackTarget = w.targetId;
   state.window = undefined; // toda activación cierra su ventana
+  if (wasTacticalSpell && state.pendingSpell) {
+    // El hechizo NO fue negado: resuelve ahora (Swords aplica su AttackLock).
+    const ps = state.pendingSpell;
+    state.pendingSpell = undefined;
+    const spellFx = effectTable.find(ps.cardId);
+    if (spellFx) finishPendingSpell(state, ps.player, ps.cardId, ps.choice, spellFx);
+  }
   if (wasAttackWindow) {
     const cancelled = state.pendingAttackCancelled === true;
     state.pendingAttackCancelled = false; // consumido por ESTA activación
