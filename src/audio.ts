@@ -29,12 +29,12 @@ export class AudioPlayer {
     if (this.ctx && this.ctx.state === 'suspended') void this.ctx.resume();
   }
 
-  private async loadClip(key: string, name: string): Promise<AudioBuffer | null> {
-    const cacheKey = `${key}/${name}`;
+  private async loadClip(key: string, name: string, folder = 'internal'): Promise<AudioBuffer | null> {
+    const cacheKey = `${folder}/${key}/${name}`;
     const cached = this.buffers.get(cacheKey);
     if (cached) return cached;
     if (!this.ctx) return null;
-    const url = `assets/${key}/audio/${key}/spanish/internal/${name}.wav`;
+    const url = `assets/${key}/audio/${key}/spanish/${folder}/${name}.wav`;
     try {
       const res = await fetch(url);
       if (!res.ok) { this.lastError = `fetch ${url}: ${res.status}`; return null; }
@@ -43,6 +43,31 @@ export class AudioPlayer {
       return buf;
     } catch (e) { this.lastError = String(e); return null; }
   }
+
+  /** Clip del janken (carpeta stream/). loop para la música de fondo j_bm.
+   *  Devuelve el BufferSource para poder detenerlo al salir del RPS. */
+  playJanken(name: string, gameKey: string, loop = false): AudioBufferSourceNode | null {
+    if (this.muted || !this.ctx) return null;
+    const ctx = this.ctx;
+    void this.loadClip(gameKey, name, 'stream').then((buf) => {
+      if (!buf) return;
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = loop;
+      src.connect(ctx.destination);
+      src.start();
+      this.playedCount++;
+      if (loop) this.loopSource = src;
+    });
+    return null;
+  }
+
+  /** Detiene la música de fondo del janken (al entrar al duelo). */
+  stopJankenLoop(): void {
+    if (this.loopSource) { try { this.loopSource.stop(); } catch (e) {} this.loopSource = undefined; }
+  }
+
+  private loopSource?: AudioBufferSourceNode;
 
   /** Reproduce el clip correspondiente a un FxKind. No-op si mute/sin contexto. */
   play(kind: FxKind, gameKey: string, opts: SelectOpts = {}): void {

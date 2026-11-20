@@ -33,5 +33,19 @@ for (const game of GAMES) {
     copied++;
   }
   console.log(`[audio] ${game}: ${wavs.length} clips -> assets/${game}/audio/${game}/spanish/internal/`);
+
+  // Janken (stream/): solo Yugi los incluye; kaiba/joey usan los de Yugi como
+  // fallback ( IGUAL que el reference con otros assets faltantes).
+  const jankenSrc = join(audioSrcRoot, game, 'audio', game, 'spanish', 'stream');
+  const jankenDst = join(assetsRoot, game, 'audio', game, 'spanish', 'stream');
+  mkdirSync(jankenDst, { recursive: true });
+  const jankenWavs = (dir: string) => existsSync(dir)
+    ? readdirSync(dir).filter((f) => f.startsWith('j_') && f.endsWith('.wav')) : [];
+  const own = jankenWavs(jankenSrc);
+  const from = own.length > 0 ? jankenSrc : join(audioSrcRoot, 'yugi', 'audio', 'yugi', 'spanish', 'stream');
+  for (const wav of jankenWavs(from)) {
+    copyFileSync(join(from, wav), join(jankenDst, wav));
+    copied++;
+  }
 }
 console.log(`[audio] total copiados: ${copied}`);

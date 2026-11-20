@@ -139,6 +139,8 @@ export interface UI {
   /** Resultado del RPS y quien empieza el duelo (startingPlayer del original). */
   rpsHumanWins: boolean;
   rpsFirstPlayer: Game | undefined;
+  /** Timestamp de la transición blinds al entrar al duelo (520ms, REA). */
+  blindsAt: number;
   rpsMsg: string;
   /** Estado del editor de deck exacto S4 (DeckEditorActivity). */
   deckCounts: Map<number, number>;
@@ -214,7 +216,7 @@ export function createUI(canvas: HTMLCanvasElement): UI {
     inspectedId: null, inspectedOwner: null, inspectedZone: null,
     images: new Map(), duelGame: null,
     menuGame: null, soonMsg: null, pressGlow: null,
-    rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsAt: 0, rpsHumanWins: false, rpsFirstPlayer: undefined, rpsMsg: '',
+    rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsAt: 0, rpsHumanWins: false, rpsFirstPlayer: undefined, rpsMsg: '', blindsAt: 0,
     deckCounts: new Map(), fusionCounts: new Map(), sideCounts: new Map(),
     deckCategory: 'TODAS', deckSideMode: false, deckPage: 0,
     deckAttr: null, deckAbc: true, deckSelected: null, deckDetail: null,
@@ -689,6 +691,7 @@ function advanceToRps(ui: UI): void {
   ui.rpsPhase = 'choose';
   ui.rpsAt = performance.now();
   ui.rpsMsg = '';
+  ui.audio.playJanken('j_bm', gameKey(g), true); // música de fondo del janken (REA JankenSound.kt)
   ui.screen = 'rps';
 }
 
@@ -3270,6 +3273,20 @@ function renderDuel(ui: UI, duel: DuelState): void {
   }
   // T31: secuencia de victoria sobre el overlay de resultado (z >= 30).
   drawFx(ui, duel, 30, Infinity);
+
+  // Transición blinds del janken -> tablero (REA 520ms): franjas horizontales
+  // período 6px que se encogen linealmente. Se dibuja al final, sobre todo.
+  const blindsMs = performance.now() - ui.blindsAt;
+  if (ui.blindsAt > 0 && blindsMs < 520) {
+    const k = 1 - blindsMs / 520;
+    const period = 6;
+    ctx.fillStyle = '#000';
+    for (let vy = 0; vy < 600; vy += period) {
+      const h = period * k;
+      if (h <= 0) break;
+      ctx.fillRect(0, SY(vy), SURFACE_WIDTH, SY(h));
+    }
+  }
 }
 
 // --- Interacción ------------------------------------------------------------
@@ -3762,6 +3779,9 @@ function playRps(ui: UI, choice: number): void {
   ui.rpsPhase = 'reveal';
   ui.rpsAt = performance.now();
   ui.rpsMsg = humanWins ? 'GANAS' : 'PERDISTE';
+  const gk = gameKey(game);
+  ui.audio.playJanken('j_get', gk); // sonido de tirada
+  ui.audio.playJanken(humanWins ? 'j_win' : 'j_lose', gk); // resultado (REA JankenSound.kt)
 }
 
 /** Avanza el RPS por las fases del original (REA del reference Android):
@@ -3775,6 +3795,7 @@ export function tickRps(ui: UI, now: number): void {
   } else if (ui.rpsPhase === 'turn' && t >= 2300 + 1900) {
     ui.rpsPhase = 'done';
     const game = ui.menuGame as Game;
+    ui.audio.stopJankenLoop();
     ui.screen = 'duel';
     startDuel(ui, game, ui.rpsFirstPlayer);
   }
@@ -3792,6 +3813,7 @@ export function startDuel(ui: UI, gameId: Game, first?: Game): void {
   const opponent: Game = gameId === Game.Yugi ? Game.Kaiba : gameId === Game.Kaiba ? Game.Joey : Game.Yugi;
   ui.duelGame = gameId;
   ui.duel = newDuel(gameId, opponent, first);
+  ui.blindsAt = performance.now(); // transición blinds del janken -> tablero (REA 520ms)
   resetDuelFx(ui);
   ui.screen = 'duel';
   ui.selectedCardId = null;
