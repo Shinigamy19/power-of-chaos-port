@@ -6,6 +6,7 @@ import {
 } from '../src/duel';
 import { Game } from '../src/catalog';
 import { windowPromptRows } from '../src/ui';
+import { effectTable as effectTableRef } from '../src/effects';
 
 function hand(id: number, game: Game): CardInstance {
   return { id, owner: game, zone: 'hand', position: 'attack', faceUp: true, summoningSick: true, attacked: false };
@@ -78,6 +79,45 @@ describe('counter-magic response windows (REA ground truth)', () => {
     const rows = windowPromptRows(d, Game.Yugi);
     expect(rows.some((r) => r.label.includes('Magic Jammer'))).toBe(true);
     expect(rows[rows.length - 1].label).toBe('Omitir');
+  });
+
+  it('Dark Hole 335 is countered by White Hole 1019 with no discard cost (REA dispatcher 0x3fb)', () => {
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Main1';
+    d.openingTurn = false;
+    const p1 = d.players.get(Game.Yugi)!;
+    const p2 = d.players.get(Game.Kaiba)!;
+    p1.hand = [hand(335, Game.Yugi)]; // Dark Hole
+    p1.field = [field(61, Game.Yugi)];
+    p2.field = [field(63, Game.Kaiba)];
+    p2.st = [setST(1019, Game.Kaiba), setST(1029, Game.Kaiba)]; // White Hole + Jammer
+    p2.hand = []; // sin cartas: la contra debe ser gratis (1019), no el Jammer
+
+    activateHandSpell(d, Game.Yugi, 335);
+    expect(d.window?.kind).toBe('spell');
+    const fx = effectTableRef.find(1019)!;
+    expect(fx.counterSpell).toBe(true);
+    expect(activateSetTrap(d, Game.Kaiba, 1019, 0)).toBe(true);
+    expect(p1.field.length).toBe(1); // monstruo propio NO destruido (Dark Hole negado)
+    expect(p2.field.length).toBe(1);
+    expect(d.window).toBeUndefined();
+  });
+
+  it('Raigeki 336 is countered by Anti Raigeki 1022 (REA dispatcher 0x3fe)', () => {
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Main1';
+    d.openingTurn = false;
+    const p1 = d.players.get(Game.Yugi)!;
+    const p2 = d.players.get(Game.Kaiba)!;
+    p1.hand = [hand(336, Game.Yugi)];
+    p2.field = [field(61, Game.Kaiba)];
+    p2.st = [setST(1022, Game.Kaiba)];
+    p2.hand = []; // sin descarte: 1022 es gratis
+
+    activateHandSpell(d, Game.Yugi, 336);
+    expect(d.window?.kind).toBe('spell');
+    expect(activateSetTrap(d, Game.Kaiba, 1022, 0)).toBe(true);
+    expect(p2.field.length).toBe(1); // monstruo NO destruido
   });
 
   it('declining the window lets the pending spell resolve normally', () => {

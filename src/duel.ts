@@ -2658,7 +2658,7 @@ export function activateHandSpell(state: DuelState, game: Game, cardId: number, 
   // Contra-magia (REA 0x55aa80): si el rival puede negar, la resolución se
   // DIFIERE hasta que cierre la ventana; si no, resuelve ya (comportamiento
   // histórico, sin cambios para los 95 call sites sin contra).
-  if (canCounterSpell(state, otherGame(state, game))) {
+  if (counterForSpell(state, otherGame(state, game), cardId) !== null) {
     maybeOpenSpellWindow(state, game, cardId, choice);
     return true;
   }
@@ -2775,25 +2775,34 @@ function maybeOpenSummonWindow(state: DuelState, summonedPlayer: Game, summoned:
  * El hechizo queda pendiente: se resuelve al declinar o se niega si responde.
  */
 const kMagicJammer = 1029;
-function canCounterSpell(state: DuelState, responder: Game): boolean {
+/** Contramagia seteada y legal que puede responder a `spellId` (REA 0x57fb00/0x55aa80).
+ *  Contramagias dedicadas (1019->Dark Hole, 1022->Raigeki) tienen prioridad sobre
+ *  el Jammer genérico (1029 = cualquier hechizo, con coste de descarte). */
+function counterForSpell(state: DuelState, responder: Game, spellId: number): number | null {
   const p = playerOf(state, responder);
-  if (!p) return false;
-  const hasJammer = p.st.some((c) => c.id === kMagicJammer && !c.faceUp && !c.setThisTurn);
-  if (!hasJammer) return false;
-  // 0x5521a0(side,1) con Anti-Spell Fragrance: aquí coste simple = 1 no-hechizo.
-  return p.hand.some((c) => {
-    const def = lookupCard(c.id);
-    return !def || !def.isSpell;
-  });
+  if (!p) return null;
+  const set = p.st.filter((c) => !c.faceUp && !c.setThisTurn);
+  // 1) dedicadas por id de hechizo (sin coste)
+  for (const id of [1019, 1022]) {
+    const fx = effectTable.find(id);
+    if (fx?.counterSpell && fx.countersSpellId === spellId && set.some((c) => c.id === id)) return id;
+  }
+  // 2) genérica Magic Jammer (coste: 1 no-hechizo, 0x5521a0(side,1))
+  if (set.some((c) => c.id === kMagicJammer) &&
+      p.hand.some((c) => { const d = lookupCard(c.id); return !d || !d.isSpell; })) {
+    return kMagicJammer;
+  }
+  return null;
 }
 
 function maybeOpenSpellWindow(state: DuelState, spellPlayer: Game, spellId: number, choice: number): void {
   if (state.window) return;
   const owner = otherGame(state, spellPlayer);
-  if (!canCounterSpell(state, owner)) return;
+  const counter = counterForSpell(state, owner, spellId);
+  if (counter === null) return;
   state.pendingSpell = { player: spellPlayer, cardId: spellId, choice };
   state.window = { kind: 'spell', player: spellPlayer, cardId: spellId, owner };
-  state.log.push(`Response window opens: ${gameName(owner)} may counter ${getCardName(spellId)} with Magic Jammer.`);
+  state.log.push(`Response window opens: ${gameName(owner)} may counter ${getCardName(spellId)} with ${getCardName(counter)}.`);
 }
 
 /**
@@ -2898,14 +2907,18 @@ export function activateSetTrap(state: DuelState, game: Game, cardId: number, ch
   // El hechizo ya fue al cementerio al activarse; NO se resuelve. Coste:
   // descartar 1 carta NO-hechizo de la mano (0x5521a0(side,1), choice=1+zona).
   if (fx.counterSpell && state.pendingSpell) {
-    const code = choice > 0 ? choice - 1 : 0;
-    const discard = p.hand[code];
-    const discardable = discard && (() => { const d = lookupCard(discard.id); return !d || !d.isSpell; })();
-    if (!discardable) return false; // coste inválido: la activación se rechaza
-    p.hand.splice(code, 1);
-    discard.zone = 'grave';
-    p.grave.push(discard.id);
-    state.log.push(`${gameName(game)} discards ${getCardName(discard.id)} for ${getCardName(cardId)}.`);
+    // Solo Magic Jammer 1029 descarta (FUN_005515a0: id 0x405 -> 1; los
+    // dedicados 1019/1022 caen en default = sin coste).
+    if (cardId === kMagicJammer) {
+      const code = choice > 0 ? choice - 1 : 0;
+      const discard = p.hand[code];
+      const discardable = discard && (() => { const d = lookupCard(discard.id); return !d || !d.isSpell; })();
+      if (!discardable) return false; // coste inválido: la activación se rechaza
+      p.hand.splice(code, 1);
+      discard.zone = 'grave';
+      p.grave.push(discard.id);
+      state.log.push(`${gameName(game)} discards ${getCardName(discard.id)} for ${getCardName(cardId)}.`);
+    }
     state.log.push(`The activation of ${getCardName(state.pendingSpell.cardId)} is negated.`);
     state.pendingSpell = undefined; // hechizo negado: no se reanuda
   }

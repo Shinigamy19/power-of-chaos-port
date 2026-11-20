@@ -130,8 +130,11 @@ export interface CardEffect {
   timing: EffectTiming;
   ops: Operation[];
   requirement?: EffectRequirement;
-  /** Contra-magia: niega el hechizo pendiente y va al cementerio (Magic Jammer 1029). */
+  /** Contra-magia: niega el hechizo pendiente y va al cementerio. */
   counterSpell?: boolean;
+  /** Si se define, solo niega este id de hechizo (White Hole 1019->Dark Hole 335,
+   *  Anti Raigeki 1022->Raigeki 336). undefined = cualquier hechizo (Jammer 1029). */
+  countersSpellId?: number;
 }
 
 function op(kind: OpKind, param = 0, target: EffectTarget = EffectTarget.Self): Operation {
@@ -312,6 +315,11 @@ export class EffectTable {
     // Magic Jammer 1029 (REA 0x55aa80/0x553490): responde a un HECHIZO,
     // descarta 1 carta no-hechizo y lo niega (duel-effects-re.md:545,554-558).
     table.define(1029, { timing: EffectTiming.OnSpellActivation, ops: [], counterSpell: true });
+    // Contramagias dedicadas del original (REA FUN_0057fb00): 0x3fb=1019 responde
+    // a Dark Hole 335, 0x3fe=1022 a Raigeki 336. Sin coste de descarte
+    // (FUN_005515a0 default = return 1 sin coste); comparten handler 0x55aa80.
+    table.define(1019, { timing: EffectTiming.OnSpellActivation, ops: [], counterSpell: true, countersSpellId: 335 });
+    table.define(1022, { timing: EffectTiming.OnSpellActivation, ops: [], counterSpell: true, countersSpellId: 336 });
     // Staples era T4b-2: efectos de monstruo que se responden tras morir.
     table.define(47, { timing: EffectTiming.OnDestroyedSelf, ops: [op(OpKind.SearchDeckByMaxAtk, 150)] }); // Sangan
     table.define(573, { timing: EffectTiming.OnDestroyedSelf, ops: [op(OpKind.SearchDeckByMaxAtk, 150)] }); // Witch of the Black Forest
