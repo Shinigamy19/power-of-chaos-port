@@ -519,4 +519,17 @@ describe('IA completa T28', () => {
     expect(d.phase).toBe('Main1');
     expect(d.window).toBeUndefined();
   });
+
+  it('activates spells in the original priority order, not hand order (REA FUN_00580940)', () => {
+    setAiLevelProvider(() => 5);
+    const { d, p1, p2 } = main1Duel();
+    p2.field.push(fieldCard(61, Game.Kaiba)); // monstruo rival -> Dark Hole y Pot ambos activables
+    // Mano en orden INVERSO a la prioridad del original (Pot 0x3f2 antes que Dark Hole 0x14f).
+    p1.hand = [handCard(335, Game.Yugi), handCard(1010, Game.Yugi)];
+    applyAIAction(d, Game.Yugi);
+    // El original prueba Pot of Greed PRIMERO -> roba 2, Dark Hole queda en mano.
+    expect(p1.grave).toContain(1010);
+    expect(p1.hand.some((c) => c.id === 335)).toBe(true);
+    expect(p1.hand.length).toBe(3); // 2 iniciales -1 Pot +2 robados = 3; Dark Hole sigue en mano
+  });
 });

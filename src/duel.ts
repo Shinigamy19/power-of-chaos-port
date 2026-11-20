@@ -4395,11 +4395,26 @@ function aiSpellPolicy(state: DuelState, game: Game, cardId: number, level: numb
 }
 
 /** activate_spells (ai.cpp:284-489): activa UNA magia rentable de la mano por tick. */
+/**
+ * Orden de prioridad de FUN_00580940 (REA, primera aparición en el
+ * pseudocódigo): el original prueba las magias en ESTE orden, no en orden de
+ * mano. Los ids fuera de la lista van al final (mismo orden relativo de mano).
+ */
+const AI_SPELL_PRIORITY: readonly number[] = [
+  0x3f2, 0x410, 0x14f, 0x150, 0x3ff, 0x423, 0x403, 0x42c,
+  0x3f0, 0x3c8, 0x4c5, 0x290, 0x413, 0x15b,
+];
+function aiSpellRank(id: number): number {
+  const i = AI_SPELL_PRIORITY.indexOf(id);
+  return i < 0 ? AI_SPELL_PRIORITY.length : i;
+}
+
 function aiActivateSpellsStep(state: DuelState, game: Game, memo: AiTurnMemo): boolean {
   const p = playerOf(state, game);
   if (!p) return false;
   const level = aiLevel(game);
-  for (const card of p.hand) {
+  const ordered = p.hand.slice().sort((a, b) => aiSpellRank(a.id) - aiSpellRank(b.id));
+  for (const card of ordered) {
     if (memo.failed.has(`spell:${card.id}`)) continue;
     const decision = aiSpellPolicy(state, game, card.id, level);
     if (!decision.activate) continue;
