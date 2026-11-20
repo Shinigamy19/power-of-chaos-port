@@ -685,6 +685,7 @@ function advanceToRps(ui: UI): void {
                    'jya_gu_1.png', 'jya_pa_1.png', 'jya_cyo_1.png',
                    'jya_gu_4.png', 'jya_gu_5.png', 'jya_pa_4.png', 'jya_pa_5.png',
                    'jya_cyo_4.png', 'jya_cyo_5.png', 'jya_eye_1.png', 'jya_win_s.png',
+                   'bg_mid_m2_s.png', 'jya_select2s.png',
                    'start_first_s1.png', 'start_first_s2.png',
                    'start_second_s1.png', 'start_second_s2.png']) {
     loadImage(ui, assetPath(gameKey(g), `fx/janken/${a}`));
