@@ -118,16 +118,17 @@ describe('IA completa T28', () => {
     expect(d.log.some((l) => l.includes('activates'))).toBe(true);
   });
 
-  it('declines Trap Hole when the summon is below 1500 ATK and we control a monster', () => {
+  it('activates Trap Hole at the engine PRE threshold (>=1000) even with our own monster (facets:92-93)', () => {
     setAiLevelProvider(() => 5);
     const { d, p1, p2 } = trapHoleWindow(61); // Harpie Lady 1300: la ventana abre (>= 1000)
-    p1.field = [fieldCard(171, Game.Yugi)]; // con cuerpo propio el gate exige atk >= 1500
+    p1.field = [fieldCard(171, Game.Yugi)]; // cuerpo propio: el original responde igual
     applyAIAction(d, Game.Kaiba);
     expect(d.window).toBeUndefined();
-    expect(p2.field.length).toBe(1);
-    expect(p1.st.length).toBe(1);
-    expect(p1.grave.length).toBe(0);
-    expect(d.log.some((l) => l.includes('declines to activate'))).toBe(true);
+    expect(p2.field.length).toBe(0);
+    expect(p2.grave).toContain(61);
+    expect(p1.grave).toContain(1002);
+    expect(p1.st.length).toBe(0);
+    expect(d.log.some((l) => l.includes('activates'))).toBe(true);
   });
 
   it('difficulty level 1: always declines response windows (kMaxLevelDumbWindows = 2)', () => {

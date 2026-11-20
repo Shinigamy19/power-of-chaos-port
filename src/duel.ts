@@ -3835,7 +3835,7 @@ const kMaxLevelAggressiveBattle = 3; // nivel <= 3 ataca con todo
 const kMaxLevelDumbWindows = 2; // nivel <= 2 siempre resuelve ventanas
 const kMinLevelCautiousBattle = 7; // nivel >= 7 solo favorable/directo
 const kWeakMonsterAtk = 1000;
-const kTrapHoleMinAtk = 1500;
+const kTrapHoleMinAtk = 1000; // PRE del motor (duel.cpp:999) = ATK >= 1000; la IA responde siempre que abra ventana (facets:92-93)
 const kMirrorForceMinAtk = 1000;
 const kDominationMargin = 2;
 const kMinLevelSwords = 4;
@@ -4448,9 +4448,11 @@ function aiRespondWindow(state: DuelState, owner: Game): void {
     if (!card || card.faceUp || card.setThisTurn) continue; // TrapJustSet (ai.cpp:764)
     let gate = false;
     if (w.kind === 'summon') {
-      // OnSummon: invocado con ATK >= 1500 o sin cuerpo propio (ai.cpp:766-772).
+      // OnSummon: el original responde siempre que el PRE del motor pase
+      // (ATK >= 1000, duel.cpp:999), sin exigir "sin cuerpo propio".
+      // El gate de 1500/ai.cpp:766 era una heurística del port, no del exe.
       const summonedAtk = getCardProps(w.cardId).atk;
-      gate = summonedAtk >= kTrapHoleMinAtk || p.field.length === 0;
+      gate = summonedAtk >= kTrapHoleMinAtk;
     } else {
       // OnAttackDeclared: gate POR CARTA (ai.cpp:773-854).
       const attackerP = playerOf(state, w.player);
