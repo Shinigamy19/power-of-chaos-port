@@ -34,7 +34,7 @@ if (typeof document !== 'undefined') {
     maybeAwardReward(ui);
     maybeAutoSaveReplay(ui);
     tickStart(ui, now);
-    tickRps(ui, now);
+    tickRps(ui, now, dtMs);
     const duel = ui.duel;
     if (duel) {
       // T31: drenaje incremental del sink aditivo; fxConsumed es estable

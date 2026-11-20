@@ -21,6 +21,7 @@ import { TRUNK, trunkScroll, trunkThumbTop, trunkRowAt, trunkRowTop, trunkTopZon
 import { FxSystem, type FxDraw, type FxAnchor } from './fx.js';
 import { AudioPlayer } from './audio.js';
 import { createStartScene, nextLine, sceneLayers, elapsedMs, shouldAdvance, TALK_PERIOD_MS, type StartScene } from './start.js';
+import { RpsCarousel, backgroundTiles, HAND_BASE, HAND_SLOTS, EYE_SLOTS, LABEL_SLOT, AI_REVEAL, PLAYER_REVEAL, REVEAL_PANEL, WIN_BANNER, FIRST_CHOICE, SECOND_CHOICE, type Hand } from './rps.js';
 import { DeckEditorPresenter, DeckValidator, DeckStore, DeckBytes, browserStorage, type DeckCategory, type DeckModel, type DetailRow, type LoadResult } from './deck.js';
 import {
   type ReplayStorage, type ReplayEntry, type ReplayData,
@@ -139,6 +140,9 @@ export interface UI {
   /** Resultado del RPS y quien empieza el duelo (startingPlayer del original). */
   rpsHumanWins: boolean;
   rpsFirstPlayer: Game | undefined;
+  rpsCarousel: RpsCarousel;
+  /** Si el ganador eligió ir primero (turn-order del original). */
+  rpsChoiceFirst: boolean;
   /** Timestamp de la transición blinds al entrar al duelo (520ms, REA). */
   blindsAt: number;
   rpsMsg: string;
@@ -216,7 +220,7 @@ export function createUI(canvas: HTMLCanvasElement): UI {
     inspectedId: null, inspectedOwner: null, inspectedZone: null,
     images: new Map(), duelGame: null,
     menuGame: null, soonMsg: null, pressGlow: null,
-    rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsAt: 0, rpsHumanWins: false, rpsFirstPlayer: undefined, rpsMsg: '', blindsAt: 0,
+    rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsAt: 0, rpsHumanWins: false, rpsFirstPlayer: undefined, rpsMsg: '', blindsAt: 0, rpsCarousel: new RpsCarousel(), rpsChoiceFirst: true,
     deckCounts: new Map(), fusionCounts: new Map(), sideCounts: new Map(),
     deckCategory: 'TODAS', deckSideMode: false, deckPage: 0,
     deckAttr: null, deckAbc: true, deckSelected: null, deckDetail: null,
@@ -691,6 +695,8 @@ function advanceToRps(ui: UI): void {
   ui.rpsPhase = 'choose';
   ui.rpsAt = performance.now();
   ui.rpsMsg = '';
+  ui.rpsCarousel = new RpsCarousel();
+  ui.rpsChoiceFirst = true;
   ui.audio.playJanken('j_bm', gameKey(g), true); // música de fondo del janken (REA JankenSound.kt)
   ui.screen = 'rps';
 }
@@ -980,81 +986,93 @@ const RPS_BTNS = [
   { x: 610, y: 230, w: 90, h: 44 },
 ];
 
-const RPS_HANDS = ['jya_gu', 'jya_pa', 'jya_cyo'] as const;
+// Dibuja un tile del frame virtual (rect left/top/right/bottom) con SX/SY.
+function drawRpsTile(ctx: CanvasRenderingContext2D, img: HTMLImageElement, r: { left: number; top: number; right: number; bottom: number }): void {
+  ctx.drawImage(img, SX(r.left), SY(r.top), SX(r.right - r.left), SY(r.bottom - r.top));
+}
 
 function renderRps(ui: UI): void {
   const { ctx } = ui;
   const game = ui.menuGame ?? Game.Yugi;
+  const gk = gameKey(game);
   const now = performance.now();
-  // Fondo del janken del original (franjas), con fallback al title.
-  const top = fxImage(ui, game, 'janken/bg_top_l.png');
-  const mid = fxImage(ui, game, 'janken/bg_mid_l.png');
-  const bot = fxImage(ui, game, 'janken/bg_bot_l.png');
-  if (top && mid && bot) {
-    ctx.drawImage(top, 0, 0, SURFACE_WIDTH, SY(200));
-    ctx.drawImage(mid, 0, SY(200), SURFACE_WIDTH, SY(220));
-    ctx.drawImage(bot, 0, SY(420), SURFACE_WIDTH, SY(180));
-  } else {
-    const bg = getImage(ui, game, 'chrome/title_bg.png') ?? getImage(ui, game, 'chrome/title.png');
-    if (bg) ctx.drawImage(bg, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
-    else drawRect(ctx, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT, '#1a1410');
+
+  // Fondo: 22 tiles del reference (RpsFrame.backgroundTiles), no franjas estiradas.
+  for (const tile of backgroundTiles(gk)) {
+    const img = fxImage(ui, game, `${tile.path}.png`);
+    if (img) drawRpsTile(ctx, img, tile.r);
   }
 
+  const drawFit = (rel: string, r: { left: number; top: number; right: number; bottom: number }) => {
+    const img = fxImage(ui, game, rel);
+    if (img) ctx.drawImage(img, SX(r.left), SY(r.top), SX(r.right - r.left), SY(r.bottom - r.top));
+  };
+  const handRel = (h: Hand, frame: number) => `janken/${HAND_BASE[h]}${frame}.png`;
+
   if (ui.rpsPhase === 'choose') {
-    // Header art del original ("Selecciona tu mano"), con fallback de texto.
-    const header = fxImage(ui, game, `janken/${gameKey(game) === 'kaiba' ? 'jya_select2s' : 'bg_mid_m2_s'}`);
-    if (header) ctx.drawImage(header, SX(240), SY(70), SX(400), SY(100));
-    else centerText(ctx, 'PIEDRA · PAPEL · TIJERA', 640, SS(70), '#ffd700', SS(22), true);
-    // Carrusel de manos: frame animado _1/_2/_3 a 280ms, ojos parpadeando.
-    const blink = [1, 1, 2, 3, 2][Math.floor(now / 280) % 5];
-    const handFrame = 1 + (Math.floor(now / 200) % 3); // 1..3
-    const cols = [SX(400), SX(505), SX(610)];
-    const handW = SS(120), handH = SS(120);
-    for (let i = 0; i < 3; i++) {
-      const chosen = ui.rpsChoice === i;
-      const frame = chosen ? 3 : handFrame;
-      const img = fxImage(ui, game, `janken/${RPS_HANDS[i]}_${frame}.png`);
-      const cx = cols[i] - handW / 2;
-      if (img) ctx.drawImage(img, cx, SY(180), handW, handH);
-      const eye = fxImage(ui, game, `janken/jya_eye_${blink}.png`);
-      if (eye) ctx.drawImage(eye, cx + handW * 0.25, SY(150), handW * 0.5, SS(30));
-      titleButton(ctx, SX(RPS_BTNS[i].x), SY(RPS_BTNS[i].y), SS(RPS_BTNS[i].w), SS(RPS_BTNS[i].h), RPS_NAMES[i], chosen ? 'selected' : 'idle');
+    // Header "Selecciona tu mano" (yugi/joey horneado; kaiba PNG transparente).
+    if (gk === 'kaiba') drawFit('janken/jya_select2s', LABEL_SLOT);
+    else drawFit('janken/bg_mid_m2_s', LABEL_SLOT);
+
+    // Carrusel: 5 manos abajo scrolleando a la izquierda, 4 ojos arriba a la derecha.
+    const pos = ui.rpsCarousel.position;
+    const shift = ui.rpsCarousel.shift;
+    for (let s = -1; s < 5; s++) {
+      const hand = ui.rpsCarousel.handAt(s);
+      const slot = HAND_SLOTS[0];
+      const x = s * 200 - shift;
+      const level = ui.rpsChoice >= 0 && ui.rpsChoice === s ? 3 : 1;
+      drawFit(handRel(hand, level), { left: x, top: slot.top, right: x + 200, bottom: slot.bottom });
     }
-    if (ui.rpsMsg) centerText(ctx, ui.rpsMsg, 640, SS(320), '#ffd700', SS(14));
-    else drawText(ctx, 'La computadora ya eligió', SX(330), SY(350), '#ccc', SS(12));
+    const blink = [1, 1, 2, 3, 2][Math.floor(now / 280) % 5];
+    for (let s = -1; s < 5; s++) {
+      const slot = EYE_SLOTS[0];
+      const x = (s) * 200 + shift;
+      drawFit(`janken/jya_eye_${blink}.png`, { left: x, top: slot.top, right: x + 190, bottom: slot.bottom });
+    }
+    if (ui.rpsMsg) centerText(ctx, ui.rpsMsg, SX(400), SY(335), '#ffe9a8', SS(18), true);
   } else if (ui.rpsPhase === 'reveal') {
     const t = now - ui.rpsAt;
-    // Panel negro con fade (250ms) y cut-outs deslizando (600ms Decelerate).
-    const slide = Math.min(1, Math.max(0, (t - 800 - 250) / 600));
+    // Panel negro con fade (250ms), cortado al area medida.
+    ctx.fillStyle = `rgba(0,0,0,${Math.min(1, Math.max(0, (t - 800) / 250)) * 0.95})`;
+    ctx.fillRect(SX(REVEAL_PANEL.left), SY(REVEAL_PANEL.top), SX(REVEAL_PANEL.right - REVEAL_PANEL.left), SY(REVEAL_PANEL.bottom - REVEAL_PANEL.top));
+    const slide = Math.max(0, Math.min(1, (t - 800 - 250) / 600));
     const ease = 1 - (1 - slide) * (1 - slide);
-    ctx.fillStyle = `rgba(0,0,0,${Math.min(1, (t - 800) / 250) * 0.92})`;
-    ctx.fillRect(SX(180), SY(40), SS(440), SS(520));
-    const pCount = ui.rpsChoice, cCount = ui.rpsCpu;
-    const playerImg = fxImage(ui, game, `janken/${RPS_HANDS[pCount]}_4.png`);
-    const rivalImg = fxImage(ui, game, `janken/${RPS_HANDS[cCount]}_5.png`);
-    if (playerImg) ctx.drawImage(playerImg, 640 - SS(140), SY(560) - SY(260) * ease, SS(280), SS(300));
-    if (rivalImg) {
-      ctx.save();
-      ctx.translate(640, SY(120) + SY(260) * ease);
-      ctx.rotate(Math.PI); // rival colgado boca abajo, como el original
-      ctx.drawImage(rivalImg, -SS(140), -SS(150), SS(280), SS(300));
-      ctx.restore();
-    }
+    const travel = 260;
+    const pHand = handIndexToHand(ui.rpsChoice);
+    const cHand = handIndexToHand(ui.rpsCpu);
+    // Jugador: sube desde abajo; rival: cuelga desde arriba rotado 180°.
+    const py = PLAYER_REVEAL.top + travel * (1 - ease);
+    drawFit(handRel(pHand, 4), { left: PLAYER_REVEAL.left, top: py, right: PLAYER_REVEAL.right, bottom: py + (PLAYER_REVEAL.bottom - PLAYER_REVEAL.top) });
+    const ay = AI_REVEAL.top - travel * (1 - ease);
+    ctx.save();
+    ctx.translate(SX((AI_REVEAL.left + AI_REVEAL.right) / 2), SY((ay + AI_REVEAL.bottom) / 2));
+    ctx.rotate(Math.PI);
+    const aw = SX(AI_REVEAL.right - AI_REVEAL.left), ah = SY(AI_REVEAL.bottom - AI_REVEAL.top);
+    const aiImg = fxImage(ui, game, handRel(cHand, 5));
+    if (aiImg) ctx.drawImage(aiImg, -aw / 2, -ah / 2, aw, ah);
+    ctx.restore();
     if (t >= 800 + 250 + 600) {
-      const win = fxImage(ui, game, 'janken/jya_win_s.png');
-      if (win) ctx.drawImage(win, 640 - SS(160), SY(300), SS(320), SS(120));
-      else centerText(ctx, ui.rpsMsg, 640, SS(340), ui.rpsHumanWins ? '#ffd700' : '#f66', SS(26), true);
+      if (ui.rpsHumanWins) drawFit('janken/jya_win_s', WIN_BANNER);
+      else centerText(ctx, 'PERDISTE', SX(400), SY(275), '#ffd700', SS(26), true);
     }
-  } else if (ui.rpsPhase === 'turn') {
-    // Placas "primero/segundo" del ganador (start_first/second_s1).
-    const t = now - ui.rpsAt;
-    const slide = Math.min(1, t / 400);
-    const first = ui.rpsHumanWins ? 'start_first_s1.png' : 'start_second_s1.png';
-    const img = fxImage(ui, game, `janken/${first}`);
-    const y = SY(600) - SY(300) * (1 - (1 - slide) * (1 - slide));
-    if (img) ctx.drawImage(img, 640 - SS(200), y, SS(400), SS(200));
-    else centerText(ctx, ui.rpsHumanWins ? 'Empezás primero' : 'Empieza la computadora', 640, SS(320), '#ffd700', SS(22), true);
+  } else if (ui.rpsPhase === 'turn' || ui.rpsPhase === 'done') {
+    // Placas apiladas; el GANADOR elige primero/segundo (RpsPresenter).
+    const first = ui.rpsChoiceFirst;
+    const chosen = first ? FIRST_CHOICE : SECOND_CHOICE;
+    drawFit('janken/start_first_s1', FIRST_CHOICE);
+    drawFit('janken/start_second_s1', SECOND_CHOICE);
+    ctx.strokeStyle = '#ffd700';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(SX(chosen.left), SY(chosen.top), SX(chosen.right - chosen.left), SY(chosen.bottom - chosen.top));
   }
+}
+
+function handIndexToHand(i: number): Hand {
+  return (['ROCK', 'PAPER', 'SCISSORS'] as const)[((i % 3) + 3) % 3];
+}
+function handIndex(h: Hand): number {
+  return ['ROCK', 'PAPER', 'SCISSORS'].indexOf(h);
 }
 
 // Opciones (Opciones del original: dificultad 1-9, Full Deck, mute).
@@ -3461,11 +3479,31 @@ export function handleClick(ui: UI, x: number, y: number): void {
 
   if (ui.screen === 'rps') {
     if (ui.rpsPhase === 'done') return;
-    for (let i = 0; i < RPS_BTNS.length; i++) {
-      const b = RPS_BTNS[i];
-      if (inRect(x, y, SX(b.x), SY(b.y), SS(b.w), SS(b.h))) {
-        playRps(ui, i);
-        return;
+    if (ui.rpsPhase === 'turn' && ui.rpsHumanWins) {
+      // El ganador elige primero/segundo (RpsPresenter.startingPlayer).
+      const firstRect = FIRST_CHOICE, secondRect = SECOND_CHOICE;
+      if (inRect(x, y, SX(firstRect.left), SY(firstRect.top), SX(firstRect.right - firstRect.left), SY(firstRect.bottom - firstRect.top))) {
+        ui.rpsChoiceFirst = true; ui.rpsPhase = 'done'; ui.rpsAt = performance.now(); return;
+      }
+      if (inRect(x, y, SX(secondRect.left), SY(secondRect.top), SX(secondRect.right - secondRect.left), SY(secondRect.bottom - secondRect.top))) {
+        ui.rpsChoiceFirst = false; ui.rpsPhase = 'done'; ui.rpsAt = performance.now(); return;
+      }
+      return;
+    }
+    if (ui.rpsPhase === 'choose') {
+      // Fila de manos abajo (y 360..560): el tile tocado da la mano del carrusel.
+      const vy = y / 1.2; // SY inverso
+      if (vy >= 360 && vy <= 560) {
+        const shift = ui.rpsCarousel.shift;
+        for (let s = -1; s < 5; s++) {
+          const tx = SX(s * 200 - shift);
+          if (x >= tx && x <= tx + SX(200)) {
+            const hand = ui.rpsCarousel.handAt(s);
+            const idx = handIndex(hand);
+            playRps(ui, idx);
+            return;
+          }
+        }
       }
     }
     return;
@@ -3767,9 +3805,11 @@ function playRps(ui: UI, choice: number): void {
   ui.rpsCpu = cpu;
   if (choice === cpu) {
     ui.rpsPhase = 'choose';
-    ui.rpsMsg = `Empate: ${RPS_NAMES[choice]} contra ${RPS_NAMES[cpu]}. Tirás otra vez.`;
+    ui.rpsCarousel.resume(); // empate: re-prompt con carrusel reanudado (REA)
+    ui.rpsMsg = '¡Empate! Elige de nuevo.';
     return;
   }
+  ui.rpsCarousel.stop(); // mano elegida: el carrusel se detiene (REA)
   const beats: [number, number][] = [[0, 2], [2, 1], [1, 0]];
   const humanWins = beats.some(([a, b]) => a === choice && b === cpu);
   const game: Game = ui.menuGame as Game;
@@ -3785,19 +3825,36 @@ function playRps(ui: UI, choice: number): void {
 }
 
 /** Avanza el RPS por las fases del original (REA del reference Android):
- *  REVEAL 800+250+600ms -> TURN 2300ms -> DONE 1900ms -> duelo con startingPlayer. */
-export function tickRps(ui: UI, now: number): void {
-  if (ui.screen !== 'rps' || ui.rpsPhase === 'choose' || ui.rpsPhase === 'done') return;
+ *  PICK carrusel -> REVEAL 800+250+600ms -> TURN (ganador elige) -> DONE 1900ms -> duelo. */
+export function tickRps(ui: UI, now: number, dtMs = 16): void {
+  if (ui.screen !== 'rps') return;
+  if (ui.rpsPhase === 'choose') {
+    ui.rpsCarousel.step(dtMs / 1000); // carrusel de manos/ojos (RpsCarousel.kt)
+    return;
+  }
   const t = now - ui.rpsAt;
+  if (ui.rpsPhase === 'done') {
+    // ADVANCE_DELAY_MS 1900: transición al duelo con el startingPlayer elegido.
+    if (t >= 1900) {
+      const game = ui.menuGame as Game;
+      const opp: Game = game === Game.Yugi ? Game.Kaiba : game === Game.Kaiba ? Game.Joey : Game.Yugi;
+      const first = ui.rpsChoiceFirst ? game : opp;
+      ui.audio.stopJankenLoop();
+      ui.screen = 'duel';
+      startDuel(ui, game, first);
+    }
+    return;
+  }
   if (ui.rpsPhase === 'reveal' && t >= 800 + 250 + 600) {
     ui.rpsPhase = 'turn';
     ui.rpsAt = now;
-  } else if (ui.rpsPhase === 'turn' && t >= 2300 + 1900) {
+    // Si pierde el humano, la IA decide "primero" tras 1200ms (REA).
+    if (!ui.rpsHumanWins) ui.rpsChoiceFirst = true;
+  } else if (ui.rpsPhase === 'turn' && t >= 2300) {
+    // Ganador humano no eligió a tiempo: auto-elige primero.
     ui.rpsPhase = 'done';
-    const game = ui.menuGame as Game;
-    ui.audio.stopJankenLoop();
-    ui.screen = 'duel';
-    startDuel(ui, game, ui.rpsFirstPlayer);
+    ui.rpsAt = now;
+    ui.rpsChoiceFirst = true;
   }
 }
 
