@@ -253,6 +253,18 @@ function loadImage(ui: UI, path: string): void {
   ui.images.set(path, img);
 }
 
+/** Precarga las capas del discurso del rival para que no aparezca vacío:
+ *  fxImage las carga lazy y el auto-advance dura 7.4s (T33). */
+function preloadStartAssets(ui: UI, game: Game): void {
+  for (let line = 0; line < 3; line++) {
+    for (let step = 0; step < 24; step++) {
+      for (const layer of sceneLayers(game, line, step * TALK_PERIOD_MS, step)) {
+        loadImage(ui, assetPath(gameKey(game), `fx/${layer.asset}`));
+      }
+    }
+  }
+}
+
 function preloadImages(ui: UI): void {
   for (const key of ['yugi', 'kaiba', 'joey']) {
     loadImage(ui, assetPath(key, 'chrome/title.png'));
@@ -643,6 +655,10 @@ function drawFx(ui: UI, duel: DuelState, zMin: number, zMax: number): void {
 function renderStart(ui: UI): void {
   const scene = ui.start;
   if (!scene) return;
+  // Fondo inmediato mientras cargan las capas (evita pantalla negra).
+  const bg = fxImage(ui, scene.game, 'janken/bg_mid_l.png');
+  if (bg) ui.ctx.drawImage(bg, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
+  else drawRect(ui.ctx, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT, '#1a1410');
   const ms = elapsedMs(scene, performance.now());
   for (const layer of sceneLayers(scene.game, scene.line, ms, scene.talkStep)) {
     const img = fxImage(ui, scene.game, layer.asset);
@@ -652,6 +668,12 @@ function renderStart(ui: UI): void {
 }
 
 function advanceToRps(ui: UI): void {
+  // Precarga del janken para que las manos/fondo aparezcan sin parpadeo.
+  const g = ui.menuGame ?? Game.Yugi;
+  for (const a of ['bg_top_l.png', 'bg_mid_l.png', 'bg_bot_l.png',
+                   'jya_gu_1.png', 'jya_pa_1.png', 'jya_cyo_1.png']) {
+    loadImage(ui, assetPath(gameKey(g), `fx/janken/${a}`));
+  }
   ui.start = null;
   ui.rpsChoice = -1;
   ui.rpsCpu = -1;
@@ -948,18 +970,40 @@ const RPS_BTNS = [
 function renderRps(ui: UI): void {
   const { ctx } = ui;
   const game = ui.menuGame ?? Game.Yugi;
-  const bg = getImage(ui, game, 'chrome/title_bg.png') ?? getImage(ui, game, 'chrome/title.png');
-  if (bg) ctx.drawImage(bg, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
-  else drawRect(ctx, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT, '#1a1410');
-  centerText(ctx, 'PIEDRA · PAPEL · TIJERA', 640, SS(180), '#ffd700', SS(22), true);
-  centerText(ctx, 'El ganador empieza el duelo', 640, SS(205), '#fff', SS(13));
-  RPS_BTNS.forEach((b, i) => {
+  // Fondo del janken del original (franjas), con fallback al title.
+  const top = fxImage(ui, game, 'janken/bg_top_l.png');
+  const mid = fxImage(ui, game, 'janken/bg_mid_l.png');
+  const bot = fxImage(ui, game, 'janken/bg_bot_l.png');
+  if (top && mid && bot) {
+    ctx.drawImage(top, 0, 0, SURFACE_WIDTH, SY(200));
+    ctx.drawImage(mid, 0, SY(200), SURFACE_WIDTH, SY(220));
+    ctx.drawImage(bot, 0, SY(420), SURFACE_WIDTH, SY(180));
+  } else {
+    const bg = getImage(ui, game, 'chrome/title_bg.png') ?? getImage(ui, game, 'chrome/title.png');
+    if (bg) ctx.drawImage(bg, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
+    else drawRect(ctx, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT, '#1a1410');
+  }
+  centerText(ctx, 'PIEDRA · PAPEL · TIJERA', 640, SS(60), '#ffd700', SS(22), true);
+  centerText(ctx, 'El ganador empieza el duelo', 640, SS(88), '#fff', SS(13));
+  // Manos del original: piedra=jya_gu, papel=jya_pa, tijera=jya_cyo.
+  const hands = ['jya_gu_1.png', 'jya_pa_1.png', 'jya_cyo_1.png'];
+  const cols = [SX(400), SX(505), SX(610)];
+  const handW = SS(150), handH = SS(150);
+  for (let i = 0; i < 3; i++) {
+    const img = fxImage(ui, game, `janken/${hands[i]}`);
+    const cx = cols[i] - handW / 2;
+    if (img) {
+      // Mano del rival (oscurecida) y la tuya.
+      ctx.globalAlpha = 0.65;
+      ctx.drawImage(img, cx, SY(115), handW, handH * 0.7);
+      ctx.globalAlpha = 1;
+      ctx.drawImage(img, cx, SY(250), handW, handH);
+    }
     const state = ui.rpsPhase === 'done' && ui.rpsChoice === i ? 'selected' : 'idle';
-    titleButton(ctx, SX(b.x), SY(b.y), SS(b.w), SS(b.h), RPS_NAMES[i], state);
-  });
+    titleButton(ctx, SX(RPS_BTNS[i].x), SY(RPS_BTNS[i].y), SS(RPS_BTNS[i].w), SS(RPS_BTNS[i].h), RPS_NAMES[i], state);
+  }
   if (ui.rpsPhase === 'done') {
-    const msg = ui.rpsMsg;
-    centerText(ctx, msg, 640, SS(320), '#fff', SS(15), true);
+    centerText(ctx, ui.rpsMsg, 640, SS(320), '#fff', SS(15), true);
   } else if (ui.rpsMsg) {
     centerText(ctx, ui.rpsMsg, 640, SS(320), '#ffd700', SS(14));
   }
@@ -3063,6 +3107,17 @@ function renderDuel(ui: UI, duel: DuelState): void {
   // T31: banners de fase/turno tras el spine (z 19..21).
   drawFx(ui, duel, 19, 22);
 
+  // Hint contextual: enseña a avanzar de fase y a colocar cartas (UX del port).
+  if (!duel.window && !ui.cardPopup && ownTurn && duelResult(duel) === 'ongoing') {
+    let hint = '';
+    if (duel.phase === 'Draw' || duel.phase === 'Standby') {
+      hint = 'Tu turno: tocá la píldora de fase o "FIN DE TURNO" para avanzar a Main';
+    } else if (duel.phase === 'Main1' || duel.phase === 'Main2') {
+      hint = 'Main Phase: tocá una carta de tu mano → "Invocar" o "Set"';
+    }
+    if (hint) drawText(ctx, hint, SX(240), SY(20), '#ffe9a8', SS(12));
+  }
+
   // Mano rival (dorsos cortados arriba, mitad inferior visible).
   const oppBack = getImage(ui, oppGame, 'cards/back.png');
   opp.hand.slice(0, 12).forEach((_c, i) => {
@@ -3324,6 +3379,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
         const label = labels[row];
         if (label === 'Duelo Individual') {
           // T33: el discurso del rival precede al RPS, como en el original.
+          preloadStartAssets(ui, ui.menuGame ?? Game.Yugi);
           ui.start = createStartScene(ui.menuGame ?? Game.Yugi, performance.now());
           ui.screen = 'start';
         } else if (label === 'Torneo') {
