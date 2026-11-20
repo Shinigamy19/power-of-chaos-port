@@ -77,7 +77,8 @@ describe('counter-magic response windows (REA ground truth)', () => {
     activateHandSpell(d, Game.Kaiba, 336);
     expect(d.window?.owner).toBe(Game.Yugi);
     const rows = windowPromptRows(d, Game.Yugi);
-    expect(rows.some((r) => r.label.includes('Magic Jammer'))).toBe(true);
+    // El Jammer pide elegir qué carta descartar (picker humano del original).
+    expect(rows.some((r) => String(r.decision).startsWith('discard:'))).toBe(true);
     expect(rows[rows.length - 1].label).toBe('Omitir');
   });
 
@@ -118,6 +119,40 @@ describe('counter-magic response windows (REA ground truth)', () => {
     expect(d.window?.kind).toBe('spell');
     expect(activateSetTrap(d, Game.Kaiba, 1022, 0)).toBe(true);
     expect(p2.field.length).toBe(1); // monstruo NO destruido
+  });
+
+  it("Harpie's Feather Duster 671 is countered by Gryphon Wing 1062 (REA dispatcher 0x426)", () => {
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Main1';
+    d.openingTurn = false;
+    const p1 = d.players.get(Game.Yugi)!;
+    const p2 = d.players.get(Game.Kaiba)!;
+    p1.hand = [hand(671, Game.Yugi)]; // Harpie's Feather Duster (0x29f)
+    p2.st = [setST(1062, Game.Kaiba)]; // Gryphon Wing seteada
+    p2.hand = []; // sin descarte: 1062 es gratis
+
+    activateHandSpell(d, Game.Yugi, 671);
+    expect(d.window?.kind).toBe('spell');
+    expect(activateSetTrap(d, Game.Kaiba, 1062, 0)).toBe(true);
+    expect(d.window).toBeUndefined();
+    expect(p2.grave).toContain(1062);
+  });
+
+  it('the human discard picker offers one row per non-Spell card when countering with Jammer', () => {
+    // Kaiba activa, Yugi (humano) contraataca con Magic Jammer y elige qué descartar.
+    const d = newDuel(Game.Kaiba, Game.Yugi);
+    d.phase = 'Main1';
+    d.openingTurn = false;
+    const p1 = d.players.get(Game.Kaiba)!;
+    const p2 = d.players.get(Game.Yugi)!;
+    p1.hand = [hand(336, Game.Kaiba)];
+    p2.field = [field(61, Game.Kaiba)];
+    p2.st = [setST(1029, Game.Yugi)];
+    p2.hand = [hand(50, Game.Yugi), hand(51, Game.Yugi)]; // 2 monstruos descartables
+    activateHandSpell(d, Game.Kaiba, 336);
+    const rows = windowPromptRows(d, Game.Yugi);
+    const discardRows = rows.filter((r) => String(r.decision).startsWith('discard:'));
+    expect(discardRows.length).toBe(2);
   });
 
   it('declining the window lets the pending spell resolve normally', () => {

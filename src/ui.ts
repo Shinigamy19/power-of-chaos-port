@@ -2507,7 +2507,7 @@ const WINDOW_PROMPT_ROWS_TOP = 50;
 const WINDOW_PROMPT_PAD = 8;
 
 /** Decisión de ventana: activar una carta id, activar el trigger propio, o declinar. */
-export type WindowDecision = `activate:${number}` | 'activateSelf' | 'decline' | 'ignore';
+export type WindowDecision = `activate:${number}` | `discard:${number}@${number}` | 'activateSelf' | 'decline' | 'ignore';
 
 export interface WindowPromptRow {
   label: string;
@@ -2534,6 +2534,23 @@ export function windowPromptRows(duel: DuelState | null, human: Game | null): Wi
   if (w.kind === 'self') {
     const trigger = duel.selfTriggers[0];
     labels.push({ label: `Activar: ${getCardName(trigger?.cardId ?? w.cardId)}`, decision: 'activateSelf' });
+  } else if (w.kind === 'spell') {
+    const me = duel.players.get(human);
+    const eligible = [...new Set(pendingTriggers(duel))];
+    // Contramagia: contra dedicada = activar directo; Jammer 1029 = elegir
+    // qué carta NO-hechizo descartar (REA: UI message 0xf0a1, picker humano).
+    const usesJammer = eligible.filter((id) => id === 1029).length > 0 &&
+      !eligible.some((id) => id === 1019 || id === 1022 || id === 1062 || id === 1150);
+    if (usesJammer && me) {
+      for (let z = 0; z < me.hand.length; z++) {
+        const def = lookupCard(me.hand[z].id);
+        if (def && def.isSpell) continue;
+        labels.push({ label: `Descartar: ${getCardName(me.hand[z].id)}`, decision: `discard:${me.hand[z].id}@${z}` });
+      }
+    } else {
+      for (const id of eligible) labels.push({ label: `Activar: ${getCardName(id)}`, decision: `activate:${id}` });
+    }
+    if (labels.length === 0) labels.push({ label: 'Sin cartas elegibles', decision: 'decline' });
   } else {
     const eligible = [...new Set(pendingTriggers(duel))];
     if (eligible.length === 0) labels.push({ label: 'Sin cartas elegibles', decision: 'decline' });
@@ -2580,6 +2597,20 @@ export function windowClickDecision(duel: DuelState | null, human: Game | null, 
     if (inRect(x, y, row.rect.x, row.rect.y, row.rect.w, row.rect.h)) return row.decision;
   }
   // Fila S/T propia: clic en una carta candidata de la ventana → esa carta.
+  if (w.kind === 'spell') {
+    const eligible = pendingTriggers(duel);
+    const me = duel.players.get(human);
+    const usesJammer = eligible.includes(1029);
+    if (me && usesJammer) {
+      // Clic en una carta de la mano = se descarta para el Jammer (REA 0xf0a1).
+      for (let z = 0; z < me.hand.length; z++) {
+        const def = lookupCard(me.hand[z].id);
+        if (def && def.isSpell) continue;
+        const slot = handRect(z, me.hand.length);
+        if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) return `discard:${me.hand[z].id}@${z}`;
+      }
+    }
+  }
   if (w.kind === 'summon' || w.kind === 'attack' || w.kind === 'spell') {
     const eligible = pendingTriggers(duel);
     const me = duel.players.get(human);
@@ -2618,6 +2649,12 @@ function applyWindowDecision(ui: UI, decision: WindowDecision): void {
   if (decision === 'ignore') return; // ventana de la IA: no tocar, la responde su tick
   if (decision === 'decline') { resolveTriggerWindow(duel); return; }
   if (decision === 'activateSelf') { activateSelfTrigger(duel, human); return; }
+  // 'discard:<id>@<zona>': Jammer 1029; choice = 1+zona del no-hechizo a descartar.
+  if (decision.startsWith('discard:')) {
+    const zone = Number(decision.slice(decision.indexOf('@') + 1));
+    activateSetTrap(duel, human, 1029, zone + 1);
+    return;
+  }
   // 'activate:<id>': el motor valida dueño/timing/setThisTurn; si rechaza, el
   // clic se ignora y la ventana sigue esperando.
   activateSetTrap(duel, human, Number(decision.slice('activate:'.length)));

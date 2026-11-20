@@ -2783,7 +2783,7 @@ function counterForSpell(state: DuelState, responder: Game, spellId: number): nu
   if (!p) return null;
   const set = p.st.filter((c) => !c.faceUp && !c.setThisTurn);
   // 1) dedicadas por id de hechizo (sin coste)
-  for (const id of [1019, 1022]) {
+  for (const id of [1019, 1022, 1062]) {
     const fx = effectTable.find(id);
     if (fx?.counterSpell && fx.countersSpellId === spellId && set.some((c) => c.id === id)) return id;
   }

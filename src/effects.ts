@@ -320,6 +320,8 @@ export class EffectTable {
     // (FUN_005515a0 default = return 1 sin coste); comparten handler 0x55aa80.
     table.define(1019, { timing: EffectTiming.OnSpellActivation, ops: [], counterSpell: true, countersSpellId: 335 });
     table.define(1022, { timing: EffectTiming.OnSpellActivation, ops: [], counterSpell: true, countersSpellId: 336 });
+    // Gryphon Wing 1062 (0x426) contra Harpie's Feather Duster 671 (0x29f), sin coste.
+    table.define(1062, { timing: EffectTiming.OnSpellActivation, ops: [], counterSpell: true, countersSpellId: 671 });
     // Staples era T4b-2: efectos de monstruo que se responden tras morir.
     table.define(47, { timing: EffectTiming.OnDestroyedSelf, ops: [op(OpKind.SearchDeckByMaxAtk, 150)] }); // Sangan
     table.define(573, { timing: EffectTiming.OnDestroyedSelf, ops: [op(OpKind.SearchDeckByMaxAtk, 150)] }); // Witch of the Black Forest
