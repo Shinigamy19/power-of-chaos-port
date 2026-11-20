@@ -31,6 +31,8 @@ export const EffectTiming = {
   /** Contra-magia: trampa seteada que responde a un hechizo activado (Magic Jammer).
    *  REA: handler 0x55aa80, pre 0x553490, pending type 0x16 (duel-effects-re.md:545,554). */
   OnSpellActivation: 'OnSpellActivation',
+  /** Contra-trampa anidada: Seven Tools 1030 responde a una trampa activada (REA 0x553520). */
+  OnTrapActivation: 'OnTrapActivation',
 } as const;
 export type EffectTiming = (typeof EffectTiming)[keyof typeof EffectTiming];
 
@@ -140,6 +142,8 @@ export interface CardEffect {
   /** Respuesta táctica NO-negante a un hechizo (Ceasefire 1150 -> Swords 347):
    *  la trampa hace su efecto pero el hechizo NO se niega. REA FUN_0057fb00. */
   tacticalSpellId?: number;
+  /** Contra-trampa: paga LP propios al activarse (Seven Tools 1030 = 1000 LP). */
+  counterPayLp?: number;
 }
 
 function op(kind: OpKind, param = 0, target: EffectTarget = EffectTarget.Self): Operation {
@@ -331,6 +335,9 @@ export class EffectTable {
     // Voltea boca abajo sin Flip + 500 LP por Effect monster (REA 0x55deb0/0x554010,
     // port de duel.cpp:760-779 del reference Android).
     table.define(1150, { timing: EffectTiming.OnAttackDeclared, ops: [op(OpKind.Ceasefire)], requirement: { anyMonsters: 1 }, tacticalSpellId: 347 });
+    // Seven Tools 1030: contra-trampa anidada. Niega la trampa activada, paga
+    // 1000 LP y requiere LP > 1000 (REA 0x553520, duel-effects-re.md:562-564).
+    table.define(1030, { timing: EffectTiming.OnTrapActivation, ops: [], counterSpell: true, counterPayLp: 1000 });
     // Staples era T4b-2: efectos de monstruo que se responden tras morir.
     table.define(47, { timing: EffectTiming.OnDestroyedSelf, ops: [op(OpKind.SearchDeckByMaxAtk, 150)] }); // Sangan
     table.define(573, { timing: EffectTiming.OnDestroyedSelf, ops: [op(OpKind.SearchDeckByMaxAtk, 150)] }); // Witch of the Black Forest

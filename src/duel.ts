@@ -129,6 +129,16 @@ export interface HeldMonster {
   card: CardInstance;   // el monstruo tomado (fuera del campo)
 }
 
+/** Ventana de respuesta abierta (T23).`trap` = contra-ventana anidada (Seven Tools). */
+export interface DuelWindow {
+  kind: 'summon' | 'attack' | 'self' | 'spell' | 'trap';
+  player: Game;
+  cardId: number;
+  owner: Game;
+  targetId?: number;
+  tactical?: boolean;
+}
+
 export interface DuelState {
   turnPlayer: Game;
   phase: Phase;
@@ -157,19 +167,9 @@ export interface DuelState {
    * (ActionError::WindowOpen); solo activateSetTrap/activateSelfTrigger/
    * resolveTriggerWindow la responden.
    */
-  window?: {
-    kind: 'summon' | 'attack' | 'self' | 'spell';
-    /** Contexto: jugador cuya carta nombrada está en juego (invocado/atacante/trigger). */
-    player: Game;
-    /** Carta nombrada por la ventana (monstruo invocado, atacante, trigger destruido). */
-    cardId: number;
-    /** Jugador que PUEDE activar (dueño de la ventana; duel.cpp window_.owner). */
-    owner: Game;
-    /** Ventana de ataque: id del objetivo; undefined = ataque directo. */
-    targetId?: number;
-    /** Respuesta táctica (ej. Ceasefire vs Swords): la trampa NO niega el hechizo. */
-    tactical?: boolean;
-  };
+  window?: DuelWindow;
+  /** Ventanas padre apiladas mientras se resuelve una contra-ventana (Seven Tools). */
+  windowStack?: DuelWindow[];
   /** Ataques ya declarados este turno por jugador (duel.cpp attacks_this_turn_, The Dark Door). */
   attacksThisTurn: Record<number, number>;
   /** Cola FIFO de self-triggers pendientes (OnDestroyedSelf, duel.cpp:1109). */
@@ -196,6 +196,8 @@ export interface DuelState {
    * Guarda al jugador, id y choice para reanudar si se declina (como attack).
    */
   pendingSpell?: { player: Game; cardId: number; choice: number };
+  /** Trampa activada pendiente mientras una contra-ventana (Seven Tools) decide. */
+  pendingTrap?: { player: Game; cardId: number; choice: number; effect: CardEffect };
   /**
    * T31: sink aditivo de eventos FX. Campo opcional para no romper el
    * contrato de DuelState: se inicializa perezosamente en fxPush. El UI lo
@@ -2765,10 +2767,11 @@ export function activateMonsterEffect(state: DuelState, game: Game, cardId: numb
 // ----------------------------------------- ventanas de respuesta (T23)
 
 /** Timing que una ventana de cada kind espera en las trampas seteadas. */
-function windowTiming(kind: 'summon' | 'attack' | 'self' | 'spell'): EffectTiming {
+function windowTiming(kind: DuelWindow['kind']): EffectTiming {
   if (kind === 'summon') return EffectTiming.OnSummon;
   if (kind === 'attack') return EffectTiming.OnAttackDeclared;
   if (kind === 'spell') return EffectTiming.OnSpellActivation;
+  if (kind === 'trap') return EffectTiming.OnTrapActivation;
   return EffectTiming.OnDestroyedSelf;
 }
 
@@ -2966,7 +2969,15 @@ export function activateSetTrap(state: DuelState, game: Game, cardId: number, ch
   // Contra-magia (REA 0x55aa80): Magic Jammer niega el hechizo pendiente.
   // El hechizo ya fue al cementerio al activarse; NO se resuelve. Coste:
   // descartar 1 carta NO-hechizo de la mano (0x5521a0(side,1), choice=1+zona).
-  if (fx.tacticalSpellId !== undefined && state.pendingSpell) {
+  if (cardId === 1030 && w.kind === 'trap' && state.pendingTrap) {
+    // Seven Tools: paga 1000 LP (LP ya > 1000 verificado) y NIEGA la trampa
+    // pendiente, que NO resuelve. El rival configura el bloqueo de la trampa.
+    p.lp -= 1000;
+    state.log.push(`${gameName(game)} pays 1000 LP for Seven Tools.`);
+    state.log.push(`The activation of ${getCardName(state.pendingTrap.cardId)} is negated.`);
+    checkLifePoints(state, game);
+    state.pendingTrap = undefined; // trampa negada: no resuelve
+  } else if (fx.tacticalSpellId !== undefined && state.pendingSpell) {
     // Respuesta TÁCTICA: la trampa hace su efecto (Ceasefire) pero NO niega
     // el hechizo; pendingSpell se deja y se resuelve al cerrar la ventana.
     state.log.push(`${getCardName(cardId)} responds to ${getCardName(state.pendingSpell.cardId)} without negating it.`);
@@ -2986,6 +2997,19 @@ export function activateSetTrap(state: DuelState, game: Game, cardId: number, ch
     state.log.push(`The activation of ${getCardName(state.pendingSpell.cardId)} is negated.`);
     state.pendingSpell = undefined; // hechizo negado: no se reanuda
   }
+  // Contra-trampa anidada (Seven Tools 1030, REA 0x553520): si el rival tiene
+  // Seven Tools seteado y LP > 1000, se abre una contra-ventana `trap` y la
+  // resolución de ESTA trampa se difiere hasta que la contra-ventana cierre.
+  const rival = otherGame(state, game);
+  const rivalP = playerOf(state, rival)!;
+  const sevenTools = rivalP.st.find((c) => c.id === 1030 && !c.faceUp && !c.setThisTurn);
+  if (cardId !== 1030 && sevenTools && rivalP.lp > 1000 && w.kind !== 'trap') {
+    state.pendingTrap = { player: game, cardId, choice, effect: fx };
+    (state.windowStack ??= []).push({ ...w });
+    state.window = { kind: 'trap', player: game, cardId, owner: rival };
+    state.log.push(`Response window opens: ${gameName(rival)} may counter ${getCardName(cardId)} with Seven Tools.`);
+    return true;
+  }
   resolveEffect(state, game, fx, choice, { sourceId: cardId }); // lee el contexto de la ventana
   if (persistent) {
     const w2 = state.window;
@@ -3004,6 +3028,7 @@ export function activateSetTrap(state: DuelState, game: Game, cardId: number, ch
   // Cierre + resume (duel.cpp:2809-2841).
   const wasAttackWindow = w.kind === 'attack';
   const wasTacticalSpell = w.kind === 'spell' && w.tactical === true;
+  const wasTrapWindow = w.kind === 'trap';
   const attackPlayer = w.player;
   const attackCardId = w.cardId;
   const attackTarget = w.targetId;
@@ -3029,6 +3054,16 @@ export function activateSetTrap(state: DuelState, game: Game, cardId: number, ch
       resumePendingAttack(state, attackPlayer, attackCardId, attackTarget);
     }
   }
+  if (wasTrapWindow) {
+    // Contra-ventana cerrada: reanudar la ventana PADRE apilada.
+    const parent = state.windowStack?.pop();
+    state.window = parent;
+    if (!parent && state.pendingTrap) {
+      const pt = state.pendingTrap;
+      state.pendingTrap = undefined;
+      resolveEffect(state, pt.player, pt.effect, pt.choice, { sourceId: pt.cardId });
+    }
+  }
   // La resolución pudo encolar self-triggers (duel.cpp:2837-2840).
   openNextSelfTrigger(state);
   return true;
@@ -3047,6 +3082,7 @@ export function resolveTriggerWindow(state: DuelState): boolean {
   const wasSelf = w.kind === 'self';
   const wasAttack = w.kind === 'attack';
   const wasSpell = w.kind === 'spell';
+  const wasTrap = w.kind === 'trap';
   const contextPlayer = w.player;
   const contextCardId = w.cardId;
   const owner = w.owner;
@@ -3065,6 +3101,14 @@ export function resolveTriggerWindow(state: DuelState): boolean {
     state.pendingSpell = undefined;
     const fx = effectTable.find(ps.cardId);
     if (fx) finishPendingSpell(state, ps.player, ps.cardId, ps.choice, fx);
+  }
+  if (wasTrap) {
+    // Seven Tools declinado: la trampa pendiente NO fue negada -> resuelve,
+    // y se reanuda la ventana padre (si la hay).
+    const pt = state.pendingTrap;
+    state.pendingTrap = undefined;
+    if (pt) resolveEffect(state, pt.player, pt.effect, pt.choice, { sourceId: pt.cardId });
+    state.window = state.windowStack?.pop() ?? undefined;
   }
   openNextSelfTrigger(state);
   return true;
@@ -4611,6 +4655,10 @@ function aiRespondWindow(state: DuelState, owner: Game): void {
       // El gate de 1500/ai.cpp:766 era una heurística del port, no del exe.
       const summonedAtk = getCardProps(w.cardId).atk;
       gate = summonedAtk >= kTrapHoleMinAtk;
+    } else if (w.kind === 'trap') {
+      // Contra-trampa anidada: Seven Tools 1030 responde si LP > 1000
+      // (REA 0x553520: pending type TRAP + responder LP > 1000).
+      if (id === 1030 && p.lp > 1000) gate = true;
     } else if (w.kind === 'spell') {
       // Contra-magia: siempre responder con Magic Jammer (original 0x57fb00
       // Dark Hole->0x3fb, Raigeki->0x3fe). El gate de mano ya pasó en
