@@ -2580,7 +2580,7 @@ export function windowClickDecision(duel: DuelState | null, human: Game | null, 
     if (inRect(x, y, row.rect.x, row.rect.y, row.rect.w, row.rect.h)) return row.decision;
   }
   // Fila S/T propia: clic en una carta candidata de la ventana → esa carta.
-  if (w.kind === 'summon' || w.kind === 'attack') {
+  if (w.kind === 'summon' || w.kind === 'attack' || w.kind === 'spell') {
     const eligible = pendingTriggers(duel);
     const me = duel.players.get(human);
     if (me) {
@@ -2635,7 +2635,9 @@ function drawWindowPrompt(ui: UI, duel: DuelState, human: Game): void {
     ? `¿Responder a la invocación de ${getCardName(w.cardId)}?`
     : w.kind === 'attack'
       ? `¿Responder al ataque de ${getCardName(w.cardId)}?`
-      : `Efecto listo para activar: ${getCardName(w.cardId)}`;
+      : w.kind === 'spell'
+        ? `¿Responder a la magia ${getCardName(w.cardId)}?`
+        : `Efecto listo para activar: ${getCardName(w.cardId)}`;
   centerText(ctx, context, box.x + box.w / 2, box.y + SS(38), '#eee', SS(12));
   const rows = windowPromptRows(duel, human);
   const size = rows.length > 4 ? SS(11) : SS(13);

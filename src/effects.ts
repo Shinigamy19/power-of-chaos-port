@@ -28,6 +28,9 @@ export const EffectTiming = {
   OnFieldIgnition: 'OnFieldIgnition',
   /** "durante cada Standby Phase de tu oponente" (Aqua Spirit, Garuda). */
   OnOpponentStandby: 'OnOpponentStandby',
+  /** Contra-magia: trampa seteada que responde a un hechizo activado (Magic Jammer).
+   *  REA: handler 0x55aa80, pre 0x553490, pending type 0x16 (duel-effects-re.md:545,554). */
+  OnSpellActivation: 'OnSpellActivation',
 } as const;
 export type EffectTiming = (typeof EffectTiming)[keyof typeof EffectTiming];
 
@@ -127,6 +130,8 @@ export interface CardEffect {
   timing: EffectTiming;
   ops: Operation[];
   requirement?: EffectRequirement;
+  /** Contra-magia: niega el hechizo pendiente y va al cementerio (Magic Jammer 1029). */
+  counterSpell?: boolean;
 }
 
 function op(kind: OpKind, param = 0, target: EffectTarget = EffectTarget.Self): Operation {
@@ -304,6 +309,9 @@ export class EffectTable {
     // --- Trampas (seteadas; ventanas de trigger) ---
     table.define(1002, { timing: EffectTiming.OnSummon, ops: [op(OpKind.DestroySummonedMonster, 0, EffectTarget.SummonedMonster)] }); // Trap Hole
     table.define(1056, { timing: EffectTiming.OnAttackDeclared, ops: [op(OpKind.DestroyOpponentMonsters, 1, EffectTarget.Opponent)] }); // Mirror Force
+    // Magic Jammer 1029 (REA 0x55aa80/0x553490): responde a un HECHIZO,
+    // descarta 1 carta no-hechizo y lo niega (duel-effects-re.md:545,554-558).
+    table.define(1029, { timing: EffectTiming.OnSpellActivation, ops: [], counterSpell: true });
     // Staples era T4b-2: efectos de monstruo que se responden tras morir.
     table.define(47, { timing: EffectTiming.OnDestroyedSelf, ops: [op(OpKind.SearchDeckByMaxAtk, 150)] }); // Sangan
     table.define(573, { timing: EffectTiming.OnDestroyedSelf, ops: [op(OpKind.SearchDeckByMaxAtk, 150)] }); // Witch of the Black Forest

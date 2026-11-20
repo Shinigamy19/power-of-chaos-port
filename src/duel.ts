@@ -158,7 +158,7 @@ export interface DuelState {
    * resolveTriggerWindow la responden.
    */
   window?: {
-    kind: 'summon' | 'attack' | 'self';
+    kind: 'summon' | 'attack' | 'self' | 'spell';
     /** Contexto: jugador cuya carta nombrada está en juego (invocado/atacante/trigger). */
     player: Game;
     /** Carta nombrada por la ventana (monstruo invocado, atacante, trigger destruido). */
@@ -188,6 +188,12 @@ export interface DuelState {
   forcedCoins?: number[];
   /** Ataque pendiente cancelado por trampa (Magic Cylinder, T23). */
   pendingAttackCancelled?: boolean;
+  /**
+   * Hechizo pendiente de resolución mientras una contra-magia (Magic Jammer)
+   * tiene abierta su ventana de respuesta. REA: handler 0x55aa80, pending type 0x16.
+   * Guarda al jugador, id y choice para reanudar si se declina (como attack).
+   */
+  pendingSpell?: { player: Game; cardId: number; choice: number };
   /**
    * T31: sink aditivo de eventos FX. Campo opcional para no romper el
    * contrato de DuelState: se inicializa perezosamente en fxPush. El UI lo
@@ -2640,19 +2646,32 @@ export function activateHandSpell(state: DuelState, game: Game, cardId: number, 
   const effect = effectTable.find(cardId);
   if (!effect || effect.timing !== EffectTiming.Ignition) return false;
   if (!requirementMet(state, game, effect.requirement)) return false;
-  // Chain Energy (duel.cpp:2475): la magia normal también paga.
+  // Chain Energy (duel.cpp:2475): la magia normal también paga al activarse,
+  // ANTES de la ventana de contra-magia (el coste ya está pagado igual se niegue).
   if (!payHandPlayCost(state, game)) return false;
   const card = p.hand.splice(idx, 1)[0];
   state.log.push(`${gameName(game)} activates ${getCardName(cardId)}.`);
   fxPush(state, { kind: 'Activate', side: fxSide(state, game), cardId });
   replayRecord(state, actionLine('activate_spell', cardId, choice));
-  resolveEffect(state, game, effect, choice, { sourceId: cardId });
   card.zone = 'grave';
   p.grave.push(card.id);
+  // Contra-magia (REA 0x55aa80): si el rival puede negar, la resolución se
+  // DIFIERE hasta que cierre la ventana; si no, resuelve ya (comportamiento
+  // histórico, sin cambios para los 95 call sites sin contra).
+  if (canCounterSpell(state, otherGame(state, game))) {
+    maybeOpenSpellWindow(state, game, cardId, choice);
+    return true;
+  }
+  finishPendingSpell(state, game, cardId, choice, effect);
+  return true;
+}
+
+/** Resuelve el efecto de una magia normal ya activada (o la reanuda al declinar). */
+function finishPendingSpell(state: DuelState, game: Game, cardId: number, choice: number, effect: CardEffect): void {
+  resolveEffect(state, game, effect, choice, { sourceId: cardId });
   // La resolución pudo destruir monstruos con efecto (Dark Hole → Sangan):
   // los self-triggers encolados se abren al terminar la acción (duel.cpp:1050).
   openNextSelfTrigger(state);
-  return true;
 }
 
 /**
@@ -2718,9 +2737,10 @@ export function activateMonsterEffect(state: DuelState, game: Game, cardId: numb
 // ----------------------------------------- ventanas de respuesta (T23)
 
 /** Timing que una ventana de cada kind espera en las trampas seteadas. */
-function windowTiming(kind: 'summon' | 'attack' | 'self'): EffectTiming {
+function windowTiming(kind: 'summon' | 'attack' | 'self' | 'spell'): EffectTiming {
   if (kind === 'summon') return EffectTiming.OnSummon;
   if (kind === 'attack') return EffectTiming.OnAttackDeclared;
+  if (kind === 'spell') return EffectTiming.OnSpellActivation;
   return EffectTiming.OnDestroyedSelf;
 }
 
@@ -2744,6 +2764,36 @@ function maybeOpenSummonWindow(state: DuelState, summonedPlayer: Game, summoned:
     state.log.push(`Response window opens: ${gameName(owner)} may respond to the summon of ${getCardName(summoned.id)}.`);
     return;
   }
+}
+
+/**
+ * maybe_open_spell_window: contra-magia (REA 0x55aa80/0x553490). Tras la
+ * activación de un hechizo, el rival que tenga un Magic Jammer 1029 seteado
+ * boca abajo (set en turno anterior) y una carta no-hechizo para descartar
+ * abre una ventana `spell`. Se abre SOLO si hay contra real, para no
+ * perturbar los 95 call sites de activateHandSpell sin contra-magia.
+ * El hechizo queda pendiente: se resuelve al declinar o se niega si responde.
+ */
+const kMagicJammer = 1029;
+function canCounterSpell(state: DuelState, responder: Game): boolean {
+  const p = playerOf(state, responder);
+  if (!p) return false;
+  const hasJammer = p.st.some((c) => c.id === kMagicJammer && !c.faceUp && !c.setThisTurn);
+  if (!hasJammer) return false;
+  // 0x5521a0(side,1) con Anti-Spell Fragrance: aquí coste simple = 1 no-hechizo.
+  return p.hand.some((c) => {
+    const def = lookupCard(c.id);
+    return !def || !def.isSpell;
+  });
+}
+
+function maybeOpenSpellWindow(state: DuelState, spellPlayer: Game, spellId: number, choice: number): void {
+  if (state.window) return;
+  const owner = otherGame(state, spellPlayer);
+  if (!canCounterSpell(state, owner)) return;
+  state.pendingSpell = { player: spellPlayer, cardId: spellId, choice };
+  state.window = { kind: 'spell', player: spellPlayer, cardId: spellId, owner };
+  state.log.push(`Response window opens: ${gameName(owner)} may counter ${getCardName(spellId)} with Magic Jammer.`);
 }
 
 /**
@@ -2844,6 +2894,21 @@ export function activateSetTrap(state: DuelState, game: Game, cardId: number, ch
   p.st.splice(idx, 1);
   state.log.push(`${gameName(game)} activates ${getCardName(cardId)}.`);
   replayRecord(state, actionLine('activate_trap', idx, choice));
+  // Contra-magia (REA 0x55aa80): Magic Jammer niega el hechizo pendiente.
+  // El hechizo ya fue al cementerio al activarse; NO se resuelve. Coste:
+  // descartar 1 carta NO-hechizo de la mano (0x5521a0(side,1), choice=1+zona).
+  if (fx.counterSpell && state.pendingSpell) {
+    const code = choice > 0 ? choice - 1 : 0;
+    const discard = p.hand[code];
+    const discardable = discard && (() => { const d = lookupCard(discard.id); return !d || !d.isSpell; })();
+    if (!discardable) return false; // coste inválido: la activación se rechaza
+    p.hand.splice(code, 1);
+    discard.zone = 'grave';
+    p.grave.push(discard.id);
+    state.log.push(`${gameName(game)} discards ${getCardName(discard.id)} for ${getCardName(cardId)}.`);
+    state.log.push(`The activation of ${getCardName(state.pendingSpell.cardId)} is negated.`);
+    state.pendingSpell = undefined; // hechizo negado: no se reanuda
+  }
   resolveEffect(state, game, fx, choice, { sourceId: cardId }); // lee el contexto de la ventana
   if (persistent) {
     const w2 = state.window;
@@ -2896,6 +2961,7 @@ export function resolveTriggerWindow(state: DuelState): boolean {
   if (!w) return false;
   const wasSelf = w.kind === 'self';
   const wasAttack = w.kind === 'attack';
+  const wasSpell = w.kind === 'spell';
   const contextPlayer = w.player;
   const contextCardId = w.cardId;
   const owner = w.owner;
@@ -2907,6 +2973,13 @@ export function resolveTriggerWindow(state: DuelState): boolean {
   if (wasAttack) {
     state.pendingAttackCancelled = false; // higiene: solo una activación puede cancelar
     resumePendingAttack(state, contextPlayer, contextCardId, attackTarget);
+  }
+  if (wasSpell && state.pendingSpell) {
+    // Sin contra-magia: el hechizo pendiente resuelve con normalidad.
+    const ps = state.pendingSpell;
+    state.pendingSpell = undefined;
+    const fx = effectTable.find(ps.cardId);
+    if (fx) finishPendingSpell(state, ps.player, ps.cardId, ps.choice, fx);
   }
   openNextSelfTrigger(state);
   return true;
@@ -4453,6 +4526,15 @@ function aiRespondWindow(state: DuelState, owner: Game): void {
       // El gate de 1500/ai.cpp:766 era una heurística del port, no del exe.
       const summonedAtk = getCardProps(w.cardId).atk;
       gate = summonedAtk >= kTrapHoleMinAtk;
+    } else if (w.kind === 'spell') {
+      // Contra-magia: siempre responder con Magic Jammer (original 0x57fb00
+      // Dark Hole->0x3fb, Raigeki->0x3fe). El gate de mano ya pasó en
+      // canCounterSpell; choice = 1 + zona del no-hechizo a descartar.
+      if (id === kMagicJammer) {
+        gate = true;
+        const z = p.hand.findIndex((c) => { const d = lookupCard(c.id); return !d || !d.isSpell; });
+        choice = z + 1; // 0 = por defecto, 1+zona = descarte elegido
+      }
     } else {
       // OnAttackDeclared: gate POR CARTA (ai.cpp:773-854).
       const attackerP = playerOf(state, w.player);
