@@ -196,6 +196,17 @@ describe('IA completa T28', () => {
     expect(d.phase).toBe('Battle'); // sin nada que hacer avanza la fase
   });
 
+  it('does not replay Swords while the opponent\'s Swords is still locking attacks (facets:62)', () => {
+    setAiLevelProvider(() => 5);
+    const { d, p1, p2 } = main1Duel();
+    p1.hand = [handCard(347, Game.Yugi)]; // Swords of Revealing Light
+    p2.field.push(fieldCard(61, Game.Kaiba)); // rival tiene monstruo (condición base se cumple)
+    d.attackLocks[Game.Kaiba] = 2; // Swords del rival activa -> FUN_00542f30(0,0x15b)!=0
+    applyAIAction(d, Game.Yugi);
+    expect(p1.grave).not.toContain(347); // NO activó sus Espadas
+    expect(p1.hand.some((c) => c.id === 347)).toBe(true);
+  });
+
   it('activates Pot of Greed from hand (kMinLevelUsesSpells = 3)', () => {
     setAiLevelProvider(() => 5);
     const { d, p1 } = main1Duel();

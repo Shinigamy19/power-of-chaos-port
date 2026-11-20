@@ -4120,7 +4120,10 @@ function aiSpellPolicy(state: DuelState, game: Game, cardId: number, level: numb
       return { activate: p.grave.some(isMonsterId) && p.field.length < MAX_FIELD, choice: 0 };
     case kSwordsOfRevealingLight:
       return {
+        // state 2 (facets:62): no re-activar mientras las Espadas del rival
+        // siguen bloqueando ataques (FUN_00542f30(0,0x15b)==0 en el exe).
         activate: level >= kMinLevelSwords && opp.field.length >= 1 &&
+          (state.attackLocks[opp.game] ?? 0) === 0 &&
           (p.field.length === 0 || aiMaxFieldAtk(p) < aiMaxFieldAtk(opp)),
         choice: 0,
       };
