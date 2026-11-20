@@ -1,0 +1,38 @@
+import { describe, it, expect } from 'vitest';
+import { selectClip, clipDurationMs, AUDIO_CLIPS, type FxKind } from '../src/audio-clips';
+import { FX_KINDS } from '../src/fx';
+
+describe('audio clip selection (pure, no playback)', () => {
+  it('every FxKind has a defined clip mapping (clip or intentional null)', () => {
+    for (const kind of FX_KINDS) {
+      expect(kind in AUDIO_CLIPS, `missing mapping for ${kind}`).toBe(true);
+    }
+  });
+
+  it('maps the REA-confirmed effect clips to their names', () => {
+    expect(selectClip('Activate')).toBe('magic_active');
+    expect(selectClip('Set')).toBe('card_move');
+    expect(selectClip('Flip')).toBe('card_open');
+    expect(selectClip('Shuffle')).toBe('card_move');
+    expect(selectClip('Battle')).toBe('attack');
+    expect(selectClip('LpRoll')).toBe('damage');
+  });
+
+  it('uses chain clip for chained activations and fusion clips for special summons', () => {
+    expect(selectClip('Activate', { chained: true })).toBe('chain');
+    expect(selectClip('SpecialSummon')).toBe('fusion1');
+  });
+
+  it('returns null for silent/UI-only kinds', () => {
+    expect(selectClip('Grave')).toBeNull();
+    expect(selectClip('PhaseBanner')).toBeNull();
+    expect(selectClip('TurnBanner')).toBeNull();
+  });
+
+  it('exposes exact REA clip durations from the RIFF headers', () => {
+    expect(clipDurationMs('attack')).toBe(1512);
+    expect(clipDurationMs('damage')).toBe(1687);
+    expect(clipDurationMs('card_move')).toBe(324);
+    expect(clipDurationMs('chain')).toBe(889);
+  });
+});

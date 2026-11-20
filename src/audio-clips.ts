@@ -1,0 +1,69 @@
+// Mapeo puro de efectos visuales (FxKind) a clips de audio del original.
+// SIN DOM ni reproducción: solo selección de nombres y duraciones medidas.
+// Fuente de duraciones: odd/analysis/duel-effects-re.md "Audio is the clock"
+// (frames RIFF exactos de Voice.dat, 22050 Hz 16-bit).
+import type { FxKind } from './fx.js';
+
+export interface SelectOpts {
+  /** Activación encadenada (cadena/respuesta) → clip `chain` en vez de `magic_active`. */
+  chained?: boolean;
+}
+
+/** Clip por FxKind. null = el original no suena en ese evento (banner/Grave). */
+export const AUDIO_CLIPS: Readonly<Record<FxKind, string | null>> = {
+  Activate: 'magic_active',
+  Set: 'card_move',
+  Shuffle: 'card_move',
+  SpecialSummon: 'fusion1',
+  Summon: 'summon', // voz del rival (yugi_XX/kaiba_XX/joey_XX); el generador elige el índice
+  Battle: 'attack',
+  Destroy: 'card_attacked_brake',
+  Flip: 'card_open',
+  CardFlip: 'card_open',
+  CutIn: 'ikenie',
+  Victory: 'gofuken',
+  LpRoll: 'damage',
+  Grave: null,
+  PhaseBanner: null,
+  TurnBanner: null,
+};
+
+/** Selecciona el clip a reproducir para un evento, o null si es silencioso. */
+export function selectClip(kind: FxKind, opts: SelectOpts = {}): string | null {
+  if (kind === 'Activate' && opts.chained) return 'chain';
+  return AUDIO_CLIPS[kind];
+}
+
+/** Duraciones exactas medidas de los clips de efecto (ms). */
+export const CLIP_DURATIONS_MS: Readonly<Record<string, number>> = {
+  attack: 1512,
+  damage: 1687,
+  card_move: 324,
+  card_open: 755,
+  card_attacked_brake: 1739,
+  card_normal_brake: 3776,
+  chain: 889,
+  battle_turn: 2029,
+  turn_change: 1947,
+  coin: 554,
+  dice: 102,
+  equip: 1183,
+  magic_active: 2161,
+  reborn: 2487,
+  return: 2100,
+  gofuken: 3729,
+  ikenie: 1834,
+  fusion1: 3100,
+  fusion2: 1503,
+  scene_change: 4319,
+  start: 1662,
+  decide: 1694,
+  unable: 1811,
+  life_up: 923,
+  cursor: 1830,
+};
+
+/** Duración medida de un clip (ms), o undefined si no está documentada. */
+export function clipDurationMs(name: string): number | undefined {
+  return CLIP_DURATIONS_MS[name];
+}

@@ -19,6 +19,7 @@ import { Game } from './catalog.js';
 import { getCardArtAsset, getCardName, getCardDescription, lookupCard, gameKey, allCards, loadSavedDeck, loadOptions, saveOptions, saveDeck, loadCollection, addToCollection, getRewardPool, type GameOptions, poolMaskById, gameBit, editorMaps, type EditorMaps, loadWorkingDeck, loadCollectionMap, saveCollectionMap, topUpCollection, saveWorkingDeck, decodeImportedDeck, encodeExportDeck, starterDeck, deckPlanNotice, getLastDeckNotice, getCpuDecks } from './content.js';
 import { TRUNK, trunkScroll, trunkThumbTop, trunkRowAt, trunkRowTop, trunkTopZoneItem, trunkMaxFirst } from './trunk.js';
 import { FxSystem, type FxDraw, type FxAnchor } from './fx.js';
+import { AudioPlayer } from './audio.js';
 import { createStartScene, nextLine, sceneLayers, elapsedMs, shouldAdvance, TALK_PERIOD_MS, type StartScene } from './start.js';
 import { DeckEditorPresenter, DeckValidator, DeckStore, DeckBytes, browserStorage, type DeckCategory, type DeckModel, type DetailRow, type LoadResult } from './deck.js';
 import {
@@ -184,6 +185,8 @@ export interface UI {
   fxConsumed: number;
   /** T33: escena de discurso previa al RPS (null fuera de esa pantalla). */
   start: StartScene | null;
+  /** T3: reproductor de audio (wavs del original); la primera interacción lo desbloquea. */
+  audio: AudioPlayer;
   /** T32: visor de repeticiones (solo lectura del log, sin re-drive). */
   replayList: ReplayEntry[];
   replayIndex: number;
@@ -224,6 +227,7 @@ export function createUI(canvas: HTMLCanvasElement): UI {
     fxDraws: [],
     fxConsumed: 0,
     start: null,
+    audio: new AudioPlayer(),
     replayList: [],
     replayIndex: 0,
     replayDetail: null,
@@ -987,7 +991,7 @@ function renderOptions(ui: UI): void {
   const fullLabel = `Full Deck (cartas de los 3 juegos): ${opt.fullDeck ? 'SÍ' : 'NO'}`;
   titleButton(ctx, SX(290), SY(380), SS(220), SS(40), fullLabel, 'idle');
   if (key !== 'joey') centerText(ctx, 'Full Deck es opción de Joey en el original', 640, SS(430), '#aaa', SS(11));
-  drawText(ctx, 'Silenciar sonido: no aplica en el port web (sin audio)', SX(240), SY(455), '#888', SS(11));
+  drawText(ctx, `Silenciar sonido (M): ${ui.audio.muted ? 'SILENCIADO' : 'ACTIVO'}`, SX(240), SY(455), '#888', SS(11));
   titleButton(ctx, SX(250), SY(495), SS(300), SS(42), 'VOLVER', 'idle');
 }
 
@@ -3671,6 +3675,8 @@ export function maybeAwardReward(ui: UI): void {
 }
 
 export function handleKey(ui: UI, key: string): void {
+  // M: silenciar/activar audio del original (global, T3).
+  if (key === 'm' || key === 'M') { ui.audio.muted = !ui.audio.muted; return; }
   if (ui.screen === 'start') {
     if (key === ' ' || key === 'Enter' || key === 'Escape') advanceStartLine(ui);
     return;

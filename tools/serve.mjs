@@ -16,6 +16,7 @@ const TYPES = {
   '.svg': 'image/svg+xml',
   '.json': 'application/json',
   '.css': 'text/css',
+  '.wav': 'audio/wav',
 };
 
 createServer(async (req, res) => {

@@ -40,7 +40,10 @@ if (typeof document !== 'undefined') {
       // porque fxPush nunca hace shift (tope = dejar de append).
       const events = duel.fxEvents ?? [];
       while (ui.fxConsumed < events.length) {
-        ui.fx.enqueue(events[ui.fxConsumed++]);
+        const ev = events[ui.fxConsumed++];
+        ui.fx.enqueue(ev);
+        // T3: reproduce el clip del original para este efecto (audio-clips.ts).
+        if (ui.duelGame !== null) ui.audio.play(ev.kind, gameKey(ui.duelGame));
       }
       ui.fxDraws = ui.fx.advance(dtMs);
     } else {
@@ -60,6 +63,7 @@ if (typeof document !== 'undefined') {
   }
 
   canvas.addEventListener('mousedown', (ev) => {
+    ui.audio.unlock(); // T3: primer gesto desbloquea el AudioContext
     const { x, y } = toCanvasCoords(ev);
     if (ui.screen === 'deck') deckGestureDown(ui, x, y);
     else handleClick(ui, x, y);
@@ -92,6 +96,7 @@ if (typeof document !== 'undefined') {
   }, { passive: false });
 
   window.addEventListener('keydown', (ev) => {
+    ui.audio.unlock(); // T3: el teclado también desbloquea el audio
     if (ev.key === ' ') ev.preventDefault();
     handleKey(ui, ev.key);
   });
