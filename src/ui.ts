@@ -2668,6 +2668,7 @@ export type CardAction =
   | { type: 'setST'; cardId: number }
   | { type: 'effect'; cardId: number }
   | { type: 'changePos'; cardId: number }
+  | { type: 'changePosAt'; cardId: number; choice: number }
   | { type: 'activateSet'; cardId: number }
   | { type: 'fusion'; resultId: number; materials: FusionMaterialRef[] }
   | { type: 'cancel' };
@@ -2854,7 +2855,18 @@ export function cardActions(duel: DuelState | null, human: Game | null, ctx: Car
     // PopupPresenter.kt:75-85 sin la fila "Atacar": el popup propio solo
     // existe en Main1/Main2 (la entrada a Batalla sigue siendo la píldora y
     // en Batalla manda la selección de atacante de siempre).
-    if (changePosAllowedNow(card)) rows.push({ label: 'Cambiar', action: { type: 'changePos', cardId: card.id } });
+    if (changePosAllowedNow(card)) {
+      // Monstruo boca abajo con Flip effect y targets elegibles (filtros +8):
+      // una fila por target, para que el jugador elija al voltear.
+      const flipTargets = !card.faceUp ? targetChoices(duel, human, card.id) : [];
+      if (flipTargets.length > 0) {
+        for (const t of flipTargets) {
+          rows.push({ label: `Cambiar: ${t.label}`, action: { type: 'changePosAt', cardId: card.id, choice: t.choice } });
+        }
+      } else {
+        rows.push({ label: 'Cambiar', action: { type: 'changePos', cardId: card.id } });
+      }
+    }
     if (monsterEffectAllowedNow(duel, human, card)) rows.push({ label: 'Activar', action: { type: 'effect', cardId: card.id } });
     return rows;
   }
@@ -2938,6 +2950,7 @@ function applyCardAction(ui: UI, action: CardAction): void {
     case 'setST': setSpellTrap(duel, human, action.cardId); break;
     case 'effect': activateMonsterEffect(duel, human, action.cardId, 0); break;
     case 'changePos': changeBattlePosition(duel, human, action.cardId); break;
+    case 'changePosAt': changeBattlePosition(duel, human, action.cardId, action.choice); break; // flip target elegido
     case 'activateSet': activateContinuousTrap(duel, human, action.cardId); break;
     case 'fusion': fusionSummon(duel, human, action.resultId, action.materials); break; // materiales del motor (S21.5)
   }

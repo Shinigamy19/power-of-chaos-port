@@ -3245,7 +3245,7 @@ function resolveAttackDamage(state: DuelState, attackerPlayer: Game, attackerId:
   }
 }
 
-export function changeBattlePosition(state: DuelState, game: Game, cardId: number): boolean {
+export function changeBattlePosition(state: DuelState, game: Game, cardId: number, choice = 0): boolean {
   if (state.window) return false; // WindowOpen (duel.cpp:995)
   if (state.phase !== 'Main1' && state.phase !== 'Main2') return false;
   if (state.turnPlayer !== game) return false;
@@ -3277,7 +3277,7 @@ export function changeBattlePosition(state: DuelState, game: Game, cardId: numbe
     const fx = effectTable.find(card.id);
     if (fx && fx.timing === EffectTiming.OnFlipSelf) {
       const idx = p.field.indexOf(card);
-      resolveEffect(state, game, fx, 0, { sourceId: card.id, sourceIndex: idx >= 0 ? idx : undefined });
+      resolveEffect(state, game, fx, choice, { sourceId: card.id, sourceIndex: idx >= 0 ? idx : undefined });
     }
   } else {
     // Cambio de posición de un YA VOLTEADO (duel.cpp:1176-1197): Crass Clown

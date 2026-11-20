@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { newDuel, resolveEffect } from '../src/duel';
+import { newDuel, resolveEffect, changeBattlePosition, endTurn } from '../src/duel';
 import { effectTable } from '../src/effects';
 import { Game } from '../src/catalog';
 import { lookupCard } from '../src/content';
@@ -56,5 +56,26 @@ describe('player target choice for monster effects', () => {
 
     expect(p2.grave).toContain(highId);
     expect(p2.field.some((c) => c.id === highId)).toBe(false);
+  });
+
+  it('flip-summon of Man-Eater Bug honors the player choice for the destroyed zone', () => {
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Main1';
+    const p1 = d.players.get(Game.Yugi)!;
+    const p2 = d.players.get(Game.Kaiba)!;
+    p1.hand.push({ id: 500, owner: Game.Yugi, zone: 'hand', position: 'attack', faceUp: true, summoningSick: true, attacked: false });
+    // Usamos setMonster via changeBattlePosition directo: monstruo seteado en campo.
+    p1.field.push({ id: 500, owner: Game.Yugi, zone: 'field', position: 'defense', faceUp: false, summoningSick: true, attacked: false });
+    p2.field.push(monster(61, Game.Kaiba), monster(63, Game.Kaiba));
+    const strongestZone = (lookupCard(61)!.atk >= lookupCard(63)!.atk) ? 0 : 1;
+    const weakZone = strongestZone === 0 ? 1 : 0;
+    const weakId = p2.field[weakZone].id;
+    endTurn(d); // paso de turno: se limpia summoningSick
+    endTurn(d);
+    d.phase = 'Main1';
+    // choice = 1 + zona elegida (débil)
+    expect(changeBattlePosition(d, Game.Yugi, 500, weakZone + 1)).toBe(true);
+    expect(p2.grave).toContain(weakId);
+    expect(p2.field.some((c) => c.id === weakId)).toBe(false);
   });
 });

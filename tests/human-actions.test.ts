@@ -193,6 +193,16 @@ describe('T38 card action popup (pure action model)', () => {
     expect(rows[rows.length - 1].label).toBe('Omitir');
   });
 
+  it('face-down flip monster with targets (Man-Eater Bug 500) offers one Cambiar fila per target', () => {
+    const { d } = mainDuel({ field: [fieldCard(500, Game.Yugi, { faceUp: false, position: 'defense' })] });
+    const p2 = d.players.get(Game.Kaiba)!;
+    p2.field.push(fieldCard(61, Game.Kaiba), fieldCard(63, Game.Kaiba));
+    const rows = cardActions(d, Game.Yugi, { kind: 'field', zone: 0 });
+    const targetRows = rows.filter((r) => r.action.type === 'changePosAt');
+    expect(targetRows.length).toBe(2);
+    expect(targetRows.map((r) => (r.action as { choice: number }).choice)).toEqual([1, 2]);
+  });
+
   it('spell with player targets (Fissure 1001) offers one Activar fila per target with its choice', () => {
     const { d } = mainDuel({ hand: [1001] });
     const p2 = d.players.get(Game.Kaiba)!;
