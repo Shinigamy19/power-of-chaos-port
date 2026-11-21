@@ -440,17 +440,17 @@ TEST(ai_respond_window_level5_activates_trap_hole_vs_strong_summon) {
     CHECK_EQ(monster_count(duel, 0), 0);
 }
 
-TEST(ai_respond_window_level5_resolves_vs_weak_summon) {
-    // Summond 1000 < 1500 AND P1 controls a monster -> resolve, no trap.
+TEST(ai_respond_window_level5_activates_trap_hole_at_engine_pre_threshold) {
+    // Decoded ground truth: Trap Hole's PRE is ATK >= 1000 and the AI
+    // always responds once it passes (FUN_0057fb00). ATK exactly 1000 now
+    // activates (previously the invented 1500 threshold let it survive).
     Duel duel = duel_with_open_summon_window(vanilla(9210, 1000, 1000));
     DuelAI ai(1, AIConfig{5, 42});
     CHECK_EQ(ai.respond_window(duel), 1);
     CHECK_EQ(ai.errors(), 0);
     CHECK(!duel.trigger_window_open());
-    CHECK(field_has(duel, 0, 9210));  // summon survived
-    CHECK(!graveyard_has(duel, 1, kTrapHole));
-    const auto &zone = duel.player(1).spell_trap_zones[0];
-    CHECK(zone.has_value());  // trap still set
+    CHECK(!field_has(duel, 0, 9210));  // Trap Hole destroyed it
+    CHECK(graveyard_has(duel, 1, kTrapHole));  // trap spent
 }
 
 TEST(ai_respond_window_level1_always_resolves) {

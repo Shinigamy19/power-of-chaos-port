@@ -73,7 +73,7 @@ constexpr int kMaxLevelAggressiveBattle = 3;  // level <= 3 attacks with everyth
 constexpr int kMaxLevelDumbWindows = 2;       // level <= 2 always resolves windows
 constexpr int kMinLevelCautiousBattle = 7;    // level >= 7 only favorable/direct
 constexpr int kWeakMonsterAtk = 1000;         // atk <= this may set defense instead
-constexpr int kTrapHoleMinAtk = 1500;         // summoned atk that triggers Trap Hole
+constexpr int kTrapHoleMinAtk = 1000;         // engine PRE (duel.cpp:1273): ATK >= 1000; original always responds once it passes (FUN_0057fb00 / rea-gap-systems.md)
 constexpr int kMirrorForceMinAtk = 1000;      // attacker-side atk that triggers Mirror Force
 constexpr int kDominationMargin = 2;          // level 4..6: +2 monsters -> attack anyway
 constexpr int kMinLevelSwords = 4;            // T4b-2: Swords gate is level >= 4
@@ -834,8 +834,10 @@ int DuelAI::respond_window(Duel &duel) {
                     info->summoned_player, info->summoned_zone);
                 const int summoned_atk =
                     summoned.has_value() ? summoned->props.atk() : 0;
-                gate = summoned_atk >= kTrapHoleMinAtk ||
-                       monster_count(duel, seat_) == 0;
+                // Original: responds whenever the engine PRE passes
+                // (ATK >= 1000); no "no own monster" condition (decoded
+                // FUN_0057fb00, cf. web parity fix).
+                gate = summoned_atk >= kTrapHoleMinAtk;
             } else if (info->timing == EffectTiming::OnAttackDeclared) {
                 if (slot->id == kRingOfDestruction) {
                     // T4b-4 Ring of Destruction policy: the trap
