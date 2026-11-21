@@ -23,10 +23,13 @@ describe('audio clip selection (pure, no playback)', () => {
     expect(selectClip('SpecialSummon')).toBe('fusion1');
   });
 
-  it('returns null for silent/UI-only kinds', () => {
+  it('returns null only for truly silent kinds', () => {
     expect(selectClip('Grave')).toBeNull();
-    expect(selectClip('PhaseBanner')).toBeNull();
-    expect(selectClip('TurnBanner')).toBeNull();
+  });
+
+  it('maps banners to the original cues (SoundBank.kt:25-26)', () => {
+    expect(selectClip('PhaseBanner')).toBe('battle_turn');
+    expect(selectClip('TurnBanner')).toBe('turn_change');
   });
 
   it('exposes exact REA clip durations from the RIFF headers', () => {

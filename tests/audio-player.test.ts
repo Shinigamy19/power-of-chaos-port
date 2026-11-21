@@ -48,12 +48,29 @@ describe('AudioPlayer (DOM-free with injected context)', () => {
   it('skips silent kinds and respects mute', async () => {
     player.unlock();
     player.play('Grave', 'yugi'); // null clip
-    player.play('PhaseBanner', 'yugi'); // null clip
     await new Promise((r) => setTimeout(r, 0));
     expect(player.playedCount).toBe(0);
     player.muted = true;
     player.play('Battle', 'yugi');
     await new Promise((r) => setTimeout(r, 0));
     expect(player.playedCount).toBe(0);
+  });
+
+  it('phase and turn banners play the original cues (SoundBank.kt:25-26)', async () => {
+    player.unlock();
+    player.play('PhaseBanner', 'yugi'); // battle_turn
+    await new Promise((r) => setTimeout(r, 0));
+    player.play('TurnBanner', 'yugi'); // turn_change
+    await new Promise((r) => setTimeout(r, 0));
+    expect(player.playedCount).toBe(2);
+  });
+
+  it('setMuted stops an already-running janken loop', () => {
+    const stop = vi.fn();
+    (player as any).loopSource = { stop };
+    player.setMuted(true);
+    expect(player.muted).toBe(true);
+    expect(stop).toHaveBeenCalledOnce();
+    expect((player as any).loopSource).toBeUndefined();
   });
 });

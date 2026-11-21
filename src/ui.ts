@@ -1018,7 +1018,7 @@ function renderRps(ui: UI): void {
 
   // RpsActivity.kt:328-346: manos con _1 normal / _2 bajo el dedo / _3 elegida;
   // ojos QUIETOS en _1 y solo uno se ilumina con _2 al elegir (lightRandomEye).
-  const drawPickRows = (picked: number, held: number) => {
+  const drawPickRows = (picked: number, held: number, blinking: boolean) => {
     const shift = ui.rpsCarousel.shift;
     for (let s = -1; s < 5; s++) {
       const hand = ui.rpsCarousel.handAt(s);
@@ -1027,10 +1027,13 @@ function renderRps(ui: UI): void {
       const level = s === picked ? 3 : s === held ? 2 : 1;
       drawFit(handRel(hand, level), { left: x, top: slot.top, right: x + 200, bottom: slot.bottom });
     }
+    // RpsActivity.kt:98-105: EYE_LOOP [1,1,2,3,2] cada 280ms en TODOS los ojos
+    // del pick. El ojo iluminado por lightRandomEye (pickHold) NO parpadea.
+    const blink = [1, 1, 2, 3, 2][Math.floor(now / 280) % 5];
     for (let s = -1; s < 5; s++) {
       const slot = EYE_SLOTS[0];
       const x = s * 200 + shift;
-      const eye = s === ui.rpsLitEye ? 2 : 1;
+      const eye = s === ui.rpsLitEye ? 2 : blinking ? blink : 1;
       drawFit(`janken/jya_eye_${eye}.png`, { left: x, top: slot.top, right: x + 190, bottom: slot.bottom });
     }
   };
@@ -1042,13 +1045,13 @@ function renderRps(ui: UI): void {
 
   if (ui.rpsPhase === 'choose') {
     drawPickLabel();
-    drawPickRows(-1, ui.rpsHeldSlot);
+    drawPickRows(-1, ui.rpsHeldSlot, true);
     if (ui.rpsMsg) centerText(ctx, ui.rpsMsg, SX(400), SY(335), '#ffe9a8', SS(18), true);
   } else if (ui.rpsPhase === 'pickHold') {
     // RpsActivity.kt:409-415: PICK_HOLD_MS=800 con la mano _3 y un ojo encendido
     // antes de que el centro se vuelva negro y entren los lanzamientos.
     drawPickLabel();
-    drawPickRows(ui.rpsChoice, -1);
+    drawPickRows(ui.rpsChoice, -1, false);
   } else if (ui.rpsPhase === 'reveal') {
     const t = now - ui.rpsAt;
     // rpsAt ya arranca DESPUÉS del pickHold de 800ms (RpsActivity.kt:648,415):
@@ -1074,18 +1077,43 @@ function renderRps(ui: UI): void {
     if (aiImg) ctx.drawImage(aiImg, -aw / 2, -ah / 2, aw, ah);
     ctx.restore();
     if (t >= 250 + 600) {
+      // RpsActivity.kt:446-464: el banner aparece con fade de PANEL_FADE_MS.
+      const bannerAlpha = Math.min(1, (t - 250 - 600) / 250);
+      ctx.save();
+      ctx.globalAlpha = bannerAlpha;
       if (ui.rpsHumanWins) drawFit('janken/jya_win_s.png', WIN_BANNER);
       else centerText(ctx, 'PERDISTE', SX(400), SY(275), '#ffd700', SS(26), true);
+      ctx.restore();
     }
   } else if (ui.rpsPhase === 'turn' || ui.rpsPhase === 'done') {
-    // Placas apiladas; el GANADOR elige primero/segundo (RpsPresenter).
-    const first = ui.rpsChoiceFirst;
-    const chosen = first ? FIRST_CHOICE : SECOND_CHOICE;
-    drawFit('janken/start_first_s1.png', FIRST_CHOICE);
-    drawFit('janken/start_second_s1.png', SECOND_CHOICE);
-    ctx.strokeStyle = '#ffd700';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(SX(chosen.left), SY(chosen.top), SX(chosen.right - chosen.left), SY(chosen.bottom - chosen.top));
+    // RpsActivity.kt:508-540: ambas placas entran deslizando desde ±260 en
+    // PLATE_MS=400; al elegir, la otra se desvanece (PLATE_FADE_MS=400) y la
+    // elegida se asienta en el centro (CHOSEN_CENTRE_Y=200) 400ms después.
+    const PLATE_MS = 400, PLATE_FADE_MS = 400, PLATE_TRAVEL = 260, CHOSEN_CENTRE_Y = 200;
+    const easeOut = (v: number) => 1 - (1 - v) * (1 - v);
+    const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+    const drawPlate = (rel: string, r: { left: number; top: number; right: number; bottom: number }, offsetY: number, alpha: number) => {
+      const img = fxImage(ui, game, rel);
+      if (!img || alpha <= 0) return;
+      ctx.save();
+      ctx.globalAlpha = clamp01(alpha);
+      ctx.translate(0, SY(offsetY));
+      ctx.drawImage(img, SX(r.left), SY(r.top), SX(r.right - r.left), SY(r.bottom - r.top));
+      ctx.restore();
+    };
+    const t = now - ui.rpsAt;
+    if (ui.rpsPhase === 'turn') {
+      const travel = PLATE_TRAVEL * (1 - easeOut(clamp01(t / PLATE_MS)));
+      drawPlate('janken/start_first_s1.png', FIRST_CHOICE, -travel, 1);
+      drawPlate('janken/start_second_s1.png', SECOND_CHOICE, travel, 1);
+    } else {
+      const chooseFirst = ui.rpsChoiceFirst;
+      const chosen = chooseFirst ? FIRST_CHOICE : SECOND_CHOICE;
+      const other = chooseFirst ? SECOND_CHOICE : FIRST_CHOICE;
+      drawPlate(chooseFirst ? 'janken/start_second_s1.png' : 'janken/start_first_s1.png', other, 0, 1 - clamp01(t / PLATE_FADE_MS));
+      const settle = easeOut(clamp01((t - PLATE_FADE_MS) / PLATE_MS));
+      drawPlate(chooseFirst ? 'janken/start_first_s1.png' : 'janken/start_second_s1.png', chosen, (CHOSEN_CENTRE_Y - chosen.top) * settle, 1);
+    }
   }
 }
 
@@ -3965,7 +3993,7 @@ export function maybeAwardReward(ui: UI): void {
 
 export function handleKey(ui: UI, key: string): void {
   // M: silenciar/activar audio del original (global, T3).
-  if (key === 'm' || key === 'M') { ui.audio.muted = !ui.audio.muted; return; }
+  if (key === 'm' || key === 'M') { ui.audio.setMuted(!ui.audio.muted); return; }
   if (ui.screen === 'start') {
     if (key === ' ' || key === 'Enter' || key === 'Escape') advanceStartLine(ui);
     return;

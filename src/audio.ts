@@ -67,6 +67,16 @@ export class AudioPlayer {
     if (this.loopSource) { try { this.loopSource.stop(); } catch (e) {} this.loopSource = undefined; }
   }
 
+  /**
+   * Android AudioDirector.kt:93-102: silenciar detiene también el loop activo,
+   * no solo bloquea reproducciones nuevas. Antes, la M durante el RPS dejaba
+   * el j_bm sonando aunque `muted` ya fuera true.
+   */
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+    if (muted) this.stopJankenLoop();
+  }
+
   private loopSource?: AudioBufferSourceNode;
 
   /** Reproduce el clip correspondiente a un FxKind. No-op si mute/sin contexto. */

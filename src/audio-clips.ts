@@ -24,8 +24,10 @@ export const AUDIO_CLIPS: Readonly<Record<FxKind, string | null>> = {
   Victory: 'gofuken',
   LpRoll: 'damage',
   Grave: null,
-  PhaseBanner: null,
-  TurnBanner: null,
+  // SoundBank.kt:25-26,124-125 mapea PhaseChanged->battle_turn y
+  // TurnChanged->turn_change; ambos clips existen en los tres bundles web.
+  PhaseBanner: 'battle_turn',
+  TurnBanner: 'turn_change',
 };
 
 /** Selecciona el clip a reproducir para un evento, o null si es silencioso. */
