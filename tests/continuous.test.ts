@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  newDuel, normalSummon, setMonster, setSpellTrap, activateHandSpell, activateContinuousTrap,
+  newDuel, beginTurn, normalSummon, setMonster, setSpellTrap, activateHandSpell, activateContinuousTrap,
   attack, nextPhase, endTurn, changeBattlePosition, activateSelfTrigger,
   continuousKind, continuousActive, continuousActiveFor, isContinuousSpell, isContinuousTrap,
   type CardInstance,
@@ -297,8 +297,8 @@ describe('continuous effects T25', () => {
     const d = newDuel(Game.Yugi, Game.Kaiba);
     const p1 = d.players.get(Game.Yugi)!;
     p1.st.push(stFaceUpCard(1131, Game.Yugi));
-    expect(nextPhase(d)).toBe(true); // Draw → Standby
-    expect(d.phase).toBe('Standby');
+    beginTurn(d, Game.Yugi, true); // duel.cpp:873-882: Draw -> Standby -> Main1
+    expect(d.phase).toBe('Main1');
     expect(p1.lp).toBe(7900);
     expect(p1.st.length).toBe(1); // sigue en pie
     // 101 LP: paga 100 → 1 (lp > 100, duel.cpp:524).
@@ -306,7 +306,7 @@ describe('continuous effects T25', () => {
     const q1 = d2.players.get(Game.Yugi)!;
     q1.st.push(stFaceUpCard(1131, Game.Yugi));
     q1.lp = 101;
-    expect(nextPhase(d2)).toBe(true);
+    beginTurn(d2, Game.Yugi, true);
     expect(q1.lp).toBe(1);
     expect(q1.st.length).toBe(1);
     // 100 LP exactos: no puede pagar → destruida (duel.cpp:527-528).
@@ -314,7 +314,7 @@ describe('continuous effects T25', () => {
     const r1 = d3.players.get(Game.Yugi)!;
     r1.st.push(stFaceUpCard(1131, Game.Yugi));
     r1.lp = 100;
-    expect(nextPhase(d3)).toBe(true);
+    beginTurn(d3, Game.Yugi, true);
     expect(r1.lp).toBe(100);
     expect(r1.st.length).toBe(0);
     expect(r1.grave).toContain(1131);
@@ -324,7 +324,7 @@ describe('continuous effects T25', () => {
     const d = newDuel(Game.Yugi, Game.Kaiba);
     const p1 = d.players.get(Game.Yugi)!;
     p1.st.push(stFaceUpCard(1424, Game.Yugi));
-    expect(nextPhase(d)).toBe(true); // Draw → Standby
+    beginTurn(d, Game.Yugi, true); // duel.cpp:873-882: Draw -> Standby -> Main1
     expect(p1.lp).toBe(7500);
     expect(p1.st.length).toBe(1);
     // 500 LP exactos: no puede pagar (lp > 500) → destruida.
@@ -332,7 +332,7 @@ describe('continuous effects T25', () => {
     const q1 = d2.players.get(Game.Yugi)!;
     q1.st.push(stFaceUpCard(1424, Game.Yugi));
     q1.lp = 500;
-    expect(nextPhase(d2)).toBe(true);
+    beginTurn(d2, Game.Yugi, true);
     expect(q1.lp).toBe(500);
     expect(q1.st.length).toBe(0);
     expect(q1.grave).toContain(1424);
@@ -345,10 +345,8 @@ describe('continuous effects T25', () => {
     p1.field.push(fieldCard(61, Game.Yugi)); // monstruo rival boca arriba (duel.cpp:769-772)
     p2.field.push(fieldCard(1517, Game.Kaiba)); // Aqua Spirit, cara arriba del NO-turnado
     p2.field.push(fieldCard(1517, Game.Kaiba)); // segunda copia: dedup por id (duel.cpp:779)
-    expect(nextPhase(d)).toBe(true); // Draw → Standby: aún sin ventana
-    expect(d.phase).toBe('Standby');
-    expect(d.window).toBeUndefined();
-    expect(nextPhase(d)).toBe(true); // Standby → Main1: encola el trigger
+    beginTurn(d, Game.Yugi, true); // duel.cpp:873-882: Draw -> Standby -> Main1 encola el trigger
+    expect(d.phase).toBe('Main1');
     expect(d.window?.kind).toBe('self');
     expect(d.window?.owner).toBe(Game.Kaiba); // su CONTROLADOR responde
     expect(d.window?.cardId).toBe(1517);

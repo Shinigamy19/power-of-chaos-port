@@ -289,6 +289,25 @@ export function shuffleDeck(deck: number[]): number[] {
   return deck;
 }
 
+/**
+ * duel.cpp:873-882 (begin_turn): Draw -> robar carta -> Standby -> efectos ->
+ * Main1 se procesa dentro del motor ANTES de devolver el control al jugador.
+ * El humano nunca controla Draw/Standby: solo ve el banner. Por eso ambos
+ * ports aterrizan en Main1, con invocar/setear disponibles desde el inicio.
+ * `skipDraw` refleja `config_.first_player_skips_draw` del primer turno.
+ */
+export function beginTurn(state: DuelState, game: Game, skipDraw: boolean): void {
+  state.phase = 'Draw';
+  state.step = 0;
+  if (!skipDraw) drawCards(state, game, 1);
+  if (state.winner !== undefined) return;
+  state.phase = 'Standby';
+  standbyEffects(state, game);
+  state.phase = 'Main1';
+  queueOpponentStandbyTriggers(state);
+  resetAiMemo(state);
+}
+
 export function newDuel(game1: Game, game2: Game, first?: Game): DuelState {
   const d1 = getDeck(game1);
   const d2 = getDeck(game2);
@@ -322,6 +341,8 @@ export function newDuel(game1: Game, game2: Game, first?: Game): DuelState {
   drawCards(state, game1, 5, false);
   drawCards(state, game2, 5, false);
   state.log.push(`Duel started. ${gameName(firstPlayer)} goes first.`);
+  // duel.cpp:873-882: el primer turno processa Draw/Standby y aterriza en Main1.
+  beginTurn(state, firstPlayer, true);
   return state;
 }
 
@@ -3604,9 +3625,8 @@ export function endTurn(state: DuelState): boolean {
   // se resuelven antes de pasar la mano.
   sweepEquips(state);
   state.turnPlayer = beginning;
-  state.phase = 'Draw';
-  state.step = 0;
-  drawCards(state, beginning, 1);
+  // duel.cpp:873-882: Draw/Standby son automáticos; el humano recibe Main1.
+  beginTurn(state, beginning, false);
   state.log.push(`Turn passes to ${gameName(beginning)}. Draw phase.`);
   fxPush(state, { kind: 'TurnBanner', side: fxSide(state, beginning), text: gameName(beginning) });
   replayRecord(state, actionLine('end_turn', 0, 0));
@@ -4115,12 +4135,18 @@ const aiMemos = new WeakMap<DuelState, AiTurnMemo>();
 
 function aiMemo(state: DuelState): AiTurnMemo {
   let memo = aiMemos.get(state);
-  // Se resetea al entrar en Draw (cambio de turno) o si cambia el asiento.
+  // begin_turn (duel.cpp:873) ya resetea el memo; el cambio de asiento y Draw
+  // se conservan como red para estados construidos a mano por los tests.
   if (!memo || memo.owner !== state.turnPlayer || state.phase === 'Draw') {
     memo = { owner: state.turnPlayer, failed: new Set(), summoned: false, fused: false };
     aiMemos.set(state, memo);
   }
   return memo;
+}
+
+/** El memo de IA es por turno: se limpia en begin_turn (duel.cpp:873). */
+function resetAiMemo(state: DuelState): void {
+  aiMemos.set(state, { owner: state.turnPlayer, failed: new Set(), summoned: false, fused: false });
 }
 
 /** max_field_atk (ai.cpp:134-141): mayor ATK real de un campo (0 si vacío). */

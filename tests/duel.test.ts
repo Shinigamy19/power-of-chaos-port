@@ -12,9 +12,9 @@ describe('duel T3', () => {
     expect(p2.lp).toBe(8000);
   });
 
-  it('starts with Draw phase and 5 cards per hand', () => {
+  it('starts in Main1 (Draw/Standby are automatic) with 5 cards per hand', () => {
     const d = newDuel(Game.Yugi, Game.Kaiba);
-    expect(d.phase).toBe('Draw');
+    expect(d.phase).toBe('Main1');
     const p1 = d.players.get(Game.Yugi)!;
     const p2 = d.players.get(Game.Kaiba)!;
     expect(p1.hand.length).toBe(5);
@@ -117,7 +117,7 @@ describe('duel T3', () => {
     endTurn(d);
     expect(d.turnPlayer).toBe(Game.Kaiba);
     expect(d.players.get(Game.Kaiba)!.hand.length).toBe(p2Before + 1);
-    expect(d.phase).toBe('Draw');
+    expect(d.phase).toBe('Main1');
   });
 
   it('duel ends when LP reaches 0', () => {

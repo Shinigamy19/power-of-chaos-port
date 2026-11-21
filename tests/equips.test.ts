@@ -177,6 +177,9 @@ describe('equip cards T24', () => {
     expect(atkOf(p1.field[0])).toBe(1700);
     expect(defOf(p1.field[0])).toBe(1300);
     expect(destroyMonster(d, Game.Yugi, 0)).toBe(true);
+    // Sangan (47) encola su búsqueda al morir; ese efecto es ajeno a DeckTop y
+    // abriría una ventana que bloquea el endTurn. Se descarta para este test.
+    d.selfTriggers.length = 0;
     expect(p1.grave).not.toContain(313); // NO va al cementerio
     expect(p1.deck[p1.deck.length - 1]).toBe(313); // tope del mazo web = final (draw usa pop)
     // El próximo robo de Yugi lo devuelve a la mano.

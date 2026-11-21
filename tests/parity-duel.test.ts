@@ -379,7 +379,7 @@ describe('parity duel (duel_test.cpp)', () => {
     // end_turn desde Main2 entrega el turno.
     expect(endTurn(d)).toBe(true);
     expect(d.turnPlayer).toBe(Game.Kaiba);
-    expect(d.phase).toBe('Draw'); // modelo web: Android aterriza en Main1 (duel.cpp:869)
+    expect(d.phase).toBe('Main1'); // duel.cpp:873-882: begin_turn aterriza en Main1
     toMain1(d);
     expect(enterMain2(d)).toBe(false); // oponente en Main1
     expect(enterBattle(d)).toBe(true);
@@ -412,7 +412,7 @@ describe('parity duel (duel_test.cpp)', () => {
     const p1 = d.players.get(Game.Yugi)!;
     const p2 = d.players.get(Game.Kaiba)!;
     expect(d.turnPlayer).toBe(Game.Kaiba);
-    expect(d.phase).toBe('Draw'); // modelo web (Android: Main1 al iniciar)
+    expect(d.phase).toBe('Main1'); // duel.cpp:873-882: begin_turn aterriza en Main1
     expect(p1.hand.length).toBe(5);
     expect(p2.hand.length).toBe(5); // el que abre no roba (first_player_skips_draw)
     expect(p1.lp).toBe(8000);
@@ -434,7 +434,8 @@ describe('parity duel (duel_test.cpp)', () => {
     const p2 = d.players.get(Game.Kaiba)!;
     p1.hand = [handCard(63, Game.Yugi), handCard(1002, Game.Yugi), handCard(1055, Game.Yugi)];
     p2.hand = [handCard(40, Game.Kaiba), handCard(1055, Game.Kaiba)];
-    // Fase 'Draw' (inicio web): rechazado (WrongPhase).
+    // Draw es una fase del motor, no del jugador: se fuerza para probar WrongPhase.
+    d.phase = 'Draw';
     expect(normalSummon(d, Game.Yugi, 63)).toBe(false);
     expect(setMonster(d, Game.Yugi, 63)).toBe(false);
     expect(setSpellTrap(d, Game.Yugi, 1002)).toBe(false);

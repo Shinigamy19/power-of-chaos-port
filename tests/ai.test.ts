@@ -512,6 +512,8 @@ describe('IA completa T28', () => {
 
   it('PRESERVE: advances Draw → Standby → Main1 without a window (old default branch)', () => {
     const d = newDuel(Game.Yugi, Game.Kaiba);
+    // begin_turn ya aterrizó en Main1; se fuerza Draw para probar el avance de applyAIAction.
+    d.phase = 'Draw';
     applyAIAction(d, d.turnPlayer);
     expect(d.phase).toBe('Standby');
     expect(d.window).toBeUndefined();

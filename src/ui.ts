@@ -134,13 +134,17 @@ export interface UI {
   /** Elegida y rival en el RPS-lite (-1 = sin tirar aún). */
   rpsChoice: number;
   rpsCpu: number;
-  rpsPhase: 'choose' | 'reveal' | 'turn' | 'done';
+  rpsPhase: 'choose' | 'pickHold' | 'reveal' | 'turn' | 'done';
   /** Timestamp de entrada a la fase RPS actual (para los timers del original). */
   rpsAt: number;
   /** Resultado del RPS y quien empieza el duelo (startingPlayer del original). */
   rpsHumanWins: boolean;
   rpsFirstPlayer: Game | undefined;
   rpsCarousel: RpsCarousel;
+  /** Tile bajo el cursor/dedo: mano iluminada con `_2` (RpsActivity.kt:332-336). */
+  rpsHeldSlot: number;
+  /** Ojo del rival iluminado con `_2` al elegir (RpsActivity.kt:353-357,414). */
+  rpsLitEye: number;
   /** Si el ganador eligió ir primero (turn-order del original). */
   rpsChoiceFirst: boolean;
   /** Timestamp de la transición blinds al entrar al duelo (520ms, REA). */
@@ -220,7 +224,7 @@ export function createUI(canvas: HTMLCanvasElement): UI {
     inspectedId: null, inspectedOwner: null, inspectedZone: null,
     images: new Map(), duelGame: null,
     menuGame: null, soonMsg: null, pressGlow: null,
-    rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsAt: 0, rpsHumanWins: false, rpsFirstPlayer: undefined, rpsMsg: '', blindsAt: 0, rpsCarousel: new RpsCarousel(), rpsChoiceFirst: true,
+    rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsAt: 0, rpsHumanWins: false, rpsFirstPlayer: undefined, rpsMsg: '', blindsAt: 0, rpsCarousel: new RpsCarousel(), rpsHeldSlot: -1, rpsLitEye: -1, rpsChoiceFirst: true,
     deckCounts: new Map(), fusionCounts: new Map(), sideCounts: new Map(),
     deckCategory: 'TODAS', deckSideMode: false, deckPage: 0,
     deckAttr: null, deckAbc: true, deckSelected: null, deckDetail: null,
@@ -697,6 +701,8 @@ function advanceToRps(ui: UI): void {
   ui.rpsAt = performance.now();
   ui.rpsMsg = '';
   ui.rpsCarousel = new RpsCarousel();
+  ui.rpsHeldSlot = -1;
+  ui.rpsLitEye = -1;
   ui.rpsChoiceFirst = true;
   ui.audio.playJanken('j_bm', gameKey(g), true); // música de fondo del janken (REA JankenSound.kt)
   ui.screen = 'rps';
@@ -1010,34 +1016,48 @@ function renderRps(ui: UI): void {
   };
   const handRel = (h: Hand, frame: number) => `janken/${HAND_BASE[h]}${frame}.png`;
 
-  if (ui.rpsPhase === 'choose') {
-    // Header "Selecciona tu mano" (yugi/joey horneado; kaiba PNG transparente).
-    if (gk === 'kaiba') drawFit('janken/jya_select2s', LABEL_SLOT);
-    else drawFit('janken/bg_mid_m2_s', LABEL_SLOT);
-
-    // Carrusel: 5 manos abajo scrolleando a la izquierda, 4 ojos arriba a la derecha.
-    const pos = ui.rpsCarousel.position;
+  // RpsActivity.kt:328-346: manos con _1 normal / _2 bajo el dedo / _3 elegida;
+  // ojos QUIETOS en _1 y solo uno se ilumina con _2 al elegir (lightRandomEye).
+  const drawPickRows = (picked: number, held: number) => {
     const shift = ui.rpsCarousel.shift;
     for (let s = -1; s < 5; s++) {
       const hand = ui.rpsCarousel.handAt(s);
       const slot = HAND_SLOTS[0];
       const x = s * 200 - shift;
-      const level = ui.rpsChoice >= 0 && ui.rpsChoice === s ? 3 : 1;
+      const level = s === picked ? 3 : s === held ? 2 : 1;
       drawFit(handRel(hand, level), { left: x, top: slot.top, right: x + 200, bottom: slot.bottom });
     }
-    const blink = [1, 1, 2, 3, 2][Math.floor(now / 280) % 5];
     for (let s = -1; s < 5; s++) {
       const slot = EYE_SLOTS[0];
-      const x = (s) * 200 + shift;
-      drawFit(`janken/jya_eye_${blink}.png`, { left: x, top: slot.top, right: x + 190, bottom: slot.bottom });
+      const x = s * 200 + shift;
+      const eye = s === ui.rpsLitEye ? 2 : 1;
+      drawFit(`janken/jya_eye_${eye}.png`, { left: x, top: slot.top, right: x + 190, bottom: slot.bottom });
     }
+  };
+  const drawPickLabel = () => {
+    // Header "Selecciona tu mano" (yugi/joey horneado; kaiba PNG transparente).
+    if (gk === 'kaiba') drawFit('janken/jya_select2s.png', LABEL_SLOT);
+    else drawFit('janken/bg_mid_m2_s.png', LABEL_SLOT);
+  };
+
+  if (ui.rpsPhase === 'choose') {
+    drawPickLabel();
+    drawPickRows(-1, ui.rpsHeldSlot);
     if (ui.rpsMsg) centerText(ctx, ui.rpsMsg, SX(400), SY(335), '#ffe9a8', SS(18), true);
+  } else if (ui.rpsPhase === 'pickHold') {
+    // RpsActivity.kt:409-415: PICK_HOLD_MS=800 con la mano _3 y un ojo encendido
+    // antes de que el centro se vuelva negro y entren los lanzamientos.
+    drawPickLabel();
+    drawPickRows(ui.rpsChoice, -1);
   } else if (ui.rpsPhase === 'reveal') {
     const t = now - ui.rpsAt;
-    // Panel negro con fade (250ms), cortado al area medida.
-    ctx.fillStyle = `rgba(0,0,0,${Math.min(1, Math.max(0, (t - 800) / 250)) * 0.95})`;
+    // rpsAt ya arranca DESPUÉS del pickHold de 800ms (RpsActivity.kt:648,415):
+    // no se descuenta ese hold otra vez o el reveal aparece con el doble de retardo.
+    // Panel negro con fade PANEL_FADE_MS=250, cortado al area medida.
+    ctx.fillStyle = `rgba(0,0,0,${Math.min(1, Math.max(0, t / 250)) * 0.95})`;
     ctx.fillRect(SX(REVEAL_PANEL.left), SY(REVEAL_PANEL.top), SX(REVEAL_PANEL.right - REVEAL_PANEL.left), SY(REVEAL_PANEL.bottom - REVEAL_PANEL.top));
-    const slide = Math.max(0, Math.min(1, (t - 800 - 250) / 600));
+    // THROW_MS=600 con startDelay PANEL_FADE_MS (RpsActivity.kt:436-444).
+    const slide = Math.max(0, Math.min(1, (t - 250) / 600));
     const ease = 1 - (1 - slide) * (1 - slide);
     const travel = 260;
     const pHand = handIndexToHand(ui.rpsChoice);
@@ -1053,16 +1073,16 @@ function renderRps(ui: UI): void {
     const aiImg = fxImage(ui, game, handRel(cHand, 5));
     if (aiImg) ctx.drawImage(aiImg, -aw / 2, -ah / 2, aw, ah);
     ctx.restore();
-    if (t >= 800 + 250 + 600) {
-      if (ui.rpsHumanWins) drawFit('janken/jya_win_s', WIN_BANNER);
+    if (t >= 250 + 600) {
+      if (ui.rpsHumanWins) drawFit('janken/jya_win_s.png', WIN_BANNER);
       else centerText(ctx, 'PERDISTE', SX(400), SY(275), '#ffd700', SS(26), true);
     }
   } else if (ui.rpsPhase === 'turn' || ui.rpsPhase === 'done') {
     // Placas apiladas; el GANADOR elige primero/segundo (RpsPresenter).
     const first = ui.rpsChoiceFirst;
     const chosen = first ? FIRST_CHOICE : SECOND_CHOICE;
-    drawFit('janken/start_first_s1', FIRST_CHOICE);
-    drawFit('janken/start_second_s1', SECOND_CHOICE);
+    drawFit('janken/start_first_s1.png', FIRST_CHOICE);
+    drawFit('janken/start_second_s1.png', SECOND_CHOICE);
     ctx.strokeStyle = '#ffd700';
     ctx.lineWidth = 3;
     ctx.strokeRect(SX(chosen.left), SY(chosen.top), SX(chosen.right - chosen.left), SY(chosen.bottom - chosen.top));
@@ -3159,10 +3179,13 @@ function renderDuel(ui: UI, duel: DuelState): void {
     ctx.stroke();
   }
 
-  // LP: canisters + cristal.
-  drawCrystal(ui, oppGame, opp?.lp ?? 4000, CRYSTAL_OPP);
+  // LP: canisters + cristal. El original carga UN solo lp_123 / lp_crystal
+  // por juego (DuelActivity.kt:1314-1319, LifeViews.kt:98-116) y lo usa en
+  // AMBAS barras. Usar oppGame aquí pintaba los dígitos de Kaiba en el juego
+  // de Yugi; el rival aporta el VALOR de LP, no el estilo del glifo.
+  drawCrystal(ui, playerGame, opp?.lp ?? 4000, CRYSTAL_OPP);
   drawCrystal(ui, playerGame, me.lp, CRYSTAL_ME);
-  drawLp(ui, oppGame, opp?.lp ?? 4000, LP_TOP_OPP);
+  drawLp(ui, playerGame, opp?.lp ?? 4000, LP_TOP_OPP);
   drawLp(ui, playerGame, me.lp, LP_TOP_ME);
   // T31: LP roll sobre los cristales (z 22).
   drawFx(ui, duel, 22, 30);
@@ -3319,6 +3342,21 @@ export function handleHover(ui: UI, x: number, y: number): void {
         ui.hoveredGame = g.id;
         return;
       }
+    }
+    return;
+  }
+  // RPS (RpsActivity.kt:359-372): el tile bajo el cursor se ilumina con `_2`
+  // y el carrusel baja a HELD=15px/s mientras se mantiene el hover.
+  if (ui.screen === 'rps' && ui.rpsPhase === 'choose') {
+    const vy = y / 1.2; // SY inverso
+    let held = -1;
+    if (vy >= 360 && vy <= 560) {
+      const s = Math.floor((x / 1.6 + ui.rpsCarousel.shift) / 200);
+      if (s >= -1 && s < 5) held = s;
+    }
+    if (held !== ui.rpsHeldSlot) {
+      ui.rpsHeldSlot = held;
+      ui.rpsCarousel.hold(held >= 0);
     }
     return;
   }
@@ -3479,7 +3517,8 @@ export function handleClick(ui: UI, x: number, y: number): void {
   }
 
   if (ui.screen === 'rps') {
-    if (ui.rpsPhase === 'done') return;
+    // pickHold/reveal son animaciones del original: el centro aún no acepta tap.
+    if (ui.rpsPhase === 'done' || ui.rpsPhase === 'pickHold' || ui.rpsPhase === 'reveal') return;
     if (ui.rpsPhase === 'turn' && ui.rpsHumanWins) {
       // El ganador elige primero/segundo (RpsPresenter.startingPlayer).
       const firstRect = FIRST_CHOICE, secondRect = SECOND_CHOICE;
@@ -3807,6 +3846,8 @@ function playRps(ui: UI, choice: number): void {
   if (choice === cpu) {
     ui.rpsPhase = 'choose';
     ui.rpsCarousel.resume(); // empate: re-prompt con carrusel reanudado (REA)
+    ui.rpsHeldSlot = -1; // pickedTile = -1 (RpsActivity.kt:405)
+    ui.rpsLitEye = -1;
     ui.rpsMsg = '¡Empate! Elige de nuevo.';
     return;
   }
@@ -3817,12 +3858,15 @@ function playRps(ui: UI, choice: number): void {
   const opponent: Game = game === Game.Yugi ? Game.Kaiba : game === Game.Kaiba ? Game.Joey : Game.Yugi;
   ui.rpsHumanWins = humanWins;
   ui.rpsFirstPlayer = humanWins ? game : opponent;
-  ui.rpsPhase = 'reveal';
+  // RpsActivity.kt:409-415: PICK_HOLD_MS=800 con la mano _3 y UN ojo encendido
+  // antes del reveal (showReveal), que es donde suena el resultado.
+  ui.rpsPhase = 'pickHold';
   ui.rpsAt = performance.now();
   ui.rpsMsg = humanWins ? 'GANAS' : 'PERDISTE';
+  ui.rpsHeldSlot = -1;
+  ui.rpsLitEye = Math.floor(Math.random() * 4); // lightRandomEye (RpsActivity.kt:353)
   const gk = gameKey(game);
-  ui.audio.playJanken('j_get', gk); // sonido de tirada
-  ui.audio.playJanken(humanWins ? 'j_win' : 'j_lose', gk); // resultado (REA JankenSound.kt)
+  ui.audio.playJanken('j_get', gk); // sonido de tirada (JankenSound.PICK)
 }
 
 /** Avanza el RPS por las fases del original (REA del reference Android):
@@ -3831,6 +3875,16 @@ export function tickRps(ui: UI, now: number, dtMs = 16): void {
   if (ui.screen !== 'rps') return;
   if (ui.rpsPhase === 'choose') {
     ui.rpsCarousel.step(dtMs / 1000); // carrusel de manos/ojos (RpsCarousel.kt)
+    return;
+  }
+  if (ui.rpsPhase === 'pickHold') {
+    // PICK_HOLD_MS=800 (RpsActivity.kt:648): mano _3 + ojo encendido quietos.
+    if (now - ui.rpsAt >= 800) {
+      ui.rpsPhase = 'reveal';
+      ui.rpsAt = now;
+      const game = ui.menuGame as Game;
+      ui.audio.playJanken(ui.rpsHumanWins ? 'j_win' : 'j_lose', gameKey(game));
+    }
     return;
   }
   const t = now - ui.rpsAt;
@@ -3846,7 +3900,8 @@ export function tickRps(ui: UI, now: number, dtMs = 16): void {
     }
     return;
   }
-  if (ui.rpsPhase === 'reveal' && t >= 800 + 250 + 600) {
+  // PANEL_FADE_MS 250 + THROW_MS 600 tras el pickHold (ya consumido).
+  if (ui.rpsPhase === 'reveal' && t >= 250 + 600) {
     ui.rpsPhase = 'turn';
     ui.rpsAt = now;
     // Si pierde el humano, la IA decide "primero" tras 1200ms (REA).
