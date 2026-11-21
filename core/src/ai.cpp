@@ -88,6 +88,22 @@ constexpr int kMinLevelCylinder = 4;          // T4b-5: Cylinder gate is >= 4
 constexpr int kCylinderMinDirectAtk = 500;    // T4b-5: direct atk >= this threatens
 constexpr int kMinLevelFusion = 3;            // S21.3: same gate as ignition spells
 
+// Original hand-play state machine FUN_00580940 (REA, rea-master-index.md §4):
+// spells are tried in FIXED priority order, not hand order. First appearance
+// in the decompiled switch: Pot 0x3f2, 0x410, DarkHole 0x14f, Raigeki 0x150,
+// 0x3ff, 0x423, CoH 0x403, 0x42c, Reborn 0x3f0, Graceful 0x3c8, Swords 0x15b.
+int spell_priority(std::uint16_t id) {
+    constexpr std::uint16_t order[] = {
+        1010, 0x0410, kDarkHole, kRaigeki, 0x03ff, 0x0423,
+        kChangeOfHeart, 0x042c, kMonsterReborn, kGracefulCharity,
+        kSwordsOfRevealingLight,
+    };
+    for (std::size_t i = 0; i < std::size(order); ++i) {
+        if (id == order[i]) return static_cast<int>(i);
+    }
+    return static_cast<int>(std::size(order));  // unknown spells last
+}
+
 // The five Forbidden One pieces (catalog ids 16..20) are a win condition,
 // never bodies: the AI keeps them in hand (the original's Exodia deck wins
 // by holding all five, see Duel::draw_or_lose).
@@ -297,7 +313,14 @@ int DuelAI::activate_spells(Duel &duel) {
         const int bodies_opp = monster_count(duel, 1 - seat_);
         std::size_t index = hand.size();
         int index_choice = 0;
-        for (std::size_t i = 0; i < hand.size(); ++i) {
+        // Original FUN_00580940 scans hand spells in FIXED priority order.
+        std::vector<std::size_t> scan(hand.size());
+        for (std::size_t i = 0; i < hand.size(); ++i) scan[i] = i;
+        std::stable_sort(scan.begin(), scan.end(), [&](std::size_t a, std::size_t b) {
+            return spell_priority(hand[a].id) < spell_priority(hand[b].id);
+        });
+        for (std::size_t pos = 0; pos < scan.size(); ++pos) {
+            const std::size_t i = scan[pos];
             const CardInstance &card = hand[i];
             if (!card.props.is_spell()) continue;
             bool activate = false;

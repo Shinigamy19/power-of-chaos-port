@@ -200,6 +200,35 @@ TEST(ai_level_gates_spell_activation_pot_of_greed) {
     }
 }
 
+// Original FUN_00580940 (REA): hand spells are scanned in FIXED priority
+// order (Pot 0x3f2 before Dark Hole 0x14f), not hand order. With both
+// activable and Dark Hole FIRST in hand, the AI must activate Pot first.
+TEST(ai_activates_spells_in_original_priority_order) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1400, 1000),
+                  {spell(kDarkHole), spell(kPotOfGreed)}),  // hand order: DH, Pot
+        deck_with(uniform_deck(2, 40, 1000, 1000), {vanilla(9400, 1500, 1000)}));
+    DuelAI ai(0, AIConfig{5, 42});
+    // Force P1's turn and summon a monster so Dark Hole is activable for P0.
+    CHECK_EQ(duel.end_turn(), ActionError::None);           // P0 -> P1
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9400), Position::Attack, {}), ActionError::None);
+    CHECK(field_has(duel, 1, 9400));
+    CHECK_EQ(duel.end_turn(), ActionError::None);           // P1 -> P0
+    CHECK_EQ(duel.current_player(), 0);
+    const auto act_before = duel.activations().size();
+    ai.run_turn(duel);
+    // The FIRST AI spell activation is Pot of Greed (1010), not Dark Hole
+    // (335), even though Dark Hole was earlier in hand.
+    const auto &acts = duel.activations();
+    bool first_is_pot = false;
+    for (std::size_t i = act_before; i < acts.size(); ++i) {
+        if (acts[i].player != 0 || acts[i].kind != Duel::ActivationKind::Spell) continue;
+        first_is_pot = (acts[i].card_id == kPotOfGreed);
+        break;
+    }
+    CHECK(first_is_pot);
+}
+
 TEST(ai_level_gates_trap_setting) {
     // (b) level 2 sets Trap Hole; level 1 keeps it in hand.
     {
