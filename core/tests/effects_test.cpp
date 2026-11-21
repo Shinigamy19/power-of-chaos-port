@@ -239,6 +239,30 @@ TEST(fissure_destroys_the_lowest_atk_face_up_monster_and_needs_one) {
     CHECK(!duel.monster_slot(1, 1).has_value());  // 1200 destroyed
 }
 
+// Decoded original (REA filter 0x5509f0): the player CHOOSES the Fissure
+// target. choice = 1 + rival zone. The AI still passes 0 (auto lowest-ATK,
+// covered by the test above).
+TEST(fissure_honors_player_chosen_target_zone) {
+    constexpr std::uint16_t kFissure = 1001;
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1000, 1000), {spell(kFissure)}),
+        deck_with(uniform_deck(2, 38, 1000, 1000),
+                  {vanilla(9300, 1800, 1000), vanilla(9301, 1200, 1000)}),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9300), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9301), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    // choice = 1 + zone 0 -> destroy the 1800 (auto-pick would take the 1200).
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kFissure), 1), ActionError::None);
+    CHECK(!duel.monster_slot(1, 0).has_value());  // 1800 destroyed (chosen)
+    CHECK(duel.monster_slot(1, 1).has_value());   // 1200 survives
+}
+
 // Healing spells: amounts are the cards' own text (the original's shared
 // handler 0x556a30 only runs the LP counter animation).
 TEST(red_medicine_goblins_remedy_and_dian_keto_heal_500_600_and_1000) {

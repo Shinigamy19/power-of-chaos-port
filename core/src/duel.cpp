@@ -1532,6 +1532,12 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 if (effect_choice_ != 0 && choice_two_pronged_) {
                     best = ((effect_choice_ - 1) / 25) % 5;  // Two-Pronged's rival pick
                     if (!players_[side].monster_zones[best].has_value()) best = -1;
+                } else if (effect_choice_ != 0) {
+                    // Decoded original: player-chosen target via +8 filter;
+                    // choice = 1 + rival zone (FUN_00541d10). AI passes 0
+                    // and keeps the auto-pick below.
+                    best = effect_choice_ - 1;
+                    if (best < 0 || best >= 5 || !players_[side].monster_zones[best].has_value()) best = -1;
                 } else {
                     for (int z = 0; z < 5; ++z) {
                         const auto &slot = players_[side].monster_zones[z];
@@ -1615,14 +1621,25 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 // lowest zone on ties; no-op without a face-up monster.
                 const int side = 1 - owner;
                 int lowest = -1;
-                int lowest_atk = 0;
-                for (int z = 0; z < 5; ++z) {
-                    const auto &slot = players_[side].monster_zones[z];
-                    if (!slot.has_value() || slot->face_down) continue;
-                    const int atk = slot->props.atk();
-                    if (lowest < 0 || atk < lowest_atk) {
-                        lowest_atk = atk;
-                        lowest = z;
+                if (effect_choice_ != 0) {
+                    // Decoded original: player-chosen target (filter 0x5509f0);
+                    // choice = 1 + rival zone, must be face-up.
+                    lowest = effect_choice_ - 1;
+                    if (lowest < 0 || lowest >= 5) lowest = -1;
+                    else {
+                        const auto &slot = players_[side].monster_zones[lowest];
+                        if (!slot.has_value() || slot->face_down) lowest = -1;
+                    }
+                } else {
+                    int lowest_atk = 0;
+                    for (int z = 0; z < 5; ++z) {
+                        const auto &slot = players_[side].monster_zones[z];
+                        if (!slot.has_value() || slot->face_down) continue;
+                        const int atk = slot->props.atk();
+                        if (lowest < 0 || atk < lowest_atk) {
+                            lowest_atk = atk;
+                            lowest = z;
+                        }
                     }
                 }
                 if (lowest >= 0) destroy_monster(side, lowest);
@@ -2634,6 +2651,17 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
     const bool picks_spell = first_kind == OpKind::DestroyFirstOpponentSpell;
     const bool picks_trap = first_kind == OpKind::DestroyFaceUpTrap;
     const bool two_pronged = first_kind == OpKind::DestroyOwnWeakestMonsters;
+    // Decoded original (+8 filter): Fissure and Man-Eater Bug let the player
+    // pick the rival monster zone (choice = 1 + zone).
+    const bool picks_monster = first_kind == OpKind::DestroyLowestAtkOpponentFaceUp ||
+                               first_kind == OpKind::DestroyStrongestOpponentMonster;
+    if (picks_monster && choice != 0) {
+        const int zone = choice - 1;
+        if (zone < 0 || zone >= 5 ||
+            !players_[1 - current_].monster_zones[zone].has_value()) {
+            return ActionError::InvalidTarget;
+        }
+    }
     if (choice != 0) {
         const int code = choice - 1;
         if (boosts) {
@@ -2671,7 +2699,7 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
     state.hand.erase(state.hand.begin() + static_cast<long>(hand_index));
     log_activation(current_, card.id, ActivationKind::Spell, -1);
     effect_choice_ = (revives || takes_control || boosts || picks_spell || picks_trap ||
-                      two_pronged)
+                      two_pronged || picks_monster)
                          ? choice
                          : 0;
     choice_two_pronged_ = two_pronged;
