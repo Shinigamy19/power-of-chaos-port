@@ -69,3 +69,15 @@ export const CLIP_DURATIONS_MS: Readonly<Record<string, number>> = {
 export function clipDurationMs(name: string): number | undefined {
   return CLIP_DURATIONS_MS[name];
 }
+
+/** Duel music per game (SoundBank.kt:151-153); one is picked at random per duel. */
+export const DUEL_MUSIC: Readonly<Record<string, readonly string[]>> = {
+  yugi: ['stage1', 'stage2'],
+  kaiba: ['m_duel1', 'm_duel2'],
+  joey: ['m_duel1', 'm_duel2', 'm_duel3'],
+};
+
+/** Win/lose jingle in stream/ (SoundBank.kt:158-161): Yugi's own, Kaiba/Joey's "m_" ones. */
+export function jingleClip(gameKey: string, won: boolean): string {
+  return `${gameKey === 'yugi' ? 'j' : 'm'}_${won ? 'win' : 'lose'}`;
+}

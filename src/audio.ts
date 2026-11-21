@@ -1,7 +1,7 @@
 // Reproductor de audio del port web. Único módulo con DOM/AudioContext; la
 // selección de clips y duraciones vive pura en audio-clips.ts. Los wavs son los
 // del original extraídos de Voice.dat (assets/<game>/audio/...), regenerables.
-import { selectClip, type SelectOpts } from './audio-clips.js';
+import { DUEL_MUSIC, jingleClip, selectClip, type SelectOpts } from './audio-clips.js';
 import type { FxKind } from './fx.js';
 
 type CtxFactory = () => AudioContext;
@@ -17,8 +17,11 @@ export class AudioPlayer {
   /** Último error de decodificación/carga (diagnóstico, no lanza). */
   lastError: string | null = null;
 
-  constructor(factory?: CtxFactory) {
+  private readonly musicFactory: (url: string) => HTMLAudioElement;
+
+  constructor(factory?: CtxFactory, musicFactory?: (url: string) => HTMLAudioElement) {
     this.factory = factory ?? (() => new AudioContext());
+    this.musicFactory = musicFactory ?? ((url) => new Audio(url));
   }
 
   /** Debe llamarse desde un gesto del usuario para desbloquear el audio. */
@@ -74,10 +77,64 @@ export class AudioPlayer {
    */
   setMuted(muted: boolean): void {
     this.muted = muted;
-    if (muted) this.stopJankenLoop();
+    if (muted) { this.stopJankenLoop(); this.stopMusic(); }
   }
 
   private loopSource?: AudioBufferSourceNode;
+  private music: { pause(): void } | null = null;
+  private duelActive = false;
+  private duelEnded = false;
+
+  /**
+   * Duel soundtrack as the Android AudioDirector does it: start cue + random duel
+   * music when a duel opens, a win/lose jingle when it ends, silence on leaving.
+   * Called once per frame; `outcome` is 'ongoing' | 'win' | 'lose' | 'draw'.
+   */
+  syncDuel(inDuel: boolean, gameKey: string, outcome: string): void {
+    if (!inDuel) {
+      if (this.duelActive) { this.duelActive = false; this.stopMusic(); }
+      return;
+    }
+    if (!this.duelActive) {
+      this.duelActive = true;
+      this.duelEnded = false;
+      this.playStream(gameKey, 'start', 'internal');
+      const tracks = DUEL_MUSIC[gameKey] ?? [];
+      if (tracks.length) this.playMusic(gameKey, tracks[Math.floor(Math.random() * tracks.length)]);
+    }
+    if (outcome !== 'ongoing' && !this.duelEnded) {
+      this.duelEnded = true;
+      this.stopMusic();
+      if (outcome !== 'draw') this.playStream(gameKey, jingleClip(gameKey, outcome === 'win'), 'stream');
+    }
+  }
+
+  /** Streamed loop (HTMLAudioElement): the duel tracks are 5-28 MB wavs, not worth decoding. */
+  playMusic(gameKey: string, name: string): void {
+    this.stopMusic();
+    if (this.muted) return;
+    const el = this.musicFactory(`assets/${gameKey}/audio/${gameKey}/spanish/stream/${name}.wav`);
+    el.loop = true;
+    this.music = el;
+    void el.play().catch((e: unknown) => { this.lastError = String(e); });
+  }
+
+  stopMusic(): void {
+    if (this.music) { try { this.music.pause(); } catch (e) {} this.music = null; }
+  }
+
+  private playStream(gameKey: string, name: string, folder: string): void {
+    if (this.muted || !this.ctx) return;
+    const ctx = this.ctx;
+    void this.loadClip(gameKey, name, folder).then((buf) => {
+      if (!buf) return;
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start();
+      this.playedCount++;
+    });
+  }
 
   /** Reproduce el clip correspondiente a un FxKind. No-op si mute/sin contexto. */
   play(kind: FxKind, gameKey: string, opts: SelectOpts = {}): void {

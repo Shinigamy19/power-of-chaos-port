@@ -36,6 +36,12 @@ if (typeof document !== 'undefined') {
     maybeAutoSaveReplay(ui);
     tickStart(ui, now);
     tickRps(ui, now, dtMs);
+    {
+      const r = ui.duel ? duelResult(ui.duel) : 'ongoing';
+      ui.audio.syncDuel(ui.screen === 'duel' && !!ui.duel && ui.duelGame !== null,
+        ui.duelGame !== null ? gameKey(ui.duelGame) : 'yugi',
+        r === 'ongoing' || r === 'draw' ? r : r === ui.duelGame ? 'win' : 'lose');
+    }
     const duel = ui.duel;
     if (duel) {
       // T31: drenaje incremental del sink aditivo; fxConsumed es estable

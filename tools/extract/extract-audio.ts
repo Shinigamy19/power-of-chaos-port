@@ -47,5 +47,12 @@ for (const game of GAMES) {
     copyFileSync(join(from, wav), join(jankenDst, wav));
     copied++;
   }
+  // Duel music and the "m_" win/lose jingles live only in each game's own stream/.
+  if (existsSync(jankenSrc)) {
+    for (const wav of readdirSync(jankenSrc).filter((f) => /^(stage\d|m_duel\d|m_win|m_lose)\.wav$/.test(f))) {
+      copyFileSync(join(jankenSrc, wav), join(jankenDst, wav));
+      copied++;
+    }
+  }
 }
 console.log(`[audio] total copiados: ${copied}`);

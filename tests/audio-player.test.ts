@@ -74,3 +74,49 @@ describe('AudioPlayer (DOM-free with injected context)', () => {
     expect((player as any).loopSource).toBeUndefined();
   });
 });
+
+describe('AudioPlayer duel soundtrack', () => {
+  function setup() {
+    const urls: string[] = [];
+    let paused = 0;
+    const el = (url: string) => {
+      urls.push(url);
+      return { loop: false, play: async () => {}, pause: () => { paused++; } } as unknown as HTMLAudioElement;
+    };
+    const ctx = new FakeCtx();
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(8) })));
+    const p = new AudioPlayer(() => ctx as unknown as AudioContext, el);
+    p.unlock();
+    return { p, urls, paused: () => paused };
+  }
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it('starts the start cue and a looping duel track once per duel', async () => {
+    const { p, urls } = setup();
+    p.syncDuel(true, 'yugi', 'ongoing');
+    p.syncDuel(true, 'yugi', 'ongoing');
+    await flush();
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toMatch(/assets\/yugi\/audio\/yugi\/spanish\/stream\/stage[12]\.wav$/);
+    expect(p.playedCount).toBe(1); // internal/start
+  });
+
+  it('swaps the music for the win jingle at the end and stops on leaving', async () => {
+    const { p, paused } = setup();
+    p.syncDuel(true, 'kaiba', 'ongoing');
+    await flush();
+    p.syncDuel(true, 'kaiba', 'win');
+    p.syncDuel(true, 'kaiba', 'win');
+    await flush();
+    expect(paused()).toBe(1);
+    expect(p.playedCount).toBe(2); // start + m_win once
+    p.syncDuel(false, 'kaiba', 'ongoing');
+  });
+
+  it('muting stops the music', () => {
+    const { p, paused } = setup();
+    p.syncDuel(true, 'joey', 'ongoing');
+    p.setMuted(true);
+    expect(paused()).toBe(1);
+  });
+});
