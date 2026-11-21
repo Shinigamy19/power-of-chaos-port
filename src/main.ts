@@ -4,6 +4,7 @@
 import { createUI, render, handleClick, handleHover, handleKey, maybeAwardReward, maybeAutoSaveReplay, tickStart, tickRps, deckGestureDown, deckGestureMove, deckGestureUp, deckWheel, handleDeckLongPress } from './ui.js';
 import { duelResult, applyAIAction, setAiLevelProvider, setAiHumanSeat } from './duel.js';
 import { loadOptions, gameKey } from './content.js';
+import { holdAfterFx, RIVAL_TURN_OPEN_MS, RIVAL_TURN_END_MS } from './rival-pacing.js';
 
 export const SURFACE_WIDTH = 1280;
 export const SURFACE_HEIGHT = 720;
@@ -102,32 +103,69 @@ if (typeof document !== 'undefined') {
     handleKey(ui, ev.key);
   });
 
-  // Bucle de IA automática para el oponente en sus fases.
+  // Bucle de IA automática para el oponente. El intervalo NO es fijo: cada
+  // acción espera el tiempo que su efecto mantiene ocupada la cola en el
+  // original (RivalPacing.kt). El engine web aplica una acción por tick y
+  // publica un fxEvent por acción, así que el hold se deriva de ese evento.
   let lastAiTime = 0;
-  const AI_INTERVAL_MS = 1200;
+  let aiDelay = RIVAL_TURN_OPEN_MS;
+  let lastTurnPlayer: number | null = null;
+  let lastFxCount = 0;
 
   function aiLoop(now: number) {
-    if (now - lastAiTime > AI_INTERVAL_MS) {
+    const duel = ui.duel;
+    const human = ui.duelGame;
+
+    if (duel && human !== null && duel.turnPlayer !== human) {
+      // RivalPacing.kt:50-55 — placa de turno (2670) + robo (550) antes del
+      // primer movimiento; solo al abrir el turno, no al reanudar por ventana.
+      if (lastTurnPlayer !== duel.turnPlayer) {
+        lastTurnPlayer = duel.turnPlayer;
+        lastFxCount = duel.fxEvents?.length ?? 0;
+        aiDelay = RIVAL_TURN_OPEN_MS;
+        lastAiTime = now;
+      }
+    } else if (human !== null) {
+      lastTurnPlayer = null;
+      lastFxCount = duel?.fxEvents?.length ?? 0;
+    }
+
+    if (now - lastAiTime > aiDelay) {
       lastAiTime = now;
-      const duel = ui.duel;
-      const human = ui.duelGame;
-      // BUGFIX T30: los `return` tempranos saltaban el requestAnimationFrame
-      // de abajo y mataban el bucle para siempre (a los 1,2 s sin duelo, o en
-      // la primera ventana del humano). El bucle siempre se reprograma; solo
-      // se omite la acción de la IA cuando no hay duelo o el humano debe
-      // responder a su ventana primero.
+      // BUGFIX T30: el bucle siempre se reprograma; solo se omite la acción
+      // cuando no hay duelo o el humano debe responder su ventana primero.
       if (duel && human !== null) {
-        setAiHumanSeat(human); // guard doble: applyAIAction jamás responde ventanas del humano
+        setAiHumanSeat(human); // applyAIAction jamás responde ventanas del humano
         const result = duelResult(duel);
         if (result === 'ongoing') {
-          // T28: una ventana DUEÑA de la IA (su trampa ante TU acción, o su
-          // self-trigger) la responde respond_window con su nivel — en ambos
+          const before = Math.max(lastFxCount, duel.fxEvents?.length ?? 0);
+          const humanHadMonster = (duel.players.get(human)?.field.length ?? 0) > 0;
+          const humanLpBefore = duel.players.get(human)?.lp ?? null;
+          let acted = false;
+          // T28: una ventana DUEÑA de la IA la responde con su nivel, en ambos
           // turnos. Solo se espera cuando la ventana es del humano (prompt).
           if (duel.window !== undefined && duel.window.owner !== human) {
             applyAIAction(duel, duel.window.owner);
+            acted = true;
           } else if (duel.window === undefined && duel.turnPlayer !== human) {
-            // La IA solo juega el turno del oponente, nunca el del humano.
             applyAIAction(duel, duel.turnPlayer);
+            acted = true;
+          }
+          if (acted) {
+            const events = duel.fxEvents ?? [];
+            if (events.length > before) {
+              // holdAfter de la acción recién publicada (RivalPacing.kt:72-105).
+              const ev = events[events.length - 1];
+              aiDelay = holdAfterFx(ev.kind, {
+                rivalHadMonster: humanHadMonster,
+                lpChanged: humanLpBefore !== null
+                  && (duel.players.get(human)?.lp ?? humanLpBefore) !== humanLpBefore,
+              });
+              lastFxCount = events.length;
+            } else {
+              // Cambio de fase sin evento nuevo (p. ej. fin de turno).
+              aiDelay = RIVAL_TURN_END_MS;
+            }
           }
         }
       }
