@@ -395,7 +395,9 @@ function zoneCardRect(slot: { x: number; y: number; w: number; h: number }, with
   const bottom = slot.y + slot.h - (withStats ? 16 : 6) * SC_Y;
   const cx = slot.x + slot.w / 2;
   if (rotated) {
-    return { x: cx - SS(MINI_H / 2), y: bottom - SS(MINI_W), w: SS(MINI_H), h: SS(MINI_W) };
+    // Centred on the upright sprite centre (as the original and the Android port do).
+    const cy = bottom - SS(MINI_H / 2);
+    return { x: cx - SS(MINI_H / 2), y: cy - SS(MINI_W / 2), w: SS(MINI_H), h: SS(MINI_W) };
   }
   return { x: cx - SS(MINI_W / 2), y: bottom - SS(MINI_H), w: SS(MINI_W), h: SS(MINI_H) };
 }
@@ -535,9 +537,9 @@ function drawStats(ui: UI, game: Game, slot: { x: number; y: number; w: number; 
 }
 
 // Mini sprite 50x72 en zona (defensa rotada 90°), dorsal anclado abajo.
-function drawMiniCard(ui: UI, game: Game, cardId: number, slot: { x: number; y: number; w: number; h: number }, faceUp: boolean, rotated: boolean, selected: boolean): void {
+function drawMiniCard(ui: UI, game: Game, cardId: number, slot: { x: number; y: number; w: number; h: number }, faceUp: boolean, rotated: boolean, selected: boolean, withStats: boolean = faceUp): void {
   const { ctx } = ui;
-  const rect = zoneCardRect(slot, faceUp, rotated);
+  const rect = zoneCardRect(slot, withStats, rotated);
   const miniBack = getImage(ui, game, 'mini/back.png');
   const img = faceUp ? ensureMiniImage(ui, game, cardId) : miniBack;
   const bmp = img && img.complete && img.naturalWidth > 0 ? img : null;
@@ -3288,8 +3290,10 @@ function renderDuel(ui: UI, duel: DuelState): void {
       const slot = zoneRect(row.player, zone, row.monsterRow);
       const rotated = card.position === 'defense';
       const selected = row.player === 0 && ui.selectedCardId === card.id;
-      drawMiniCard(ui, ownerGame, card.id, slot, card.faceUp, rotated, selected);
-      if (row.monsterRow && card.faceUp) {
+      // Face-down monsters show ATK/DEF to their owner only (zone flags in the exe).
+      const withStats = row.monsterRow && (card.faceUp || row.player === 0);
+      drawMiniCard(ui, ownerGame, card.id, slot, card.faceUp, rotated, selected, row.monsterRow ? withStats : card.faceUp);
+      if (withStats) {
         // T34: stats efectivos en campo (base + terreno + equip + temp),
         // vía el accessor compartido con el motor — no el catálogo crudo.
         // El guard de existencia preserva el viejo comportamiento para ids
