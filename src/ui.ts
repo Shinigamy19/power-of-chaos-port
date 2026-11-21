@@ -149,6 +149,9 @@ export interface UI {
   rpsChoiceFirst: boolean;
   /** Timestamp de la transición blinds al entrar al duelo (520ms, REA). */
   blindsAt: number;
+  /** Última fase dibujada y cuándo cambió — banner con duración (PhaseBannerPresenter). */
+  lastDuelPhase: string;
+  phaseBannerAt: number;
   rpsMsg: string;
   /** Estado del editor de deck exacto S4 (DeckEditorActivity). */
   deckCounts: Map<number, number>;
@@ -224,7 +227,7 @@ export function createUI(canvas: HTMLCanvasElement): UI {
     inspectedId: null, inspectedOwner: null, inspectedZone: null,
     images: new Map(), duelGame: null,
     menuGame: null, soonMsg: null, pressGlow: null,
-    rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsAt: 0, rpsHumanWins: false, rpsFirstPlayer: undefined, rpsMsg: '', blindsAt: 0, rpsCarousel: new RpsCarousel(), rpsHeldSlot: -1, rpsLitEye: -1, rpsChoiceFirst: true,
+    rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsAt: 0, rpsHumanWins: false, rpsFirstPlayer: undefined, rpsMsg: '', blindsAt: 0, lastDuelPhase: '', phaseBannerAt: 0, rpsCarousel: new RpsCarousel(), rpsHeldSlot: -1, rpsLitEye: -1, rpsChoiceFirst: true,
     deckCounts: new Map(), fusionCounts: new Map(), sideCounts: new Map(),
     deckCategory: 'TODAS', deckSideMode: false, deckPage: 0,
     deckAttr: null, deckAbc: true, deckSelected: null, deckDetail: null,
@@ -590,13 +593,17 @@ function drawPhaseSpine(ui: UI, game: Game, phase: string, turnPlayer: Game): vo
   }
 }
 
-function drawPhaseBanner(ui: UI, game: Game, phase: string, ownTurn: boolean): void {
+function drawPhaseBanner(ui: UI, game: Game, phase: string, ownTurn: boolean, alpha: number): void {
+  if (alpha <= 0) return;
   const code = PHASE_CODES[Math.min(5, phaseIndex(phase))];
   const banner = getImage(ui, game, `chrome/phase_${code}_${ownTurn ? 'b' : 'r'}.png`);
   if (banner) {
     const w = SS(banner.naturalWidth);
     const h = SS(banner.naturalHeight);
+    ui.ctx.save();
+    ui.ctx.globalAlpha = alpha;
     ui.ctx.drawImage(banner, SX(BANNER_CX) - w / 2, SY(BANNER_CY) - h / 2, w, h);
+    ui.ctx.restore();
   }
 }
 
@@ -3218,9 +3225,16 @@ function renderDuel(ui: UI, duel: DuelState): void {
   // T31: LP roll sobre los cristales (z 22).
   drawFx(ui, duel, 22, 30);
 
-  // Fases + banner.
+  // Fases + banner. El original muestra el banner de fase solo PHASE_BANNER_MS
+  // (1500ms, PhaseBannerPresenter.kt:37) y luego lo desvanece; antes quedaba
+  // pegado en el centro del campo para siempre.
   drawPhaseSpine(ui, playerGame, duel.phase, duel.turnPlayer);
-  drawPhaseBanner(ui, playerGame, duel.phase, ownTurn);
+  if (duel.phase !== ui.lastDuelPhase) {
+    ui.lastDuelPhase = duel.phase;
+    ui.phaseBannerAt = performance.now();
+  }
+  const bannerAlpha = Math.max(0, 1 - (performance.now() - ui.phaseBannerAt) / 1500);
+  drawPhaseBanner(ui, playerGame, duel.phase, ownTurn, bannerAlpha);
   // T31: banners de fase/turno tras el spine (z 19..21).
   drawFx(ui, duel, 19, 22);
 
@@ -3281,7 +3295,9 @@ function renderDuel(ui: UI, duel: DuelState): void {
         // El guard de existencia preserva el viejo comportamiento para ids
         // desconocidos del catálogo (sin dibujar).
         const stats = lookupCardLocal(card.id);
-        if (stats) drawStats(ui, ownerGame, slot, cardAtk(duel, card), cardDef(duel, card));
+        // Igual que los LP: el original usa la fuente del juego seleccionado
+        // para TODOS los stats en campo (ChromeArt carga una sola fuente).
+        if (stats) drawStats(ui, playerGame, slot, cardAtk(duel, card), cardDef(duel, card));
       }
     }
   }
