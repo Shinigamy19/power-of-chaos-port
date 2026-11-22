@@ -324,9 +324,7 @@ function preloadImages(ui: UI): void {
     loadImage(ui, assetPath(key, 'chrome/detail_scroll.png'));
     loadImage(ui, assetPath(key, 'chrome/life_lp_crystal.png'));
     loadImage(ui, assetPath(key, 'chrome/life_lp_water.png'));
-    loadImage(ui, assetPath(key, 'chrome/font_duel_fontm_b.png'));
-    loadImage(ui, assetPath(key, 'chrome/font_duel_fontm_r.png'));
-    loadImage(ui, assetPath(key, 'chrome/font_duel_fontm_k.png'));
+    loadImage(ui, assetPath(key, 'chrome/font_duel_fontm.png'));
     loadImage(ui, assetPath(key, 'chrome/font_duel_fonts.png'));
     loadImage(ui, assetPath(key, 'chrome/card_deck_shadow.png'));
     loadImage(ui, assetPath(key, 'cards/back.png'));
@@ -546,10 +544,11 @@ function drawStats(ui: UI, game: Game, slot: { x: number; y: number; w: number; 
   const { ctx } = ui;
   const cx = slot.x + slot.w / 2;
   const top = slot.y + slot.h - 11 * SC_Y;
-  const atkSheet = getImage(ui, game, 'chrome/font_duel_fontm_b.png');
-  const defSheet = getImage(ui, game, 'chrome/font_duel_fontm_r.png');
-  const slashSheet = getImage(ui, game, 'chrome/font_duel_fontm_k.png');
-  if (!atkSheet || !defSheet || !slashSheet) {
+  // Android DuelActivity.kt:1338-1350: TODOS los dígitos de campo salen de
+  // duel_fontm (blanco, 11 glifos: 0..9 y '/'). Las hojas _b (celeste) y _r
+  // (rojo) se reservan para valores MODIFICADOS, que el engine aún no expone.
+  const sheet = getImage(ui, game, 'chrome/font_duel_fontm.png');
+  if (!sheet) {
     ctx.fillStyle = '#fff';
     ctx.font = `bold ${SS(12)}px monospace`;
     ctx.shadowColor = '#000';
@@ -559,9 +558,10 @@ function drawStats(ui: UI, game: Game, slot: { x: number; y: number; w: number; 
     ctx.shadowBlur = 0;
     return;
   }
-  drawGlyphRow(ui, atkSheet, String(atk), cx, top, SS(7), 10, SS(12), cx - SS(35));
-  ctx.drawImage(slashSheet, 10 * 7, 0, 7, 10, cx - SS(3), top, SS(7), SS(12));
-  drawGlyphRow(ui, defSheet, String(def), cx, top, SS(7), 10, SS(12), cx + SS(3));
+  drawGlyphRow(ui, sheet, String(atk), cx, top, SS(7), 10, SS(12), cx - SS(35));
+  // La barra es el glifo 10 de la misma hoja (FrameMapper.kt:392-394).
+  ctx.drawImage(sheet, 10 * 7, 0, 7, 10, cx - SS(3), top, SS(7), SS(12));
+  drawGlyphRow(ui, sheet, String(def), cx, top, SS(7), 10, SS(12), cx + SS(3));
 }
 
 // Mini sprite 50x72 en zona (defensa rotada 90°), dorsal anclado abajo.

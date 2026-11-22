@@ -117,4 +117,16 @@ describe('T34 UI parity — duel screen', () => {
     // Las condiciones viejas de oferta de ataque ya no gatean summoningSick.
     expect(src).not.toMatch(/!attacker\.summoningSick/);
   });
+
+  it('field ATK/DEF use the white duel_fontm sheet, not the cyan/red ones', () => {
+    // Android DuelActivity.kt:1338-1350 usa duel_fontm (blanco) para TODOS los
+    // dígitos de campo; _b/_r se reservan para valores modificados.
+    const drawStats = uiSrc.slice(
+      uiSrc.indexOf('function drawStats('),
+      uiSrc.indexOf('// Mini sprite 50x72'),
+    );
+    expect(drawStats).toContain('chrome/font_duel_fontm.png');
+    expect(drawStats).not.toContain('chrome/font_duel_fontm_b.png');
+    expect(drawStats).not.toContain('chrome/font_duel_fontm_r.png');
+  });
 });
