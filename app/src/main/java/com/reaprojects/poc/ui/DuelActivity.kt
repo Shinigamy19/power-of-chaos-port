@@ -140,6 +140,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private lateinit var activateFx: ActivateFxPresenter
     private val activateFxTick = Runnable { runActivateFxTick() }
 
+    /** The coin toss timeline + ticker. */
+    private lateinit var coinFx: CoinFxPresenter
+    private val coinFxTick = Runnable { runCoinFxTick() }
+
     /** S15.2/T75: the set flash timeline + ticker. */
     private lateinit var setFx: SetFxPresenter
     private lateinit var shuffleFx: ShuffleFxPresenter
@@ -566,6 +570,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         fusionFx = FusionFxPresenter()
         destroyFx = DestroyFxPresenter()
         activateFx = ActivateFxPresenter()
+        coinFx = CoinFxPresenter()
         setFx = SetFxPresenter()
         shuffleFx = ShuffleFxPresenter()
         affectIcons = AffectIconPresenter()
@@ -1373,6 +1378,13 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val koukaBlueLower = chromeArt.load("duel/effect/kouka_sita_b")
         val koukaYellowUpper = chromeArt.load("duel/effect/kouka_ue_y")
         val koukaYellowLower = chromeArt.load("duel/effect/kouka_sita_y")
+        // The coin toss: green-keyed spin strip, alpha sheets, plus the glint band and its disc mask.
+        val coinRot = chromeArt.loadColorKey("duel/effect/coin_rotate")
+        val coinSha = chromeArt.load("duel/effect/coin_sha")
+        val coinRip = chromeArt.load("duel/effect/coin_ripple")
+        val coinKir = chromeArt.load("duel/effect/coin_kirari")
+        val coinRef = chromeArt.load("duel/effect/coin_ref")
+        val coinMask = chromeArt.load("duel/effect/coin_mask")
         // S15.2/T75: the set flash + the star specks (green-matte art).
         // The deck shuffle: the Spanish panel `deck_shuf_waku_s` and the five green-matte deck frames.
         val shufflePanel = chromeArt.load("duel/effect/deck_shuf_waku_s")
@@ -1399,6 +1411,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             duelView.setActivateArt(
                 koukaBlueUpper, koukaBlueLower, koukaYellowUpper, koukaYellowLower,
             )
+            duelView.setCoinArt(coinRot, coinSha, coinRip, coinKir, coinRef, coinMask)
             duelView.setSetArt(setFlashYellow, setFlashBlue, starsYellow, starsBlue)
             duelView.setShuffleArt(shufflePanel, shuffleFrames)
             duelView.setAffectArt(icoEquip, icoConti, icoField)
@@ -3414,6 +3427,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         mainHandler.removeCallbacks(activateFxTick)
         activateFx.cancel()
         duelView.setActivateFx(null)
+        mainHandler.removeCallbacks(coinFxTick)
+        coinFx.cancel()
+        duelView.setCoinFx(null)
         mainHandler.removeCallbacks(setFxTick)
         setFx.cancel()
         duelView.setSetFx(null)
@@ -3494,8 +3510,23 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val coins = events.filterIsInstance<com.reaprojects.poc.audio.PocEvent.CardActivated>()
             .filter { it.kind == "coin" }
         if (coins.isNotEmpty()) {
-            val text = CoinPresenter.message(coins.map { it.zone }, hasCall = coins[0].cardId != CoinPresenter.BARREL_DRAGON)
-            mainHandler.post { originalDialog.showMessage(text) {} }
+            val toss = coins[0]
+            val hasCall = toss.cardId != CoinPresenter.BARREL_DRAGON
+            val text = CoinPresenter.message(coins.map { it.zone }, hasCall = hasCall)
+            val faces = coins.map { (it.zone and 1) == 0 } // result 0 = Heads
+            // zone bit 1 = the call was right; Barrel Dragon has no call and its good outcome is Heads.
+            val calledHeads = if (!hasCall) true else if ((toss.zone and 2) != 0) faces[0] else !faces[0]
+            // The coin starts on the card that tossed it (first monster of that side with that id).
+            val col = state?.mon?.getOrNull(toss.side)?.indexOfFirst { it?.id == toss.cardId } ?: -1
+            val slot = DuelFrame.zoneRect(toss.side, col.coerceAtLeast(0), monsterRow = true)
+            mainHandler.post {
+                coinFx.onToss(((slot.left + slot.right) / 2f).toInt(), ((slot.top + slot.bottom) / 2f).toInt(), faces, calledHeads)
+                mainHandler.removeCallbacks(coinFxTick)
+                mainHandler.post(coinFxTick)
+                // The exe plays the toss sound when the coin leaves the card; the message waits for the landing.
+                mainHandler.postDelayed({ audioDirector.playCue("internal/coin.wav") }, CoinFxModel.SOUND_TICK * CoinFxModel.TICK_MS)
+                mainHandler.postDelayed({ originalDialog.showMessage(text) {} }, CoinFxModel.durationMs(faces.size))
+            }
         }
         // Seal of the Ancients: show the rival's face-down cards (nothing changes on the field).
         if (events.any { it is com.reaprojects.poc.audio.PocEvent.CardActivated && it.kind == "reveal" && it.side == 0 }) {
@@ -3888,6 +3919,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private fun runActivateFxTick() {
         duelView.setActivateFx(activateFx.frame())
         activateFx.dueInMs()?.let { mainHandler.postDelayed(activateFxTick, it) }
+    }
+
+    /** One frame of the coin toss. */
+    private fun runCoinFxTick() {
+        duelView.setCoinFx(coinFx.frame())
+        coinFx.dueInMs()?.let { mainHandler.postDelayed(coinFxTick, it) }
     }
 
     /** S15.2/T75: one frame of the set flash. */

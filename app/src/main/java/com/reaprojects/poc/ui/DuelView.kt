@@ -104,6 +104,21 @@ class DuelView(
     /** S15.3/T47: activation rays frame + the four kouka layers. */
     private var activateFx: ActivateFxPresenter.Fx? = null
 
+    /** The coin toss: this tick's blits and the six art pieces (see [CoinFxModel]). */
+    private var coinFx: List<CoinFxModel.Op> = emptyList()
+    private var coinRot: Bitmap? = null
+    private var coinSha: Bitmap? = null
+    private var coinRip: Bitmap? = null
+    private var coinKir: Bitmap? = null
+    private var coinRef: Bitmap? = null
+    private var coinMask: Bitmap? = null
+    private val coinMaskPaint = Paint().apply {
+        xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN)
+    }
+    private val coinGlintPaint = Paint().apply {
+        xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.ADD)
+    }
+
     /** S15.2/T75: set flash frame + art. */
     private var setFx: SetFxPresenter.Fx? = null
 
@@ -237,6 +252,31 @@ class DuelView(
     ) {
         koukaBlue = listOfNotNull(blueUpper, blueLower)
         koukaYellow = listOfNotNull(yellowUpper, yellowLower)
+        invalidate()
+    }
+
+    /** The coin toss: this tick's blits, empty when the effect is not running. */
+    fun setCoinFx(ops: List<CoinFxModel.Op>?) {
+        coinFx = ops ?: emptyList()
+        invalidate()
+    }
+
+    /**
+     * `duel/effect/coin.txt`: the 14-frame spin strip (green-keyed), the shadow, ripple and sparkle sheets,
+     * the glint band (`coin_ref`) and its clip (`coin_mask`, a blue disc on black: its blue channel is the alpha).
+     */
+    fun setCoinArt(rot: Bitmap?, sha: Bitmap?, rip: Bitmap?, kir: Bitmap?, ref: Bitmap?, mask: Bitmap?) {
+        coinRot = rot
+        coinSha = sha
+        coinRip = rip
+        coinKir = kir
+        coinRef = ref
+        coinMask = mask?.let {
+            val px = IntArray(it.width * it.height)
+            it.getPixels(px, 0, it.width, 0, 0, it.width, it.height)
+            for (i in px.indices) px[i] = if (Color.blue(px[i]) > 128) Color.WHITE else Color.TRANSPARENT
+            Bitmap.createBitmap(px, it.width, it.height, Bitmap.Config.ARGB_8888)
+        }
         invalidate()
     }
 
@@ -511,6 +551,8 @@ class DuelView(
         drawDestroyFx(canvas)
         // S15.3/T47: the activation rays over the field centre.
         drawActivateFx(canvas)
+        // The coin toss, over the field.
+        drawCoinFx(canvas)
         // S15.2/T75: the set flash.
         drawSetFx(canvas)
         drawShuffleFx(canvas)
@@ -909,6 +951,40 @@ class DuelView(
                 spritePaint,
             )
         }
+    }
+
+    /** The coin toss: every blit of the current tick, in the order the original draws them. */
+    private fun drawCoinFx(canvas: Canvas) {
+        for (op in coinFx) {
+            val dst = RectF(op.x.toFloat(), op.y.toFloat(), (op.x + op.w).toFloat(), (op.y + op.h).toFloat())
+            spritePaint.alpha = (255f * op.alpha.coerceIn(0f, 1f)).toInt()
+            when (op.sprite) {
+                CoinFxModel.Sprite.ROT -> coinStrip(canvas, coinRot, op.frame, CoinFxModel.FRAME_W, dst)
+                CoinFxModel.Sprite.SHA -> coinStrip(canvas, coinSha, op.frame, CoinFxModel.SHADOW, dst)
+                CoinFxModel.Sprite.KIR -> coinStrip(canvas, coinKir, op.frame, CoinFxModel.SPARK, dst)
+                CoinFxModel.Sprite.RIP -> coinRip?.let { canvas.drawBitmap(it, null, dst, spritePaint) }
+                CoinFxModel.Sprite.GLINT -> drawCoinGlint(canvas, op, dst)
+            }
+        }
+        spritePaint.alpha = 255
+    }
+
+    private fun coinStrip(canvas: Canvas, strip: Bitmap?, frame: Int, frameW: Int, dst: RectF) {
+        val bmp = strip ?: return
+        val x = frame * frameW
+        canvas.drawBitmap(bmp, Rect(x, 0, x + frameW, bmp.height), dst, spritePaint)
+    }
+
+    /** `coin_ref` (a diagonal white band) slides across the coin, clipped to the coin disc and added to it. */
+    private fun drawCoinGlint(canvas: Canvas, op: CoinFxModel.Op, dst: RectF) {
+        val ref = coinRef ?: return
+        val mask = coinMask ?: return
+        val buf = Bitmap.createBitmap(op.w, op.h, Bitmap.Config.ARGB_8888)
+        val g = Canvas(buf)
+        g.drawBitmap(ref, op.frame.toFloat(), 0f, null)
+        g.drawBitmap(mask, 0f, 0f, coinMaskPaint)
+        canvas.drawBitmap(buf, null, dst, coinGlintPaint)
+        buf.recycle()
     }
 
     /**
