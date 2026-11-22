@@ -12,6 +12,7 @@ import {
 } from '../../src/duel.js';
 import { Game } from '../../src/catalog.js';
 import { RpsCarousel } from '../../src/rps.js';
+import { TurnBannerPresenter } from '../../src/turn-banner.js';
 
 const canvas = document.getElementById('port') as HTMLCanvasElement;
 const originalCanvas = document.getElementById('original') as HTMLCanvasElement;
@@ -22,6 +23,7 @@ const ui: UI = createUI(canvas);
 let manifest: Array<{ id: string; file: string; note: string }> = [];
 let currentOriginal: HTMLImageElement | null = null;
 let consumedFx = 0;
+let turnClock = 0;
 
 // --- helpers ---------------------------------------------------------------
 
@@ -133,6 +135,10 @@ function step(cmd: string, args: unknown[] = []): CmdResult {
     case 'blinds': ui.blindsAt = performance.now() - n(0); break;
     // Observación de FX: avanza el reloj del motor sin rAF.
     case 'fx': ui.fxDraws = ui.fx.advance(n(0)); break;
+    // Banner de turno con reloj controlado (en el juego lo dispara main.ts).
+    case 'turnclock': turnClock = n(0); ui.turnBanner = new TurnBannerPresenter(() => turnClock); break;
+    case 'turnadvance': turnClock += n(0); break;
+    case 'turn': ui.turnBanner.onTurnChanged(); ui.turnBanner.flash(); break;
     case 'phase': ok = d ? nextPhase(d) : null; break;
     case 'endTurn': ok = d ? endTurn(d) : null; break;
     case 'battle': ok = d ? enterBattle(d) : null; break;
