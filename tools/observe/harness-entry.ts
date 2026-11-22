@@ -165,13 +165,29 @@ function compare(mode: 'side' | 'blend' = 'side'): string {
 // --- public API ------------------------------------------------------------
 
 const H = {
-  boot(game = 0): CmdResult {
+  async boot(game = 0): Promise<CmdResult> {
     ui.duel = null;
     startDuel(ui, game as Game, game as Game);
+    const duel = ui.duel as { phase?: string } | null;
     consumedFx = 0;
     ui.blindsAt = performance.now() - 2000; // sin transición: queremos el field limpio
+    // Estado estacionario: el banner ya se desvaneció (PHASE_BANNER_MS=1500).
+    ui.lastDuelPhase = duel?.phase ?? '';
+    ui.phaseBannerAt = performance.now() - 2000;
+    // El juego real vuelve a dibujar por rAF mientras las imágenes cargan;
+    // acá no hay rAF, así que esperamos a que terminen antes del primer render.
+    await H.settle();
     draw();
     return snapshot();
+  },
+  async settle(): Promise<number> {
+    for (let i = 0; i < 40; i++) {
+      const all = [...ui.images.values()];
+      const pending = all.filter((img) => !img.complete || img.naturalWidth === 0);
+      if (pending.length === 0) return i;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return -1; // timeout: devolvemos igual, el fallback blanco queda visible
   },
   step,
   snapshot,
@@ -191,7 +207,7 @@ const H = {
    */
   captureChunks(kind: 'port' | 'comparison' = 'port', size = 80000): Record<string, unknown> {
     const src = kind === 'comparison' ? compareCanvas : canvas;
-    const b = src.toDataURL('image/jpeg', 0.7).split(',')[1];
+    const b = src.toDataURL('image/jpeg', 0.55).split(',')[1];
     const parts: string[] = [];
     for (let i = 0; i < b.length; i += size) parts.push(b.slice(i, i + size));
     return { kind, len: b.length, parts };

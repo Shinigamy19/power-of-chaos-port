@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- Sin esto, las rutas relativas de assets del juego (assets/<game>/...) se
+     resuelven contra /tools/observe/ y dan 404. El port debe verse con arte. -->
+<base href="/">
 <title>PoC observation harness — original vs web</title>
 <style>
   :root { --bg:#12141a; --fg:#e8e8e8; --accent:#ffd700; --line:#3a4150; }
@@ -55,7 +58,7 @@
 <script type="module">
   const $ = (s) => document.querySelector(s);
   const H = () => window.__H;
-  $('#boot').onclick = () => H().boot(Number($('#game').value));
+  $('#boot').onclick = async () => { await H().boot(Number($('#game').value)); H().compare('side'); };
   $('#loadFrame').onclick = async () => { await H().original($('#frame').value); H().compare('side'); };
   document.querySelectorAll('[data-cmd]').forEach(b => b.onclick = () => {
     const cmd = b.dataset.cmd, arg = b.dataset.arg;
@@ -70,7 +73,7 @@
     const sel = $('#frame');
     sel.innerHTML = m.map(f => `<option value="${f.id}">${f.id} — ${f.note}</option>`).join('');
     await H().original(m[0].id);
-    H().boot(0);
+    await H().boot(0);
     H().compare('side');
     clearInterval(wait);
   }, 200);

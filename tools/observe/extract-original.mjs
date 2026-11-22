@@ -13,14 +13,15 @@ const outDir = resolve(here, 'originals');
 mkdirSync(outDir, { recursive: true });
 
 // (video, segundo, id, nota) — momentos con experiencia de juego medible.
+// Timestamps medidos del demo (verified con hoja de contacto): 0-30s es el
+// intro/título; el campo real arranca ~35s. Ajustado a los momentos útiles.
 const FRAMES = [
-  ['og_demo_rec.mkv', 2.0, 'field-idle', 'campo en reposo, mano del jugador'],
-  ['og_demo_rec.mkv', 6.0, 'field-summon', 'invocación / monstruo en campo'],
-  ['og_demo_rec.mkv', 12.0, 'field-attack', 'declaración de ataque'],
-  ['og_demo_rec.mkv', 20.0, 'field-trap', 'respuesta de trampa / efecto'],
-  ['og_demo_rec.mkv', 30.0, 'field-mid', 'turno medio'],
+  ['og_demo_rec.mkv', 40.0, 'field-summon', 'invocación, monstruo en campo'],
+  ['og_demo_rec.mkv', 60.0, 'field-attack', 'declaración de ataque'],
+  ['og_demo_rec.mkv', 80.0, 'field-mid', 'campo con varios monstruos'],
+  ['og_demo_rec.mkv', 100.0, 'field-turn', 'cambio de turno'],
   ['janken_capture.mkv', 31.0, 'rps-pick', 'carrusel de manos / ojos'],
-  ['janken_capture.mkv', 34.0, 'rps-reveal', 'revelación, manes apilados'],
+  ['janken_capture.mkv', 34.0, 'rps-reveal', 'revelación, manos apiladas'],
   ['janken_capture.mkv', 36.6, 'rps-result', 'GANAS / PERDISTE'],
   ['attract.mkv', 4.0, 'title', 'pantalla de título'],
 ];
