@@ -168,6 +168,24 @@ interface Timeline {
 
 const CENTRE: FxAnchor = { kind: 'center' };
 
+// Centros de zona en el marco virtual 800x600 (ui.ts ZONE_*/MY_MON_TOP).
+// BattleFxPresenter/DuelView.kt necesitan el destino del golpe en coordenadas
+// del marco para lanzar la espada; el ancla de ui.ts resuelve los píxeles.
+const ZONE_X0_V = 330;
+const ZONE_W_V = 77.4;
+const ZONE_H_V = 96;
+const MY_MON_TOP_V = 307;
+const OPP_MON_TOP_V = 189;
+const DIRECT_TARGET_X = 512;
+const DIRECT_TARGET_Y = 62;
+
+function zoneCentre(side: number, zone: number): { x: number; y: number } {
+  return {
+    x: ZONE_X0_V + Math.max(0, Math.min(4, zone)) * ZONE_W_V + ZONE_W_V / 2,
+    y: (side === 0 ? MY_MON_TOP_V : OPP_MON_TOP_V) + ZONE_H_V / 2,
+  };
+}
+
 function zoneAnchor(ev: FxEvent, row: 'monster' | 'st' = 'monster'): FxAnchor {
   return { kind: 'zone', side: ev.side ?? 0, zone: ev.zone ?? 0, row };
 }
@@ -277,25 +295,49 @@ function emit(tl: Timeline, age: number): FxDraw[] {
       const ops: FxDraw[] = [];
       const impactStart = FX.BATTLE_SWORD_MS;
       const explStart = impactStart + FX.BATTLE_IMPACT_MS;
+      const attackerSide = ev.side ?? 0;
+      const victimSide = 1 - attackerSide;
+      const direct = ev.toZone === undefined || ev.toZone < 0;
+      // DuelView.kt:588-598: ataque directo golpea el borde superior rival.
+      const targetPoint = direct
+        ? { x: DIRECT_TARGET_X, y: victimSide === 1 ? DIRECT_TARGET_Y : 600 - DIRECT_TARGET_Y }
+        : zoneCentre(victimSide, ev.toZone ?? 0);
+      const targetAnchor: FxAnchor = direct
+        ? { kind: 'point', x: targetPoint.x, y: targetPoint.y }
+        : { kind: 'zone', side: victimSide, zone: Math.max(0, Math.min(4, ev.toZone ?? 0)), row: 'monster' };
       if (p < impactStart) {
-        const offset = p / FX.BATTLE_SWORD_MS;
-        ops.push(mk('sprite', ev, a, { asset: 'effect/atk_icon.png', dx: 40 * offset, w: 48, h: 48, alpha: 1, z: 12 }));
+        // BattleFxPresenter.kt:138-142 — easeOut, la espada vuela y rota.
+        const t = p / FX.BATTLE_SWORD_MS;
+        const ease = 1 - (1 - t) * (1 - t);
+        const from = zoneCentre(attackerSide, ev.zone ?? 0);
+        const dx = (targetPoint.x - from.x) * ease;
+        const dy = (targetPoint.y - from.y) * ease;
+        ops.push(mk('sprite', ev, a, {
+          asset: 'effect/atk_icon.png', dx, dy,
+          rotation: Math.atan2(dy, dx) + Math.PI / 2,
+          w: 48, h: 48, alpha: 1, z: 12,
+        }));
       } else if (p < explStart) {
-        ops.push(mk('sprite', ev, zoneAnchor({ ...ev, zone: ev.toZone ?? ev.zone ?? 0 }), {
+        ops.push(mk('sprite', ev, targetAnchor, {
           asset: 'effect/atk_eff.png', w: 80, h: 80, alpha: 1, z: 12,
         }));
       }
       const dmg = ev.amount ?? 0;
       if (p >= FX.BATTLE_NUMBER_DELAY_MS && dmg > 0) {
         const numberIn = Math.min(1, (p - FX.BATTLE_NUMBER_DELAY_MS) / FX.BATTLE_TUMBLE_MS);
-        ops.push(mk('text', ev, zoneAnchor({ ...ev, zone: ev.toZone ?? ev.zone ?? 0 }), {
+        // DuelView.kt:625-632 — el número del ataque directo va arriba, no
+        // sobre el monstruo propio (antes se dibujaba en la zona del atacante).
+        const numberAnchor: FxAnchor = direct
+          ? { kind: 'point', x: 528, y: victimSide === 1 ? 135 : 600 - 135 }
+          : targetAnchor;
+        ops.push(mk('text', ev, numberAnchor, {
           text: `-${dmg}`, color: '#ff3b30', alpha: numberIn, z: 14,
         }));
       }
       if (ev.destroyed && p >= explStart) {
         const f = Math.floor((p - explStart) / FX.BATTLE_EXPL_FRAME_MS);
         if (f >= 0 && f < FX.BATTLE_EXPL_FRAMES) {
-          ops.push(mk('sprite', ev, zoneAnchor({ ...ev, zone: ev.toZone ?? ev.zone ?? 0 }), {
+          ops.push(mk('sprite', ev, targetAnchor, {
             asset: `effect/expl${f + 1}.png`, w: 164, h: 164, alpha: 1, z: 13,
           }));
         }
@@ -324,19 +366,16 @@ function emit(tl: Timeline, age: number): FxDraw[] {
       ];
     }
     case 'PhaseBanner': {
-      return [
-        mk('text', ev, CENTRE, { text: ev.text ?? '', color: '#ffd700', alpha: 1, z: 20 }),
-        mk('rect', ev, CENTRE, { color: 'rgba(0,0,0,0.45)', w: 220, h: 60, alpha: 0.8, z: 19 }),
-      ];
+      // El original muestra SOLO el arte de fase (chrome/phase_*, dibujado por
+      // renderDuel a 1500ms). Este evento existe para sonar `battle_turn`;
+      // emitir un rect/texto acá duplicaba el banner ("BattleBattle Phase").
+      return [];
     }
     case 'TurnBanner': {
-      const palette = ['#5CDCE8', '#f66', '#ffd700', '#3E3EFF'];
-      const color = palette[Math.floor(p / FX.TURN_PALETTE_MS) % palette.length];
-      const flash = p < FX.TURN_FLASH_MS ? 1 : 0.75;
-      return [
-        mk('rect', ev, CENTRE, { color: '#3E3EFF', w: 300, h: 70, alpha: 0.55 * flash, z: 20 }),
-        mk('text', ev, CENTRE, { text: ev.text ?? '', color, alpha: flash, z: 21 }),
-      ];
+      // Audio-only: el original dibuja el rótulo "TURNO DEL SIGUIENTE JUGADOR"
+      // y la banda azul con TurnBannerPresenter (ui.ts), no un rect con el
+      // nombre del jugador. El evento se conserva para sonar `turn_change`.
+      return [];
     }
     case 'LpRoll': {
       const ticks = p > LpRoll.HOLD_MS ? Math.floor((p - LpRoll.HOLD_MS) / LpRoll.TICK_MS) : 0;

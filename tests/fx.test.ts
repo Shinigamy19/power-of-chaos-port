@@ -83,7 +83,7 @@ describe('T31 — FxSystem: contrato y cobertura de los 15 FX', () => {
     expect(FX.FLIP_FRAMES).toBe(9);
   });
 
-  it('cada clase emite draws en t=0 salvo Grave (no-op)', () => {
+  it('cada clase emite draws en t=0 salvo Grave y los banners (audio-only)', () => {
     for (const kind of FX_KINDS) {
       const fx = new FxSystem();
       fx.enqueue(SAMPLE[kind]);
@@ -91,6 +91,10 @@ describe('T31 — FxSystem: contrato y cobertura de los 15 FX', () => {
       if (kind === 'Grave') {
         expect(ops.length, kind).toBe(0);
         expect(fx.active, kind).toBe(false);
+      } else if (kind === 'PhaseBanner' || kind === 'TurnBanner') {
+        // El evento sigue vivo para el audio; el arte lo dibuja ui.ts.
+        expect(ops.length, kind).toBe(0);
+        expect(fx.active, kind).toBe(true);
       } else {
         expect(ops.length, kind).toBeGreaterThan(0);
         expect(fx.active, kind).toBe(true);
@@ -182,6 +186,18 @@ describe('T31 — cadencia de timelines', () => {
     expect(fx.advance(250).some((o) => o.asset?.includes('expl3'))).toBe(true);
   });
 
+  it('Battle directo: espada vuela al borde rival y el número no queda en la zona propia', () => {
+    const fx = new FxSystem();
+    fx.enqueue({ kind: 'Battle', side: 0, zone: 2, amount: 700, cardId: 1 });
+    const sword = fx.advance(200).find((o) => o.asset?.includes('atk_icon'))!;
+    expect(sword.dy).toBeLessThan(0); // sube desde la fila propia hacia la rival
+    expect(sword.rotation).toBeDefined();
+    const impact = fx.advance(300).find((o) => o.asset?.includes('atk_eff'))!;
+    expect(impact.anchor).toMatchObject({ kind: 'point', x: 512, y: 62 });
+    const number = fx.advance(150).find((o) => o.text === '-700')!;
+    expect(number.anchor).toMatchObject({ kind: 'point', x: 528, y: 135 });
+  });
+
   it('CardFlip: squash anclado abajo y cara al midpoint', () => {
     const fx = new FxSystem();
     fx.enqueue({ kind: 'CardFlip', side: 1, zone: 2 });
@@ -200,14 +216,16 @@ describe('T31 — cadencia de timelines', () => {
     expect(ops.some((o) => /pha_[br]_1\.png/.test(o.asset ?? ''))).toBe(true);
   });
 
-  it('PhaseBanner: solo emite si hay cambio real de fase', () => {
+  it('PhaseBanner: audio-only, sin arte duplicado sobre el banner de fase', () => {
     const same = new FxSystem();
     same.enqueue({ kind: 'PhaseBanner', phase: 2, prevPhase: 2, text: 'Main 1' });
     expect(same.advance(0)).toEqual([]);
 
+    // Un cambio real de fase mantiene el evento (para sonar battle_turn) pero
+    // NO emite pixeles: el arte chrome/phase_* lo dibuja renderDuel.
     const changed = new FxSystem();
     changed.enqueue({ kind: 'PhaseBanner', phase: 2, prevPhase: 1, text: 'Main 1' });
-    expect(changed.advance(0).length).toBeGreaterThan(0);
+    expect(changed.advance(0)).toEqual([]);
   });
 
   it('LpRoll FX: mantiene -N, luego cae 100 por tick hasta 0', () => {

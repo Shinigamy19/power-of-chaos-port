@@ -20,6 +20,7 @@ import { getCardArtAsset, getCardName, getCardDescription, lookupCard, gameKey, 
 import { TRUNK, trunkScroll, trunkThumbTop, trunkRowAt, trunkRowTop, trunkTopZoneItem, trunkMaxFirst } from './trunk.js';
 import { FxSystem, DUEL_FX_ASSETS, type FxDraw, type FxAnchor } from './fx.js';
 import { dealState } from './deal.js';
+import { TurnBannerPresenter, TURN } from './turn-banner.js';
 import { AudioPlayer } from './audio.js';
 import { coinFrame, coinTicks, COIN_TICK_MS, COIN_SOUND_TICK, type CoinOp } from './coin-fx.js';
 import { createStartScene, nextLine, sceneLayers, elapsedMs, shouldAdvance, TALK_PERIOD_MS, type StartScene } from './start.js';
@@ -73,6 +74,10 @@ const PILL_H = 90;
 const NOTICE_MS = 2200;
 const BANNER_CX = 407;
 const BANNER_CY = 290;
+// PhaseBannerPresenter.kt:17-18 — centro medido en 4 capturas del original
+// (caja asentada x393..656 / y278..320 en 800x600). Distinto del centro de FX.
+const PHASE_BANNER_CX = 525;
+const PHASE_BANNER_CY = 300;
 const LP_DIGIT_W = 22;
 const LP_DIGIT_H = 30;
 const LP_RIGHT = 222;
@@ -158,6 +163,8 @@ export interface UI {
   /** Última fase dibujada y cuándo cambió — banner con duración (PhaseBannerPresenter). */
   lastDuelPhase: string;
   phaseBannerAt: number;
+  /** Rótulo de cambio de turno + banda azul (TurnBannerPresenter). */
+  turnBanner: TurnBannerPresenter;
   rpsMsg: string;
   /** Estado del editor de deck exacto S4 (DeckEditorActivity). */
   deckCounts: Map<number, number>;
@@ -239,7 +246,7 @@ export function createUI(canvas: HTMLCanvasElement): UI {
     inspectedId: null, inspectedOwner: null, inspectedZone: null,
     images: new Map(), duelGame: null,
     menuGame: null, soonMsg: null, pressGlow: null,
-    rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsAt: 0, rpsHumanWins: false, rpsFirstPlayer: undefined, rpsMsg: '', blindsAt: 0, dealSounded: 0, lastDuelPhase: '', phaseBannerAt: 0, rpsCarousel: new RpsCarousel(), rpsHeldSlot: -1, rpsLitEye: -1, rpsChoiceFirst: true,
+    rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsAt: 0, rpsHumanWins: false, rpsFirstPlayer: undefined, rpsMsg: '', blindsAt: 0, dealSounded: 0, lastDuelPhase: '', phaseBannerAt: 0, turnBanner: new TurnBannerPresenter(), rpsCarousel: new RpsCarousel(), rpsHeldSlot: -1, rpsLitEye: -1, rpsChoiceFirst: true,
     deckCounts: new Map(), fusionCounts: new Map(), sideCounts: new Map(),
     deckCategory: 'TODAS', deckSideMode: false, deckPage: 0,
     deckAttr: null, deckAbc: true, deckSelected: null, deckDetail: null,
@@ -623,7 +630,28 @@ function drawPhaseBanner(ui: UI, game: Game, phase: string, ownTurn: boolean, al
     const h = SS(banner.naturalHeight);
     ui.ctx.save();
     ui.ctx.globalAlpha = alpha;
-    ui.ctx.drawImage(banner, SX(BANNER_CX) - w / 2, SY(BANNER_CY) - h / 2, w, h);
+    ui.ctx.drawImage(banner, SX(PHASE_BANNER_CX) - w / 2, SY(PHASE_BANNER_CY) - h / 2, w, h);
+    ui.ctx.restore();
+  }
+}
+
+/** Rótulo de cambio de turno + banda azul (DuelActivity.kt:845-867). */
+function drawTurnBanner(ui: UI): void {
+  const flash = ui.turnBanner.flashTick();
+  if (flash) {
+    const hex = `#${flash.color.toString(16).padStart(6, '0')}`;
+    ui.ctx.save();
+    ui.ctx.globalAlpha = Math.max(0, Math.min(1, flash.alpha));
+    ui.ctx.fillStyle = hex;
+    ui.ctx.fillRect(SX(150), SY(180), SX(650), SY(240));
+    ui.ctx.restore();
+  }
+  const word = ui.turnBanner.bannerTick();
+  if (word) {
+    const hex = `#${word.color.toString(16).padStart(6, '0')}`;
+    ui.ctx.save();
+    ui.ctx.globalAlpha = Math.max(0, Math.min(1, word.alpha));
+    centerText(ui.ctx, TURN.WORDMARK, SX(475), SY(366), hex, SS(34), true);
     ui.ctx.restore();
   }
 }
@@ -3369,6 +3397,7 @@ function renderDuel(ui: UI, duel: DuelState): void {
   drawPhaseBanner(ui, playerGame, duel.phase, ownTurn, bannerAlpha);
   // T31: banners de fase/turno tras el spine (z 19..21).
   drawFx(ui, duel, 19, 22);
+  drawTurnBanner(ui);
 
   // Hint contextual: enseña a avanzar de fase y a colocar cartas (UX del port).
   if (!duel.window && !ui.cardPopup && ownTurn && duelResult(duel) === 'ongoing') {
@@ -3459,7 +3488,11 @@ function renderDuel(ui: UI, duel: DuelState): void {
     if (deal) {
       if (i >= deal.ownLanded) {
         if (i !== deal.ownLanded || deal.ownFlight < 0) return;
-        y = r.y + (1 - deal.ownFlight) * (r.h + SS(40));
+        // La mano está recortada por el borde inferior: el vuelo debe cubrir
+        // sólo lo que falta para que la carta entre, no su altura completa
+        // (si no, aparece de golpe en los últimos 80ms como en Android SIN
+        // recorte; acá el canvas sí recorta la fila).
+        y = r.y + (1 - deal.ownFlight) * (SURFACE_HEIGHT - r.y);
       }
     }
     drawCardImage(ui, playerGame, c.id, r.x, y, r.w, r.h, true, selected, ui.hoveredCardId === c.id);
@@ -4131,6 +4164,7 @@ export function tickRps(ui: UI, now: number, dtMs = 16): void {
 /** Reinicia timelines y sink consumido al crear un duelo nuevo. */
 function resetDuelFx(ui: UI): void {
   ui.fx.reset();
+  ui.turnBanner.cancel();
   ui.fxDraws = [];
   ui.fxConsumed = 0;
   ui.noticeConsumed = 0;

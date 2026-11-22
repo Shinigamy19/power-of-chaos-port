@@ -51,6 +51,11 @@ if (typeof document !== 'undefined') {
       while (ui.fxConsumed < events.length) {
         const ev = events[ui.fxConsumed++];
         ui.fx.enqueue(ev);
+        if (ev.kind === 'TurnBanner') {
+          // Android: rótulo con ciclo de color + banda azul de transición.
+          ui.turnBanner.onTurnChanged();
+          ui.turnBanner.flash();
+        }
         // T3: reproduce el clip del original para este efecto (audio-clips.ts).
         if (ui.duelGame !== null) ui.audio.play(ev.kind, gameKey(ui.duelGame));
       }

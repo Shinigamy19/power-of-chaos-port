@@ -129,6 +129,10 @@ function step(cmd: string, args: unknown[] = []): CmdResult {
   let ok: unknown = null;
   switch (cmd) {
     case 'render': break;
+    // Observación del reparto: sitúa las blinds `ms` atrás en el tiempo.
+    case 'blinds': ui.blindsAt = performance.now() - n(0); break;
+    // Observación de FX: avanza el reloj del motor sin rAF.
+    case 'fx': ui.fxDraws = ui.fx.advance(n(0)); break;
     case 'phase': ok = d ? nextPhase(d) : null; break;
     case 'endTurn': ok = d ? endTurn(d) : null; break;
     case 'battle': ok = d ? enterBattle(d) : null; break;
