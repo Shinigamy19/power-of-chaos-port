@@ -2877,6 +2877,7 @@ export type CardAction =
   | { type: 'activateAt'; cardId: number; choice: number }
   | { type: 'setST'; cardId: number }
   | { type: 'effect'; cardId: number }
+  | { type: 'effectAt'; cardId: number; choice: number }
   | { type: 'changePos'; cardId: number }
   | { type: 'changePosAt'; cardId: number; choice: number }
   | { type: 'activateSet'; cardId: number }
@@ -2894,6 +2895,8 @@ export interface CardPopupState {
 
 /** Espíritus (duel.ts:3608 — SPIRIT_ATTRIBUTES no está exportado): 1517 Water, 1519 Wind. */
 const SPIRIT_ATTRS: Record<number, number> = { 1517: 3, 1519: 6 };
+/** Coin cards that ask for a call: Time Wizard 15, Goddess of Whim 428. */
+const COIN_CALL_IDS = new Set([15, 428]);
 /** Gamble (duel.ts:2089-2099): 1303 se activa solo con el reparto de manos del reference. */
 const GAMBLE_ID = 1303;
 
@@ -3077,7 +3080,16 @@ export function cardActions(duel: DuelState | null, human: Game | null, ctx: Car
         rows.push({ label: 'Cambiar', action: { type: 'changePos', cardId: card.id } });
       }
     }
-    if (monsterEffectAllowedNow(duel, human, card)) rows.push({ label: 'Activar', action: { type: 'effect', cardId: card.id } });
+    if (monsterEffectAllowedNow(duel, human, card)) {
+      if (COIN_CALL_IDS.has(card.id)) {
+        // Time Wizard / Goddess of Whim: the player calls the coin (choice 1 Heads, 2 Tails),
+        // as Android's CoinPresenter does; Barrel Dragon tosses with no call.
+        rows.push({ label: 'Activar: Cara', action: { type: 'effectAt', cardId: card.id, choice: 1 } });
+        rows.push({ label: 'Activar: Cruz', action: { type: 'effectAt', cardId: card.id, choice: 2 } });
+      } else {
+        rows.push({ label: 'Activar', action: { type: 'effect', cardId: card.id } });
+      }
+    }
     return rows;
   }
   // Fila S/T propia fuera de ventana: solo la continua seteada se activa ya
@@ -3159,6 +3171,7 @@ function applyCardAction(ui: UI, action: CardAction): void {
     case 'activateAt': activateHandSpell(duel, human, action.cardId, action.choice); break; // target elegido (filtros +8)
     case 'setST': setSpellTrap(duel, human, action.cardId); break;
     case 'effect': activateMonsterEffect(duel, human, action.cardId, 0); break;
+    case 'effectAt': activateMonsterEffect(duel, human, action.cardId, action.choice); break;
     case 'changePos': changeBattlePosition(duel, human, action.cardId); break;
     case 'changePosAt': changeBattlePosition(duel, human, action.cardId, action.choice); break; // flip target elegido
     case 'activateSet': activateContinuousTrap(duel, human, action.cardId); break;

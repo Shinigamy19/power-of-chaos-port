@@ -4,7 +4,7 @@ import {
   type CardAction, type CardPopupContext, type CardPopupState,
 } from '../src/ui';
 import {
-  newDuel, endTurn, setSpellTrap, normalSummon, activateHandSpell, fusionOptions,
+  newDuel, endTurn, setSpellTrap, normalSummon, activateHandSpell, fusionOptions, activateMonsterEffect, forceCoinResults,
   type CardInstance, type Phase,
 } from '../src/duel';
 import { Game } from '../src/catalog';
@@ -212,5 +212,30 @@ describe('T38 card action popup (pure action model)', () => {
     expect(targetRows.length).toBe(2);
     expect(targetRows.map((r) => (r.action as { choice: number }).choice)).toEqual([1, 2]);
     expect(rows.some((r) => r.action.type === 'activate')).toBe(false); // sin fila única
+  });
+});
+
+describe('coin cards ask for a call', () => {
+  it('Time Wizard offers Cara / Cruz rows that carry the engine choice 1 / 2', () => {
+    const { d } = mainDuel({ field: [fieldCard(15, Game.Yugi)] });
+    const rows = cardActions(d, Game.Yugi, { kind: 'field', zone: 0 }).filter((r) => r.label !== 'Cambiar');
+    expect(rows.map((r) => r.label)).toEqual(['Activar: Cara', 'Activar: Cruz']);
+    expect(rows.map((r) => r.action)).toEqual([
+      { type: 'effectAt', cardId: 15, choice: 1 },
+      { type: 'effectAt', cardId: 15, choice: 2 },
+    ]);
+  });
+
+  it('Barrel Dragon keeps a single Activar row (no call)', () => {
+    const { d } = mainDuel({ field: [fieldCard(742, Game.Yugi)] });
+    const rows = cardActions(d, Game.Yugi, { kind: 'field', zone: 0 }).filter((r) => r.label !== 'Cambiar');
+    expect(rows.map((r) => r.label)).toEqual(['Activar']);
+  });
+
+  it('the Cara call reaches the engine: a Heads toss logs the call as right', () => {
+    const { d } = mainDuel({ field: [fieldCard(15, Game.Yugi)] });
+    forceCoinResults(d, [0]);
+    expect(activateMonsterEffect(d, Game.Yugi, 15, 1)).toBe(true);
+    expect(d.log.some((l) => l.includes('Heads') && l.includes('call was right'))).toBe(true);
   });
 });
