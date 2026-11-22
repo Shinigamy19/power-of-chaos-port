@@ -18,7 +18,7 @@ import { isFieldSpell } from './terrain.js';
 import { Game } from './catalog.js';
 import { getCardArtAsset, getCardName, getCardDescription, lookupCard, gameKey, allCards, loadSavedDeck, loadOptions, saveOptions, saveDeck, loadCollection, addToCollection, getRewardPool, type GameOptions, poolMaskById, gameBit, editorMaps, type EditorMaps, loadWorkingDeck, loadCollectionMap, saveCollectionMap, topUpCollection, saveWorkingDeck, decodeImportedDeck, encodeExportDeck, starterDeck, deckPlanNotice, getLastDeckNotice, getCpuDecks } from './content.js';
 import { TRUNK, trunkScroll, trunkThumbTop, trunkRowAt, trunkRowTop, trunkTopZoneItem, trunkMaxFirst } from './trunk.js';
-import { FxSystem, type FxDraw, type FxAnchor } from './fx.js';
+import { FxSystem, DUEL_FX_ASSETS, type FxDraw, type FxAnchor } from './fx.js';
 import { AudioPlayer } from './audio.js';
 import { coinFrame, coinTicks, COIN_TICK_MS, COIN_SOUND_TICK, type CoinOp } from './coin-fx.js';
 import { createStartScene, nextLine, sceneLayers, elapsedMs, shouldAdvance, TALK_PERIOD_MS, type StartScene } from './start.js';
@@ -353,6 +353,9 @@ function preloadImages(ui: UI): void {
       loadImage(ui, assetPath(key, `chrome/phasebtn_b_${code}.png`));
       loadImage(ui, assetPath(key, `chrome/phasebtn_r_${code}.png`));
     }
+    // Los sprites de efecto se piden lazy en el primer FX; precargarlos evita
+    // que el primer summon/ataque muestre el rectángulo de fallback.
+    for (const rel of DUEL_FX_ASSETS) loadImage(ui, assetPath(key, `fx/${rel}`));
   }
 }
 

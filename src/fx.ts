@@ -15,6 +15,26 @@ export const FX_KINDS: readonly FxKind[] = [
   'TurnBanner', 'LpRoll', 'Grave',
 ] as const;
 
+/**
+ * Sprites que `emit()` puede pedir durante un duelo. Se precargan al arrancar
+ * para que el primer efecto dibuje el arte original en vez del rectángulo de
+ * fallback mientras la imagen se descarga. Los FX sin arte en los bundles
+ * extraídos (Flip, CutIn) mantienen su fallback de rectángulo.
+ */
+export const DUEL_FX_ASSETS: readonly string[] = [
+  'effect/kouka_ue_y.png', 'effect/kouka_ue_b.png',
+  'effect/kouka_sita_y.png', 'effect/kouka_sita_b.png',
+  'effect/eff_set_y.png', 'effect/eff_set_b.png',
+  'effect/eff_star0_y.png', 'effect/eff_star0_b.png',
+  'effect/eff_star1_y.png', 'effect/eff_star1_b.png',
+  ...[1, 2, 3, 4, 5].map((n) => `effect/deck_shuf${n}.png`),
+  'effect/deck_shuf_waku_i.png',
+  ...[1, 2, 3, 4].flatMap((n) => [`effect/sp_sum_a${n}.png`, `effect/sp_sum_d${n}.png`]),
+  'effect/eff_rainbow.png',
+  'effect/atk_icon.png', 'effect/atk_eff.png',
+  ...[1, 2, 3, 4, 5, 6, 7].map((n) => `effect/expl${n}.png`),
+];
+
 export type FxPolicy = 'single' | 'perZone' | 'cutIn' | 'victory' | 'noop';
 
 /** Política de cola por clase, portada de la semántica de los presenters. */
