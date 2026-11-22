@@ -1,7 +1,7 @@
 // Punto de entrada del port web — conecta UI con el motor de duelo.
 // Solo se ejecuta en contexto de navegador (document definido).
 // Superficie disjunta de power-of-chaos-android/ y feat/fusion-deck.
-import { createUI, render, handleClick, handleHover, handleKey, maybeAwardReward, maybeAutoSaveReplay, tickStart, tickRps, deckGestureDown, deckGestureMove, deckGestureUp, deckWheel, handleDeckLongPress } from './ui.js';
+import { createUI, render, handleClick, handleHover, handleKey, maybeAwardReward, maybeAutoSaveReplay, tickNotices, tickStart, tickRps, deckGestureDown, deckGestureMove, deckGestureUp, deckWheel, handleDeckLongPress } from './ui.js';
 import { duelResult, applyAIAction, setAiLevelProvider, setAiHumanSeat } from './duel.js';
 import { loadOptions, gameKey } from './content.js';
 import { holdAfterFx, RIVAL_TURN_OPEN_MS, RIVAL_TURN_END_MS } from './rival-pacing.js';
@@ -34,6 +34,7 @@ if (typeof document !== 'undefined') {
     lastFrameAt = now;
     maybeAwardReward(ui);
     maybeAutoSaveReplay(ui);
+    tickNotices(ui, now);
     tickStart(ui, now);
     tickRps(ui, now, dtMs);
     {

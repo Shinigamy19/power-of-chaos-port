@@ -188,6 +188,8 @@ export interface DuelState {
   skipNextTurn: Record<number, boolean>;
   /** Cola de resultados de moneda forzados (force_coin_results, duel.hpp:464). */
   forcedCoins?: number[];
+  /** Player-facing messages (Android's original-dialog texts); the UI drains them like fxEvents. */
+  notices?: string[];
   /** Ataque pendiente cancelado por trampa (Magic Cylinder, T23). */
   pendingAttackCancelled?: boolean;
   /**
@@ -699,6 +701,13 @@ function checkLifePoints(state: DuelState, game: Game): void {
  * anota el resultado y si la llamada acertó (zone = result + 2 cuando
  * call >= 0 y coincide, duel.cpp:2270-2271).
  */
+/** CoinPresenter.message wording: one toss with a call gets a verdict, otherwise the faces are listed. */
+export function coinNotice(results: number[], call: number): string {
+  const face = (r: number) => (r === 0 ? 'Cara' : 'Cruz');
+  if (call < 0 || results.length !== 1) return `Resultado: ${results.map(face).join(', ')}`;
+  return `Salió ${face(results[0])}. ${results[0] === call ? '¡Acertaste!' : 'Fallaste.'}`;
+}
+
 function tossCoin(state: DuelState, owner: Game, sourceId: number, call: number): number {
   const forced = state.forcedCoins;
   const result = forced && forced.length > 0 ? (forced.shift()! & 1) : Math.floor(Math.random() * 2);
@@ -1442,7 +1451,13 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
           // Barrel Dragon: tres lanzamientos SIN llamada; 2 Caras destruyen
           // el monstruo rival más fuerte (empates → zona más baja, duel.cpp:1842-1857).
           let heads = 0;
-          for (let i = 0; i < 3; i++) if (tossCoin(state, owner, sourceId, -1) === 0) heads++;
+          const tosses: number[] = [];
+          for (let i = 0; i < 3; i++) {
+            const r = tossCoin(state, owner, sourceId, -1);
+            tosses.push(r);
+            if (r === 0) heads++;
+          }
+          (state.notices ??= []).push(coinNotice(tosses, -1));
           if (heads >= 2) {
             const oppP = playerOf(state, oppGame)!;
             const best = strongestIndex(oppP);
@@ -1453,7 +1468,9 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         // Time Wizard / Goddess of Whim: el jugador elige la llamada.
         let call = choice - 1;
         if (call < 0) call = Math.floor(Math.random() * 2); // auto (duel.cpp:1861-1864)
-        const right = tossCoin(state, owner, sourceId, call) === call;
+        const toss = tossCoin(state, owner, sourceId, call);
+        const right = toss === call;
+        (state.notices ??= []).push(coinNotice([toss], call));
         if (o.param === 1) {
           if (right) {
             // Acierto: mueren TODOS los monstruos rivales (duel.cpp:1867-1870).

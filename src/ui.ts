@@ -67,6 +67,8 @@ const PILL_TOP = 49;
 const PILL_STEP = 82;
 const PILL_W = 40;
 const PILL_H = 90;
+/** How long a notice stays up (the original dialog waits for a tap; the port times out). */
+const NOTICE_MS = 2200;
 const BANNER_CX = 407;
 const BANNER_CY = 290;
 const LP_DIGIT_W = 22;
@@ -201,6 +203,9 @@ export interface UI {
   fxDraws: FxDraw[];
   /** T31: índice de fxEvents ya enviados a fx (drain incremental en main.ts). */
   fxConsumed: number;
+  /** Index into duel.notices already shown, and the message on screen. */
+  noticeConsumed: number;
+  notice: { text: string; at: number } | null;
   /** T33: escena de discurso previa al RPS (null fuera de esa pantalla). */
   start: StartScene | null;
   /** T3: reproductor de audio (wavs del original); la primera interacción lo desbloquea. */
@@ -244,6 +249,8 @@ export function createUI(canvas: HTMLCanvasElement): UI {
     fx: new FxSystem(),
     fxDraws: [],
     fxConsumed: 0,
+    noticeConsumed: 0,
+    notice: null,
     start: null,
     audio: new AudioPlayer(),
     replayList: [],
@@ -3355,6 +3362,16 @@ function renderDuel(ui: UI, duel: DuelState): void {
     drawCardPopup(ui, ui.cardPopup);
   }
 
+  // Player-facing notice (coin result): a centred message box for NOTICE_MS.
+  if (ui.notice) {
+    if (performance.now() - ui.notice.at > NOTICE_MS) ui.notice = null;
+    else {
+      drawRect(ctx, SX(200), SY(250), SX(400), SY(100), 'rgba(26,26,58,0.95)', true);
+      drawRect(ctx, SX(200), SY(250), SX(400), SY(100), '#d4af37', false, 3);
+      centerText(ctx, ui.notice.text, SX(400), SY(306), '#ffd700', SS(20), true);
+    }
+  }
+
   // Prompt de ventana del humano (T30): encima del tablero, bajo el overlay
   // de resultado. Las líneas "window open/activate/decline" ya las escribe el
   // motor en duel.log (T23): este prompt no duplica el registro.
@@ -3980,6 +3997,8 @@ function resetDuelFx(ui: UI): void {
   ui.fx.reset();
   ui.fxDraws = [];
   ui.fxConsumed = 0;
+  ui.noticeConsumed = 0;
+  ui.notice = null;
 }
 
 export function startDuel(ui: UI, gameId: Game, first?: Game): void {
@@ -4007,6 +4026,14 @@ export function startDuel(ui: UI, gameId: Game, first?: Game): void {
 }
 
 /** Al terminar el duelo (victoria), suma una carta del pool a la colección. */
+/** Shows the next unseen duel notice; call once per frame. */
+export function tickNotices(ui: UI, now: number): void {
+  const list = ui.duel?.notices;
+  if (!list || ui.noticeConsumed >= list.length) return;
+  ui.notice = { text: list[list.length - 1], at: now };
+  ui.noticeConsumed = list.length;
+}
+
 export function maybeAwardReward(ui: UI): void {
   const duel = ui.duel;
   if (!duel || ui.awarded || ui.screen !== 'duel') return;

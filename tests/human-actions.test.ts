@@ -4,7 +4,7 @@ import {
   type CardAction, type CardPopupContext, type CardPopupState,
 } from '../src/ui';
 import {
-  newDuel, endTurn, setSpellTrap, normalSummon, activateHandSpell, fusionOptions, activateMonsterEffect, forceCoinResults,
+  newDuel, endTurn, setSpellTrap, normalSummon, activateHandSpell, fusionOptions, activateMonsterEffect, forceCoinResults, coinNotice,
   type CardInstance, type Phase,
 } from '../src/duel';
 import { Game } from '../src/catalog';
@@ -237,5 +237,20 @@ describe('coin cards ask for a call', () => {
     forceCoinResults(d, [0]);
     expect(activateMonsterEffect(d, Game.Yugi, 15, 1)).toBe(true);
     expect(d.log.some((l) => l.includes('Heads') && l.includes('call was right'))).toBe(true);
+  });
+});
+
+describe('coin notices (CoinPresenter wording)', () => {
+  it('a called toss gets a verdict, Barrel Dragon lists the faces', () => {
+    expect(coinNotice([0], 0)).toBe('Salió Cara. ¡Acertaste!');
+    expect(coinNotice([1], 0)).toBe('Salió Cruz. Fallaste.');
+    expect(coinNotice([0, 1, 0], -1)).toBe('Resultado: Cara, Cruz, Cara');
+  });
+
+  it('the engine queues the notice for the activation', () => {
+    const { d } = mainDuel({ field: [fieldCard(15, Game.Yugi)] });
+    forceCoinResults(d, [1]);
+    activateMonsterEffect(d, Game.Yugi, 15, 1);
+    expect(d.notices).toEqual(['Salió Cruz. Fallaste.']);
   });
 });
