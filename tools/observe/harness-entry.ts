@@ -105,6 +105,16 @@ function step(cmd: string, args: unknown[] = []): CmdResult {
     case 'endTurn': ok = d ? endTurn(d) : null; break;
     case 'battle': ok = d ? enterBattle(d) : null; break;
     case 'main2': ok = d ? enterMain2(d) : null; break;
+    case 'hand': {
+      const p = d?.players.get(human);
+      if (p) p.hand.push({ id: n(0), owner: human, zone: 'hand', position: 'attack', faceUp: true, summoningSick: true, attacked: false });
+      break;
+    }
+    case 'clearHand': {
+      const p = d?.players.get(human);
+      if (p) p.hand.length = 0;
+      break;
+    }
     case 'summon': ok = d ? normalSummon(d, human, n(0), (args[1] as 'attack' | 'defense') ?? 'attack') : null; break;
     case 'set': ok = d ? setMonster(d, human, n(0)) : null; break;
     case 'setST': ok = d ? setSpellTrap(d, human, n(0)) : null; break;
@@ -162,6 +172,35 @@ function compare(mode: 'side' | 'blend' = 'side'): string {
   return compareCanvas.toDataURL('image/jpeg', 0.7);
 }
 
+// --- guion de escenarios ---------------------------------------------------
+// Cada paso ejecuta comandos sobre el duelo real y empareja un frame original
+// capturado del demo (ver odd/tasks/observation-harness.md L3).
+type ScenarioStep = { label: string; cmds: Array<[string, ...unknown[]]>; original?: string };
+
+const SCENARIOS: Record<string, ScenarioStep[]> = {
+  // t=40s del demo: Neo the Magic Swordsman (id 171) recién invocado.
+  summon: [
+    { label: 'neo-invocado', cmds: [['clearHand'], ['hand', 171], ['summon', 171]], original: 'field-summon' },
+  ],
+  // t=60s: Neo + Dragon Zombie (id 280) en campo (turnos distintos).
+  field: [
+    { label: 'neo-invocado', cmds: [['clearHand'], ['hand', 171], ['summon', 171]], original: 'field-summon' },
+    { label: 'dragon-zombie', cmds: [['endTurn'], ['endTurn'], ['clearHand'], ['hand', 280], ['summon', 280]], original: 'field-attack' },
+  ],
+  // Secuencia de ataque directo a partir del campo anterior.
+  attack: [
+    { label: 'neo-invocado', cmds: [['clearHand'], ['hand', 171], ['summon', 171]], original: 'field-summon' },
+    { label: 'dragon-zombie', cmds: [['endTurn'], ['endTurn'], ['clearHand'], ['hand', 280], ['summon', 280]], original: 'field-attack' },
+    { label: 'fase-batalla', cmds: [['battle']] },
+    { label: 'ataque-directo', cmds: [['attack', 171]] },
+  ],
+  turn: [
+    { label: 'cambio-de-turno', cmds: [['endTurn']], original: 'field-turn' },
+  ],
+};
+
+let scenarioCaps: string[] = [];
+
 // --- public API ------------------------------------------------------------
 
 const H = {
@@ -211,6 +250,44 @@ const H = {
     const parts: string[] = [];
     for (let i = 0; i < b.length; i += size) parts.push(b.slice(i, i + size));
     return { kind, len: b.length, parts };
+  },
+
+  /** Ejecuta un escenario guionado y guarda un side-by-side por paso. */
+  async runScenario(name: string): Promise<Record<string, unknown>> {
+    const steps = SCENARIOS[name];
+    if (!steps) return { error: `unknown scenario ${name}`, available: Object.keys(SCENARIOS) };
+    await H.boot(0);
+    scenarioCaps = [];
+    const results: Array<Record<string, unknown>> = [];
+    for (const s of steps) {
+      let last: Record<string, unknown> = {};
+      for (const [cmd, ...args] of s.cmds) last = step(cmd, args);
+      if (s.original) await loadOriginal(s.original);
+      compare('side');
+      scenarioCaps.push(compareCanvas.toDataURL('image/jpeg', 0.55));
+      results.push({ label: s.label, original: s.original ?? null, phase: last.phase, ok: last.ok });
+    }
+    return { scenario: name, steps: results, captures: scenarioCaps.length };
+  },
+
+  /** Devuelve un capture de escenario en chunks (índice 0..n-1). */
+  async scenarioCapture(index: number, size = 75000): Promise<Record<string, unknown>> {
+    const data = scenarioCaps[index];
+    if (!data) return { error: `no capture ${index}`, count: scenarioCaps.length };
+    // Reescalamos el capture GUARDADO del paso a 1280x360 para que el base64
+    // quepa en un evaluate (el compareCanvas ya avanzó al último paso).
+    const img = new Image();
+    img.src = data;
+    await img.decode();
+    const tmp = document.createElement('canvas');
+    tmp.width = 1280; tmp.height = 360;
+    const c = tmp.getContext('2d')!;
+    c.imageSmoothingEnabled = false;
+    c.drawImage(img, 0, 0, 1280, 360);
+    const b = tmp.toDataURL('image/jpeg', 0.6).split(',')[1];
+    const parts: string[] = [];
+    for (let i = 0; i < b.length; i += size) parts.push(b.slice(i, i + size));
+    return { index, len: b.length, parts };
   },
 };
 
