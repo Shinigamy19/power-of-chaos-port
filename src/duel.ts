@@ -190,6 +190,8 @@ export interface DuelState {
   forcedCoins?: number[];
   /** Player-facing messages (Android's original-dialog texts); the UI drains them like fxEvents. */
   notices?: string[];
+  /** Coin tosses to animate (the exe's coin effect); consumed by the UI in order. */
+  coinFx?: CoinToss[];
   /** Ataque pendiente cancelado por trampa (Magic Cylinder, T23). */
   pendingAttackCancelled?: boolean;
   /**
@@ -701,6 +703,17 @@ function checkLifePoints(state: DuelState, game: Game): void {
  * anota el resultado y si la llamada acertó (zone = result + 2 cuando
  * call >= 0 y coincide, duel.cpp:2270-2271).
  */
+/** One coin toss for the coin effect: where it starts and what each coin landed on. */
+export interface CoinToss {
+  game: Game;
+  /** Monster zone of the card that tossed. */
+  zone: number;
+  /** One entry per coin, true = Heads. */
+  faces: boolean[];
+  /** The call (true = Heads); Barrel Dragon has none, its good outcome is Heads. */
+  calledHeads: boolean;
+}
+
 /** CoinPresenter.message wording: one toss with a call gets a verdict, otherwise the faces are listed. */
 export function coinNotice(results: number[], call: number): string {
   const face = (r: number) => (r === 0 ? 'Cara' : 'Cruz');
@@ -1457,6 +1470,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
             tosses.push(r);
             if (r === 0) heads++;
           }
+          (state.coinFx ??= []).push({ game: owner, zone: idx, faces: tosses.map((r) => r === 0), calledHeads: true });
           (state.notices ??= []).push(coinNotice(tosses, -1));
           if (heads >= 2) {
             const oppP = playerOf(state, oppGame)!;
@@ -1470,6 +1484,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         if (call < 0) call = Math.floor(Math.random() * 2); // auto (duel.cpp:1861-1864)
         const toss = tossCoin(state, owner, sourceId, call);
         const right = toss === call;
+        (state.coinFx ??= []).push({ game: owner, zone: idx, faces: [toss === 0], calledHeads: call === 0 });
         (state.notices ??= []).push(coinNotice([toss], call));
         if (o.param === 1) {
           if (right) {

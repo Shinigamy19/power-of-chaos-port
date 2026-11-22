@@ -138,9 +138,13 @@ export class AudioPlayer {
 
   /** Reproduce el clip correspondiente a un FxKind. No-op si mute/sin contexto. */
   play(kind: FxKind, gameKey: string, opts: SelectOpts = {}): void {
-    if (this.muted) return;
     const name = selectClip(kind, opts);
-    if (!name) return;
+    if (name) this.playClip(name, gameKey);
+  }
+
+  /** Reproduce un clip por nombre (cues sin FxKind, p. ej. `coin`). No-op si mute/sin contexto. */
+  playClip(name: string, gameKey: string): void {
+    if (this.muted) return;
     if (!this.ctx) return; // aún no desbloqueado por un gesto
     const ctx = this.ctx;
     void this.loadClip(gameKey, name).then((buf) => {

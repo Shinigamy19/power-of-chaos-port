@@ -20,6 +20,7 @@ import { getCardArtAsset, getCardName, getCardDescription, lookupCard, gameKey, 
 import { TRUNK, trunkScroll, trunkThumbTop, trunkRowAt, trunkRowTop, trunkTopZoneItem, trunkMaxFirst } from './trunk.js';
 import { FxSystem, type FxDraw, type FxAnchor } from './fx.js';
 import { AudioPlayer } from './audio.js';
+import { coinFrame, coinTicks, COIN_TICK_MS, COIN_SOUND_TICK, type CoinOp } from './coin-fx.js';
 import { createStartScene, nextLine, sceneLayers, elapsedMs, shouldAdvance, TALK_PERIOD_MS, type StartScene } from './start.js';
 import { RpsCarousel, backgroundTiles, HAND_BASE, HAND_SLOTS, EYE_SLOTS, LABEL_SLOT, AI_REVEAL, PLAYER_REVEAL, REVEAL_PANEL, WIN_BANNER, FIRST_CHOICE, SECOND_CHOICE, type Hand } from './rps.js';
 import { DeckEditorPresenter, DeckValidator, DeckStore, DeckBytes, browserStorage, type DeckCategory, type DeckModel, type DetailRow, type LoadResult } from './deck.js';
@@ -205,6 +206,9 @@ export interface UI {
   fxConsumed: number;
   /** Index into duel.notices already shown, and the message on screen. */
   noticeConsumed: number;
+  /** Index into duel.coinFx already started, and the toss on screen (the exe's coin effect). */
+  coinConsumed: number;
+  coin: { start: number; from: { x: number; y: number }; faces: boolean[]; calledHeads: boolean; sound: boolean } | null;
   notice: { text: string; at: number } | null;
   /** T33: escena de discurso previa al RPS (null fuera de esa pantalla). */
   start: StartScene | null;
@@ -250,6 +254,8 @@ export function createUI(canvas: HTMLCanvasElement): UI {
     fxDraws: [],
     fxConsumed: 0,
     noticeConsumed: 0,
+    coinConsumed: 0,
+    coin: null,
     notice: null,
     start: null,
     audio: new AudioPlayer(),
@@ -639,6 +645,81 @@ function fxImage(ui: UI, game: Game, rel: string): HTMLImageElement | null {
   const path = assetPath(gameKey(game), `fx/${rel}`);
   loadImage(ui, path);
   return getImage(ui, game, `fx/${rel}`);
+}
+
+// --- Coin toss effect (coin-fx.ts, decoded from the exe's draw routine) -----------------------------
+
+const COIN_SHEETS: Readonly<Record<'rot' | 'sha' | 'rip' | 'kir', { file: string; frame: number }>> = {
+  rot: { file: 'coin_rotate', frame: 40 },
+  sha: { file: 'coin_sha', frame: 42 },
+  rip: { file: 'coin_ripple', frame: 64 },
+  kir: { file: 'coin_kirari', frame: 14 },
+};
+const coinMasks = new Map<string, HTMLCanvasElement>();
+
+/** coin_mask.bmp is a blue disc on black: its blue channel becomes the alpha of the glint's clip. */
+function coinMask(ui: UI, game: Game): HTMLCanvasElement | null {
+  const key = gameKey(game);
+  const cached = coinMasks.get(key);
+  if (cached) return cached;
+  const img = fxImage(ui, game, 'effect/coin_mask.png');
+  if (!img || !img.complete || img.naturalWidth === 0) return null;
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  const g = c.getContext('2d');
+  if (!g) return null;
+  g.drawImage(img, 0, 0);
+  const px = g.getImageData(0, 0, c.width, c.height);
+  for (let i = 0; i < px.data.length; i += 4) px.data[i + 3] = px.data[i + 2] > 128 ? 255 : 0;
+  g.putImageData(px, 0, 0);
+  coinMasks.set(key, c);
+  return c;
+}
+
+/** The coin on screen: every blit of the current tick, over the field and under the result message. */
+function drawCoin(ui: UI, game: Game): void {
+  const coin = ui.coin;
+  if (!coin) return;
+  const tick = Math.floor((performance.now() - coin.start) / COIN_TICK_MS);
+  const ops = coinFrame(tick, coin.from, { x: BANNER_CX, y: BANNER_CY }, coin.faces, coin.calledHeads);
+  const { ctx } = ui;
+  for (const op of ops) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, op.alpha));
+    drawCoinOp(ui, game, op);
+    ctx.restore();
+  }
+}
+
+function drawCoinOp(ui: UI, game: Game, op: CoinOp): void {
+  const { ctx } = ui;
+  const dx = SX(op.x);
+  const dy = SY(op.y);
+  const dw = SS(op.w);
+  const dh = SS(op.h);
+  if (op.sprite === 'glint') {
+    // coin_ref (a diagonal white band) slides across the coin, clipped to the coin disc and added to it.
+    const ref = fxImage(ui, game, 'effect/coin_ref.png');
+    const mask = coinMask(ui, game);
+    if (!ref || !mask) return;
+    const buf = document.createElement('canvas');
+    buf.width = op.w;
+    buf.height = op.h;
+    const g = buf.getContext('2d');
+    if (!g) return;
+    g.drawImage(ref, op.frame, 0);
+    g.globalCompositeOperation = 'destination-in';
+    g.drawImage(mask, 0, 0);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.drawImage(buf, dx, dy, dw, dh);
+    return;
+  }
+  const sheet = COIN_SHEETS[op.sprite];
+  const img = fxImage(ui, game, `effect/${sheet.file}.png`);
+  if (!img) return;
+  const sw = op.sprite === 'rip' ? img.naturalWidth : sheet.frame;
+  ctx.drawImage(img, op.frame * sw, 0, sw, img.naturalHeight, dx, dy, dw, dh);
 }
 
 /**
@@ -3362,6 +3443,9 @@ function renderDuel(ui: UI, duel: DuelState): void {
     drawCardPopup(ui, ui.cardPopup);
   }
 
+  // Coin toss effect (the exe's coin effect), above the field and under the result message.
+  drawCoin(ui, ui.duelGame ?? duel.turnPlayer);
+
   // Player-facing notice (coin result): a centred message box for NOTICE_MS.
   if (ui.notice) {
     if (performance.now() - ui.notice.at > NOTICE_MS) ui.notice = null;
@@ -3999,6 +4083,8 @@ function resetDuelFx(ui: UI): void {
   ui.fxConsumed = 0;
   ui.noticeConsumed = 0;
   ui.notice = null;
+  ui.coinConsumed = 0;
+  ui.coin = null;
 }
 
 export function startDuel(ui: UI, gameId: Game, first?: Game): void {
@@ -4026,10 +4112,37 @@ export function startDuel(ui: UI, gameId: Game, first?: Game): void {
 }
 
 /** Al terminar el duelo (victoria), suma una carta del pool a la colección. */
+/** Starts the next queued coin toss and plays its sound when the coin leaves the card; call once per frame. */
+function tickCoin(ui: UI, now: number): void {
+  const coin = ui.coin;
+  if (coin) {
+    const tick = Math.floor((now - coin.start) / COIN_TICK_MS);
+    if (!coin.sound && tick >= COIN_SOUND_TICK && ui.duelGame !== null) {
+      coin.sound = true;
+      ui.audio.playClip('coin', gameKey(ui.duelGame));
+    }
+    if (tick < coinTicks(coin.faces.length)) return;
+    ui.coin = null;
+  }
+  const list = ui.duel?.coinFx;
+  if (!list || ui.coinConsumed >= list.length) return;
+  const toss = list[ui.coinConsumed++];
+  const side = toss.game === ui.duelGame ? 0 : 1;
+  const row = side === 1 ? OPP_MON_TOP : MY_MON_TOP;
+  ui.coin = {
+    start: now,
+    from: { x: ZONE_X0 + toss.zone * ZONE_W + ZONE_W / 2, y: row + ZONE_H / 2 },
+    faces: toss.faces,
+    calledHeads: toss.calledHeads,
+    sound: false,
+  };
+}
+
 /** Shows the next unseen duel notice; call once per frame. */
 export function tickNotices(ui: UI, now: number): void {
+  tickCoin(ui, now);
   const list = ui.duel?.notices;
-  if (!list || ui.noticeConsumed >= list.length) return;
+  if (!list || ui.noticeConsumed >= list.length || ui.coin) return; // the message waits for the coin to land
   ui.notice = { text: list[list.length - 1], at: now };
   ui.noticeConsumed = list.length;
 }

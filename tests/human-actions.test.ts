@@ -253,4 +253,11 @@ describe('coin notices (CoinPresenter wording)', () => {
     activateMonsterEffect(d, Game.Yugi, 15, 1);
     expect(d.notices).toEqual(['Salió Cruz. Fallaste.']);
   });
+
+  it('the engine queues the coin effect with the zone, the landed faces and the call', () => {
+    const { d } = mainDuel({ field: [fieldCard(15, Game.Yugi)] });
+    forceCoinResults(d, [1]);
+    activateMonsterEffect(d, Game.Yugi, 15, 1); // called Heads, landed Tails
+    expect(d.coinFx).toEqual([{ game: Game.Yugi, zone: 0, faces: [false], calledHeads: true }]);
+  });
 });
