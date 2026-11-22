@@ -31,6 +31,18 @@ function pushNewFx(): void {
   ui.fxDraws = ui.fx.advance(16);
 }
 
+/**
+ * Lleva el motor FX a estado estacionario sin rAF: un salto de tiempo grande
+ * expira todas las timelines. Se repite por si se promueve un CutIn pendiente
+ * (la promoción crea una timeline nueva con startMs = tiempo actual).
+ */
+function settleFxNow(): void {
+  const events = ui.duel?.fxEvents ?? [];
+  while (consumedFx < events.length) ui.fx.enqueue(events[consumedFx++]);
+  for (let i = 0; i < 8 && ui.fx.active; i++) ui.fx.advance(10000);
+  ui.fxDraws = [];
+}
+
 function draw(): void {
   pushNewFx();
   render(ui);
@@ -77,12 +89,28 @@ function snapshot(): Record<string, unknown> {
   };
 }
 
+/**
+ * `HTMLImageElement.decode()` se cuelga en esta pestaña aunque la imagen ya
+ * esté completa (complete=true, naturalWidth>0). Cargamos por eventos con un
+ * guard de timeout para que el scenario nunca quede colgado.
+ */
+function loadImageSafe(src: string): Promise<HTMLImageElement> {
+  const img = new Image();
+  return new Promise((resolve) => {
+    const done = () => resolve(img);
+    img.onload = done;
+    img.onerror = done;
+    img.src = src;
+    if (img.complete && img.naturalWidth > 0) done();
+    setTimeout(done, 8000);
+  });
+}
+
 async function loadOriginal(id: string): Promise<void> {
   const entry = manifest.find((m) => m.id === id);
   if (!entry || !originalCanvas) return;
-  const img = new Image();
-  img.src = '/tools/observe/' + entry.file;
-  await img.decode();
+  const img = await loadImageSafe('/tools/observe/' + entry.file);
+  if (!img.naturalWidth) return;
   currentOriginal = img;
   const c = originalCanvas.getContext('2d')!;
   c.clearRect(0, 0, originalCanvas.width, originalCanvas.height);
@@ -230,6 +258,12 @@ const H = {
   },
   step,
   snapshot,
+  settleFx(): CmdResult {
+    settleFxNow();
+    render(ui);
+    paintState();
+    return snapshot();
+  },
   async originals(): Promise<unknown> {
     const res = await fetch('/tools/observe/originals/manifest.json');
     manifest = await res.json();
@@ -262,6 +296,15 @@ const H = {
     for (const s of steps) {
       let last: Record<string, unknown> = {};
       for (const [cmd, ...args] of s.cmds) last = step(cmd, args);
+      // El frame original está asentado: dejamos expirar los FX del paso para
+      // comparar estado estable en vez de los rectángulos de fallback.
+      settleFxNow();
+      render(ui);
+      // drawMiniCard carga el arte de cada monstruo bajo demanda; esperamos a
+      // que esas imágenes terminen antes de capturar (el juego real lo hace
+      // por rAF, acá no hay rAF).
+      await H.settle();
+      render(ui);
       if (s.original) await loadOriginal(s.original);
       compare('side');
       scenarioCaps.push(compareCanvas.toDataURL('image/jpeg', 0.55));
@@ -276,9 +319,7 @@ const H = {
     if (!data) return { error: `no capture ${index}`, count: scenarioCaps.length };
     // Reescalamos el capture GUARDADO del paso a 1280x360 para que el base64
     // quepa en un evaluate (el compareCanvas ya avanzó al último paso).
-    const img = new Image();
-    img.src = data;
-    await img.decode();
+    const img = await loadImageSafe(data);
     const tmp = document.createElement('canvas');
     tmp.width = 1280; tmp.height = 360;
     const c = tmp.getContext('2d')!;
