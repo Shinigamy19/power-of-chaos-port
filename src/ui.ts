@@ -19,6 +19,7 @@ import { Game } from './catalog.js';
 import { getCardArtAsset, getCardName, getCardDescription, lookupCard, gameKey, allCards, loadSavedDeck, loadOptions, saveOptions, saveDeck, loadCollection, addToCollection, getRewardPool, type GameOptions, poolMaskById, gameBit, editorMaps, type EditorMaps, loadWorkingDeck, loadCollectionMap, saveCollectionMap, topUpCollection, saveWorkingDeck, decodeImportedDeck, encodeExportDeck, starterDeck, deckPlanNotice, getLastDeckNotice, getCpuDecks } from './content.js';
 import { TRUNK, trunkScroll, trunkThumbTop, trunkRowAt, trunkRowTop, trunkTopZoneItem, trunkMaxFirst } from './trunk.js';
 import { FxSystem, DUEL_FX_ASSETS, type FxDraw, type FxAnchor } from './fx.js';
+import { dealState } from './deal.js';
 import { AudioPlayer } from './audio.js';
 import { coinFrame, coinTicks, COIN_TICK_MS, COIN_SOUND_TICK, type CoinOp } from './coin-fx.js';
 import { createStartScene, nextLine, sceneLayers, elapsedMs, shouldAdvance, TALK_PERIOD_MS, type StartScene } from './start.js';
@@ -152,6 +153,8 @@ export interface UI {
   rpsChoiceFirst: boolean;
   /** Timestamp de la transición blinds al entrar al duelo (520ms, REA). */
   blindsAt: number;
+  /** Cartas ya sonadas del reparto inicial (un card_move por carta asentada). */
+  dealSounded: number;
   /** Última fase dibujada y cuándo cambió — banner con duración (PhaseBannerPresenter). */
   lastDuelPhase: string;
   phaseBannerAt: number;
@@ -236,7 +239,7 @@ export function createUI(canvas: HTMLCanvasElement): UI {
     inspectedId: null, inspectedOwner: null, inspectedZone: null,
     images: new Map(), duelGame: null,
     menuGame: null, soonMsg: null, pressGlow: null,
-    rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsAt: 0, rpsHumanWins: false, rpsFirstPlayer: undefined, rpsMsg: '', blindsAt: 0, lastDuelPhase: '', phaseBannerAt: 0, rpsCarousel: new RpsCarousel(), rpsHeldSlot: -1, rpsLitEye: -1, rpsChoiceFirst: true,
+    rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsAt: 0, rpsHumanWins: false, rpsFirstPlayer: undefined, rpsMsg: '', blindsAt: 0, dealSounded: 0, lastDuelPhase: '', phaseBannerAt: 0, rpsCarousel: new RpsCarousel(), rpsHeldSlot: -1, rpsLitEye: -1, rpsChoiceFirst: true,
     deckCounts: new Map(), fusionCounts: new Map(), sideCounts: new Map(),
     deckCategory: 'TODAS', deckSideMode: false, deckPage: 0,
     deckAttr: null, deckAbc: true, deckSelected: null, deckDetail: null,
@@ -3294,6 +3297,26 @@ function drawCardPopup(ui: UI, popup: CardPopupState): void {
   }
 }
 
+/**
+ * Reparto inicial: rival primero, luego el jugador (DealTimeline.kt). Devuelve
+ * null cuando ya asentó, así que el render normal sigue intacto fuera del reparto.
+ */
+function dealView(ui: UI, now: number, rivalCards: number, ownCards: number) {
+  return dealState(ui.blindsAt, now, rivalCards, ownCards);
+}
+
+/** Total de cartas asentadas en el reparto, para sonar un card_move por carta. */
+export function dealLandedTotal(ui: UI, duel: DuelState, now: number): number {
+  const playerGame = ui.duelGame ?? duel.turnPlayer;
+  const players = [...duel.players.values()];
+  const me = duel.players.get(playerGame) ?? players[0];
+  const opp = players.find((p) => p !== me) ?? players[0];
+  const rival = Math.min(opp?.hand.length ?? 0, 12);
+  const own = Math.min(me?.hand.length ?? 0, 12);
+  const d = dealView(ui, now, rival, own);
+  return d ? Math.min(d.oppLanded + d.ownLanded, rival + own) : rival + own;
+}
+
 function renderDuel(ui: UI, duel: DuelState): void {
   // T28/T30: el render YA NO cierra ventanas ajenas al humano — las responde
   // respond_window en el tick de IA (main.ts aiLoop), igual que en el original.
@@ -3304,6 +3327,9 @@ function renderDuel(ui: UI, duel: DuelState): void {
   const opp = players.find((p) => p !== me) ?? players[0];
   const oppGame = opp?.game ?? playerGame;
   const ownTurn = duel.turnPlayer === playerGame;
+  const rivalCards = Math.min(opp?.hand.length ?? 0, 12);
+  const ownCards = Math.min(me?.hand.length ?? 0, 12);
+  const deal = dealView(ui, performance.now(), rivalCards, ownCards);
 
   // Fondos originales full-bleed: panel + campo con sx/sy.
   const detail = getImage(ui, playerGame, 'chrome/detail.png');
@@ -3357,21 +3383,27 @@ function renderDuel(ui: UI, duel: DuelState): void {
 
   // Mano rival (dorsos cortados arriba, mitad inferior visible).
   const oppBack = getImage(ui, oppGame, 'cards/back.png');
-  opp.hand.slice(0, 12).forEach((_c, i) => {
-    const r = oppHandRect(i);
+  const drawOppBack = (r: { x: number; y: number; w: number; h: number }): void => {
     ctx.save();
     ctx.beginPath();
     ctx.rect(r.x, r.y, r.w, r.h);
     ctx.clip();
     if (oppBack) {
-      const w = r.w;
-      const h = w * oppBack.naturalHeight / oppBack.naturalWidth;
-      ctx.drawImage(oppBack, r.x, r.y + r.h - h, w, h);
+      const h = r.w * oppBack.naturalHeight / oppBack.naturalWidth;
+      ctx.drawImage(oppBack, r.x, r.y + r.h - h, r.w, h);
     } else {
       drawRect(ctx, r.x, r.y, r.w, r.h, '#2b2b4a', true);
     }
     ctx.restore();
-  });
+  };
+  const oppLanded = deal ? Math.min(deal.oppLanded, rivalCards) : rivalCards;
+  for (let i = 0; i < oppLanded; i++) drawOppBack(oppHandRect(i));
+  // Reparto: la carta en vuelo cae desde arriba (DuelView.kt:475-479).
+  if (deal && deal.oppFlight >= 0 && deal.oppLanded < rivalCards) {
+    const r = oppHandRect(deal.oppLanded);
+    const lift = (1 - deal.oppFlight) * (r.h + SS(40));
+    drawOppBack({ ...r, y: r.y - lift });
+  }
 
   // Pilas diagonales con conteos.
   drawPile(ui, playerGame, PILE_OPP_DECK, 'deck', true, opp?.deck.length ?? 0);
@@ -3421,7 +3453,15 @@ function renderDuel(ui: UI, duel: DuelState): void {
   me.hand.forEach((c, i) => {
     const r = handRect(i, count);
     const selected = ui.selectedCardId === c.id;
-    const y = selected ? r.y - SS(HAND_LIFT) : r.y;
+    let y = selected ? r.y - SS(HAND_LIFT) : r.y;
+    // Reparto: las cartas esperan ocultas y la que va en vuelo sube desde abajo
+    // (DuelActivity.kt:421-434).
+    if (deal) {
+      if (i >= deal.ownLanded) {
+        if (i !== deal.ownLanded || deal.ownFlight < 0) return;
+        y = r.y + (1 - deal.ownFlight) * (r.h + SS(40));
+      }
+    }
     drawCardImage(ui, playerGame, c.id, r.x, y, r.w, r.h, true, selected, ui.hoveredCardId === c.id);
     if (selected) { ctx.strokeStyle = HAND_RAIL; ctx.lineWidth = 3; ctx.strokeRect(r.x, y, r.w, r.h); }
   });
@@ -3534,8 +3574,10 @@ export function handleHover(ui: UI, x: number, y: number): void {
   const playerGame = ui.duelGame ?? duel.turnPlayer;
   const me = duel.players.get(playerGame)!;
   const opp = [...duel.players.values()].find((p) => p !== me)!;
+  const deal = dealView(ui, performance.now(), Math.min(opp.hand.length, 12), Math.min(me.hand.length, 12));
   const count = me.hand.length;
   for (let i = 0; i < count; i++) {
+    if (deal && i >= deal.ownLanded) continue;
     const r = handRect(i, count);
     if (inRect(x, y, r.x, r.y - SS(HAND_LIFT), r.w, r.h + SS(HAND_LIFT))) {
       ui.inspectedId = me.hand[i].id;
@@ -3779,6 +3821,8 @@ export function handleClick(ui: UI, x: number, y: number): void {
       ui.duelGame = game;
       ui.duel = newDuel(game, opp, game);
       resetDuelFx(ui);
+      ui.blindsAt = performance.now();
+      ui.dealSounded = 0;
       ui.selectedCardId = null;
       ui.cardPopup = null;
       ui.screen = 'duel';
@@ -3810,6 +3854,8 @@ export function handleClick(ui: UI, x: number, y: number): void {
           ui.duelGame = game;
           ui.duel = newDuel(game, opp, game);
           resetDuelFx(ui);
+          ui.blindsAt = performance.now();
+          ui.dealSounded = 0;
           ui.selectedCardId = null;
           ui.screen = 'duel';
         }
@@ -3850,6 +3896,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
   const playerGame = ui.duelGame ?? duel.turnPlayer;
   const me = duel.players.get(playerGame)!;
   const opp = [...duel.players.values()].find((p) => p !== me)!;
+  const deal = dealView(ui, performance.now(), Math.min(opp.hand.length, 12), Math.min(me.hand.length, 12));
 
   // Píldoras de fase (columna x=207, escala uniforme).
   for (let i = 0; i < 6; i++) {
@@ -3881,6 +3928,8 @@ export function handleClick(ui: UI, x: number, y: number): void {
   // (selección; segundo clic invoca en Main1).
   const count = me.hand.length;
   for (let i = 0; i < count; i++) {
+    // Cartas aún no asentadas: INVISIBLE en el original, no reciben taps.
+    if (deal && i >= deal.ownLanded) continue;
     const card = me.hand[i];
     const r = handRect(i, count);
     const lifted = ui.selectedCardId === card.id;
@@ -4096,6 +4145,7 @@ export function startDuel(ui: UI, gameId: Game, first?: Game): void {
   ui.duelGame = gameId;
   ui.duel = newDuel(gameId, opponent, first);
   ui.blindsAt = performance.now(); // transición blinds del janken -> tablero (REA 520ms)
+  ui.dealSounded = 0;
   resetDuelFx(ui);
   ui.screen = 'duel';
   ui.selectedCardId = null;
@@ -4263,6 +4313,8 @@ export function handleKey(ui: UI, key: string): void {
             ui.duelGame = game;
             ui.duel = newDuel(game, opp, game);
             resetDuelFx(ui);
+            ui.blindsAt = performance.now();
+            ui.dealSounded = 0;
             ui.selectedCardId = null;
             ui.cardPopup = null;
             ui.screen = 'duel';

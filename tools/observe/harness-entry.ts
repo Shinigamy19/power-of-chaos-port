@@ -237,7 +237,9 @@ const H = {
     startDuel(ui, game as Game, game as Game);
     const duel = ui.duel as { phase?: string } | null;
     consumedFx = 0;
-    ui.blindsAt = performance.now() - 2000; // sin transición: queremos el field limpio
+    // Sin transición NI reparto: queremos el field ya asentado (blinds 520ms +
+    // deal 2650ms + 10 cartas * 400ms = 6650ms).
+    ui.blindsAt = performance.now() - 10000;
     // Estado estacionario: el banner ya se desvaneció (PHASE_BANNER_MS=1500).
     ui.lastDuelPhase = duel?.phase ?? '';
     ui.phaseBannerAt = performance.now() - 2000;

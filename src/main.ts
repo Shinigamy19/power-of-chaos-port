@@ -1,7 +1,7 @@
 // Punto de entrada del port web — conecta UI con el motor de duelo.
 // Solo se ejecuta en contexto de navegador (document definido).
 // Superficie disjunta de power-of-chaos-android/ y feat/fusion-deck.
-import { createUI, render, handleClick, handleHover, handleKey, maybeAwardReward, maybeAutoSaveReplay, tickNotices, tickStart, tickRps, deckGestureDown, deckGestureMove, deckGestureUp, deckWheel, handleDeckLongPress } from './ui.js';
+import { createUI, render, handleClick, handleHover, handleKey, maybeAwardReward, maybeAutoSaveReplay, tickNotices, tickStart, tickRps, dealLandedTotal, deckGestureDown, deckGestureMove, deckGestureUp, deckWheel, handleDeckLongPress } from './ui.js';
 import { duelResult, applyAIAction, setAiLevelProvider, setAiHumanSeat } from './duel.js';
 import { loadOptions, gameKey } from './content.js';
 import { holdAfterFx, RIVAL_TURN_OPEN_MS, RIVAL_TURN_END_MS } from './rival-pacing.js';
@@ -55,6 +55,12 @@ if (typeof document !== 'undefined') {
         if (ui.duelGame !== null) ui.audio.play(ev.kind, gameKey(ui.duelGame));
       }
       ui.fxDraws = ui.fx.advance(dtMs);
+      // Reparto inicial: un card_move por carta asentada (DuelActivity.dealTick).
+      const landed = dealLandedTotal(ui, duel, now);
+      if (landed > ui.dealSounded) {
+        ui.audio.playClip('card_move', ui.duelGame !== null ? gameKey(ui.duelGame) : 'yugi');
+        ui.dealSounded = landed;
+      }
     } else {
       ui.fxDraws = [];
     }
