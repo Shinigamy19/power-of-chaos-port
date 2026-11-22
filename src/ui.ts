@@ -160,6 +160,8 @@ export interface UI {
   blindsAt: number;
   /** Cartas ya sonadas del reparto inicial (un card_move por carta asentada). */
   dealSounded: number;
+  /** Última suma de LP vista, para sonar `life_up` cuando aumenta. */
+  lpSumSeen: number;
   /** Última fase dibujada y cuándo cambió — banner con duración (PhaseBannerPresenter). */
   lastDuelPhase: string;
   phaseBannerAt: number;
@@ -246,7 +248,7 @@ export function createUI(canvas: HTMLCanvasElement): UI {
     inspectedId: null, inspectedOwner: null, inspectedZone: null,
     images: new Map(), duelGame: null,
     menuGame: null, soonMsg: null, pressGlow: null,
-    rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsAt: 0, rpsHumanWins: false, rpsFirstPlayer: undefined, rpsMsg: '', blindsAt: 0, dealSounded: 0, lastDuelPhase: '', phaseBannerAt: 0, turnBanner: new TurnBannerPresenter(), rpsCarousel: new RpsCarousel(), rpsHeldSlot: -1, rpsLitEye: -1, rpsChoiceFirst: true,
+    rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsAt: 0, rpsHumanWins: false, rpsFirstPlayer: undefined, rpsMsg: '', blindsAt: 0, dealSounded: 0, lpSumSeen: 0, lastDuelPhase: '', phaseBannerAt: 0, turnBanner: new TurnBannerPresenter(), rpsCarousel: new RpsCarousel(), rpsHeldSlot: -1, rpsLitEye: -1, rpsChoiceFirst: true,
     deckCounts: new Map(), fusionCounts: new Map(), sideCounts: new Map(),
     deckCategory: 'TODAS', deckSideMode: false, deckPage: 0,
     deckAttr: null, deckAbc: true, deckSelected: null, deckDetail: null,
@@ -4180,6 +4182,7 @@ export function startDuel(ui: UI, gameId: Game, first?: Game): void {
   ui.duel = newDuel(gameId, opponent, first);
   ui.blindsAt = performance.now(); // transición blinds del janken -> tablero (REA 520ms)
   ui.dealSounded = 0;
+  ui.lpSumSeen = [...ui.duel.players.values()].reduce((sum, p) => sum + p.lp, 0);
   resetDuelFx(ui);
   ui.screen = 'duel';
   ui.selectedCardId = null;

@@ -66,6 +66,12 @@ if (typeof document !== 'undefined') {
         ui.audio.playClip('card_move', ui.duelGame !== null ? gameKey(ui.duelGame) : 'yugi');
         ui.dealSounded = landed;
       }
+      // DuelActivity.kt:2562 — subida de LP (0 = primer frame, no suena).
+      const lpSum = [...duel.players.values()].reduce((sum, p) => sum + p.lp, 0);
+      if (lpSum > ui.lpSumSeen && ui.lpSumSeen > 0) {
+        ui.audio.playClip('life_up', ui.duelGame !== null ? gameKey(ui.duelGame) : 'yugi');
+      }
+      ui.lpSumSeen = lpSum;
     } else {
       ui.fxDraws = [];
     }
