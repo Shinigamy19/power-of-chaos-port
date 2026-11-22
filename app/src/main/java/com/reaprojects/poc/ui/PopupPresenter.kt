@@ -80,10 +80,11 @@ object PopupPresenter {
      */
     fun forOwnMonster(canAct: CanAct, monster: ZoneMonster?, activatable: Boolean = false): List<PopupItem> {
         val canAttack = canAttackWith(monster, canAct)
-        if (!canAttack && !canAct.changePos && !activatable) return emptyList()
+        val canChange = canChangeWith(monster, canAct)
+        if (!canAttack && !canChange && !activatable) return emptyList()
         val items = mutableListOf(
             PopupItem(ACTION_ATTACK, "Atacar", canAttack),
-            PopupItem(ACTION_CHANGE, "Cambiar", canAct.changePos),
+            PopupItem(ACTION_CHANGE, "Cambiar", canChange),
         )
         // A monster with a field effect it can activate now (Cannon Soldier...).
         if (activatable) items += PopupItem(ACTION_ACTIVATE_MONSTER, "Activar", true)
@@ -106,6 +107,16 @@ object PopupPresenter {
         !canAct.attackLocked &&
             (canAct.attack || canAct.enterBattle) &&
             monster != null && !monster.down && monster.pos == "atk" && !monster.attacked
+
+    /**
+     * Bug 1: per-monster position-change legality. `can_act.change_pos` is a
+     * GLOBAL flag (true when SOME monster is changeable), but `Duel::change_position`
+     * (duel.cpp:1116) refuses THIS monster when it was summoned this turn or
+     * already changed position. Gate Cambiar by the tapped monster's own flags
+     * so a legal-looking button never reaches a silently-failing engine call.
+     */
+    fun canChangeWith(monster: ZoneMonster?, canAct: CanAct): Boolean =
+        canAct.changePos && monster != null && !monster.summoned && !monster.changed
 
     /** Trap-activation window: one "Activar: <name>" per candidate zone + Omitir. */
     fun forWindow(zones: List<Int>, nameOf: (Int) -> String): List<PopupItem> =

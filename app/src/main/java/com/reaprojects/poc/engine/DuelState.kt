@@ -40,6 +40,9 @@ data class ZoneMonster(
     val down: Boolean,
     val attacked: Boolean,
     val changed: Boolean,
+    /** True when the monster was normal/tribute/set summoned this turn: Duel::change_position
+     * refuses such a monster (CannotChangeYet), so the popup must not offer Cambiar. */
+    val summoned: Boolean = false,
     /**
      * T52 (S15.1): this instance reached the field through an EFFECT
      * (Monster Reborn and friends), not a normal/tribute/set summon. The
@@ -185,6 +188,8 @@ data class DuelState(
                     down = bool(obj["down"]),
                     attacked = bool(obj["attacked"]),
                     changed = bool(obj["changed"]),
+                    // Absent in older snapshots/fakes -> false (like `special`).
+                    summoned = (obj["summoned"] as? Boolean) ?: false,
                     // T52: absent in pre-T52 snapshots/fakes -> false.
                     special = (obj["special"] as? Boolean) ?: false,
                 )

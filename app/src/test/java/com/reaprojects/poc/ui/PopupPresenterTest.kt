@@ -54,7 +54,9 @@ class PopupPresenterTest {
         pos: String = "atk",
         down: Boolean = false,
         attacked: Boolean = false,
-    ) = ZoneMonster(id = 42, pos = pos, down = down, attacked = attacked, changed = false)
+        changed: Boolean = false,
+        summoned: Boolean = false,
+    ) = ZoneMonster(id = 42, pos = pos, down = down, attacked = attacked, changed = changed, summoned = summoned)
 
     private fun itemsById(items: List<PopupItem>) = items.associate { it.id to it }
 
@@ -137,6 +139,35 @@ class PopupPresenterTest {
     @Test
     fun `own monster with nothing legal offers nothing`() {
         assertEquals(emptyList<PopupItem>(), PopupPresenter.forOwnMonster(canAct(), attacker()))
+    }
+
+    // ------------------------------------ per-monster Cambiar legality (bug 1)
+    @Test
+    fun `a monster summoned this turn never gets an enabled Cambiar`() {
+        // The global can_act.change_pos may be true because ANOTHER monster is
+        // changeable, but Duel::change_position refuses a monster summoned this
+        // turn (CannotChangeYet). The popup must gate Cambiar per monster, like
+        // Atacar, so the tap never reaches a silently-failing engine call.
+        val items = itemsById(
+            PopupPresenter.forOwnMonster(canAct(changePos = true), attacker(summoned = true)),
+        )
+        assertFalse(items[PopupPresenter.ACTION_CHANGE]?.enabled ?: false)
+    }
+
+    @Test
+    fun `a monster that already changed position this turn never gets an enabled Cambiar`() {
+        val items = itemsById(
+            PopupPresenter.forOwnMonster(canAct(changePos = true), attacker(changed = true)),
+        )
+        assertFalse(items[PopupPresenter.ACTION_CHANGE]?.enabled ?: false)
+    }
+
+    @Test
+    fun `an established face-up monster gets an enabled Cambiar`() {
+        val items = itemsById(
+            PopupPresenter.forOwnMonster(canAct(changePos = true), attacker()),
+        )
+        assertTrue(items.getValue(PopupPresenter.ACTION_CHANGE).enabled)
     }
 
     // ------------------------------------ per-monster Atacar legality (bug 2)
