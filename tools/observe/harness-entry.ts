@@ -1,0 +1,206 @@
+// T2/T4 — Deterministic harness for observing the web port without rAF.
+// Imports the REAL src/ modules, drives duel state on demand and renders
+// synchronously. Exposes window.__H so a browser tool can step/compare.
+import {
+  createUI, render, handleClick, handleHover, handleKey, startDuel, tickRps,
+  type UI,
+} from '../../src/ui.js';
+import {
+  newDuel, duelResult, nextPhase, endTurn, enterBattle, enterMain2,
+  applyAIAction, setAiHumanSeat, normalSummon, setMonster, setSpellTrap, attack,
+  cardAtk, cardDef,
+} from '../../src/duel.js';
+import { Game } from '../../src/catalog.js';
+import { RpsCarousel } from '../../src/rps.js';
+
+const canvas = document.getElementById('port') as HTMLCanvasElement;
+const originalCanvas = document.getElementById('original') as HTMLCanvasElement;
+const compareCanvas = document.getElementById('comparison') as HTMLCanvasElement;
+const stateEl = document.getElementById('state');
+const ui: UI = createUI(canvas);
+
+let manifest: Array<{ id: string; file: string; note: string }> = [];
+let currentOriginal: HTMLImageElement | null = null;
+let consumedFx = 0;
+
+// --- helpers ---------------------------------------------------------------
+
+function pushNewFx(): void {
+  const events = ui.duel?.fxEvents ?? [];
+  while (consumedFx < events.length) ui.fx.enqueue(events[consumedFx++]);
+  ui.fxDraws = ui.fx.advance(16);
+}
+
+function draw(): void {
+  pushNewFx();
+  render(ui);
+  paintState();
+}
+
+function paintState(): void {
+  if (!stateEl) return;
+  stateEl.textContent = JSON.stringify(snapshot(), null, 2);
+}
+
+function snapPlayer(game: Game): unknown {
+  const p = ui.duel?.players.get(game);
+  return p ? {
+    lp: p.lp,
+    hand: p.hand.map((c) => c.id),
+    field: p.field.filter(Boolean).map((c: any) => ({ id: c.id, faceUp: c.faceUp, position: c.position, atk: cardAtk(ui.duel!, c), def: cardDef(ui.duel!, c) })),
+    st: p.st.filter(Boolean).map((c: any) => ({ id: c.id, faceUp: c.faceUp })),
+    grave: p.grave.slice(-8),
+    deck: p.deck.length,
+    normalSummoned: p.normalSummonedThisTurn,
+  } : null;
+}
+
+function snapshot(): Record<string, unknown> {
+  const d = ui.duel;
+  const fx = d?.fxEvents ?? [];
+  const games = d ? [...d.players.keys()] : [];
+  const players: Record<string, unknown> = {};
+  for (const g of games) players[String(g)] = snapPlayer(g);
+  return {
+    screen: ui.screen,
+    phase: d?.phase ?? null,
+    turnPlayer: d?.turnPlayer ?? null,
+    duelGame: ui.duelGame,
+    result: d ? duelResult(d) : null,
+    openingTurn: d?.openingTurn ?? null,
+    window: d?.window ?? null,
+    selfTriggers: d?.selfTriggers ?? [],
+    fxCount: fx.length,
+    lastFx: fx.slice(-6).map((e) => ({ kind: e.kind, text: e.text, side: e.side })),
+    players,
+    log: (d?.log ?? []).slice(-8),
+  };
+}
+
+async function loadOriginal(id: string): Promise<void> {
+  const entry = manifest.find((m) => m.id === id);
+  if (!entry || !originalCanvas) return;
+  const img = new Image();
+  img.src = '/tools/observe/' + entry.file;
+  await img.decode();
+  currentOriginal = img;
+  const c = originalCanvas.getContext('2d')!;
+  c.clearRect(0, 0, originalCanvas.width, originalCanvas.height);
+  c.imageSmoothingEnabled = false;
+  c.drawImage(img, 0, 0, originalCanvas.width, originalCanvas.height);
+}
+
+// --- command dispatch ------------------------------------------------------
+
+type CmdResult = Record<string, unknown>;
+
+function step(cmd: string, args: unknown[] = []): CmdResult {
+  const d = ui.duel;
+  const human = ui.duelGame ?? 0;
+  const n = (i: number) => Number(args[i]);
+  let ok: unknown = null;
+  switch (cmd) {
+    case 'render': break;
+    case 'phase': ok = d ? nextPhase(d) : null; break;
+    case 'endTurn': ok = d ? endTurn(d) : null; break;
+    case 'battle': ok = d ? enterBattle(d) : null; break;
+    case 'main2': ok = d ? enterMain2(d) : null; break;
+    case 'summon': ok = d ? normalSummon(d, human, n(0), (args[1] as 'attack' | 'defense') ?? 'attack') : null; break;
+    case 'set': ok = d ? setMonster(d, human, n(0)) : null; break;
+    case 'setST': ok = d ? setSpellTrap(d, human, n(0)) : null; break;
+    case 'attack': ok = d ? attack(d, n(0), args.length > 1 ? n(1) : undefined) : null; break;
+    case 'ai':
+      if (d) { setAiHumanSeat(human); applyAIAction(d, d.turnPlayer); }
+      break;
+    case 'aiN':
+      if (d) { setAiHumanSeat(human); for (let i = 0; i < n(0); i++) applyAIAction(d, d.turnPlayer); }
+      break;
+    case 'click': handleClick(ui, n(0), n(1)); break;
+    case 'hover': handleHover(ui, n(0), n(1)); break;
+    case 'key': handleKey(ui, String(args[0])); break;
+    // RPS se dibuja directo: queremos comparar el LOOK de cada fase, no el azar.
+    case 'rpsview': {
+      ui.screen = 'rps';
+      ui.menuGame = human as Game;
+      ui.rpsPhase = String(args[0]) as typeof ui.rpsPhase;
+      ui.rpsChoice = args.length > 1 ? n(1) : 0;
+      ui.rpsCpu = args.length > 2 ? n(2) : 1;
+      ui.rpsHumanWins = ui.rpsChoice === 2 || (ui.rpsChoice === 0 && ui.rpsCpu === 1) || (ui.rpsChoice === 1 && ui.rpsCpu === 0);
+      ui.rpsAt = performance.now();
+      ui.rpsLitEye = 2;
+      ui.rpsCarousel = new RpsCarousel();
+      break;
+    }
+    case 'rpsTick': tickRps(ui, performance.now(), n(0) || 16); break;
+    default: return { error: `unknown cmd ${cmd}` };
+  }
+  draw();
+  return { cmd, ok, ...snapshot() };
+}
+
+function compare(mode: 'side' | 'blend' = 'side'): string {
+  if (!compareCanvas) return '';
+  const c = compareCanvas.getContext('2d')!;
+  const W = compareCanvas.width, H = compareCanvas.height;
+  c.clearRect(0, 0, W, H);
+  if (mode === 'side') {
+    c.imageSmoothingEnabled = false;
+    c.drawImage(canvas, 0, 0, W / 2, H);
+    if (currentOriginal) c.drawImage(currentOriginal, W / 2, 0, W / 2, H);
+    c.strokeStyle = '#ffd700';
+    c.lineWidth = 3;
+    c.beginPath(); c.moveTo(W / 2, 0); c.lineTo(W / 2, H); c.stroke();
+  } else {
+    c.imageSmoothingEnabled = false;
+    c.drawImage(canvas, 0, 0, W, H);
+    if (currentOriginal) {
+      c.globalAlpha = 0.5;
+      c.drawImage(currentOriginal, 0, 0, W, H);
+      c.globalAlpha = 1;
+    }
+  }
+  return compareCanvas.toDataURL('image/jpeg', 0.7);
+}
+
+// --- public API ------------------------------------------------------------
+
+const H = {
+  boot(game = 0): CmdResult {
+    ui.duel = null;
+    startDuel(ui, game as Game, game as Game);
+    consumedFx = 0;
+    ui.blindsAt = performance.now() - 2000; // sin transición: queremos el field limpio
+    draw();
+    return snapshot();
+  },
+  step,
+  snapshot,
+  async originals(): Promise<unknown> {
+    const res = await fetch('/tools/observe/originals/manifest.json');
+    manifest = await res.json();
+    return manifest;
+  },
+  async original(id: string): Promise<CmdResult> {
+    await loadOriginal(id);
+    return { id, loaded: !!currentOriginal };
+  },
+  compare,
+  /**
+   * Devuelve el canvas del port en chunks para poder reconstruirlo en disco
+   * sin superar el límite de caracteres de una sola evaluate.
+   */
+  captureChunks(kind: 'port' | 'comparison' = 'port', size = 80000): Record<string, unknown> {
+    const src = kind === 'comparison' ? compareCanvas : canvas;
+    const b = src.toDataURL('image/jpeg', 0.7).split(',')[1];
+    const parts: string[] = [];
+    for (let i = 0; i < b.length; i += size) parts.push(b.slice(i, i + size));
+    return { kind, len: b.length, parts };
+  },
+};
+
+(window as any).__H = H;
+
+// Precarga del manifiesto al abrir la página.
+(async () => { try { await H.originals(); } catch { /* servidor sin manifest */ } })();
+
+export {};

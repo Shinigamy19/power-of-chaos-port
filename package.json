@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "test": "vitest run",
-    "build": "tsc --noEmit"
+    "build": "tsc --noEmit",
+    "observe:frames": "node tools/observe/extract-original.mjs",
+    "observe:build": "tsc -p tsconfig.harness.json"
   },
   "devDependencies": {
     "typescript": "^5.6.0",
