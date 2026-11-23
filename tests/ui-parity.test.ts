@@ -129,4 +129,18 @@ describe('T34 UI parity — duel screen', () => {
     expect(drawStats).not.toContain('chrome/font_duel_fontm_b.png');
     expect(drawStats).not.toContain('chrome/font_duel_fontm_r.png');
   });
+
+  it('detail panel: scrollbar uses only the 16px track, stats use Spanish words', () => {
+    // Android FrameMapper.kt:168-184 + DuelActivity.kt:1326-1331: el sheet
+    // scroll_bar.bmp es 48x162; las columnas 16..47 son flechas de diálogos
+    // y NUNCA van en el panel, sólo la pista de piedra x0..15.
+    const panel = uiSrc.slice(
+      uiSrc.indexOf('function drawDetailPanel('),
+      uiSrc.indexOf('function wrapText('),
+    );
+    expect(panel).toMatch(/const trackW = Math\.min\(16,/);
+    expect(panel).toMatch(/drawImage\(track, 0, 0, trackW,/);
+    expect(panel).toContain('ATAQUE');
+    expect(panel).toContain('DEFENSA');
+  });
 });

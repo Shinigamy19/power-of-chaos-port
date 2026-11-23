@@ -2705,7 +2705,11 @@ function drawDetailPanel(ui: UI, playerGame: Game, cardId: number | null, owner:
   }
   const def = lookupCardLocal(cardId);
   const name = getCardName(cardId);
+  // Ningún texto del panel puede salirse del recuadro (FrameMapper.kt:148-166).
   ctx.save();
+  ctx.beginPath();
+  ctx.rect(SX(0), SY(360), SX(184), SY(164));
+  ctx.clip();
   ctx.fillStyle = '#ffff00';
   ctx.font = `${SS(13)}px monospace`;
   ctx.shadowColor = '#000';
@@ -2747,15 +2751,24 @@ function drawDetailPanel(ui: UI, playerGame: Game, cardId: number | null, owner:
           dfn = cardDef(ui.duel, fieldCard);
         }
       }
-      const stats = `ATK ${atk} / DEF ${dfn}`;
+      // DetailPresenter.kt:37 — el original dice ATAQUE/DEFENSA, no ATK/DEF.
+      const stats = `ATAQUE ${atk} DEFENSA ${dfn}`;
       ctx.textAlign = 'right';
       ctx.fillText(stats, SX(179), SY(526));
       ctx.textAlign = 'left';
       ctx.restore();
     }
   }
+  ctx.restore(); // fin del clip del panel
   const track = getImage(ui, playerGame, 'chrome/detail_scroll.png');
-  if (track) ctx.drawImage(track, SX(DETAIL_SCROLL.x), SY(DETAIL_SCROLL.y), SX(DETAIL_SCROLL.w), SY(DETAIL_SCROLL.h));
+  if (track) {
+    // DuelActivity.kt:886-891 + FrameMapper.kt:168-184: el sheet es 48x162
+    // pero las columnas 16..47 son flechas de card-list; el panel sólo blitea
+    // la pista de piedra x0..15 estirada al slot de 21x166.
+    const trackW = Math.min(16, track.naturalWidth);
+    ctx.drawImage(track, 0, 0, trackW, track.naturalHeight,
+      SX(DETAIL_SCROLL.x), SY(DETAIL_SCROLL.y), SX(DETAIL_SCROLL.w), SY(DETAIL_SCROLL.h));
+  }
 }
 
 function wrapText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxW: number, lineH: number, maxLines = 2): void {
