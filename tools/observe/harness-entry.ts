@@ -185,6 +185,9 @@ function step(cmd: string, args: unknown[] = []): CmdResult {
       break;
     }
     case 'rpsTick': tickRps(ui, performance.now(), n(0) || 16); break;
+    // RPS con reloj controlado: instante exacto para observar cada fase.
+    case 'rpsTickAt': tickRps(ui, n(0), n(1) || 16); break;
+    case 'rpsclock': ui.rpsAt = n(0); break;
     default: return { error: `unknown cmd ${cmd}` };
   }
   draw();
