@@ -170,4 +170,15 @@ describe('T34 UI parity — duel screen', () => {
     expect(orb).toContain('crystalMask(crystal)');
     expect(orb).toMatch(/performance\.now\(\) \/ 110/);
   });
+
+  it('detail name baseline clears the art divider at y=362', () => {
+    // frameLayout(DETAIL_NAME_TOP=368) es la CAJA en Android; ui.ts usa 368
+    // como baseline de fillText, así que los glifos subían a ~355 y cortaban
+    // con la línea de detail.bmp en y=362. La baseline debe ir a ~380.
+    const panel = uiSrc.slice(
+      uiSrc.indexOf('function drawDetailPanel('),
+      uiSrc.indexOf('function wrapText('),
+    );
+    expect(panel).toMatch(/wrapText\(ctx, name, SX\(6\), SY\(38[0-9]\)/);
+  });
 });

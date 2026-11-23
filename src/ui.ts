@@ -2758,7 +2758,10 @@ function drawDetailPanel(ui: UI, playerGame: Game, cardId: number | null, owner:
   ctx.font = `${SS(13)}px monospace`;
   ctx.shadowColor = '#000';
   ctx.shadowBlur = 3;
-  wrapText(ctx, name, SX(6), SY(368), SX(176), SS(18));
+  // 368 es el TOP de la caja en Android (DETAIL_NAME_TOP); acá es baseline,
+  // así que bajamos la altura de una línea para no cortar con detail.bmp
+  // (su línea divisoria está en y≈362).
+  wrapText(ctx, name, SX(6), SY(382), SX(176), SS(18));
   ctx.restore();
   if (def) {
     // Descripción del catálogo (español S11.7), hasta 5 líneas.
