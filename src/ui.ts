@@ -485,12 +485,14 @@ function drawCardImage(
 // con sx/sy (igual que los canisters pintados).
 function drawLp(ui: UI, game: Game, lp: number, top: number): void {
   const { ctx } = ui;
-  const topS = top;
+  // `top` viene en el marco 800x600 (FrameMapper.kt:222-223: 26 / 563) y el
+  // canvas es 1280x720: sin SY los dígitos de abajo caían dentro del panel.
+  const topS = SY(top);
   const clamped = Math.max(0, Math.min(99999, lp));
   const text = String(clamped);
   const img = getImage(ui, game, 'chrome/life_lp_123.png');
   if (!img) {
-    drawText(ctx, text, SX(LP_RIGHT - 5 * LP_DIGIT_W), SY(topS) + SS(22), '#0f0', SS(20));
+    drawText(ctx, text, SX(LP_RIGHT - 5 * LP_DIGIT_W), topS + SS(22), '#0f0', SS(20));
     return;
   }
   const cellW = img.naturalWidth / 10;

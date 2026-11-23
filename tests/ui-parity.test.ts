@@ -143,4 +143,12 @@ describe('T34 UI parity — duel screen', () => {
     expect(panel).toContain('ATAQUE');
     expect(panel).toContain('DEFENSA');
   });
+
+  it('LP digits use the same vertical scale as the painted canisters', () => {
+    // FrameMapper.kt:186-223 da Y2P=26 / Y1P=563 en el marco 800x600; ui.ts
+    // dibuja en 1280x720, así que el top DEBE pasar por SY (antes no, y los
+    // dígitos de abajo quedaban dentro del panel de detalle).
+    const lp = uiSrc.slice(uiSrc.indexOf('function drawLp('), uiSrc.indexOf('function drawCrystal('));
+    expect(lp).toContain('const topS = SY(top)');
+  });
 });
