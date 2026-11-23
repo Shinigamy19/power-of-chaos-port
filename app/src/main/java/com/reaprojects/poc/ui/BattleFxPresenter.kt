@@ -151,7 +151,11 @@ class BattleFxPresenter(
         val intoNumber = elapsed - numberStartMs()
         val number = if (resolved && damage > 0 && intoNumber >= 0 && intoNumber < numberMs()) {
             val ticks = ((intoNumber - LpRoll.HOLD_MS).coerceAtLeast(0L) / LpRoll.TICK_MS).toInt()
-            LpRoll.remainingAfter(damage, ticks).takeIf { it > 0 }?.toString()
+            // Bug 2: the original draws a red "-N" (animations.md L76/L108:
+            // "-1000", "-1030"); the glyph sheet's index 11 is '-'. The port
+            // emitted a bare positive number, so the damage FX never showed
+            // the minus sign. Keep it through the countdown.
+            LpRoll.remainingAfter(damage, ticks).takeIf { it > 0 }?.let { "-$it" }
         } else {
             null
         }

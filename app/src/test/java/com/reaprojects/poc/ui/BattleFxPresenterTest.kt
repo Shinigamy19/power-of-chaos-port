@@ -70,7 +70,7 @@ class BattleFxPresenterTest {
         assertTrue("impact fades after IMPACT_MS", !done.impact)
 
         advance(BattleFxPresenter.NUMBER_DELAY_MS)
-        assertEquals("300", fx.tick()!!.number)
+        assertEquals("-300", fx.tick()!!.number)
     }
 
     @Test
@@ -109,7 +109,7 @@ class BattleFxPresenterTest {
 
         advance(BattleFxPresenter.NUMBER_DELAY_MS)
         // The original floats the "-N" over the rival after a direct hit too.
-        assertEquals("1400", fx.tick()!!.number)
+        assertEquals("-1400", fx.tick()!!.number)
     }
 
     @Test
@@ -128,9 +128,9 @@ class BattleFxPresenterTest {
         fx.onAttack(0, 0, 1, 42)
         fx.resolve(1850, victimDestroyed = false, attackerAlive = true)
         advance(BattleFxPresenter.SWORD_MS + BattleFxPresenter.NUMBER_DELAY_MS + LpRoll.HOLD_MS - 10)
-        assertEquals("1850", fx.tick()!!.number)  // still held
+        assertEquals("-1850", fx.tick()!!.number)  // still held
         advance(LpRoll.TICK_MS * 4 + 10)
-        assertEquals(LpRoll.remainingAfter(1850, 4).toString(), fx.tick()!!.number)
+        assertEquals("-" + LpRoll.remainingAfter(1850, 4).toString(), fx.tick()!!.number)
         advance(LpRoll.durationMs(1850))
         assertNull(fx.tick()?.number)  // paid: the number is gone
     }
@@ -149,7 +149,7 @@ class BattleFxPresenterTest {
         assertEquals(1 - first.attackerPlayer, first.victimPlayer)
 
         advance(BattleFxPresenter.NUMBER_DELAY_MS)
-        assertEquals("800", fx.tick()!!.number)
+        assertEquals("-800", fx.tick()!!.number)
     }
 
     @Test
