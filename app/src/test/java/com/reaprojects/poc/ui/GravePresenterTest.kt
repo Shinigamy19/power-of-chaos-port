@@ -33,6 +33,17 @@ class GravePresenterTest {
     }
 
     @Test
+    fun `the panel carries the raw card ids so the viewer can render card art (bug 4)`() {
+        // RE of Yugi_Pc.exe (0x42e820, duel/list/gravelist1.txt, list_grave.bmp):
+        // the original's graveyard viewer shows rendered card FACE thumbnails
+        // in a scrollable list, not a plain text list. The Activity needs the
+        // raw ids (in engine order) to load miniArt; keep them in the pure
+        // model so the mapping stays JVM-testable.
+        val panel = GravePresenter.panel(0, listOf(556, 408), names::get)
+        assertEquals(listOf(556, 408), panel.cards)
+    }
+
+    @Test
     fun `an empty pile opens its label with an empty list`() {
         val panel = GravePresenter.panel(1, emptyList(), names::get)
         assertTrue("an empty pile must still open", panel.rows.isEmpty())

@@ -2458,15 +2458,40 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 setPadding(pad, pad / 2, pad, pad / 2)
             },
         )
-        for (row in panel.rows) {
-            column.addView(
+        // Bug 4: the original's graveyard viewer (RE: 0x42e820,
+        // duel/list/gravelist1.txt, list_grave.bmp) renders the destroyed
+        // cards FACE-UP as thumbnails in a scrollable list, not a plain text
+        // list. Render each card's mini art next to its name; cards whose art
+        // is missing still show the name row so nothing silently vanishes.
+        val thumbW = (DuelFrame.GRAVE_W * 0.24f).toInt()
+        val thumbH = (thumbW * 72f / 50f).toInt()
+        for ((index, label) in panel.rows.withIndex()) {
+            val rowView = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val art = miniArt(panel.cards[index])
+            if (art != null) {
+                rowView.addView(
+                    ImageView(this).apply {
+                        setImageBitmap(art)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        layoutParams = LinearLayout.LayoutParams(thumbW, thumbH).apply {
+                            setMargins(0, 0, pad, 0)
+                        }
+                    },
+                )
+            }
+            rowView.addView(
                 TextView(this).apply {
-                    text = row
+                    text = label
                     setTextColor(Color.WHITE)
                     setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
-                    setPadding(pad, pad / 3, pad, pad / 3)
+                    setPadding(0, pad / 3, pad, pad / 3)
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+                    )
                 },
             )
+            column.addView(rowView)
         }
         val scroll = ScrollView(this).apply {
             addView(column)

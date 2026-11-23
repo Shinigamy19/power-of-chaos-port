@@ -34,17 +34,24 @@ object GravePresenter {
     /** Player 1 is the opponent, 0 the human - same convention as [DuelFrame]. */
     fun title(seat: Int): String = if (seat == 1) OPP_TITLE else MY_TITLE
 
-    data class Panel(val title: String, val rows: List<String>)
+    data class Panel(val title: String, val rows: List<String>, val cards: List<Int>)
 
     /**
      * One row per card in [ids], in the SAME order the engine reported.
      * An id the catalog does not know still gets a row (`#id`) so the panel
      * always lists exactly as many cards as the pile holds.
+     *
+     * Bug 4: [cards] carries the raw ids in that same engine order so the
+     * viewer can render card-art thumbnails. RE of the original's viewer
+     * (`Yugi_Pc.exe` 0x42e820, `duel/list/gravelist1.txt`, `list_grave.bmp`)
+     * shows rendered card faces, not a plain text list; the port's text-only
+     * box was the fidelity gap.
      */
     fun panel(seat: Int, ids: List<Int>, nameOf: (Int) -> String?): Panel =
         Panel(
             title = title(seat),
             rows = ids.map { id -> nameOf(id) ?: "#$id" },
+            cards = ids.toList(),
         )
 
     /** The source-pixel rectangle a cover draw uses. */
