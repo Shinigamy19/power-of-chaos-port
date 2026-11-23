@@ -197,4 +197,9 @@ describe('T34 UI parity — duel screen', () => {
     );
     expect(stats).toMatch(/drawGlyphRow\(ui, sheet, String\(atk\), cx, top, 7, 10, SS\(7\), SS\(12\)/);
   });
+
+  it('empty piles draw no chassis or shadow, only the count (DuelView.kt:1219-1238)', () => {
+    const pile = uiSrc.slice(uiSrc.indexOf('function drawPile('), uiSrc.indexOf('function drawDetailPanel('));
+    expect(pile).toMatch(/if \(count > 0\) \{[\s\S]*?if \(shadow\)/);
+  });
 });

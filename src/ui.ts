@@ -2720,8 +2720,10 @@ function drawPile(ui: UI, game: Game, slot: { x: number; y: number }, kind: 'dec
     ctx.scale(-1, 1);
     ctx.translate(-(chassisLeft + W / 2), 0);
   }
-  if (shadow) ctx.drawImage(shadow, chassisLeft, sy, W, H);
   if (count > 0) {
+    // DuelView.kt:1219-1238: una pila vacía NO dibuja chasis ni sombra,
+    // solamente el contador. La sombra suelta era la "L" sobre el mármol.
+    if (shadow) ctx.drawImage(shadow, chassisLeft, sy, W, H);
     if (src) {
       ctx.drawImage(src, 0, 0, PILE_PAGES_W, PILE_CHASSIS_H, chassisLeft, sy, pagesW, H);
       ctx.drawImage(src, 10, 72, 50, 10, chassisLeft + pagesW, sy + SS(72), SS(50), SS(10));
