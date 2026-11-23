@@ -507,27 +507,67 @@ function drawLp(ui: UI, game: Game, lp: number, top: number): void {
   }
 }
 
+/** Recorte del interior del cristal (alpha<200), en pixeles del bitmap 48x43. */
+const crystalMasks = new Map<HTMLImageElement, Path2D>();
+
+function crystalMask(img: HTMLImageElement): Path2D {
+  const cached = crystalMasks.get(img);
+  if (cached) return cached;
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  const g = c.getContext('2d')!;
+  g.drawImage(img, 0, 0);
+  const px = g.getImageData(0, 0, c.width, c.height).data;
+  const path = new Path2D();
+  for (let y = 0; y < c.height; y++) {
+    let start = -1;
+    for (let x = 0; x < c.width; x++) {
+      const translucent = px[(y * c.width + x) * 4 + 3] < 200;
+      if (translucent && start < 0) start = x;
+      if (!translucent && start >= 0) { path.rect(start, y, x - start, 1); start = -1; }
+    }
+    if (start >= 0) path.rect(start, y, c.width - start, 1);
+  }
+  crystalMasks.set(img, path);
+  return path;
+}
+
+/**
+ * LifeOrbView.kt:187-220 — el líquido se dibuja DETRÁS del cristal, recortado
+ * por el interior de su alpha, y la textura lp_water se desplaza 2px cada
+ * 110ms (24 pasos). El borde de salida sale de la propia arte (fila 16), no
+ * de un gradiente con corte duro.
+ */
 function drawCrystal(ui: UI, game: Game, lp: number, rect: { x: number; y: number; w: number; h: number }): void {
   const { ctx } = ui;
   const r = slotRect(rect);
-  // Kaiba/Joey no traen lp_crystal en su Data.dat: el arte es el mismo (fallback).
   const crystal = getImage(ui, game, 'chrome/life_lp_crystal.png') ?? getImage(ui, Game.Yugi, 'chrome/life_lp_crystal.png');
-  // Líquido azul bajo el cristal (nivel lp/8000, sube desde abajo).
-  const frac = Math.max(0, Math.min(1, lp / 8000));
-  ctx.save();
-  ctx.beginPath();
-  ctx.ellipse(r.x + r.w / 2, r.y + r.h / 2, r.w * 0.34, r.h * 0.34, 0, 0, Math.PI * 2);
-  ctx.clip();
-  const innerH = r.h * 0.34 * 2;
-  const fillH = innerH * frac;
-  const bottom = r.y + r.h / 2 + r.h * 0.34;
-  const grad = ctx.createLinearGradient(0, bottom - fillH, 0, bottom);
-  grad.addColorStop(0, 'rgba(90,160,255,0.9)');
-  grad.addColorStop(1, 'rgba(10,30,110,0.95)');
-  ctx.fillStyle = frac > 0 ? grad : 'rgba(5,10,40,0.9)';
-  ctx.fillRect(r.x, bottom - fillH, r.w, fillH);
-  ctx.restore();
-  if (crystal) ctx.drawImage(crystal, r.x, r.y, r.w, r.h);
+  const water = getImage(ui, game, 'chrome/life_lp_water.png') ?? getImage(ui, Game.Yugi, 'chrome/life_lp_water.png');
+  if (!crystal) return;
+  if (water) {
+    const cw = crystal.naturalWidth, ch = crystal.naturalHeight;
+    ctx.save();
+    ctx.translate(r.x, r.y);
+    ctx.scale(r.w / cw, r.h / ch);
+    ctx.clip(crystalMask(crystal));
+    ctx.setTransform(1, 0, 0, 1, 0, 0); // el clip queda en espacio de pantalla
+    const innerTop = r.y + r.h * (2 / ch);
+    const innerH = r.h * (36 / ch);
+    const bottom = innerTop + innerH;
+    const frac = Math.max(0, Math.min(1, lp / 8000));
+    const surface = bottom - innerH * frac;
+    if (surface < r.y + r.h) {
+      const phase = Math.floor(performance.now() / 110) % 24;
+      const x0 = (phase * 2) % water.naturalWidth;
+      ctx.globalAlpha = 0.6; // DuelFrame.LifeFrame.LIQUID_ALPHA
+      ctx.drawImage(water, x0, 16, water.naturalWidth - x0, 64,
+        r.x, surface, r.w, r.y + r.h - surface);
+      ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+  }
+  ctx.drawImage(crystal, r.x, r.y, r.w, r.h);
 }
 
 // Glifos de fuente bitmap (7x10 estirados a 7x12) con fallback de texto.

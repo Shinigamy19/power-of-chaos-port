@@ -161,4 +161,13 @@ describe('T34 UI parity — duel screen', () => {
     expect(duelSrc).toContain("bust_up/summon/reaction11.png");
     expect(duelSrc).not.toContain("bust_up/shoukan_0_.png");
   });
+
+  it('life orb: liquid behind the crystal alpha mask, water scrolls every 110ms', () => {
+    // LifeOrbView.kt:187-220 + 242-264: recorte por alpha<200, textura
+    // lp_water desplazada 2px por paso de 110ms (24 pasos), no un degradado.
+    const orb = uiSrc.slice(uiSrc.indexOf('function drawCrystal('), uiSrc.indexOf('// Glifos de fuente bitmap'));
+    expect(orb).toContain('chrome/life_lp_water.png');
+    expect(orb).toContain('crystalMask(crystal)');
+    expect(orb).toMatch(/performance\.now\(\) \/ 110/);
+  });
 });
