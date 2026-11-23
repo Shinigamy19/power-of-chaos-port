@@ -181,4 +181,20 @@ describe('T34 UI parity — duel screen', () => {
     );
     expect(panel).toMatch(/wrapText\(ctx, name, SX\(6\), SY\(38[0-9]\)/);
   });
+
+  it('bitmap glyphs sample the sheet at native cell width (7/6), not scaled', () => {
+    // font_duel_fontm es 77x10 = 11 celdas de 7px; fonts es 66x8 = 11 de 6.
+    // Usar SS(7) como paso de source leía celdas corridas y los números del
+    // campo salían ilegibles.
+    const helper = uiSrc.slice(
+      uiSrc.indexOf('function drawGlyphRow('),
+      uiSrc.indexOf('function drawStats('),
+    );
+    expect(helper).toMatch(/d \* cellW/);
+    const stats = uiSrc.slice(
+      uiSrc.indexOf('function drawStats('),
+      uiSrc.indexOf('// Mini sprite 50x72'),
+    );
+    expect(stats).toMatch(/drawGlyphRow\(ui, sheet, String\(atk\), cx, top, 7, 10, SS\(7\), SS\(12\)/);
+  });
 });

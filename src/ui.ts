@@ -571,7 +571,7 @@ function drawCrystal(ui: UI, game: Game, lp: number, rect: { x: number; y: numbe
 }
 
 // Glifos de fuente bitmap (7x10 estirados a 7x12) con fallback de texto.
-function drawGlyphRow(ui: UI, sheet: HTMLImageElement | null, str: string, cx: number, top: number, gw: number, sheetH: number, drawH: number, startX: number): void {
+function drawGlyphRow(ui: UI, sheet: HTMLImageElement | null, str: string, cx: number, top: number, cellW: number, sheetH: number, drawW: number, drawH: number, startX: number): void {
   const { ctx } = ui;
   if (!sheet) {
     drawText(ctx, str, cx + startX, top + drawH, '#fff', 12);
@@ -580,7 +580,9 @@ function drawGlyphRow(ui: UI, sheet: HTMLImageElement | null, str: string, cx: n
   for (let i = 0; i < str.length; i++) {
     const d = str.charCodeAt(i) - 48;
     if (d < 0 || d > 9) continue;
-    ctx.drawImage(sheet, d * gw, 0, gw, sheetH, startX + i * gw, top, gw, drawH);
+    // cellW es el ancho NATIVO de la celda en el sheet (7 para fontm, 6 para
+    // fonts); drawW es el ancho ya escalado al canvas 1280x720.
+    ctx.drawImage(sheet, d * cellW, 0, cellW, sheetH, startX + i * drawW, top, drawW, drawH);
   }
 }
 
@@ -602,10 +604,10 @@ function drawStats(ui: UI, game: Game, slot: { x: number; y: number; w: number; 
     ctx.shadowBlur = 0;
     return;
   }
-  drawGlyphRow(ui, sheet, String(atk), cx, top, SS(7), 10, SS(12), cx - SS(35));
+  drawGlyphRow(ui, sheet, String(atk), cx, top, 7, 10, SS(7), SS(12), cx - SS(35));
   // La barra es el glifo 10 de la misma hoja (FrameMapper.kt:392-394).
   ctx.drawImage(sheet, 10 * 7, 0, 7, 10, cx - SS(3), top, SS(7), SS(12));
-  drawGlyphRow(ui, sheet, String(def), cx, top, SS(7), 10, SS(12), cx + SS(3));
+  drawGlyphRow(ui, sheet, String(def), cx, top, 7, 10, SS(7), SS(12), cx + SS(3));
 }
 
 // Mini sprite 50x72 en zona (defensa rotada 90°), dorsal anclado abajo.
@@ -2731,7 +2733,7 @@ function drawPile(ui: UI, game: Game, slot: { x: number; y: number }, kind: 'dec
   const sheet = getImage(ui, game, 'chrome/font_duel_fonts.png');
   const countTop = sy + SS(MINI_H) + SS(7);
   const centre = chassisLeft + W / 2;
-  drawGlyphRow(ui, sheet, String(count), centre, countTop, SS(6), 8, SS(8), centre - (String(count).length * SS(6)) / 2);
+  drawGlyphRow(ui, sheet, String(count), centre, countTop, 6, 8, SS(6), SS(8), centre - (String(count).length * SS(6)) / 2);
 }
 
 function drawDetailPanel(ui: UI, playerGame: Game, cardId: number | null, owner: Game | null): void {
