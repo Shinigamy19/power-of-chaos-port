@@ -285,6 +285,9 @@ function emit(tl: Timeline, age: number): FxDraw[] {
       ];
     }
     case 'Summon': {
+      // SummonFxPresenter.kt:21-22: el original anima SOLO las invocaciones
+      // del rival; la del jugador no dibuja el brillo (audio aparte).
+      if (ev.side !== 1) return [];
       const frame = Math.min(FX.SUMMON_DRAW_FRAMES - 1, Math.floor(p / FX.TICK_MS));
       const size = 64 + frame * 8;
       return [

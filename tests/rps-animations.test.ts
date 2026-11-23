@@ -82,11 +82,41 @@ describe('RPS animations (RpsActivity.kt)', () => {
     expect(ui.rpsPhase).toBe('reveal');
     expect(ui.rpsAt).toBe(1800); // reveal arranca YA, sin pagar el hold dos veces
 
-    // PANEL_FADE_MS 250 + THROW_MS 600 desde el reveal (no 800+250+600).
-    tickRps(ui, 1800 + 250 + 600 - 1);
+    // El panel y los tiros terminan a los 850ms, pero las placas de turno
+    // entran a los CHOICE_DELAY_MS=2300 desde showReveal (RpsActivity.kt:454).
+    tickRps(ui, 1800 + 850);
     expect(ui.rpsPhase).toBe('reveal');
-    tickRps(ui, 1800 + 250 + 600);
+    tickRps(ui, 1800 + 2300);
     expect(ui.rpsPhase).toBe('turn');
+  });
+
+  it('a human win waits for the tap; a loss auto-picks first after 1200ms', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.1); // cpu ROCK(0)
+    const win = rpsUI();
+    handleClick(win, 700, 550);
+    win.rpsHumanWins = true; // forzamos el path de victoria del humano
+    win.rpsAt = 1000;
+    tickRps(win, 1800); // pickHold -> reveal
+    expect(win.rpsPhase).toBe('reveal');
+    tickRps(win, 1800 + 2300); // reveal -> turn
+    expect(win.rpsPhase).toBe('turn');
+    tickRps(win, 1800 + 2300 + 5000);
+    expect(win.rpsPhase).toBe('turn'); // NUNCA auto-elige si ganó el humano
+    handleClick(win, 640, 180); // placa PRIMERO (rect virtual 200,50..600,250)
+    expect(win.rpsPhase).toBe('done');
+    expect(win.rpsChoiceFirst).toBe(true);
+
+    const lose = rpsUI();
+    lose.rpsHumanWins = false;
+    lose.rpsPhase = 'reveal';
+    lose.rpsAt = 1000;
+    tickRps(lose, 3300); // reveal -> turn (2300ms)
+    expect(lose.rpsPhase).toBe('turn');
+    tickRps(lose, 3300 + 1199);
+    expect(lose.rpsPhase).toBe('turn');
+    tickRps(lose, 3300 + 1200);
+    expect(lose.rpsPhase).toBe('done');
+    expect(lose.rpsChoiceFirst).toBe(true);
   });
 
   it('a tie clears the pick and resumes the carousel without a lit eye', () => {

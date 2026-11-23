@@ -209,6 +209,16 @@ describe('T31 — cadencia de timelines', () => {
     expect(fx.advance(100).some((o) => o.text === 'FACE')).toBe(true); // age 200 → frame 6
   });
 
+  it('Summon: only the rival gets the shine (SummonFxPresenter.kt:21-22)', () => {
+    const rival = new FxSystem();
+    rival.enqueue({ kind: 'Summon', side: 1, zone: 1, cardId: 5 });
+    expect(rival.advance(0).some((o) => o.asset?.includes('eff_rainbow'))).toBe(true);
+
+    const human = new FxSystem();
+    human.enqueue({ kind: 'Summon', side: 0, zone: 1, cardId: 5 });
+    expect(human.advance(0)).toEqual([]);
+  });
+
   it('Flip: audio-only; el volteo visual lo hace CardFlip (sin hojas pha_ inventadas)', () => {
     // CardFlipPresenter.kt midió el volteo del original desde captura de
     // dispositivo: es un squash vectorial, sin sprite pha_ superpuesto.

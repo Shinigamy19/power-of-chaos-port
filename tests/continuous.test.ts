@@ -365,6 +365,7 @@ describe('continuous effects T25', () => {
     const p2 = d.players.get(Game.Kaiba)!;
     p1.field.push({ ...fieldCard(61, Game.Yugi), faceUp: false, position: 'defense' });
     p2.field.push(fieldCard(1517, Game.Kaiba));
+    d.openingTurn = false; // el turno de apertura no tiene Battle/Main2
     expect(nextPhase(d)).toBe(true);
     expect(nextPhase(d)).toBe(true);
     expect(d.window).toBeUndefined();
@@ -375,6 +376,7 @@ describe('continuous effects T25', () => {
     const q2 = d2.players.get(Game.Kaiba)!;
     q1.field.push(fieldCard(1517, Game.Yugi));
     q2.field.push(fieldCard(61, Game.Kaiba));
+    d2.openingTurn = false; // ídem, sin cambiar el jugador de turno
     expect(nextPhase(d2)).toBe(true);
     expect(nextPhase(d2)).toBe(true);
     expect(d2.window).toBeUndefined();

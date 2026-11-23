@@ -3697,8 +3697,12 @@ export function nextPhase(state: DuelState): boolean {
   if (idx === PHASES.length - 1) {
     return endTurn(state);
   }
+  const next = PHASES[idx + 1];
+  // duel.cpp:955-961: en el turno de apertura no hay Battle ni Main2. La
+  // píldora y el control de fin de turno pasan por acá además de enterBattle.
+  if (state.openingTurn && (next === 'Battle' || next === 'Main2')) return false;
   const prevPhase = PHASES.indexOf(state.phase);
-  state.phase = PHASES[idx + 1];
+  state.phase = next;
   state.step = 0;
   state.log.push(`Phase: ${state.phase}.`);
   if (state.phase === 'Battle') replayRecord(state, actionLine('enter_battle', 0, 0));

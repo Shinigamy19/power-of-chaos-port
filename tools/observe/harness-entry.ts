@@ -141,6 +141,8 @@ function step(cmd: string, args: unknown[] = []): CmdResult {
     case 'turn': ui.turnBanner.onTurnChanged(); ui.turnBanner.flash(); break;
     // Dispara un cut-in de invocación para comprobar que carga su arte.
     case 'cutin': if (d) (d.fxEvents ??= []).push({ kind: 'CutIn', side: 0, cardId: n(0) || 171, art: 'bust_up/shoukan/shoukan_1s.png' }); break;
+    // Volteo de carta (el squash medido); Flip es audio-only.
+    case 'flip': if (d) (d.fxEvents ??= []).push({ kind: 'CardFlip', side: 0, zone: n(0) || 0, cardId: n(1) || 171, faceUp: true }); break;
     case 'phase': ok = d ? nextPhase(d) : null; break;
     case 'endTurn': ok = d ? endTurn(d) : null; break;
     case 'battle': ok = d ? enterBattle(d) : null; break;
@@ -177,6 +179,7 @@ function step(cmd: string, args: unknown[] = []): CmdResult {
       ui.rpsCpu = args.length > 2 ? n(2) : 1;
       ui.rpsHumanWins = ui.rpsChoice === 2 || (ui.rpsChoice === 0 && ui.rpsCpu === 1) || (ui.rpsChoice === 1 && ui.rpsCpu === 0);
       ui.rpsAt = performance.now();
+      ui.rpsAutoAt = 0;
       ui.rpsLitEye = 2;
       ui.rpsCarousel = new RpsCarousel();
       break;

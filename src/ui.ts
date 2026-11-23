@@ -3,7 +3,7 @@
 // Si un asset no cargó, dibuja un fallback vectorial para que el duelo siga jugable.
 // Superficie disjunta de Android.
 import {
-  DuelState, newDuel, PHASES, nextPhase, attack, cardAtk, cardDef, canAttackNow,
+  DuelState, newDuel, PHASES, nextPhase, endTurn, enterBattle, enterMain2, attack, cardAtk, cardDef, canAttackNow,
   normalSummon, setMonster, setSpellTrap,
   changeBattlePosition, duelResult, pendingTriggers, resolveTriggerWindow,
   activateSetTrap, activateSelfTrigger,
@@ -156,6 +156,8 @@ export interface UI {
   rpsLitEye: number;
   /** Si el ganador eligió ir primero (turn-order del original). */
   rpsChoiceFirst: boolean;
+  /** 0 = esperando tap; si no, instante en que la IA elige "primero". */
+  rpsAutoAt: number;
   /** Timestamp de la transición blinds al entrar al duelo (520ms, REA). */
   blindsAt: number;
   /** Cartas ya sonadas del reparto inicial (un card_move por carta asentada). */
@@ -248,7 +250,7 @@ export function createUI(canvas: HTMLCanvasElement): UI {
     inspectedId: null, inspectedOwner: null, inspectedZone: null,
     images: new Map(), duelGame: null,
     menuGame: null, soonMsg: null, pressGlow: null,
-    rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsAt: 0, rpsHumanWins: false, rpsFirstPlayer: undefined, rpsMsg: '', blindsAt: 0, dealSounded: 0, lpSumSeen: 0, lastDuelPhase: '', phaseBannerAt: 0, turnBanner: new TurnBannerPresenter(), rpsCarousel: new RpsCarousel(), rpsHeldSlot: -1, rpsLitEye: -1, rpsChoiceFirst: true,
+    rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsAt: 0, rpsHumanWins: false, rpsFirstPlayer: undefined, rpsMsg: '', blindsAt: 0, dealSounded: 0, lpSumSeen: 0, lastDuelPhase: '', phaseBannerAt: 0, turnBanner: new TurnBannerPresenter(), rpsCarousel: new RpsCarousel(), rpsHeldSlot: -1, rpsLitEye: -1, rpsChoiceFirst: true, rpsAutoAt: 0,
     deckCounts: new Map(), fusionCounts: new Map(), sideCounts: new Map(),
     deckCategory: 'TODAS', deckSideMode: false, deckPage: 0,
     deckAttr: null, deckAbc: true, deckSelected: null, deckDetail: null,
@@ -3780,10 +3782,10 @@ export function handleClick(ui: UI, x: number, y: number): void {
       // El ganador elige primero/segundo (RpsPresenter.startingPlayer).
       const firstRect = FIRST_CHOICE, secondRect = SECOND_CHOICE;
       if (inRect(x, y, SX(firstRect.left), SY(firstRect.top), SX(firstRect.right - firstRect.left), SY(firstRect.bottom - firstRect.top))) {
-        ui.rpsChoiceFirst = true; ui.rpsPhase = 'done'; ui.rpsAt = performance.now(); return;
+        ui.rpsChoiceFirst = true; ui.rpsPhase = 'done'; ui.rpsAt = performance.now(); ui.rpsAutoAt = 0; return;
       }
       if (inRect(x, y, SX(secondRect.left), SY(secondRect.top), SX(secondRect.right - secondRect.left), SY(secondRect.bottom - secondRect.top))) {
-        ui.rpsChoiceFirst = false; ui.rpsPhase = 'done'; ui.rpsAt = performance.now(); return;
+        ui.rpsChoiceFirst = false; ui.rpsPhase = 'done'; ui.rpsAt = performance.now(); ui.rpsAutoAt = 0; return;
       }
       return;
     }
@@ -3948,26 +3950,28 @@ export function handleClick(ui: UI, x: number, y: number): void {
   const opp = [...duel.players.values()].find((p) => p !== me)!;
   const deal = dealView(ui, performance.now(), Math.min(opp.hand.length, 12), Math.min(me.hand.length, 12));
 
-  // Píldoras de fase (columna x=207, escala uniforme).
+  // Columna de píldoras = control de fase del original (DuelActivity.kt:1954-1979).
+  // Draw/Standby/Main1 son automáticos e ignoran el tap; Battle/Main2/End
+  // sólamente ejecutan su acción, sin saltos fase por fase ni retrocesos.
   for (let i = 0; i < 6; i++) {
     if (inRect(x, y, SX(PILL_LEFT), SY(PILL_TOP + PILL_STEP * i), SS(40), SS(90))) {
-      const current = phaseIndex(duel.phase);
-      if (i > current) {
-        for (let k = current; k < i; k++) nextPhase(duel);
-        ui.selectedCardId = null;
-      } else if (i !== current) {
-        nextPhase(duel);
-        ui.selectedCardId = null;
-      }
+      if (duel.turnPlayer !== playerGame) return; // turno propio nada más
+      const phase = PHASES[i];
+      if (phase === 'Battle') enterBattle(duel);
+      else if (phase === 'Main2') {
+        if (duel.phase === 'Battle') enterMain2(duel);
+      } else if (phase === 'End') endTurn(duel);
+      ui.selectedCardId = null;
       return;
     }
   }
 
-  // Controles de fin de turno.
+  // Controles de fin de turno: el original pasa la mano directamente (el par
+  // Principal 2 / Fin de turno era invención del port).
   {
     const ec = slotRect(END_CONTROLS);
     if (inRect(x, y, ec.x, ec.y, ec.w, ec.h)) {
-      nextPhase(duel);
+      endTurn(duel);
       ui.selectedCardId = null;
       return;
     }
@@ -4126,6 +4130,7 @@ function playRps(ui: UI, choice: number): void {
   // antes del reveal (showReveal), que es donde suena el resultado.
   ui.rpsPhase = 'pickHold';
   ui.rpsAt = performance.now();
+  ui.rpsAutoAt = 0;
   ui.rpsMsg = humanWins ? 'GANAS' : 'PERDISTE';
   ui.rpsHeldSlot = -1;
   ui.rpsLitEye = Math.floor(Math.random() * 4); // lightRandomEye (RpsActivity.kt:353)
@@ -4164,18 +4169,23 @@ export function tickRps(ui: UI, now: number, dtMs = 16): void {
     }
     return;
   }
-  // PANEL_FADE_MS 250 + THROW_MS 600 tras el pickHold (ya consumido).
-  if (ui.rpsPhase === 'reveal' && t >= 250 + 600) {
+  // RpsActivity.kt:446-465: panel(250)+tiros(600) terminan a los 850ms, pero
+  // showChoice se postea a los CHOICE_DELAY_MS=2300 desde showReveal.
+  if (ui.rpsPhase === 'reveal' && t >= 2300) {
     ui.rpsPhase = 'turn';
     ui.rpsAt = now;
-    // Si pierde el humano, la IA decide "primero" tras 1200ms (REA).
-    if (!ui.rpsHumanWins) ui.rpsChoiceFirst = true;
-  } else if (ui.rpsPhase === 'turn' && t >= 2300) {
-    // Ganador humano no eligió a tiempo: auto-elige primero.
+    ui.rpsAutoAt = 0;
+    // Si gana la IA, marca "primero" y decide sola tras AI_CHOICE_DELAY_MS.
+    if (!ui.rpsHumanWins) {
+      ui.rpsChoiceFirst = true;
+      ui.rpsAutoAt = now + 1200;
+    }
+  } else if (ui.rpsPhase === 'turn' && ui.rpsAutoAt > 0 && now >= ui.rpsAutoAt) {
     ui.rpsPhase = 'done';
     ui.rpsAt = now;
-    ui.rpsChoiceFirst = true;
+    ui.rpsAutoAt = 0;
   }
+  // Si gana el humano NO hay timeout: espera su tap (RpsActivity.kt:511-512).
 }
 
 /** Reinicia timelines y sink consumido al crear un duelo nuevo. */

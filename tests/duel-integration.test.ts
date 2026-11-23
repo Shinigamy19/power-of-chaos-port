@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { newDuel, duelResult, applyAIAction, nextPhase, PHASES } from '../src/duel';
+import { newDuel, duelResult, applyAIAction, nextPhase, endTurn, PHASES } from '../src/duel';
 import { Game as G } from '../src/catalog';
 
 describe('duel integration T5', () => {
@@ -29,6 +29,7 @@ describe('duel integration T5', () => {
 
   it('every phase transition advances the phase index', () => {
     const d = newDuel(G.Yugi, G.Kaiba);
+    endTurn(d); // turno 1 no tiene Battle/Main2; salimos para probar la cadencia
     const startIdx = PHASES.indexOf(d.phase);
     nextPhase(d);
     expect(PHASES.indexOf(d.phase)).toBe((startIdx + 1) % PHASES.length);
