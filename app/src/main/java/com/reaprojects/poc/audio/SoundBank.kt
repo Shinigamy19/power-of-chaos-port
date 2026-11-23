@@ -114,6 +114,19 @@ class SoundBank(
 
         data class Entry(val file: String)
 
+        /**
+         * Bug 3: an effect summon (Monster Reborn, fusion, ...) emits BOTH a
+         * `MonsterSummoned(special=true)` and a `SpecialSummoned`. The original's
+         * effect player sounds `reborn`/`fusion` for such a summon and NOT the
+         * normal `card_normal_brake` (Yugi_Pc.exe 0x43e817; the brake is a
+         * position-change sound - duel-effects-re.md L232-235). Playing both
+         * masks the reborn cue and burns a permit of the 4/s [SfxRateLimiter],
+         * which can starve it entirely. Suppress the summon brake for effect
+         * summons so [PocEvent.SpecialSummoned] is the sole cue.
+         */
+        fun isSilent(event: PocEvent): Boolean =
+            event is PocEvent.MonsterSummoned && event.special
+
         /** Relative volume: the player's own summons are louder than the AI's. */
         fun volumeFor(event: PocEvent): Float = when (event) {
             is PocEvent.MonsterSummoned -> if (event.side == 0) 1.0f else 0.5f

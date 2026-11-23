@@ -94,6 +94,33 @@ class SoundBankMappingTest {
     }
 
     @Test
+    fun `an effect summon's MonsterSummoned is silent so reborn is the sole cue (bug 3)`() {
+        // RE (Yugi_Pc.exe 0x43e817, duel-effects-re.md L232-235): the original's
+        // effect player sounds `reborn` for a summon by effect, NOT the normal
+        // position-change brake. A Monster Reborn revive emits BOTH a
+        // MonsterSummoned(special=true) AND a SpecialSummoned; if the former
+        // also plays card_normal_brake.wav (3.776s) it masks/starves reborn.wav
+        // (2.487s) through the 4-per-second rate limiter. The special summon's
+        // MonsterSummoned must therefore be suppressed.
+        assertTrue(
+            "effect-summon MonsterSummoned must be silent",
+            SoundBank.Mapping.isSilent(PocEvent.MonsterSummoned(0, 1008, special = true)),
+        )
+        assertFalse(
+            "a normal summon still sounds its cue",
+            SoundBank.Mapping.isSilent(PocEvent.MonsterSummoned(0, 7, special = false)),
+        )
+        assertFalse(
+            "SpecialSummoned itself must NOT be suppressed (it IS reborn)",
+            SoundBank.Mapping.isSilent(PocEvent.SpecialSummoned(0, 1008, 1, false)),
+        )
+        assertEquals(
+            "internal/reborn.wav",
+            SoundBank.Mapping.fileFor(PocEvent.SpecialSummoned(0, 1008, 1, false), "yugi")!!.file,
+        )
+    }
+
+    @Test
     fun `bgm tracks are defined per game and shuffle across the duel tracks`() {
         val yugi = SoundBank.Mapping.bgmTracks("yugi")
         assertTrue("yugi ships stage1/stage2 as duel BGM: $yugi", "stream/stage1.wav" in yugi && "stream/stage2.wav" in yugi)

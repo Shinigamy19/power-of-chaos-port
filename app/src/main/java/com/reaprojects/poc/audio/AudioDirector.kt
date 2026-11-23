@@ -48,6 +48,10 @@ class AudioDirector(
     /** Handles one diff batch emitted by [DuelEventListener]. Main thread only. */
     fun onEvents(events: List<PocEvent>) {
         for (event in events) {
+            // Bug 3: an effect summon's MonsterSummoned is silent - reborn.wav
+            // (SpecialSummoned) is the sole cue, so it cannot be masked/starved
+            // by the wrong position-change brake sound.
+            if (SoundBank.Mapping.isSilent(event)) continue
             when (event) {
                 is PocEvent.DuelWon -> playJingle(bank.cueFor(event))
                 is PocEvent.Damage -> {
