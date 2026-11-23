@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import uiSrc from '../src/ui.ts?raw';
+import duelSrc from '../src/duel.ts?raw';
 import {
   newDuel, attack, cardAtk, cardDef, canAttackNow,
   type CardInstance,
@@ -150,5 +151,14 @@ describe('T34 UI parity — duel screen', () => {
     // dígitos de abajo quedaban dentro del panel de detalle).
     const lp = uiSrc.slice(uiSrc.indexOf('function drawLp('), uiSrc.indexOf('function drawCrystal('));
     expect(lp).toContain('const topS = SY(top)');
+  });
+
+  it('CutIn summon art uses the per-game bust (Android CutInArt.summon)', () => {
+    // CutInPresenter.kt:527-532: Yugi -> shoukan_1s, Joey -> summon/reaction11,
+    // Kaiba -> ninguno (su summon.txt no trae busto). El gradiente shoukan_0
+    // no es el retrato del original.
+    expect(duelSrc).toContain("bust_up/shoukan/shoukan_1s.png");
+    expect(duelSrc).toContain("bust_up/summon/reaction11.png");
+    expect(duelSrc).not.toContain("bust_up/shoukan_0_.png");
   });
 });

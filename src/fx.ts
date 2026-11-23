@@ -18,8 +18,9 @@ export const FX_KINDS: readonly FxKind[] = [
 /**
  * Sprites que `emit()` puede pedir durante un duelo. Se precargan al arrancar
  * para que el primer efecto dibuje el arte original en vez del rectángulo de
- * fallback mientras la imagen se descarga. Los FX sin arte en los bundles
- * extraídos (Flip, CutIn) mantienen su fallback de rectángulo.
+ * fallback mientras la imagen se descarga. Flip ya no pide sprite (su arte
+ * visual lo dibuja CardFlip vectorial); CutIn usa el PNG de shoukan ya
+ * incluido en los bundles.
  */
 export const DUEL_FX_ASSETS: readonly string[] = [
   'effect/kouka_ue_y.png', 'effect/kouka_ue_b.png',
@@ -352,9 +353,11 @@ function emit(tl: Timeline, age: number): FxDraw[] {
       return [mk('sprite', ev, a, { asset: `effect/expl${f + 1}.png`, w: 164, h: 164, alpha: 1, z: 12 })];
     }
     case 'Flip': {
-      const f = Math.min(FX.FLIP_FRAMES - 1, Math.floor(p / FX.FLIP_FRAME_MS));
-      const dir = ev.side === 0 ? 'b' : 'r';
-      return [mk('sprite', ev, a, { asset: `effect/pha_${dir}_${f}.png`, w: 40, h: 90, alpha: 1, z: 12 })];
+      // Audio-only: el volteo visual ya lo dibuja `CardFlip`, que replica el
+      // squash medido por CardFlipPresenter.kt desde captura de dispositivo.
+      // Las hojas `effect/pha_*` no existen en los bundles y antes dejaban un
+      // rectángulo de fallback superpuesto a la carta.
+      return [];
     }
     case 'CardFlip': {
       const frames = p / (1000 / FX.CARD_FLIP_FPS);

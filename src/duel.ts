@@ -3942,6 +3942,13 @@ export function fusionOptions(state: DuelState, game: Game): FusionOption[] {
  * de pay_hand_play_cost (duel.cpp:943/1000/2276/2299/2335/2355/2411/2498)
  * no incluyen la fusión.
  */
+/** CutInArt.summon (CutInPresenter.kt:527-532): busto de invocación por juego. */
+const SUMMON_CUTIN_ART: Partial<Record<Game, string>> = {
+  [Game.Yugi]: 'bust_up/shoukan/shoukan_1s.png',
+  [Game.Joey]: 'bust_up/summon/reaction11.png',
+  // Kaiba: summon.txt no trae busto; el original omite el cut-in.
+};
+
 export function fusionSummon(
   state: DuelState,
   game: Game,
@@ -4037,7 +4044,8 @@ export function fusionSummon(
   state.log.push(`${gameName(game)} Special Summons ${getCardName(resultId)} by Fusion Summon.`);
   fxPush(state, { kind: 'SpecialSummon', side: fxSide(state, game), zone: insertAt, cardId: resultId });
   replayRecord(state, fusionLine(resultId, materials));
-  fxPush(state, { kind: 'CutIn', side: fxSide(state, game), cardId: resultId, art: 'bust_up/shoukan_0_.png' });
+  const cutInArt = SUMMON_CUTIN_ART[game];
+  if (cutInArt) fxPush(state, { kind: 'CutIn', side: fxSide(state, game), cardId: resultId, art: cutInArt });
   // Una invocación especial sigue abriendo la ventana OnSummon del rival
   // (duel.cpp:3575-3577).
   maybeOpenSummonWindow(state, game, summoned);

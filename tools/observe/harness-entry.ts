@@ -139,6 +139,8 @@ function step(cmd: string, args: unknown[] = []): CmdResult {
     case 'turnclock': turnClock = n(0); ui.turnBanner = new TurnBannerPresenter(() => turnClock); break;
     case 'turnadvance': turnClock += n(0); break;
     case 'turn': ui.turnBanner.onTurnChanged(); ui.turnBanner.flash(); break;
+    // Dispara un cut-in de invocación para comprobar que carga su arte.
+    case 'cutin': if (d) (d.fxEvents ??= []).push({ kind: 'CutIn', side: 0, cardId: n(0) || 171, art: 'bust_up/shoukan/shoukan_1s.png' }); break;
     case 'phase': ok = d ? nextPhase(d) : null; break;
     case 'endTurn': ok = d ? endTurn(d) : null; break;
     case 'battle': ok = d ? enterBattle(d) : null; break;

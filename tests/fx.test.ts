@@ -91,7 +91,7 @@ describe('T31 — FxSystem: contrato y cobertura de los 15 FX', () => {
       if (kind === 'Grave') {
         expect(ops.length, kind).toBe(0);
         expect(fx.active, kind).toBe(false);
-      } else if (kind === 'PhaseBanner' || kind === 'TurnBanner') {
+      } else if (kind === 'PhaseBanner' || kind === 'TurnBanner' || kind === 'Flip') {
         // El evento sigue vivo para el audio; el arte lo dibuja ui.ts.
         expect(ops.length, kind).toBe(0);
         expect(fx.active, kind).toBe(true);
@@ -209,11 +209,12 @@ describe('T31 — cadencia de timelines', () => {
     expect(fx.advance(100).some((o) => o.text === 'FACE')).toBe(true); // age 200 → frame 6
   });
 
-  it('Flip: 9 frames × 40 ms con la hoja pha_*', () => {
+  it('Flip: audio-only; el volteo visual lo hace CardFlip (sin hojas pha_ inventadas)', () => {
+    // CardFlipPresenter.kt midió el volteo del original desde captura de
+    // dispositivo: es un squash vectorial, sin sprite pha_ superpuesto.
     const fx = new FxSystem();
     fx.enqueue({ kind: 'Flip', side: 1, zone: 1 });
-    const ops = fx.advance(45);
-    expect(ops.some((o) => /pha_[br]_1\.png/.test(o.asset ?? ''))).toBe(true);
+    expect(fx.advance(45)).toEqual([]);
   });
 
   it('PhaseBanner: audio-only, sin arte duplicado sobre el banner de fase', () => {
