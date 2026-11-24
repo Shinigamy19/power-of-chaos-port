@@ -155,6 +155,19 @@ describe('parity duel (duel_test.cpp)', () => {
     expect(p2.grave).toContain(50);
   });
 
+  it('marks the LpRoll of a direct attack so the extra attack cue can layer on the damage', () => {
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    const p1 = d.players.get(Game.Yugi)!;
+    toMain1(d);
+    pastOpeningTurn(d);
+    p1.field.push(fieldCard(38, Game.Yugi));
+    expect(enterBattle(d)).toBe(true);
+    expect(attack(d, 38)).toBe(true);
+    const rolls = (d.fxEvents ?? []).filter((e) => e.kind === 'LpRoll');
+    expect(rolls.length).toBeGreaterThan(0);
+    expect(rolls[rolls.length - 1].direct).toBe(true);
+  });
+
   it('direct attack can win the duel [duel_test.cpp:253]', () => {
     const d = newDuel(Game.Yugi, Game.Kaiba);
     const p1 = d.players.get(Game.Yugi)!;

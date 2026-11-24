@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { selectClip, clipDurationMs, AUDIO_CLIPS, windowOpened, type FxKind } from '../src/audio-clips';
 import { FX_KINDS } from '../src/fx';
@@ -74,6 +74,12 @@ describe('audio clip selection (pure, no playback)', () => {
     // SoundBank.kt:139 maps MonsterSummoned -> card_normal_brake.wav. The
     // old 'summon' name had no WAV in any bundle, so the cue was silent.
     expect(selectClip('Summon')).toBe('card_normal_brake');
+  });
+
+  it('layers the original attack cue on direct-attack damage (SoundBank.DIRECT_ATTACK_CUE)', () => {
+    const main = readFileSync(join(process.cwd(), 'src', 'main.ts'), 'utf8');
+    expect(main).toMatch(/ev\.kind === 'LpRoll' && ev\.direct/);
+    expect(main).toMatch(/playClip\('attack'/);
   });
 
   it('fires the chain cue only on the transition into a response window', () => {

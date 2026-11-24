@@ -3507,7 +3507,7 @@ function resolveAttackDamage(state: DuelState, attackerPlayer: Game, attackerId:
     loseBattleLife(state, opp.game, damage);
     checkLifePoints(state, opp.game); // duel.cpp:3114-3115
     state.log.push(`${gameName(attackerPlayer)}'s ${attackerId} attacks directly for ${damage} damage.`);
-    fxPush(state, { kind: 'LpRoll', side: fxSide(state, opp.game), amount: damage });
+    fxPush(state, { kind: 'LpRoll', side: fxSide(state, opp.game), amount: damage, direct: true });
   }
 }
 

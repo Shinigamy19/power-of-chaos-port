@@ -67,7 +67,13 @@ if (typeof document !== 'undefined') {
           ui.turnBanner.flash();
         }
         // T3: reproduce el clip del original para este efecto (audio-clips.ts).
-        if (ui.duelGame !== null) ui.audio.play(ev.kind, gameKey(ui.duelGame));
+        if (ui.duelGame !== null) {
+          const key = gameKey(ui.duelGame);
+          ui.audio.play(ev.kind, key);
+          // SoundBank.DIRECT_ATTACK_CUE: attack.wav se superpone al daño
+          // cuando el ataque fue directo (AudioDirector.kt:59).
+          if (ev.kind === 'LpRoll' && ev.direct) ui.audio.playClip('attack', key);
+        }
       }
       ui.fxDraws = ui.fx.advance(dtMs);
       // Reparto inicial: un card_move por carta asentada (DuelActivity.dealTick).

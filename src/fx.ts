@@ -135,6 +135,8 @@ export interface FxEvent {
   cardId?: number;
   /** Daño / LP del evento (Battle, LpRoll). */
   amount?: number;
+  /** Ataque directo: el original superpone `attack.wav` al cue de daño. */
+  direct?: boolean;
   /** Texto libre: nombre de fase, turno, etc. */
   text?: string;
   phase?: number;
