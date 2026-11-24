@@ -15,7 +15,9 @@ export const AUDIO_CLIPS: Readonly<Record<FxKind, string | null>> = {
   Set: 'card_move',
   Shuffle: 'card_move',
   SpecialSummon: 'fusion1',
-  Summon: 'summon', // voz del rival (yugi_XX/kaiba_XX/joey_XX); el generador elige el índice
+  // SoundBank.kt:139 — MonsterSummoned -> card_normal_brake.wav (REA
+  // duel-effects-re.md:234). El nombre 'summon' no tiene WAV en ningún bundle.
+  Summon: 'card_normal_brake',
   Battle: 'attack',
   Destroy: 'card_attacked_brake',
   Flip: 'card_open',

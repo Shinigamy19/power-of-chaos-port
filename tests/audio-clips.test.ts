@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { selectClip, clipDurationMs, AUDIO_CLIPS, type FxKind } from '../src/audio-clips';
 import { FX_KINDS } from '../src/fx';
 
@@ -37,5 +39,37 @@ describe('audio clip selection (pure, no playback)', () => {
     expect(clipDurationMs('damage')).toBe(1687);
     expect(clipDurationMs('card_move')).toBe(324);
     expect(clipDurationMs('chain')).toBe(889);
+  });
+
+  const GAMES = ['yugi', 'kaiba', 'joey'];
+
+  function wavNames(game: string): Set<string> {
+    const root = join(process.cwd(), 'assets', game, 'audio');
+    const out = new Set<string>();
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, entry.name);
+        if (entry.isDirectory()) walk(p);
+        else if (entry.name.toLowerCase().endsWith('.wav')) out.add(entry.name.toLowerCase());
+      }
+    };
+    if (existsSync(root)) walk(root);
+    return out;
+  }
+
+  it('every mapped cue exists in all three game bundles', () => {
+    for (const game of GAMES) {
+      const names = wavNames(game);
+      for (const [kind, name] of Object.entries(AUDIO_CLIPS)) {
+        if (name === null) continue;
+        expect(names.has(`${name}.wav`), `${game}: ${kind} -> ${name}`).toBe(true);
+      }
+    }
+  });
+
+  it('normal summon plays the original materialization brake (SoundBank: MonsterSummoned)', () => {
+    // SoundBank.kt:139 maps MonsterSummoned -> card_normal_brake.wav. The
+    // old 'summon' name had no WAV in any bundle, so the cue was silent.
+    expect(selectClip('Summon')).toBe('card_normal_brake');
   });
 });
