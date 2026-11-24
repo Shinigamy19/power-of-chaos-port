@@ -182,8 +182,9 @@ describe('T31 — cadencia de timelines', () => {
     fx.enqueue({ kind: 'Battle', side: 0, zone: 2, toZone: 3, amount: 800, destroyed: true, attackerAlive: true, cardId: 1 });
     expect(fx.advance(0).some((o) => o.asset?.includes('atk_icon'))).toBe(true);
     expect(fx.advance(500).some((o) => o.asset?.includes('atk_eff'))).toBe(true);
-    expect(fx.advance(150).some((o) => o.text === '-800')).toBe(true);
-    expect(fx.advance(250).some((o) => o.asset?.includes('expl3'))).toBe(true);
+    expect(fx.advance(400).some((o) => o.asset?.includes('expl3'))).toBe(true);
+    // REA: el número aparece +1.4s tras la espada (t=450+1400=1850).
+    expect(fx.advance(950).some((o) => o.text === '-800')).toBe(true);
   });
 
   it('Battle directo: espada vuela al borde rival y el número no queda en la zona propia', () => {
@@ -194,7 +195,8 @@ describe('T31 — cadencia de timelines', () => {
     expect(sword.rotation).toBeDefined();
     const impact = fx.advance(300).find((o) => o.asset?.includes('atk_eff'))!;
     expect(impact.anchor).toMatchObject({ kind: 'point', x: 512, y: 62 });
-    const number = fx.advance(150).find((o) => o.text === '-700')!;
+    // Directo: número +0.8s tras la espada (t=450+800=1250).
+    const number = fx.advance(750).find((o) => o.text === '-700')!;
     expect(number.anchor).toMatchObject({ kind: 'point', x: 528, y: 135 });
   });
 
@@ -207,6 +209,20 @@ describe('T31 — cadencia de timelines', () => {
     expect(h3).toBeLessThan(h0);
     expect(mid.some((o) => o.text === 'BACK')).toBe(true);
     expect(fx.advance(100).some((o) => o.text === 'FACE')).toBe(true); // age 200 → frame 6
+  });
+
+  it('battle FX duration matches the exe: 64 ticks vs monster, 32 direct', () => {
+    // animations.md:463 (REA 0x40ccf0 states 6/7): 64 ticks (2.13s) against a
+    // monster, 32 (1.07s) direct; 1 tick = 33ms.
+    const vsMonster = new FxSystem();
+    vsMonster.enqueue({ kind: 'Battle', side: 0, zone: 2, toZone: 3, amount: 800, cardId: 1 });
+    expect(vsMonster.active).toBe(true);
+    // The timeline must still be emitting at the older 1.17s cutoff.
+    expect(vsMonster.advance(1200).length).toBeGreaterThan(0);
+
+    const direct = new FxSystem();
+    direct.enqueue({ kind: 'Battle', side: 0, zone: 2, amount: 800, cardId: 1 });
+    expect(direct.advance(1600)).toEqual([]); // 450 + 32*33 = 1506ms
   });
 
   it('summon stack uses both native 9x11 stars; sword uses its native 35x71', () => {

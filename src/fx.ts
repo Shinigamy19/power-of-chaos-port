@@ -58,7 +58,13 @@ export const FX = {
   SUMMON_DRAW_FRAMES: 9,
   BATTLE_SWORD_MS: 450,
   BATTLE_TUMBLE_MS: 400,
-  BATTLE_NUMBER_DELAY_MS: 600,
+  // animations.md:463 — REA 0x40ccf0: 64 ticks vs monstruo, 32 directo (33ms).
+  BATTLE_RESULT_TICKS_MONSTER: 64,
+  BATTLE_RESULT_TICKS_DIRECT: 32,
+  // animations.md:108/224 — el número aparece +1.4s tras la espada contra
+  // monstruo y ~+0.8s en ataque directo.
+  BATTLE_NUMBER_DELAY_MONSTER_MS: 1400,
+  BATTLE_NUMBER_DELAY_DIRECT_MS: 800,
   BATTLE_IMPACT_MS: 300,
   BATTLE_EXPL_FRAME_MS: 60,
   BATTLE_EXPL_FRAMES: 7,
@@ -213,7 +219,8 @@ function durationOf(kind: FxKind, ev: FxEvent): number {
     case 'Shuffle': return FX.SHUFFLE_TICKS * FX.TICK_MS;
     case 'SpecialSummon': return FX.SPECIAL_SUMMON_FRAMES * FX.TICK_MS;
     case 'Summon': return FX.SUMMON_FRAMES * FX.TICK_MS;
-    case 'Battle': return FX.BATTLE_SWORD_MS + FX.BATTLE_IMPACT_MS + FX.BATTLE_EXPL_FRAMES * FX.BATTLE_EXPL_FRAME_MS;
+    case 'Battle': return FX.BATTLE_SWORD_MS + (ev.toZone !== undefined
+      ? FX.BATTLE_RESULT_TICKS_MONSTER : FX.BATTLE_RESULT_TICKS_DIRECT) * FX.TICK_MS;
     case 'Destroy': return FX.BATTLE_EXPL_FRAMES * FX.BATTLE_EXPL_FRAME_MS;
     case 'CardFlip': return FX.CARD_FLIP_DURATION_MS;
     case 'Flip': return FX.FLIP_FRAMES * FX.FLIP_FRAME_MS;
@@ -329,8 +336,10 @@ function emit(tl: Timeline, age: number): FxDraw[] {
         }));
       }
       const dmg = ev.amount ?? 0;
-      if (p >= FX.BATTLE_NUMBER_DELAY_MS && dmg > 0) {
-        const numberIn = Math.min(1, (p - FX.BATTLE_NUMBER_DELAY_MS) / FX.BATTLE_TUMBLE_MS);
+      const numberDelay = FX.BATTLE_SWORD_MS + (direct
+        ? FX.BATTLE_NUMBER_DELAY_DIRECT_MS : FX.BATTLE_NUMBER_DELAY_MONSTER_MS);
+      if (p >= numberDelay && dmg > 0) {
+        const numberIn = Math.min(1, (p - numberDelay) / FX.BATTLE_TUMBLE_MS);
         // DuelView.kt:625-632 — el número del ataque directo va arriba, no
         // sobre el monstruo propio (antes se dibujaba en la zona del atacante).
         const numberAnchor: FxAnchor = direct
