@@ -82,6 +82,21 @@ for (const game of GAMES) {
     files++;
   }
 
+  // Cursores del duelo (cursor/cursor_s.txt). El original dibuja el globo
+  // "¡Ataque!" como cursor al elegir objetivo; en web se pinta en el canvas.
+  // Se extraen todos los estados en español (sufijo _s) y el cursor base.
+  const cursorNames = archive.find('cursor\\').filter((n) => /^cursor(?:0[01]|_s_[a-z]+)\.yga$/i.test(n.split('\\').pop()!));
+  for (const name of cursorNames) {
+    try {
+      const yga = decodeYga(archive.read(name));
+      writeAsset(`${game.key}/fx/cursor/${slug(name)}.png`, encodePngRgba(yga.width, yga.height, bgraToRgba(yga.bgra)));
+      files++;
+    } catch (err) {
+      skipped++;
+      console.log(`  aviso: ${name} omitido (${err instanceof Error ? err.message : err})`);
+    }
+  }
+
   // Fuente de daño (4bpp) — el extractor principal la salta.
   const dmg = `${p}\\duel\\font\\damage00.bmp`;
   if (archive.has(dmg)) {

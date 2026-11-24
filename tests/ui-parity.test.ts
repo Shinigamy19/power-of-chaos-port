@@ -204,4 +204,19 @@ describe('T34 UI parity — duel screen', () => {
     const pile = uiSrc.slice(uiSrc.indexOf('function drawPile('), uiSrc.indexOf('function drawDetailPanel('));
     expect(pile).toMatch(/if \(count > 0\) \{[\s\S]*?if \(shadow\)/);
   });
+
+  it('the ¡Ataque! bubble is the native attack cursor when choosing a target', () => {
+    // cursor_s.txt: cursor_?_atk.yga = 攻撃, hotspot 007030 → (7,30).
+    // Original capture 06-04-17 t=71.0 shows it on the attacking monster.
+    const cur = uiSrc.slice(
+      uiSrc.indexOf('function drawAttackCursor('),
+      uiSrc.indexOf('// --- Interacción'),
+    );
+    expect(cur).toMatch(/cursor\/cursor_s_atk\.png/);
+    expect(cur).toMatch(/selectedCardId !== null/);
+    expect(cur).toMatch(/phase === 'Battle'/);
+    expect(cur).toMatch(/SS\(7\)/);
+    expect(cur).toMatch(/SS\(30\)/);
+    expect(uiSrc).toMatch(/canvas\.style\.cursor = 'none'/);
+  });
 });

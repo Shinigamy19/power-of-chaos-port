@@ -124,6 +124,9 @@ export interface UI {
   screen: 'select' | 'menu' | 'duelSub' | 'start' | 'rps' | 'duel' | 'options' | 'deck' | 'collection' | 'tournament' | 'replay';
   duel: DuelState | null;
   selectedCardId: number | null;
+  /** Posición del puntero en píxeles del canvas; null si nunca se movió. */
+  pointerX: number | null;
+  pointerY: number | null;
   hoveredCardId: number | null;
   inspectedId: number | null;
   inspectedOwner: Game | null;
@@ -246,7 +249,8 @@ export function createUI(canvas: HTMLCanvasElement): UI {
   const ctx = canvas.getContext('2d')!;
   const ui: UI = {
     canvas, ctx, screen: 'select', duel: null,
-    selectedCardId: null, hoveredCardId: null, selectedGame: null, hoveredGame: null, hoveredDuelar: false,
+    selectedCardId: null, pointerX: null, pointerY: null,
+    hoveredCardId: null, selectedGame: null, hoveredGame: null, hoveredDuelar: false,
     inspectedId: null, inspectedOwner: null, inspectedZone: null,
     images: new Map(), duelGame: null,
     menuGame: null, soonMsg: null, pressGlow: null,
@@ -911,6 +915,7 @@ export function tickStart(ui: UI, now: number): void {
 
 export function render(ui: UI): void {
   const { ctx, screen, duel } = ui;
+  if (screen !== 'duel') ui.canvas.style.cursor = '';
   ctx.clearRect(0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
 
   if (screen === 'select') {
@@ -3638,11 +3643,37 @@ function renderDuel(ui: UI, duel: DuelState): void {
       ctx.fillRect(0, SY(vy), SURFACE_WIDTH, SY(h));
     }
   }
+  drawAttackCursor(ui, duel);
+}
+
+/**
+ * El "globo ¡Ataque!" del original NO es un FX ni un cut-in: es el cursor del
+ * ratón. cursor_s.txt lista cursor_?_atk.yga (攻撃) con hotspot 007030 → (7,30)
+ * y el frame original 06-04-17 t=71.0 lo muestra sobre el monstruo atacante
+ * mientras se elige el objetivo. Se dibuja sobre el tablero y se oculta el
+ * cursor del navegador sólo durante esa selección.
+ */
+function drawAttackCursor(ui: UI, duel: DuelState): void {
+  const selecting = ui.selectedCardId !== null && duel.phase === 'Battle'
+    && duelResult(duel) === 'ongoing';
+  if (!selecting || ui.pointerX === null || ui.pointerY === null) {
+    ui.canvas.style.cursor = '';
+    return;
+  }
+  const img = fxImage(ui, ui.duelGame ?? duel.turnPlayer, 'cursor/cursor_s_atk.png');
+  if (!img) {
+    ui.canvas.style.cursor = '';
+    return;
+  }
+  ui.canvas.style.cursor = 'none';
+  ui.ctx.drawImage(img, ui.pointerX - SS(7), ui.pointerY - SS(30), SS(80), SS(80));
 }
 
 // --- Interacción ------------------------------------------------------------
 
 export function handleHover(ui: UI, x: number, y: number): void {
+  ui.pointerX = x;
+  ui.pointerY = y;
   if (ui.screen === 'select') {
     ui.hoveredGame = null;
     ui.hoveredDuelar = inRect(x, y, SX(TITLE_DUELAR.x), SY(TITLE_DUELAR.y), SS(TITLE_DUELAR.w), SS(TITLE_DUELAR.h));

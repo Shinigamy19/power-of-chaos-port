@@ -15,6 +15,9 @@ describe('DUEL_FX_ASSETS', () => {
       'effect/eff_star1_b.png',
       'effect/atk_icon.png',
       'effect/atk_eff.png',
+      // cursor_s.txt: cursor_?_atk = 攻撃. El original muestra el globo
+      // "¡Ataque!" como cursor al elegir objetivo (capture 06-04-17 t=71.0).
+      'cursor/cursor_s_atk.png',
       'effect/expl1.png',
       'effect/eff_set_y.png',
       'effect/kouka_ue_y.png',

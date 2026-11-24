@@ -33,6 +33,8 @@ export const DUEL_FX_ASSETS: readonly string[] = [
   ...[1, 2, 3, 4].flatMap((n) => [`effect/sp_sum_a${n}.png`, `effect/sp_sum_d${n}.png`]),
   'effect/eff_rainbow.png',
   'effect/atk_icon.png', 'effect/atk_eff.png',
+  // cursor_s.txt: cursor_?_atk = 攻撃 — el globo "¡Ataque!" al elegir objetivo.
+  'cursor/cursor_s_atk.png',
   ...[1, 2, 3, 4, 5, 6, 7].map((n) => `effect/expl${n}.png`),
 ];
 
