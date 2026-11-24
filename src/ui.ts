@@ -560,7 +560,10 @@ function drawCrystal(ui: UI, game: Game, lp: number, rect: { x: number; y: numbe
     if (surface < r.y + r.h) {
       const phase = Math.floor(performance.now() / 110) % 24;
       const x0 = (phase * 2) % water.naturalWidth;
-      ctx.globalAlpha = 0.6; // DuelFrame.LifeFrame.LIQUID_ALPHA
+      // El hole del cristal es totalmente transparente (A=0) y detail.png
+      // pinta oscuro detrás; con el 0.6 de Android el orbe sale azul noche.
+      // El original se ve azul vivo, así que el agua se compone opaca.
+      ctx.globalAlpha = 1;
       ctx.drawImage(water, x0, 16, water.naturalWidth - x0, 64,
         r.x, surface, r.w, r.y + r.h - surface);
       ctx.globalAlpha = 1;
