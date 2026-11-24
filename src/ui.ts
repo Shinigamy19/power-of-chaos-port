@@ -4370,9 +4370,11 @@ export function handleKey(ui: UI, key: string): void {
   }
   if (ui.screen === 'rps') {
     if (key === 'Escape') {
+      ui.audio.stopJankenLoop(); // si no, j_bm sigue sonando en el menú
       ui.screen = 'duelSub';
       ui.rpsPhase = 'choose';
       ui.rpsMsg = '';
+      ui.rpsAutoAt = 0;
     }
     return;
   }

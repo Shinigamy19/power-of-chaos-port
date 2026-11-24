@@ -209,6 +209,23 @@ describe('T31 — cadencia de timelines', () => {
     expect(fx.advance(100).some((o) => o.text === 'FACE')).toBe(true); // age 200 → frame 6
   });
 
+  it('summon stack uses both native 9x11 stars; sword uses its native 35x71', () => {
+    const rival = new FxSystem();
+    rival.enqueue({ kind: 'Summon', side: 1, zone: 1, cardId: 5 });
+    const ops = rival.advance(0);
+    const stars = ops.filter((o) => o.asset?.includes('eff_star'));
+    expect(stars.map((o) => o.asset).sort()).toEqual([
+      'effect/eff_star0_y.png', 'effect/eff_star1_y.png',
+    ]);
+    expect(stars.every((o) => Math.abs(o.w - 10.8) < 0.001 && Math.abs(o.h - 13.2) < 0.001)).toBe(true);
+
+    const battle = new FxSystem();
+    battle.enqueue({ kind: 'Battle', side: 0, zone: 2, amount: 800, cardId: 1 });
+    const sword = battle.advance(0).find((o) => o.asset?.includes('atk_icon'))!;
+    expect(Math.abs(sword.w - 42) < 0.001).toBe(true);  // 35 * 1.2
+    expect(Math.abs(sword.h - 85.2) < 0.001).toBe(true); // 71 * 1.2
+  });
+
   it('Summon: only the rival gets the shine (SummonFxPresenter.kt:21-22)', () => {
     const rival = new FxSystem();
     rival.enqueue({ kind: 'Summon', side: 1, zone: 1, cardId: 5 });

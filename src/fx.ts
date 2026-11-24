@@ -292,7 +292,10 @@ function emit(tl: Timeline, age: number): FxDraw[] {
       const size = 64 + frame * 8;
       return [
         mk('sprite', ev, a, { asset: 'effect/eff_rainbow.png', w: size, h: size, alpha: 1 - frame / FX.SUMMON_DRAW_FRAMES, z: 10 }),
-        mk('sprite', ev, a, { asset: 'effect/eff_star0_y.png', w: size / 2, h: size / 2, alpha: 0.9, z: 11 }),
+        // summon.txt trae TRES capas; las estrellas son 9x11 nativas y se
+        // dibujan a tamaño original (DuelView.kt:658-660), no escaladas al arcoíris.
+        mk('sprite', ev, a, { asset: 'effect/eff_star0_y.png', w: 10.8, h: 13.2, alpha: 0.9, z: 11 }),
+        mk('sprite', ev, a, { asset: 'effect/eff_star1_y.png', w: 10.8, h: 13.2, alpha: 0.9, z: 12 }),
       ];
     }
     case 'Battle': {
@@ -319,7 +322,7 @@ function emit(tl: Timeline, age: number): FxDraw[] {
         ops.push(mk('sprite', ev, a, {
           asset: 'effect/atk_icon.png', dx, dy,
           rotation: Math.atan2(dy, dx) + Math.PI / 2,
-          w: 48, h: 48, alpha: 1, z: 12,
+          w: 42, h: 85.2, alpha: 1, z: 12, // atk_icon nativo 35x71 * 1.2
         }));
       } else if (p < explStart) {
         ops.push(mk('sprite', ev, targetAnchor, {
@@ -347,7 +350,7 @@ function emit(tl: Timeline, age: number): FxDraw[] {
         }
       }
       if (ops.length === 0) {
-        ops.push(mk('sprite', ev, a, { asset: 'effect/atk_icon.png', w: 48, h: 48, alpha: 0.6, z: 12 }));
+        ops.push(mk('sprite', ev, a, { asset: 'effect/atk_icon.png', w: 42, h: 85.2, alpha: 0.6, z: 12 }));
       }
       return ops;
     }

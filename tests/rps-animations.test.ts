@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { handleHover, handleClick, tickRps } from '../src/ui';
+import { handleHover, handleClick, handleKey, tickRps } from '../src/ui';
 import { RpsCarousel } from '../src/rps';
 import { Game } from '../src/catalog';
 
@@ -117,6 +117,14 @@ describe('RPS animations (RpsActivity.kt)', () => {
     tickRps(lose, 3300 + 1200);
     expect(lose.rpsPhase).toBe('done');
     expect(lose.rpsChoiceFirst).toBe(true);
+  });
+
+  it('leaving the RPS stops the janken loop (no music in the menu)', () => {
+    const ui = rpsUI();
+    const stop = vi.spyOn(ui.audio, 'stopJankenLoop');
+    handleKey(ui, 'Escape');
+    expect(ui.screen).toBe('duelSub');
+    expect(stop).toHaveBeenCalled();
   });
 
   it('a tie clears the pick and resumes the carousel without a lit eye', () => {
