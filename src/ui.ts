@@ -19,6 +19,7 @@ import { Game } from './catalog.js';
 import { getCardArtAsset, getCardName, getCardDescription, lookupCard, gameKey, allCards, loadSavedDeck, loadOptions, saveOptions, saveDeck, loadCollection, addToCollection, getRewardPool, type GameOptions, poolMaskById, gameBit, editorMaps, type EditorMaps, loadWorkingDeck, loadCollectionMap, saveCollectionMap, topUpCollection, saveWorkingDeck, decodeImportedDeck, encodeExportDeck, starterDeck, deckPlanNotice, getLastDeckNotice, getCpuDecks } from './content.js';
 import { TRUNK, trunkScroll, trunkThumbTop, trunkRowAt, trunkRowTop, trunkTopZoneItem, trunkMaxFirst } from './trunk.js';
 import { FxSystem, DUEL_FX_ASSETS, type FxDraw, type FxAnchor } from './fx.js';
+import { duelCursorFor } from './cursor.js';
 import { dealState } from './deal.js';
 import { TurnBannerPresenter, TURN } from './turn-banner.js';
 import { AudioPlayer } from './audio.js';
@@ -3643,30 +3644,55 @@ function renderDuel(ui: UI, duel: DuelState): void {
       ctx.fillRect(0, SY(vy), SURFACE_WIDTH, SY(h));
     }
   }
-  drawAttackCursor(ui, duel);
+  drawDuelCursor(ui, duel);
 }
 
 /**
- * El "globo ¡Ataque!" del original NO es un FX ni un cut-in: es el cursor del
- * ratón. cursor_s.txt lista cursor_?_atk.yga (攻撃) con hotspot 007030 → (7,30)
- * y el frame original 06-04-17 t=71.0 lo muestra sobre el monstruo atacante
- * mientras se elige el objetivo. Se dibuja sobre el tablero y se oculta el
- * cursor del navegador sólo durante esa selección.
+ * El cursor del duelo es arte del original (cursor_s.txt), no CSS: el globo
+ * "¡Ataque!" de 06-04-17 t=71.0 es cursor_?_atk (攻撃, hotspot 7/30), y los
+ * demás estados (summon/set/act/flip/fusion/...) se eligen con las MISMAS
+ * filas que cardActions() calcula para el popup. Base cursor01, hotspot 7/14.
  */
-function drawAttackCursor(ui: UI, duel: DuelState): void {
-  const selecting = ui.selectedCardId !== null && duel.phase === 'Battle'
+function drawDuelCursor(ui: UI, duel: DuelState): void {
+  const human = ui.duelGame ?? duel.turnPlayer;
+  const attacking = ui.selectedCardId !== null && duel.phase === 'Battle'
     && duelResult(duel) === 'ongoing';
-  if (!selecting || ui.pointerX === null || ui.pointerY === null) {
+  let actions: { type: string }[] = [];
+  let faceUp = true;
+  let position: 'attack' | 'defense' = 'attack';
+  if (!attacking && duelResult(duel) === 'ongoing' && duel.turnPlayer === human
+      && (duel.phase === 'Main1' || duel.phase === 'Main2')) {
+    const p = duel.players.get(human);
+    const hid = ui.hoveredCardId ?? ui.inspectedId;
+    let ctx: CardPopupContext | null = null;
+    if (p && hid !== null) {
+      if (p.hand.some((c) => c.id === hid)) ctx = { kind: 'hand', cardId: hid };
+      else if (ui.inspectedZone === 'field') {
+        const zone = p.field.findIndex((c) => c.id === hid);
+        if (zone >= 0) {
+          ctx = { kind: 'field', zone };
+          faceUp = p.field[zone].faceUp;
+          position = p.field[zone].position;
+        }
+      } else if (ui.inspectedZone === 'st') {
+        const zone = p.st.findIndex((c) => c.id === hid);
+        if (zone >= 0) ctx = { kind: 'setST', zone };
+      }
+    }
+    if (ctx) actions = cardActions(duel, human, ctx).map((r) => r.action);
+  }
+  const cur = duelCursorFor({ attacking, actions, faceUp, position });
+  if (ui.pointerX === null || ui.pointerY === null) {
     ui.canvas.style.cursor = '';
     return;
   }
-  const img = fxImage(ui, ui.duelGame ?? duel.turnPlayer, 'cursor/cursor_s_atk.png');
+  const img = fxImage(ui, human, cur.asset);
   if (!img) {
     ui.canvas.style.cursor = '';
     return;
   }
   ui.canvas.style.cursor = 'none';
-  ui.ctx.drawImage(img, ui.pointerX - SS(7), ui.pointerY - SS(30), SS(80), SS(80));
+  ui.ctx.drawImage(img, ui.pointerX - SS(cur.hx), ui.pointerY - SS(cur.hy), SS(cur.w), SS(cur.h));
 }
 
 // --- Interacción ------------------------------------------------------------

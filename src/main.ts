@@ -107,6 +107,12 @@ if (typeof document !== 'undefined') {
     handleHover(ui, x, y);
   });
 
+  canvas.addEventListener('mouseleave', () => {
+    ui.pointerX = null;
+    ui.pointerY = null;
+    canvas.style.cursor = '';
+  });
+
   canvas.addEventListener('contextmenu', (ev) => {
     if (ui.screen !== 'deck') return;
     ev.preventDefault();

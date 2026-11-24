@@ -205,18 +205,20 @@ describe('T34 UI parity — duel screen', () => {
     expect(pile).toMatch(/if \(count > 0\) \{[\s\S]*?if \(shadow\)/);
   });
 
-  it('the ¡Ataque! bubble is the native attack cursor when choosing a target', () => {
-    // cursor_s.txt: cursor_?_atk.yga = 攻撃, hotspot 007030 → (7,30).
-    // Original capture 06-04-17 t=71.0 shows it on the attacking monster.
+  it('the duel cursor is native art chosen from the same actions as the popup', () => {
+    // cursor_s.txt: base cursor01 (7,14); action cursors (7,30). The
+    // "¡Ataque!" bubble of 06-04-17 t=71.0 is cursor_s_atk on target selection.
     const cur = uiSrc.slice(
-      uiSrc.indexOf('function drawAttackCursor('),
+      uiSrc.indexOf('function drawDuelCursor('),
       uiSrc.indexOf('// --- Interacción'),
     );
-    expect(cur).toMatch(/cursor\/cursor_s_atk\.png/);
+    expect(cur).toMatch(/duelCursorFor\(/);
+    expect(cur).toMatch(/cardActions\(duel, human, ctx\)/);
     expect(cur).toMatch(/selectedCardId !== null/);
     expect(cur).toMatch(/phase === 'Battle'/);
-    expect(cur).toMatch(/SS\(7\)/);
-    expect(cur).toMatch(/SS\(30\)/);
+    expect(cur).toMatch(/SS\(cur\.hx\)/);
+    expect(cur).toMatch(/SS\(cur\.hy\)/);
     expect(uiSrc).toMatch(/canvas\.style\.cursor = 'none'/);
+    expect(uiSrc).toMatch(/screen !== 'duel'.*canvas\.style\.cursor = ''/);
   });
 });
