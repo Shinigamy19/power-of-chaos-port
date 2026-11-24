@@ -5,6 +5,7 @@ import { createUI, render, handleClick, handleHover, handleKey, maybeAwardReward
 import { duelResult, applyAIAction, setAiLevelProvider, setAiHumanSeat } from './duel.js';
 import { loadOptions, gameKey } from './content.js';
 import { holdAfterFx, RIVAL_TURN_OPEN_MS, RIVAL_TURN_END_MS } from './rival-pacing.js';
+import { windowOpened } from './audio-clips.js';
 
 export const SURFACE_WIDTH = 1280;
 export const SURFACE_HEIGHT = 720;
@@ -28,6 +29,9 @@ if (typeof document !== 'undefined') {
   setAiLevelProvider((game) => loadOptions()[gameKey(game)].level);
 
   let lastFrameAt = 0;
+  // SoundBank.kt:142: WindowOpen -> chain.wav, sólo al abrir (no cada frame).
+  let windowDuel: object | null = null;
+  let windowWasOpen = false;
 
   function frame(now: number) {
     const dtMs = lastFrameAt === 0 ? 0 : Math.max(0, now - lastFrameAt);
@@ -45,6 +49,12 @@ if (typeof document !== 'undefined') {
     }
     const duel = ui.duel;
     if (duel) {
+      if (windowDuel !== duel) { windowDuel = duel; windowWasOpen = false; }
+      const isOpen = duel.window != null;
+      if (windowOpened(windowWasOpen, isOpen) && ui.duelGame !== null) {
+        ui.audio.playClip('chain', gameKey(ui.duelGame));
+      }
+      windowWasOpen = isOpen;
       // T31: drenaje incremental del sink aditivo; fxConsumed es estable
       // porque fxPush nunca hace shift (tope = dejar de append).
       const events = duel.fxEvents ?? [];
@@ -73,6 +83,8 @@ if (typeof document !== 'undefined') {
       }
       ui.lpSumSeen = lpSum;
     } else {
+      windowDuel = null;
+      windowWasOpen = false;
       ui.fxDraws = [];
     }
     render(ui);

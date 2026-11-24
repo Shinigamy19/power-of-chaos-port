@@ -32,6 +32,11 @@ export const AUDIO_CLIPS: Readonly<Record<FxKind, string | null>> = {
   TurnBanner: 'turn_change',
 };
 
+/** SoundBank.kt:142 — la ventana de respuesta suena `chain` al ABRIRSE. */
+export function windowOpened(wasOpen: boolean, isOpen: boolean): boolean {
+  return isOpen && !wasOpen;
+}
+
 /** Selecciona el clip a reproducir para un evento, o null si es silencioso. */
 export function selectClip(kind: FxKind, opts: SelectOpts = {}): string | null {
   if (kind === 'Activate' && opts.chained) return 'chain';
