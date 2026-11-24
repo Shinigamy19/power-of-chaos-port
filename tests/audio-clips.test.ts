@@ -20,9 +20,12 @@ describe('audio clip selection (pure, no playback)', () => {
     expect(selectClip('LpRoll')).toBe('damage');
   });
 
-  it('uses chain clip for chained activations and fusion clips for special summons', () => {
+  it('uses chain clip for chained activations and the two fusion cues in order', () => {
     expect(selectClip('Activate', { chained: true })).toBe('chain');
-    expect(selectClip('SpecialSummon')).toBe('fusion1');
+    // DuelActivity.startFusionFx plays fusion1; AudioDirector plays fusion2
+    // on SpecialSummoned while fusionInFlight (Yugi_Pc.exe 0x43e817 area).
+    expect(selectClip('Fusion')).toBe('fusion1');
+    expect(selectClip('SpecialSummon')).toBe('fusion2');
   });
 
   it('returns null only for truly silent kinds', () => {

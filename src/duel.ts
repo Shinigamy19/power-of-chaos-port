@@ -4057,6 +4057,9 @@ export function fusionSummon(
   };
   p.field.splice(insertAt, 0, summoned);
   state.log.push(`${gameName(game)} Special Summons ${getCardName(resultId)} by Fusion Summon.`);
+  // DuelActivity.startFusionFx suena fusion1 al arrancar la animación; el
+  // SpecialSummon de abajo suena fusion2 al materializarse el resultado.
+  fxPush(state, { kind: 'Fusion', side: fxSide(state, game), cardId: resultId });
   fxPush(state, { kind: 'SpecialSummon', side: fxSide(state, game), zone: insertAt, cardId: resultId });
   replayRecord(state, fusionLine(resultId, materials));
   const cutInArt = SUMMON_CUTIN_ART[game];

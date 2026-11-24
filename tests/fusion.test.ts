@@ -159,6 +159,16 @@ describe('fusion summon T26', () => {
     expect(opts[1].count).toBe(2);
   });
 
+  it('emits the original two fusion cues in order: fusion1 at start, fusion2 at the result', () => {
+    const { d } = fusionDuel({ hand: [POLY, STEEL_OGRE, LESSER_DRAGON] });
+    expect(fusionSummon(d, Game.Yugi, METAL_DRAGON, handRefs())).toBe(true);
+    const kinds = (d.fxEvents ?? []).map((e) => e.kind);
+    const start = kinds.indexOf('Fusion');
+    const result = kinds.indexOf('SpecialSummon');
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(result).toBeGreaterThan(start);
+  });
+
   it('fusion_summon succeeds: result on field, materials + Polymerization to grave, fusion deck spent, log line', () => {
     const { d, p1 } = fusionDuel({ hand: [POLY, STEEL_OGRE, LESSER_DRAGON] });
     const ok = fusionSummon(d, Game.Yugi, METAL_DRAGON, handRefs());

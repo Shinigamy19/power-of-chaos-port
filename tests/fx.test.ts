@@ -24,6 +24,7 @@ const SAMPLE: Record<FxKind, FxEvent> = {
   Set: { kind: 'Set', side: 0, zone: 2, cardId: 3 },
   Shuffle: { kind: 'Shuffle', side: 0 },
   SpecialSummon: { kind: 'SpecialSummon', side: 0, zone: 1, cardId: 4 },
+  Fusion: { kind: 'Fusion', side: 0, cardId: 4 },
   Summon: { kind: 'Summon', side: 1, zone: 1, cardId: 5 },
   Victory: { kind: 'Victory', winner: 0 },
   CardFlip: { kind: 'CardFlip', side: 1, zone: 2 },
@@ -61,7 +62,7 @@ describe('T31 — LpRoll (arithmética pura, port literal de LpRoll.kt)', () => 
   });
 });
 
-describe('T31 — FxSystem: contrato y cobertura de los 15 FX', () => {
+describe('T31 — FxSystem: contrato y cobertura de los 16 FX', () => {
   it('arranca inactivo, no bloqueante y sin draws', () => {
     const fx = new FxSystem();
     expect(fx.active).toBe(false);
@@ -69,8 +70,8 @@ describe('T31 — FxSystem: contrato y cobertura de los 15 FX', () => {
     expect(fx.advance(0)).toEqual([]);
   });
 
-  it('FX_KINDS y FX_POLICY están en lockstep (15 clases)', () => {
-    expect(FX_KINDS.length).toBe(15);
+  it('FX_KINDS y FX_POLICY están en lockstep (16 clases)', () => {
+    expect(FX_KINDS.length).toBe(16);
     expect(Object.keys(FX_POLICY).sort()).toEqual([...FX_KINDS].sort());
   });
 
@@ -88,7 +89,8 @@ describe('T31 — FxSystem: contrato y cobertura de los 15 FX', () => {
       const fx = new FxSystem();
       fx.enqueue(SAMPLE[kind]);
       const ops = fx.advance(0);
-      if (kind === 'Grave') {
+      if (kind === 'Grave' || kind === 'Fusion') {
+        // Grave no se encola; Fusion es audio-only con duración 0.
         expect(ops.length, kind).toBe(0);
         expect(fx.active, kind).toBe(false);
       } else if (kind === 'PhaseBanner' || kind === 'TurnBanner' || kind === 'Flip') {

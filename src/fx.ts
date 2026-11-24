@@ -6,11 +6,13 @@
 
 export type FxKind =
   | 'Activate' | 'CutIn' | 'Battle' | 'Destroy' | 'Flip' | 'Set' | 'Shuffle'
+  // Audio-only: el inicio de la fusión suena fusion1 (DuelActivity.startFusionFx).
+  | 'Fusion'
   | 'SpecialSummon' | 'Summon' | 'Victory' | 'CardFlip' | 'PhaseBanner'
   | 'TurnBanner' | 'LpRoll' | 'Grave';
 
 export const FX_KINDS: readonly FxKind[] = [
-  'Activate', 'CutIn', 'Battle', 'Destroy', 'Flip', 'Set', 'Shuffle',
+  'Activate', 'CutIn', 'Battle', 'Destroy', 'Flip', 'Set', 'Shuffle', 'Fusion',
   'SpecialSummon', 'Summon', 'Victory', 'CardFlip', 'PhaseBanner',
   'TurnBanner', 'LpRoll', 'Grave',
 ] as const;
@@ -46,6 +48,7 @@ export type FxPolicy = 'single' | 'perZone' | 'cutIn' | 'victory' | 'noop';
 /** Política de cola por clase, portada de la semántica de los presenters. */
 export const FX_POLICY: Readonly<Record<FxKind, FxPolicy>> = {
   Activate: 'single', Set: 'single', Shuffle: 'single', SpecialSummon: 'single',
+  Fusion: 'single',
   Summon: 'single', Battle: 'single', Flip: 'single',
   PhaseBanner: 'single', TurnBanner: 'single', LpRoll: 'single',
   Destroy: 'perZone', CardFlip: 'perZone',
@@ -219,6 +222,7 @@ function heightAt(frames: number): number {
 
 function durationOf(kind: FxKind, ev: FxEvent): number {
   switch (kind) {
+    case 'Fusion': return 0; // audio-only; el motor lo drena igual que los demás
     case 'Activate': return FX.ACTIVATE_TICKS * FX.TICK_MS;
     case 'Set': return FX.SET_TICKS * FX.TICK_MS;
     case 'Shuffle': return FX.SHUFFLE_TICKS * FX.TICK_MS;
@@ -245,6 +249,7 @@ function emit(tl: Timeline, age: number): FxDraw[] {
   const a = zoneAnchor(ev);
   const p = Math.max(0, age);
   switch (kind) {
+    case 'Fusion': return []; // audio-only, sin dibujo
     case 'Activate': {
       const tick = Math.min(FX.ACTIVATE_TICKS - 1, Math.floor(p / FX.TICK_MS));
       const counter = -0x80 + 0x10 * tick; // -128 .. +256

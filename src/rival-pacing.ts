@@ -63,6 +63,7 @@ export function holdAfterFx(kind: FxKind, opts: PacingOpts = {}): number {
     case 'SpecialSummon':
       return p.SUMMON_MS + p.COMMAND_OVERHEAD_MS;
     case 'Activate':
+    case 'Fusion':
     case 'CutIn':
       return p.ACTIVATE_MS + p.COMMAND_OVERHEAD_MS + (opts.lpChanged ? p.LP_CHANGE_MS : 0);
     case 'Flip':

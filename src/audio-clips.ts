@@ -14,7 +14,10 @@ export const AUDIO_CLIPS: Readonly<Record<FxKind, string | null>> = {
   Activate: 'magic_active',
   Set: 'card_move',
   Shuffle: 'card_move',
-  SpecialSummon: 'fusion1',
+  // DuelActivity.startFusionFx (audio-only FX 'Fusion') suena fusion1 al
+  // iniciar la fusión; AudioDirector suena fusion2 cuando aparece el resultado.
+  Fusion: 'fusion1',
+  SpecialSummon: 'fusion2',
   // SoundBank.kt:139 — MonsterSummoned -> card_normal_brake.wav (REA
   // duel-effects-re.md:234). El nombre 'summon' no tiene WAV en ningún bundle.
   Summon: 'card_normal_brake',
