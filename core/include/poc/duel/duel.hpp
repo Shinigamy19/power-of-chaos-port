@@ -91,6 +91,8 @@ struct CardInstance {
     // Slate Warrior / Electromagnetic Bagworm / Rigras Leever: how many times a monster that
     // destroyed one of them in battle lost 500 ATK and DEF (permanent while it stays).
     int slayer_debuff{0};
+    // Zombyra the Dark (1523): -200 ATK for each monster destroyed in battle.
+    int zombyra_debuff{0};
     // The monster was flipped face-up (Spear Cretin's trigger needs it).
     bool flipped_up{false};
 };
@@ -657,6 +659,7 @@ private:
     static void clear_field_marks(CardInstance &card);
     // Slate Warrior family: the monster that destroyed one in battle loses 500 ATK/DEF.
     void apply_slayer_debuff(int side, int zone);
+    void apply_zombyra_debuff(int side, int zone);
     // Thousand-Eyes Restrict: no OTHER monster can attack or change position.
     bool restrict_blocks(const CardInstance &card) const;
     void check_life_points(int player);

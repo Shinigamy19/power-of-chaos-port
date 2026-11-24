@@ -164,6 +164,24 @@ TEST(duel_battle_destroys_and_deals_difference_in_attack_position) {
     CHECK_EQ(duel.player(1).graveyard.size(), 1u);
 }
 
+TEST(duel_zombyra_loses_200_atk_per_battle_kill) {
+    // Card 1523 (Zombyra the Dark, 2100/500): each monster destroyed in battle
+    // permanently reduces its ATK by 200 while it stays on the field.
+    Duel duel = make_duel(deck_with(uniform_deck(1, 37, 2100, 500),
+                                    {vanilla(1523, 2100, 500)}),
+                          deck_with(uniform_deck(2, 37, 1000, 1000),
+                                    {vanilla(9031, 1000, 1000)}));
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9031), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 1523), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1900);
+}
+
 TEST(duel_defense_position_destroys_without_player_damage) {
     Duel duel = make_duel(deck_with(uniform_deck(1, 37, 2000, 1000),
                                     {vanilla(9020, 2000, 1000)}),

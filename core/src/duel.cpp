@@ -261,6 +261,7 @@ void Duel::sweep_circles() {
 void Duel::clear_field_marks(CardInstance &card) {
     card.flip_boosted = false;
     card.slayer_debuff = 0;
+    card.zombyra_debuff = 0;
     card.flipped_up = false;
     card.effect_used_this_turn = false;
     card.attack_locked = false;
@@ -271,6 +272,13 @@ void Duel::apply_slayer_debuff(int side, int zone) {
     auto &slot = players_[side].monster_zones[zone];
     if (!slot.has_value()) return;
     ++slot->slayer_debuff;
+    recompute_terrain();
+}
+
+void Duel::apply_zombyra_debuff(int side, int zone) {
+    auto &slot = players_[side].monster_zones[zone];
+    if (!slot.has_value() || slot->id != 1523) return; // Zombyra the Dark
+    ++slot->zombyra_debuff;
     recompute_terrain();
 }
 
@@ -380,6 +388,7 @@ void Duel::recompute_equips() {
             }
             atk -= 500 * slot->slayer_debuff;
             def -= 500 * slot->slayer_debuff;
+            atk -= 200 * slot->zombyra_debuff;
             if (atk == 0 && def == 0) continue;
             const int atk_before = static_cast<int>(slot->props.atk_stored);
             const int def_before = static_cast<int>(slot->props.def_stored);
@@ -3702,6 +3711,7 @@ void Duel::battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
             if (!relinquished_guard(target_player, opponent_zone)) {
                 destroy_monster(target_player, opponent_zone, true);
                 if (slayed) apply_slayer_debuff(attacker, my_zone);
+                apply_zombyra_debuff(attacker, my_zone);
             }
         } else if (attacker_atk < target_def && !attacker_gone) {
             // Nobody is destroyed: the ATTACKER's controller pays the gap
@@ -3721,6 +3731,7 @@ void Duel::battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
             if (!relinquished_guard(target_player, opponent_zone)) {
                 destroy_monster(target_player, opponent_zone, true);
                 if (slayed) apply_slayer_debuff(attacker, my_zone);
+                apply_zombyra_debuff(attacker, my_zone);
             }
             lose_battle_life(target_player, attacker_atk - target_atk);
             if (reflects) {
