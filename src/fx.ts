@@ -33,9 +33,6 @@ export const DUEL_FX_ASSETS: readonly string[] = [
   ...[1, 2, 3, 4].flatMap((n) => [`effect/sp_sum_a${n}.png`, `effect/sp_sum_d${n}.png`]),
   'effect/eff_rainbow.png',
   'effect/atk_icon.png', 'effect/atk_eff.png',
-  // Data.dat: duel/card/yaji_{ue,sita}{1,2}.bmp — 矢印↑/↓ del original.
-  'card/yaji_ue1.png', 'card/yaji_ue2.png',
-  'card/yaji_sita1.png', 'card/yaji_sita2.png',
   ...[1, 2, 3, 4, 5, 6, 7].map((n) => `effect/expl${n}.png`),
 ];
 
@@ -59,10 +56,6 @@ export const FX = {
   SPECIAL_SUMMON_FRAMES: 24,
   SUMMON_FRAMES: 33,
   SUMMON_DRAW_FRAMES: 9,
-  // animations.md:106 — la declaración de ataque (0x33/0x34, 24 ticks en REA)
-  // muestra las flechas 0.8s antes de que salga la espada.
-  BATTLE_DECLARE_MS: 800,
-  BATTLE_ARROW_FRAME_MS: 400,
   BATTLE_SWORD_MS: 450,
   BATTLE_TUMBLE_MS: 400,
   // animations.md:463 — REA 0x40ccf0: 64 ticks vs monstruo, 32 directo (33ms).
@@ -226,7 +219,7 @@ function durationOf(kind: FxKind, ev: FxEvent): number {
     case 'Shuffle': return FX.SHUFFLE_TICKS * FX.TICK_MS;
     case 'SpecialSummon': return FX.SPECIAL_SUMMON_FRAMES * FX.TICK_MS;
     case 'Summon': return FX.SUMMON_FRAMES * FX.TICK_MS;
-    case 'Battle': return FX.BATTLE_DECLARE_MS + FX.BATTLE_SWORD_MS + (ev.toZone !== undefined
+    case 'Battle': return FX.BATTLE_SWORD_MS + (ev.toZone !== undefined
       ? FX.BATTLE_RESULT_TICKS_MONSTER : FX.BATTLE_RESULT_TICKS_DIRECT) * FX.TICK_MS;
     case 'Destroy': return FX.BATTLE_EXPL_FRAMES * FX.BATTLE_EXPL_FRAME_MS;
     case 'CardFlip': return FX.CARD_FLIP_DURATION_MS;
@@ -313,22 +306,6 @@ function emit(tl: Timeline, age: number): FxDraw[] {
     }
     case 'Battle': {
       const ops: FxDraw[] = [];
-      // Declaración: las flechas nativas 矢印↑ (atacante) / 矢印↓ (objetivo)
-      // se dibujan en el hueco entre ambos monstruos durante 0.8s, antes de
-      // la espada. card.txt las lista como arte de carta, no como efecto.
-      if (age < FX.BATTLE_DECLARE_MS) {
-        const frame = 1 + Math.floor(age / FX.BATTLE_ARROW_FRAME_MS) % 2;
-        const attackerCentre = zoneCentre(ev.side ?? 0, ev.zone ?? 0);
-        const victimCentre = zoneCentre(1 - (ev.side ?? 0), ev.toZone ?? 0);
-        ops.push(mk('sprite', ev, { kind: 'point', x: attackerCentre.x, y: attackerCentre.y - ZONE_H_V / 2 - 12 }, {
-          asset: `card/yaji_ue${frame}.png`, w: 12, h: 11, alpha: 1, z: 10,
-        }));
-        ops.push(mk('sprite', ev, { kind: 'point', x: victimCentre.x, y: victimCentre.y + ZONE_H_V / 2 + 12 }, {
-          asset: `card/yaji_sita${frame}.png`, w: 12, h: 11, alpha: 1, z: 10,
-        }));
-        return ops;
-      }
-      const p = age - FX.BATTLE_DECLARE_MS;
       const impactStart = FX.BATTLE_SWORD_MS;
       const explStart = impactStart + FX.BATTLE_IMPACT_MS;
       const attackerSide = ev.side ?? 0;
