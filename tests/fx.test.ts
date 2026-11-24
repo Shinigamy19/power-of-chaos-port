@@ -177,26 +177,44 @@ describe('T31 — cadencia de timelines', () => {
     expect(fx.active).toBe(false);
   });
 
+  it('Battle: flechas nativas 矢印↑/↓ durante la declaración, antes de la espada', () => {
+    // Data.dat y/duel/card/card.txt: yaji_ue1/2 = 矢印↑, yaji_sita1/2 = 矢印↓.
+    // animations.md:106: la flecha magenta aparece 0.8s ANTES de la espada.
+    const fx = new FxSystem();
+    fx.enqueue({ kind: 'Battle', side: 0, zone: 2, toZone: 3, amount: 800, cardId: 1 });
+    const declare = fx.advance(0);
+    expect(declare.some((o) => o.asset?.includes('yaji_ue1'))).toBe(true);
+    expect(declare.some((o) => o.asset?.includes('yaji_sita1'))).toBe(true);
+    expect(declare.some((o) => o.asset?.includes('atk_icon'))).toBe(false);
+    // El frame 2 del parpadeo nativo entra a mitad de la declaración.
+    expect(fx.advance(400).some((o) => o.asset?.includes('yaji_ue2'))).toBe(true);
+    // Pasada la declaración arranca la espada y las flechas desaparecen.
+    const sword = fx.advance(400);
+    expect(sword.some((o) => o.asset?.includes('atk_icon'))).toBe(true);
+    expect(sword.some((o) => o.asset?.includes('yaji_'))).toBe(false);
+  });
+
   it('Battle: espada → impacto → número → explosión con el daño del evento', () => {
     const fx = new FxSystem();
     fx.enqueue({ kind: 'Battle', side: 0, zone: 2, toZone: 3, amount: 800, destroyed: true, attackerAlive: true, cardId: 1 });
-    expect(fx.advance(0).some((o) => o.asset?.includes('atk_icon'))).toBe(true);
+    // +800ms de declaración con flechas antes de la espada.
+    expect(fx.advance(800).some((o) => o.asset?.includes('atk_icon'))).toBe(true);
     expect(fx.advance(500).some((o) => o.asset?.includes('atk_eff'))).toBe(true);
     expect(fx.advance(400).some((o) => o.asset?.includes('expl3'))).toBe(true);
-    // REA: el número aparece +1.4s tras la espada (t=450+1400=1850).
-    expect(fx.advance(950).some((o) => o.text === '-800')).toBe(true);
+    // REA: el número aparece +1.4s tras la espada (t=800+450+1400=2650).
+    expect(fx.advance(1000).some((o) => o.text === '-800')).toBe(true);
   });
 
   it('Battle directo: espada vuela al borde rival y el número no queda en la zona propia', () => {
     const fx = new FxSystem();
     fx.enqueue({ kind: 'Battle', side: 0, zone: 2, amount: 700, cardId: 1 });
-    const sword = fx.advance(200).find((o) => o.asset?.includes('atk_icon'))!;
+    const sword = fx.advance(900).find((o) => o.asset?.includes('atk_icon'))!;
     expect(sword.dy).toBeLessThan(0); // sube desde la fila propia hacia la rival
     expect(sword.rotation).toBeDefined();
-    const impact = fx.advance(300).find((o) => o.asset?.includes('atk_eff'))!;
+    const impact = fx.advance(350).find((o) => o.asset?.includes('atk_eff'))!;
     expect(impact.anchor).toMatchObject({ kind: 'point', x: 512, y: 62 });
-    // Directo: número +0.8s tras la espada (t=450+800=1250).
-    const number = fx.advance(750).find((o) => o.text === '-700')!;
+    // Directo: número +0.8s tras la espada (t=800+450+800=2050).
+    const number = fx.advance(850).find((o) => o.text === '-700')!; // t=2100
     expect(number.anchor).toMatchObject({ kind: 'point', x: 528, y: 135 });
   });
 
@@ -222,7 +240,7 @@ describe('T31 — cadencia de timelines', () => {
 
     const direct = new FxSystem();
     direct.enqueue({ kind: 'Battle', side: 0, zone: 2, amount: 800, cardId: 1 });
-    expect(direct.advance(1600)).toEqual([]); // 450 + 32*33 = 1506ms
+    expect(direct.advance(2400)).toEqual([]); // 800 + 450 + 32*33 = 2306ms
   });
 
   it('summon stack uses both native 9x11 stars; sword uses its native 35x71', () => {
@@ -237,7 +255,7 @@ describe('T31 — cadencia de timelines', () => {
 
     const battle = new FxSystem();
     battle.enqueue({ kind: 'Battle', side: 0, zone: 2, amount: 800, cardId: 1 });
-    const sword = battle.advance(0).find((o) => o.asset?.includes('atk_icon'))!;
+    const sword = battle.advance(900).find((o) => o.asset?.includes('atk_icon'))!;
     expect(Math.abs(sword.w - 42) < 0.001).toBe(true);  // 35 * 1.2
     expect(Math.abs(sword.h - 85.2) < 0.001).toBe(true); // 71 * 1.2
   });

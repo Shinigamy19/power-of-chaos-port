@@ -82,6 +82,19 @@ for (const game of GAMES) {
     files++;
   }
 
+  // Flechas de ataque 矢印↑/↓ de duel/card/card.txt. El original las muestra
+  // en la declaración de ataque, 0.8s antes de la espada (animations.md:106).
+  const arrowNames = archive.find(`${p}\\duel\\card\\`).filter((n) => /^yaji_(ue|sita)[12]\.bmp$/i.test(n.split('\\').pop()!));
+  for (const name of arrowNames) {
+    try {
+      writeAsset(`${game.key}/fx/card/${slug(name)}.png`, bmpToRgbaPng(decodeBmp(archive.read(name))));
+      files++;
+    } catch (err) {
+      skipped++;
+      console.log(`  aviso: ${name} omitido (${err instanceof Error ? err.message : err})`);
+    }
+  }
+
   // Fuente de daño (4bpp) — el extractor principal la salta.
   const dmg = `${p}\\duel\\font\\damage00.bmp`;
   if (archive.has(dmg)) {
