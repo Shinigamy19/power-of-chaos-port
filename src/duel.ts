@@ -31,6 +31,8 @@ export interface CardInstance {
   summoningSick: boolean; // no puede atacar ni cambiar de posición este turno
   attacked: boolean;      // ya atacó este turno
   tempAtk?: number;       // bonus temporal de ATK (Reinforcements, etc.)
+  /** Penalización permanente de ATK mientras la carta siga en campo (Zombyra). */
+  atkPenalty?: number;
   tempDef?: number;       // bonus temporal de DEF
   setThisTurn?: boolean;  // seteado este turno (no puede voltearse)
   positionChanged?: boolean; // ya cambió de posición este turno (máx 1)
@@ -624,7 +626,7 @@ function getCardProps(id: number): { atk: number; def: number; level: number } {
 }
 
 export function atkOf(card: CardInstance): number {
-  return Math.max(0, getCardProps(card.id).atk + (card.tempAtk ?? 0) + (card.equipAtk ?? 0) + (card.terrainAtk ?? 0));
+  return Math.max(0, getCardProps(card.id).atk + (card.tempAtk ?? 0) + (card.equipAtk ?? 0) + (card.terrainAtk ?? 0) + (card.atkPenalty ?? 0));
 }
 
 export function defOf(card: CardInstance): number {
@@ -3364,6 +3366,13 @@ function applySlayerDebuff(state: DuelState, card: CardInstance): void {
   recomputeTerrain(state); // duel.cpp:274
 }
 
+/** Zombyra the Dark (1523): -200 ATK permanente por monstruo destruido en batalla. */
+function applyZombyraDebuff(state: DuelState, attacker: CardInstance): void {
+  if (attacker.id !== 1523) return;
+  attacker.atkPenalty = (attacker.atkPenalty ?? 0) - 200;
+  state.log.push(`${getCardName(attacker.id)} loses 200 ATK for destroying a monster.`);
+}
+
 /**
  * resolve_attack_damage (duel.cpp:3044+): cuerpo de la batalla, sin marcar
  * el ataque (lo marcan los callers: attack o resumePendingAttack). Las
@@ -3423,6 +3432,7 @@ function resolveAttackDamage(state: DuelState, attackerPlayer: Game, attackerId:
         if (!guarded) {
           destroyMonster(state, opp.game, opp.field.indexOf(target), true); // batalla (duel.cpp:3336)
           if (slayed) applySlayerDebuff(state, attacker); // duel.cpp:3337
+          applyZombyraDebuff(state, attacker);
         }
         state.log.push(
           guarded
@@ -3453,6 +3463,7 @@ function resolveAttackDamage(state: DuelState, attackerPlayer: Game, attackerId:
         if (!guarded) {
           destroyMonster(state, opp.game, opp.field.indexOf(target), true); // batalla (duel.cpp:3266)
           if (slayed) applySlayerDebuff(state, attacker); // duel.cpp:3342
+          applyZombyraDebuff(state, attacker);
         }
         const damage = aAtk - dAtk;
         loseBattleLife(state, opp.game, damage);

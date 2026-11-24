@@ -180,6 +180,8 @@ describe('T34 UI parity — duel screen', () => {
       uiSrc.indexOf('function wrapText('),
     );
     expect(panel).toMatch(/wrapText\(ctx, name, SX\(6\), SY\(38[0-9]\)/);
+    // Un nombre de dos líneas (p. ej. Zombyra) no debe pisar la descripción.
+    expect(panel).toMatch(/wrapText\(ctx, desc, SX\(6\), SY\(4[2-9][0-9]\)/);
   });
 
   it('bitmap glyphs sample the sheet at native cell width (7/6), not scaled', () => {

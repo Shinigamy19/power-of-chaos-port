@@ -2775,11 +2775,13 @@ function drawDetailPanel(ui: UI, playerGame: Game, cardId: number | null, owner:
     ctx.fillStyle = '#fff';
     ctx.shadowColor = '#000';
     ctx.shadowBlur = 2;
-    if (desc) wrapText(ctx, desc, SX(6), SY(406), SX(176), SS(16), 5);
+    // Los nombres largos ocupan dos líneas (baseline 382 + 18); arrancar la
+    // descripción en 406 las hacía solaparse. 424 deja el hueco necesario.
+    if (desc) wrapText(ctx, desc, SX(6), SY(424), SX(176), SS(16), 5);
     else {
       const attr = def.attributeName || '';
       const sub = def.isSpell ? 'Magia' : def.isTrap ? 'Trampa' : `${def.type} · ${def.subtype}`;
-      wrapText(ctx, def.isSpell || def.isTrap ? sub : `Lv${def.level} ${attr} ${sub}`, SX(6), SY(406), SX(176), SS(16));
+      wrapText(ctx, def.isSpell || def.isTrap ? sub : `Lv${def.level} ${attr} ${sub}`, SX(6), SY(424), SX(176), SS(16));
     }
     ctx.restore();
     if (!def.isSpell && !def.isTrap) {

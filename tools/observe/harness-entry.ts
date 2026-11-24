@@ -144,6 +144,7 @@ function step(cmd: string, args: unknown[] = []): CmdResult {
     // Volteo de carta (el squash medido); Flip es audio-only.
     case 'flip': if (d) (d.fxEvents ??= []).push({ kind: 'CardFlip', side: 0, zone: n(0) || 0, cardId: n(1) || 171, faceUp: true }); break;
     case 'rivalsummon': if (d) (d.fxEvents ??= []).push({ kind: 'Summon', side: 1, zone: n(0) || 0, cardId: 171 }); break;
+    case 'inspect': ui.inspectedId = n(0); ui.inspectedOwner = human as Game; ui.inspectedZone = 'hand'; break;
     case 'phase': ok = d ? nextPhase(d) : null; break;
     case 'endTurn': ok = d ? endTurn(d) : null; break;
     case 'battle': ok = d ? enterBattle(d) : null; break;
