@@ -35,6 +35,21 @@ describe('AudioPlayer (DOM-free with injected context)', () => {
     expect(ctx.buffers).toBe(1);
   });
 
+  it('a second j_bm loop stops the first instead of stacking music', async () => {
+    player.unlock();
+    const stopped: string[] = [];
+    vi.spyOn(ctx, 'createBufferSource').mockImplementation(() => ({
+      buffer: null, loop: false,
+      connect: () => {}, start: () => {},
+      stop: () => stopped.push('loop'),
+    }) as unknown as AudioBufferSourceNode);
+    player.playJanken('j_bm', 'yugi', true);
+    await new Promise((r) => setTimeout(r, 0));
+    player.playJanken('j_bm', 'yugi', true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(stopped).toEqual(['loop']); // el primer loop se detuvo
+  });
+
   it('caches decoded clips (second play reuses the buffer)', async () => {
     player.unlock();
     player.play('Set', 'yugi');

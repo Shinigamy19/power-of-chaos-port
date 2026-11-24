@@ -226,14 +226,14 @@ describe('T31 — cadencia de timelines', () => {
     expect(Math.abs(sword.h - 85.2) < 0.001).toBe(true); // 71 * 1.2
   });
 
-  it('Summon: only the rival gets the shine (SummonFxPresenter.kt:21-22)', () => {
-    const rival = new FxSystem();
-    rival.enqueue({ kind: 'Summon', side: 1, zone: 1, cardId: 5 });
-    expect(rival.advance(0).some((o) => o.asset?.includes('eff_rainbow'))).toBe(true);
-
-    const human = new FxSystem();
-    human.enqueue({ kind: 'Summon', side: 0, zone: 1, cardId: 5 });
-    expect(human.advance(0)).toEqual([]);
+  it('Summon: the shine plays for both sides (original field-summon capture)', () => {
+    // El frame original field-summon.png muestra el halo arcoíris sobre el
+    // monstruo del jugador, no sólo sobre el del rival.
+    for (const side of [0, 1]) {
+      const fx = new FxSystem();
+      fx.enqueue({ kind: 'Summon', side, zone: 1, cardId: 5 });
+      expect(fx.advance(0).some((o) => o.asset?.includes('eff_rainbow'))).toBe(true);
+    }
   });
 
   it('Flip: audio-only; el volteo visual lo hace CardFlip (sin hojas pha_ inventadas)', () => {

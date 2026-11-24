@@ -145,6 +145,16 @@ function step(cmd: string, args: unknown[] = []): CmdResult {
     case 'flip': if (d) (d.fxEvents ??= []).push({ kind: 'CardFlip', side: 0, zone: n(0) || 0, cardId: n(1) || 171, faceUp: true }); break;
     case 'rivalsummon': if (d) (d.fxEvents ??= []).push({ kind: 'Summon', side: 1, zone: n(0) || 0, cardId: 171 }); break;
     case 'inspect': ui.inspectedId = n(0); ui.inspectedOwner = human as Game; ui.inspectedZone = 'hand'; break;
+    case 'zombyraDemo': {
+      if (!d) break;
+      const me = d.players.get(human)!;
+      const opp = [...d.players.values()].find((p) => p.game !== human)!;
+      me.field.push({ id: 1523, owner: human, zone: 'field', position: 'attack', faceUp: true, summoningSick: false, attacked: false });
+      opp.field.push({ id: 61, owner: opp.game, zone: 'field', position: 'attack', faceUp: true, summoningSick: false, attacked: false });
+      d.openingTurn = false;
+      d.phase = 'Battle';
+      break;
+    }
     case 'phase': ok = d ? nextPhase(d) : null; break;
     case 'endTurn': ok = d ? endTurn(d) : null; break;
     case 'battle': ok = d ? enterBattle(d) : null; break;

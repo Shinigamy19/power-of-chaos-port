@@ -51,9 +51,13 @@ export class AudioPlayer {
    *  Devuelve el BufferSource para poder detenerlo al salir del RPS. */
   playJanken(name: string, gameKey: string, loop = false): AudioBufferSourceNode | null {
     if (this.muted || !this.ctx) return null;
+    // Un RPS nuevo no debe apilar loops: el j_bm anterior sigue sonando si
+    // no se detiene antes (era la mezcla de canciones en el menú/RPS).
+    if (loop) this.stopJankenLoop();
     const ctx = this.ctx;
     void this.loadClip(gameKey, name, 'stream').then((buf) => {
       if (!buf) return;
+      if (loop && this.loopSource) return; // ya arrancó otro mientras cargaba
       const src = ctx.createBufferSource();
       src.buffer = buf;
       src.loop = loop;
