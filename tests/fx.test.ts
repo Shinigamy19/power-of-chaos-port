@@ -213,18 +213,33 @@ describe('T31 — cadencia de timelines', () => {
     expect(fx.advance(100).some((o) => o.text === 'FACE')).toBe(true); // age 200 → frame 6
   });
 
+  it('the damage number stays up until the LP roll ends (animations.md:109-112)', () => {
+    const fx = new FxSystem();
+    fx.enqueue({ kind: 'Battle', side: 0, zone: 2, toZone: 3, amount: 800, cardId: 1 });
+    // animations.md: la cifra aparece +1.4s y sigue mientras el contador
+    // baja; desaparece ~+4.7s tras la espada, no a los 2.5s.
+    expect(fx.advance(1900).some((o) => o.text === '-800')).toBe(true);
+    expect(fx.advance(1100).some((o) => o.text === '-800')).toBe(true); // t=3000
+  });
+
   it('battle FX duration matches the exe: 64 ticks vs monster, 32 direct', () => {
     // animations.md:463 (REA 0x40ccf0 states 6/7): 64 ticks (2.13s) against a
     // monster, 32 (1.07s) direct; 1 tick = 33ms.
     const vsMonster = new FxSystem();
     vsMonster.enqueue({ kind: 'Battle', side: 0, zone: 2, toZone: 3, amount: 800, cardId: 1 });
     expect(vsMonster.active).toBe(true);
-    // The timeline must still be emitting at the older 1.17s cutoff.
-    expect(vsMonster.advance(1200).length).toBeGreaterThan(0);
+    // La acción ya terminó a los 1.2s, pero el timeline sigue vivo para
+    // acompañar al contador de LP (sin espada fantasma).
+    vsMonster.advance(1200);
+    expect(vsMonster.active).toBe(true);
 
     const direct = new FxSystem();
     direct.enqueue({ kind: 'Battle', side: 0, zone: 2, amount: 800, cardId: 1 });
-    expect(direct.advance(1600)).toEqual([]); // 450 + 32*33 = 1506ms
+    // La ACCIÓN directa termina a 450 + 32*33 = 1506ms: a partir de ahí
+    // sólo queda la cifra acompañando al contador de LP.
+    const late = direct.advance(1600);
+    expect(late.some((o) => o.asset?.includes('atk_icon'))).toBe(false);
+    expect(late.some((o) => o.asset?.includes('expl'))).toBe(false);
   });
 
   it('summon stack uses both native 9x11 stars; sword uses its native 35x71', () => {

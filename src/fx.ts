@@ -230,8 +230,16 @@ function durationOf(kind: FxKind, ev: FxEvent): number {
     case 'Shuffle': return FX.SHUFFLE_TICKS * FX.TICK_MS;
     case 'SpecialSummon': return FX.SPECIAL_SUMMON_FRAMES * FX.TICK_MS;
     case 'Summon': return FX.SUMMON_FRAMES * FX.TICK_MS;
-    case 'Battle': return FX.BATTLE_SWORD_MS + (ev.toZone !== undefined
-      ? FX.BATTLE_RESULT_TICKS_MONSTER : FX.BATTLE_RESULT_TICKS_DIRECT) * FX.TICK_MS;
+    case 'Battle': {
+      // La acción (espada + impacto) dura los ticks medidos por REA, pero la
+      // cifra sigue en pantalla mientras el contador de LP baja (como en
+      // BattleFxPresenter.endMs de Android / animations.md:109-112).
+      const action = FX.BATTLE_SWORD_MS + (ev.toZone !== undefined
+        ? FX.BATTLE_RESULT_TICKS_MONSTER : FX.BATTLE_RESULT_TICKS_DIRECT) * FX.TICK_MS;
+      const numberDelay = FX.BATTLE_SWORD_MS + (ev.toZone !== undefined
+        ? FX.BATTLE_NUMBER_DELAY_MONSTER_MS : FX.BATTLE_NUMBER_DELAY_DIRECT_MS);
+      return Math.max(action, numberDelay + LpRoll.HOLD_MS + LpRoll.durationMs(ev.amount ?? 0));
+    }
     case 'Destroy': return FX.BATTLE_EXPL_FRAMES * FX.BATTLE_EXPL_FRAME_MS;
     case 'CardFlip': return FX.CARD_FLIP_DURATION_MS;
     case 'Flip': return FX.FLIP_FRAMES * FX.FLIP_FRAME_MS;
@@ -369,7 +377,7 @@ function emit(tl: Timeline, age: number): FxDraw[] {
           }));
         }
       }
-      if (ops.length === 0) {
+      if (ops.length === 0 && p < impactStart) {
         ops.push(mk('sprite', ev, a, { asset: 'effect/atk_icon.png', w: 42, h: 85.2, alpha: 0.6, z: 12 }));
       }
       return ops;
