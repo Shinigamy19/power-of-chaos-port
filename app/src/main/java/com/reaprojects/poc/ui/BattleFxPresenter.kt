@@ -114,7 +114,7 @@ class BattleFxPresenter(
     private fun impactStartMs(): Long = if (slide) SWORD_MS else 0L
 
     /** The red number shows up a beat after the sword lands. */
-    private fun numberStartMs(): Long = impactStartMs() + NUMBER_DELAY_MS
+    private fun numberStartMs(): Long = impactStartMs() + if (toZone < 0) DIRECT_NUMBER_DELAY_MS else NUMBER_DELAY_MS
 
     private fun actionEndMs(): Long {
         val expl = if (victimDestroyed) EXPL_FRAME_MS * EXPL_FRAMES.toLong() else 0L
@@ -218,8 +218,10 @@ class BattleFxPresenter(
         const val SWORD_MS = 450L
         /** The number tumbles in (drops from above, turning upright) for this long. */
         const val TUMBLE_MS = 400L
-        /** The red number appears this long after the sword lands. */
-        const val NUMBER_DELAY_MS = 600L
+        /** REA 0x40ccf0 + animations.md:108: the number lands +1.4s after
+         * the sword against a monster, +0.8s on a direct attack. */
+        const val NUMBER_DELAY_MS = 1400L
+        const val DIRECT_NUMBER_DELAY_MS = 800L
         /** `atk_eff` impact sprite visible window. */
         const val IMPACT_MS = 300L
         /** One explosion frame (`expl1..7`). */

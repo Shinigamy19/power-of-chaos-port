@@ -30,6 +30,30 @@ class BattleFxPresenterTest {
     }
 
     @Test
+    fun `the damage number waits the REA-measured beat - 1400ms vs monster, 800ms direct`() {
+        assertEquals(1400L, BattleFxPresenter.NUMBER_DELAY_MS)
+        assertEquals(800L, BattleFxPresenter.DIRECT_NUMBER_DELAY_MS)
+
+        var t = 0L
+        val monster = BattleFxPresenter(clock = { t })
+        monster.onAttack(0, 0, 1, 42)
+        monster.resolve(300, victimDestroyed = false, attackerAlive = true)
+        t = BattleFxPresenter.SWORD_MS + 1399
+        assertNull(monster.tick()!!.number)
+        t = BattleFxPresenter.SWORD_MS + 1401
+        assertEquals("-300", monster.tick()!!.number)
+
+        t = 0L
+        val direct = BattleFxPresenter(clock = { t })
+        direct.onAttack(0, 0, -1, 42)
+        direct.resolve(300, victimDestroyed = false, attackerAlive = true)
+        t = BattleFxPresenter.SWORD_MS + 799
+        assertNull(direct.tick()!!.number)
+        t = BattleFxPresenter.SWORD_MS + 801
+        assertEquals("-300", direct.tick()!!.number)
+    }
+
+    @Test
     fun `the sword flies before the impact and carries no number yet`() {
         fx.onAttack(attackerPlayer = 0, fromZone = 0, toZone = 1, attackerId = 42)
         fx.resolve(damage = 300, victimDestroyed = true, attackerAlive = true)
