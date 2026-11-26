@@ -3879,6 +3879,11 @@ function destinyEndStep(state: DuelState, game: Game): void {
   if (hasDestinyWin(p.st.map((c) => c.id))) {
     state.winner = game;
     state.log.push(`${gameName(game)} assembles I-N-A-L and wins the Duel.`);
+    // FUN_004068c0 aplica vija a cada zona de Destiny en campo (animations.md:418).
+    fxPush(state, {
+      kind: 'Vija', side: fxSide(state, game),
+      zones: p.st.map((c, i) => (isDestinyId(c.id) ? i : -1)).filter((i) => i >= 0),
+    });
     fxPush(state, { kind: 'Victory', side: fxSide(state, game) });
   }
 }

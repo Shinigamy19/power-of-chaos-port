@@ -74,6 +74,7 @@ export function holdAfterFx(kind: FxKind, opts: PacingOpts = {}): number {
     case 'LpRoll':
       return p.LP_CHANGE_MS + p.COMMAND_OVERHEAD_MS;
     case 'Dice':
+    case 'Vija':
     case 'Destroy':
     case 'Exodia':
     case 'Grave':

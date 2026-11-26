@@ -41,7 +41,7 @@ Then open `http://localhost:8093/tools/observe/harness.html`.
 
 `render`, `phase`, `endTurn`, `battle`, `main2`, `summon <cardId> [attack|defense]`,
 `set <cardId>`, `setST <cardId>`, `attack <attackerId> [targetId]`,
-`ai`, `aiN <count>`, `dicefx <tick>` (approximate die, face 4), `click <x> <y>`, `hover <x> <y>`, `key <key>`,
+`ai`, `aiN <count>`, `dicefx <tick>` (approximate die, face 4), `vijafx <tick>` (approximate Destiny Board overlay), `click <x> <y>`, `hover <x> <y>`, `key <key>`,
 `rpsview <choose|pickHold|reveal|turn>`, `rpsTick [dt]`.
 
 Note: `attack` takes a **card id**, not a field index — passing an index is

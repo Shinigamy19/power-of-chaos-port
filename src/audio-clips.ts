@@ -17,6 +17,8 @@ export const AUDIO_CLIPS: Readonly<Record<FxKind, string | null>> = {
   Tribute: null,
   // duel-effects-re.md:230 — dice.wav (102 ms) al tirar el dado.
   Dice: 'dice',
+  // vija.txt no lista audio; la victoria suena por el evento Victory.
+  Vija: null,
   Shuffle: 'card_move',
   // DuelActivity.startFusionFx (audio-only FX 'Fusion') suena fusion1 al
   // iniciar la fusión; AudioDirector suena fusion2 cuando aparece el resultado.

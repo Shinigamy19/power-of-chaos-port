@@ -286,6 +286,15 @@ function step(cmd: string, args: unknown[] = []): CmdResult {
       ui.fx.advance(tick * (1000 / 30));
       break;
     }
+    // Render aislado de vija (aproximación: capas reales, avance inferido).
+    // args[0] = tick (0..89); las 5 zonas de Destiny en campo.
+    case 'vijafx': {
+      const tick = Number(args[0] ?? 0);
+      ui.fx.reset();
+      ui.fx.enqueue({ kind: 'Vija', side: 0, zones: [0, 1, 2, 3, 4] });
+      ui.fx.advance(tick * (1000 / 30));
+      break;
+    }
     // Render aislado del flash de Set (envolvente coseno del exe).
     case 'setfxview': {
       ui.fx.reset();

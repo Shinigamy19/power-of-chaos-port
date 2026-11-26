@@ -24,6 +24,7 @@ const SAMPLE: Record<FxKind, FxEvent> = {
   Set: { kind: 'Set', side: 0, zone: 2, cardId: 3 },
   Tribute: { kind: 'Tribute', side: 0, zones: [0], cardId: 3 },
   Dice: { kind: 'Dice', side: 0 },
+  Vija: { kind: 'Vija', side: 0, zones: [0] },
   Shuffle: { kind: 'Shuffle', side: 0 },
   SpecialSummon: { kind: 'SpecialSummon', side: 0, zone: 1, cardId: 4 },
   Fusion: { kind: 'Fusion', side: 0, cardId: 4 },
@@ -75,7 +76,7 @@ describe('T31 — FxSystem: contrato y cobertura de los 18 FX', () => {
   });
 
   it('FX_KINDS y FX_POLICY están en lockstep (20 clases)', () => {
-    expect(FX_KINDS.length).toBe(20);
+    expect(FX_KINDS.length).toBe(21);
     expect(Object.keys(FX_POLICY).sort()).toEqual([...FX_KINDS].sort());
   });
 

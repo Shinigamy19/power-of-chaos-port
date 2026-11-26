@@ -14,10 +14,11 @@ import {
   SET_STAR_W, SET_STAR_H,
 } from './set-fx.js';
 import { diceFrame, dieSheet, DICE_TICKS, DICE_TICK_MS } from './dice-fx.js';
+import { vijaFrame, VIJA_TICKS, VIJA_TICK_MS } from './vija-fx.js';
 // Sonido: sin audio system en web ⇒ visual-only (documentado).
 
 export type FxKind =
-  | 'Activate' | 'CutIn' | 'Battle' | 'Destroy' | 'Flip' | 'Set' | 'Shuffle' | 'Tribute' | 'Dice'
+  | 'Activate' | 'CutIn' | 'Battle' | 'Destroy' | 'Flip' | 'Set' | 'Shuffle' | 'Tribute' | 'Dice' | 'Vija'
   // Audio-only: el inicio de la fusión suena fusion1 (DuelActivity.startFusionFx).
   | 'Fusion'
   | 'FusionFx'
@@ -25,7 +26,7 @@ export type FxKind =
   | 'TurnBanner' | 'LpRoll' | 'Grave' | 'Exodia';
 
 export const FX_KINDS: readonly FxKind[] = [
-  'Activate', 'CutIn', 'Battle', 'Destroy', 'Flip', 'Set', 'Shuffle', 'Tribute', 'Dice', 'Fusion', 'FusionFx',
+  'Activate', 'CutIn', 'Battle', 'Destroy', 'Flip', 'Set', 'Shuffle', 'Tribute', 'Dice', 'Vija', 'Fusion', 'FusionFx',
   'SpecialSummon', 'Summon', 'Victory', 'CardFlip', 'PhaseBanner',
   'TurnBanner', 'LpRoll', 'Grave', 'Exodia',
 ] as const;
@@ -45,6 +46,9 @@ export const DUEL_FX_ASSETS: readonly string[] = [
   ...['dice_random', 'dice_shadow', 'dice_shadow2', 'dice_ani_2453', 'dice_ani_5621', 'dice_dci_sha']
     .map((n) => `effect/${n}.png`),
   ...[1, 2, 3, 4, 5, 6].map((n) => `effect/dice_decide${n}.png`),
+  // Vija (Destiny Board): láminas reales del script vija.txt.
+  ...['vija_smoke', 'vija_skel', 'vija_moji_smo', 'vija_moji_mask', 'vija_moji_iro']
+    .map((n) => `effect/${n}.png`),
   'effect/eff_star0_y.png', 'effect/eff_star0_b.png',
   'effect/eff_star1_y.png', 'effect/eff_star1_b.png',
   ...[1, 2, 3, 4, 5].map((n) => `effect/deck_shuf${n}.png`),
@@ -71,7 +75,7 @@ export type FxPolicy = 'single' | 'perZone' | 'cutIn' | 'victory' | 'noop';
 
 /** Política de cola por clase, portada de la semántica de los presenters. */
 export const FX_POLICY: Readonly<Record<FxKind, FxPolicy>> = {
-  Activate: 'single', Set: 'single', Shuffle: 'single', Tribute: 'single', Dice: 'single', SpecialSummon: 'single',
+  Activate: 'single', Set: 'single', Shuffle: 'single', Tribute: 'single', Dice: 'single', Vija: 'single', SpecialSummon: 'single',
   Fusion: 'single', FusionFx: 'single',
   Summon: 'single', Battle: 'single', Flip: 'single',
   PhaseBanner: 'single', TurnBanner: 'single', LpRoll: 'single',
@@ -279,6 +283,7 @@ function durationOf(kind: FxKind, ev: FxEvent): number {
     case 'Set': return FX.SET_TICKS * FX.TICK_MS;
     case 'Tribute': return FX.SET_TICKS * FX.TICK_MS;
     case 'Dice': return DICE_TICKS * DICE_TICK_MS; // ~4.3 s (128 ticks @30 Hz, animations.md:367)
+    case 'Vija': return VIJA_TICKS * VIJA_TICK_MS; // duración inferida (ver vija-fx.ts)
     case 'Shuffle': return FX.SHUFFLE_TICKS * FX.TICK_MS;
     case 'SpecialSummon': return FX.SPECIAL_SUMMON_FRAMES * FX.TICK_MS;
     case 'Summon': return FX.SUMMON_FRAMES * FX.TICK_MS;
@@ -411,6 +416,16 @@ function emit(tl: Timeline, age: number): FxDraw[] {
           w: op.w, h: op.h, alpha: op.alpha, z: 12,
         });
       });
+    }
+    case 'Vija': {
+      // Aproximación: capas y anchos del script vija.txt, posición por zona
+      // decodificada del ctor; avance de frames inferido (ver vija-fx.ts).
+      const tick = Math.min(VIJA_TICKS - 1, Math.floor(p / VIJA_TICK_MS));
+      return vijaFrame(tick, ev.zones ?? []).map((op) =>
+        mk('sprite', ev, { kind: 'point', x: op.x + op.w / 2, y: op.y + op.h / 2 }, {
+          asset: op.asset, frame: op.frame, sheetW: op.sheetW,
+          w: op.w, h: op.h, alpha: op.alpha, z: 13,
+        }));
     }
     case 'Shuffle': {
       const tick = Math.min(FX.SHUFFLE_TICKS - 1, Math.floor(p / FX.TICK_MS));
