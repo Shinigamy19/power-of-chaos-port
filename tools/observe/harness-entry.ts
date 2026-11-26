@@ -277,6 +277,15 @@ function step(cmd: string, args: unknown[] = []): CmdResult {
       ui.fx.enqueue({ kind: 'Tribute', side: 0, zones: [0, 1], cardId: 38, starRadius: 30 });
       break;
     }
+    // Render aislado del dado (aproximación estructural: dice-fx.ts).
+    // args[0] = tick (0..127); amount 4 = cara final.
+    case 'dicefx': {
+      const tick = Number(args[0] ?? 0);
+      ui.fx.reset();
+      ui.fx.enqueue({ kind: 'Dice', side: 0, amount: 4 });
+      ui.fx.advance(tick * (1000 / 30));
+      break;
+    }
     // Render aislado del flash de Set (envolvente coseno del exe).
     case 'setfxview': {
       ui.fx.reset();

@@ -93,8 +93,8 @@ describe('T31 — FxSystem: contrato y cobertura de los 18 FX', () => {
       const fx = new FxSystem();
       fx.enqueue(SAMPLE[kind]);
       const ops = fx.advance(0);
-      if (kind === 'Grave' || kind === 'Fusion' || kind === 'Dice') {
-        // Grave no se encola; Fusion/Dice son audio-only con duración 0.
+      if (kind === 'Grave' || kind === 'Fusion') {
+        // Grave no se encola; Fusion es audio-only con duración 0.
         expect(ops.length, kind).toBe(0);
         expect(fx.active, kind).toBe(false);
       } else if (kind === 'PhaseBanner' || kind === 'TurnBanner' || kind === 'Flip' || kind === 'Victory') {

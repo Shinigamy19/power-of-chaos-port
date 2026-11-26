@@ -19,11 +19,12 @@ describe('dice roll audio', () => {
     expect(clipDurationMs('dice')).toBe(102);
   });
 
-  it('a Dice fx is audio-only: no draws and non-blocking', () => {
+  it('a Dice fx keeps its cue while drawing the approximated die', () => {
     const fx = new FxSystem();
-    fx.enqueue({ kind: 'Dice', side: 0 });
-    expect(fx.advance(0)).toEqual([]);
-    expect(fx.active).toBe(false);
+    fx.enqueue({ kind: 'Dice', side: 0, amount: 4 });
+    expect(selectClip('Dice')).toBe('dice'); // dice.wav sigue sonando en main.ts
+    expect(fx.advance(0).length).toBeGreaterThan(0);
+    expect(fx.active).toBe(true);
   });
 
   it('Skull Dice also suppresses the generic activation cue', () => {

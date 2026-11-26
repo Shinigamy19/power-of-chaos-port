@@ -13,6 +13,7 @@ import {
   SET_FLASH_ART_W, SET_FLASH_ART_H, SET_ALIVE_MAX, SET_RADIUS_MIN,
   SET_STAR_W, SET_STAR_H,
 } from './set-fx.js';
+import { diceFrame, dieSheet, DICE_TICKS, DICE_TICK_MS } from './dice-fx.js';
 // Sonido: sin audio system en web ⇒ visual-only (documentado).
 
 export type FxKind =
@@ -40,6 +41,10 @@ export const DUEL_FX_ASSETS: readonly string[] = [
   'effect/kouka_ue_y.png', 'effect/kouka_ue_b.png',
   'effect/kouka_sita_y.png', 'effect/kouka_sita_b.png',
   'effect/eff_set_y.png', 'effect/eff_set_b.png',
+  // Dados (dice.txt): láminas originales. Aproximación inferida — ver dice-fx.ts.
+  ...['dice_random', 'dice_shadow', 'dice_shadow2', 'dice_ani_2453', 'dice_ani_5621', 'dice_dci_sha']
+    .map((n) => `effect/${n}.png`),
+  ...[1, 2, 3, 4, 5, 6].map((n) => `effect/dice_decide${n}.png`),
   'effect/eff_star0_y.png', 'effect/eff_star0_b.png',
   'effect/eff_star1_y.png', 'effect/eff_star1_b.png',
   ...[1, 2, 3, 4, 5].map((n) => `effect/deck_shuf${n}.png`),
@@ -216,6 +221,9 @@ export interface FxDraw {
   faceUp?: boolean;
   /** Exodia: fracción revelada de arriba abajo (0..1) para el wipe de la carta. */
   revealH?: number;
+  /** Lámina horizontal: frame y ancho de frame en píxeles de la imagen original. */
+  frame?: number;
+  sheetW?: number;
 }
 
 interface Timeline {
@@ -270,7 +278,7 @@ function durationOf(kind: FxKind, ev: FxEvent): number {
     case 'Activate': return FX.ACTIVATE_TICKS * FX.TICK_MS;
     case 'Set': return FX.SET_TICKS * FX.TICK_MS;
     case 'Tribute': return FX.SET_TICKS * FX.TICK_MS;
-    case 'Dice': return 0; // audio-only (dice.wav 102 ms)
+    case 'Dice': return DICE_TICKS * DICE_TICK_MS; // ~4.3 s (128 ticks @30 Hz, animations.md:367)
     case 'Shuffle': return FX.SHUFFLE_TICKS * FX.TICK_MS;
     case 'SpecialSummon': return FX.SPECIAL_SUMMON_FRAMES * FX.TICK_MS;
     case 'Summon': return FX.SUMMON_FRAMES * FX.TICK_MS;
@@ -391,8 +399,19 @@ function emit(tl: Timeline, age: number): FxDraw[] {
       }
       return ops;
     }
-    case 'Dice':
-      return []; // audio-only: el original sólo suena dice.wav al tirar
+    case 'Dice': {
+      // Aproximación estructural: ver dice-fx.ts. Timing y frames del manifest
+      // del exe; posiciones y reparto inferidos (documentado allí).
+      const tick = Math.min(DICE_TICKS - 1, Math.floor(p / DICE_TICK_MS));
+      const result = Math.max(1, Math.min(6, ev.amount ?? 1));
+      return diceFrame(tick, [1], result).map((op) => {
+        const sheet = dieSheet(op);
+        return mk('sprite', ev, { kind: 'point', x: op.x + op.w / 2, y: op.y + op.h / 2 }, {
+          asset: sheet.asset, frame: sheet.frame, sheetW: sheet.sheetW,
+          w: op.w, h: op.h, alpha: op.alpha, z: 12,
+        });
+      });
+    }
     case 'Shuffle': {
       const tick = Math.min(FX.SHUFFLE_TICKS - 1, Math.floor(p / FX.TICK_MS));
       const counter = Math.min(0x144, FX.TICK_MS * 0 + 8 * tick);

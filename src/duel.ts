@@ -1256,7 +1256,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         const g = o.target === EffectTarget.Opponent ? oppGame : owner;
         const target = playerOf(state, g);
         state.log.push(`${gameName(owner)} rolls a ${roll} on a die.`);
-        fxPush(state, { kind: 'Dice', side: fxSide(state, owner) });
+        fxPush(state, { kind: 'Dice', side: fxSide(state, owner), amount: roll });
         if (target) {
           for (const card of target.field) {
             card.tempAtk = Math.max(-getCardProps(card.id).atk, (card.tempAtk ?? 0)

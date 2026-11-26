@@ -966,6 +966,10 @@ function drawFx(ui: UI, duel: DuelState, zMin: number, zMax: number): void {
           ctx.clip();
           ctx.drawImage(img, cx - w / 2, cy - h / 2, w, h);
           ctx.restore();
+        } else if (op.frame !== undefined && op.sheetW) {
+          // Lámina horizontal (dados): un frame de la imagen original.
+          ctx.drawImage(img, op.frame * op.sheetW, 0, op.sheetW, img.naturalHeight,
+            cx - w / 2, cy - h / 2, w, h);
         } else if (op.w === 0 && op.h === 0) {
           // Capas de cut-in: tamaño nativo, ancladas por su esquina superior.
           ctx.drawImage(img, cx, cy);
