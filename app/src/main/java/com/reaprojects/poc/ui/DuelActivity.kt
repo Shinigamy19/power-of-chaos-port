@@ -146,6 +146,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
     /** S15.2/T75: the set flash timeline + ticker. */
     private lateinit var setFx: SetFxPresenter
+    /** S24: tribute sacrifice flash (sacrifice.txt). */
+    private lateinit var tributeFx: TributeFxPresenter
+    private val tributeFxTick = Runnable { runTributeFxTick() }
     private lateinit var shuffleFx: ShuffleFxPresenter
     private val shuffleFxTick = Runnable { runShuffleFxTick() }
     private val setFxTick = Runnable { runSetFxTick() }
@@ -572,6 +575,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         activateFx = ActivateFxPresenter()
         coinFx = CoinFxPresenter()
         setFx = SetFxPresenter()
+        tributeFx = TributeFxPresenter()
         shuffleFx = ShuffleFxPresenter()
         affectIcons = AffectIconPresenter()
         specialSummonFx = SpecialSummonFxPresenter()
@@ -1390,6 +1394,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val shufflePanel = chromeArt.load("duel/effect/deck_shuf_waku_s")
         val shuffleFrames = (1..5).mapNotNull { chromeArt.loadColorKey("duel/effect/deck_shuf$it") }
         val setFlashYellow = chromeArt.loadColorKey("duel/effect/eff_set_y")
+        // S24: sacrifice.txt's card highlight over each offered tribute zone.
+        val tributeHighlight = chromeArt.loadColorKey("duel/effect/card_pika_h")
         val setFlashBlue = chromeArt.loadColorKey("duel/effect/eff_set_b")
         // The set family ships on the pure-green matte the RE notes measured
         // for the effect art (`#00FF00`), so both the flash and the stars
@@ -1413,6 +1419,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             )
             duelView.setCoinArt(coinRot, coinSha, coinRip, coinKir, coinRef, coinMask)
             duelView.setSetArt(setFlashYellow, setFlashBlue, starsYellow, starsBlue)
+            duelView.setTributeArt(tributeHighlight)
             duelView.setShuffleArt(shufflePanel, shuffleFrames)
             duelView.setAffectArt(icoEquip, icoConti, icoField)
             duelView.setSpecialSummonArt(spSumAttack, spSumDefense)
@@ -2103,6 +2110,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 if (!tributeMarks.remove(zone)) tributeMarks.add(zone)
                 if (tributeMarks.size == tributeNeeded) {
                     val zones = tributeMarks.toIntArray()
+                    // S24: sacrifice.txt flash over the offered tributes.
+                    tributeFx.onTribute(0, zones.toList())
+                    mainHandler.removeCallbacks(tributeFxTick)
+                    mainHandler.post(tributeFxTick)
                     if (tributeAction == DuelController.KIND_SUMMON) {
                         controller.summonHand(selectedHandIndex, zones)
                     } else {
@@ -3458,6 +3469,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         mainHandler.removeCallbacks(setFxTick)
         setFx.cancel()
         duelView.setSetFx(null)
+        mainHandler.removeCallbacks(tributeFxTick)
+        tributeFx.cancel()
+        duelView.setTributeFx(null)
         mainHandler.removeCallbacks(affectTick)
         duelView.setAffectIcons(emptyList(), 0f)
         mainHandler.removeCallbacks(specialSummonTick)
@@ -3956,6 +3970,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private fun runSetFxTick() {
         duelView.setSetFx(setFx.frame())
         setFx.dueInMs()?.let { mainHandler.postDelayed(setFxTick, it) }
+    }
+
+    /** S24: one frame of the tribute sacrifice flash. */
+    private fun runTributeFxTick() {
+        duelView.setTributeFx(tributeFx.frame())
+        tributeFx.dueInMs()?.let { mainHandler.postDelayed(tributeFxTick, it) }
     }
 
     /**

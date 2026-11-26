@@ -121,6 +121,9 @@ class DuelView(
 
     /** S15.2/T75: set flash frame + art. */
     private var setFx: SetFxPresenter.Fx? = null
+    /** S24: tribute sacrifice flash (sacrifice.txt), one Set frame per zone. */
+    private var tributeFx: TributeFxPresenter.Fx? = null
+    private var tributeHighlight: Bitmap? = null
 
     /** S15.6/T77: affect icons over face-up S/T cards. */
     private var affectIcons: List<AffectIconPresenter.Mark> = emptyList()
@@ -198,6 +201,17 @@ class DuelView(
     }
 
     /** S15.2/T75: the set flash frame. */
+    /** S24: `card_pika_h` highlight over each offered tribute zone. */
+    fun setTributeArt(highlight: Bitmap?) {
+        tributeHighlight = highlight
+        invalidate()
+    }
+
+    fun setTributeFx(frame: TributeFxPresenter.Fx?) {
+        tributeFx = frame
+        invalidate()
+    }
+
     fun setSetFx(frame: SetFxPresenter.Fx?) {
         setFx = frame
         invalidate()
@@ -555,6 +569,7 @@ class DuelView(
         drawCoinFx(canvas)
         // S15.2/T75: the set flash.
         drawSetFx(canvas)
+        drawTributeFx(canvas)
         drawShuffleFx(canvas)
         // S15.6/T77: the affect icons over face-up S/T cards.
         drawAffectIcons(canvas)
@@ -916,6 +931,28 @@ class DuelView(
 
     private fun drawSetFx(canvas: Canvas) {
         val frame = setFx ?: return
+        drawFlashFrame(canvas, frame)
+    }
+
+    /** S24: tribute flash — highlight + Set-style flash/stars on each zone. */
+    private fun drawTributeFx(canvas: Canvas) {
+        val fx = tributeFx ?: return
+        for (frame in fx.frames) {
+            val slot = DuelFrame.zoneRect(frame.side, frame.zone, monsterRow = true)
+            val highlight = tributeHighlight
+            if (highlight != null) {
+                spritePaint.alpha = (255f * frame.flashAlpha.coerceIn(0f, 1f)).toInt()
+                withAspect(canvas, (slot.left + slot.right) / 2f, (slot.top + slot.bottom) / 2f) {
+                    drawBitmap(highlight, null,
+                               RectF(-highlight.width / 2f, -highlight.height / 2f,
+                                     highlight.width / 2f, highlight.height / 2f), spritePaint)
+                }
+            }
+            drawFlashFrame(canvas, frame)
+        }
+    }
+
+    private fun drawFlashFrame(canvas: Canvas, frame: SetFxPresenter.Fx) {
         val slot = DuelFrame.zoneRect(frame.side, frame.zone, monsterRow = frame.monster)
         val cx = (slot.left + slot.right) / 2f
         val cy = (slot.top + slot.bottom) / 2f

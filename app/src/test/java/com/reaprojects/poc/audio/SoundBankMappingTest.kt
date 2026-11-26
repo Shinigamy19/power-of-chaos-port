@@ -34,6 +34,19 @@ class SoundBankMappingTest {
         PocEvent.DuelWon(1),
     )
 
+    @Test
+    fun `dice cards use the measured dice wav instead of the generic cue`() {
+        for (game in listOf("yugi", "kaiba", "joey")) {
+            assertEquals("internal/dice.wav",
+                         SoundBank.Mapping.fileFor(PocEvent.SpellActivated(0, 1203), game)!!.file)
+            assertEquals("internal/dice.wav",
+                         SoundBank.Mapping.fileFor(
+                             PocEvent.CardActivated(0, 1204, "trap", 0), game)!!.file)
+            assertEquals("internal/magic_active.wav",
+                         SoundBank.Mapping.fileFor(PocEvent.SpellActivated(0, 1010), game)!!.file)
+        }
+    }
+
     // ------------------------------------------------------ mapping table
 
     @Test

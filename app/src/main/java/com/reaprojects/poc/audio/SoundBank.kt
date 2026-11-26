@@ -140,7 +140,13 @@ class SoundBank(
             is PocEvent.MonsterDestroyed -> Entry("internal/card_attacked_brake.wav")
             is PocEvent.Damage -> Entry("internal/damage.wav")
             is PocEvent.WindowOpen -> Entry("internal/chain.wav")
-            is PocEvent.SpellActivated -> Entry("internal/magic_active.wav")
+            // Graceful Dice 1203 / Skull Dice 1204: the exe plays dice.wav
+            // (0.102 s, duel-effects-re.md:230) instead of the generic
+            // activation cue. Mirrors the web's Dice FxKind.
+            is PocEvent.SpellActivated -> Entry(
+                if (event.cardId == 1203) "internal/dice.wav"
+                else "internal/magic_active.wav",
+            )
             is PocEvent.DuelWon ->
                 Entry(if (event.winner == 0) winJingle(game) else loseJingle(game))
             // S15.2/S15.5/T78: the set and special-summon FX events have no
@@ -153,8 +159,10 @@ class SoundBank(
             // (`Yugi_Pc.exe` 0x43e817); a fusion plays fusion1/fusion2 instead
             // (AudioDirector.fusionInFlight).
             is PocEvent.SpecialSummoned -> Entry("internal/reborn.wav")
+            is PocEvent.CardActivated ->
+                if (event.cardId == 1204) Entry("internal/dice.wav") else null
             is PocEvent.MonsterSet, is PocEvent.SpellTrapSet,
-            is PocEvent.CardActivated, is PocEvent.ControlChanged -> null
+            is PocEvent.ControlChanged -> null
         }
 
         fun rewardJingle(game: String): String =

@@ -5221,3 +5221,106 @@ TEST(scapegoat_summons_four_sheep_tokens_in_defense_and_locks_the_attack) {
     CHECK(duel.attack_locked_turns(0) > 0);
 }
 
+
+// ---------------------------------------------------------------------------
+// Graceful Dice 1203 / Skull Dice 1204 (card text): roll 1d6, multiply by 100
+// and add/subtract ATK and DEF of every monster of the named side until end of
+// turn. Mirrors the web port (web tests/dice-effects.test.ts).
+// ---------------------------------------------------------------------------
+
+TEST(graceful_dice_adds_a_d6_multiple_to_own_monsters) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 38, 1000, 1000),
+                  {spell(1203), vanilla(9001, 1000, 1000)}),
+        uniform_deck(2, 40, 1500, 1500), &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9001), Position::Attack,
+                                {}),
+             ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1203)),
+             ActionError::None);
+    const auto &slot = duel.player(0).monster_zones[0];
+    CHECK(slot.has_value());
+    const int bonus = slot->temp_atk;
+    CHECK(bonus >= 100 && bonus <= 600 && bonus % 100 == 0);
+    CHECK_EQ(slot->temp_def, bonus);
+    CHECK(!duel.player(1).monster_zones[0].has_value());
+}
+
+TEST(skull_dice_subtracts_a_d6_multiple_from_rival_monsters) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {trap(1204)}),
+        deck_with(uniform_deck(2, 39, 1500, 1500), {vanilla(9910, 1500, 1500)}),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9910), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 1204)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);
+    const auto &rival = duel.player(1).monster_zones[0];
+    CHECK(rival.has_value());
+    const int penalty = -rival->temp_atk;
+    CHECK(penalty >= 100 && penalty <= 600 && penalty % 100 == 0);
+    CHECK_EQ(rival->temp_def, -penalty);
+}
+
+// ---------------------------------------------------------------------------
+// Destiny Board 1528 / Spirit Messages 1541..1544 (REA FUN_0053d6c0): at the
+// end of the opponent's turn the Board controller places the next message;
+// I-N-A-L complete wins the duel. Mirrors web tests/destiny-board.test.ts.
+// ---------------------------------------------------------------------------
+
+static void place_face_up_spell_trap(Duel &duel, int side, int zone,
+                                     CardInstance card) {
+    duel.set_spell_trap_face_up(side, zone, card);
+}
+
+TEST(destiny_board_places_messages_and_wins_with_i_n_a_l) {
+    std::vector<CardInstance> p0 = uniform_deck(1, 39, 1000, 1000);
+    p0.push_back(spell(1544));  // the fourth message waits at the deck bottom
+    Duel duel = make_duel(std::move(p0), uniform_deck(2, 40, 1000, 1000),
+                          &test_table());
+    place_face_up_spell_trap(duel, 0, 0, trap(1528));
+    place_face_up_spell_trap(duel, 0, 1, spell(1541));
+    place_face_up_spell_trap(duel, 0, 2, spell(1542));
+    place_face_up_spell_trap(duel, 0, 3, spell(1543));
+    CHECK(!duel.over());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // player 0 ends, no board on 1
+    CHECK(!duel.over());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // player 1 ends -> 0 places
+    CHECK(duel.player(0).spell_trap_zones[4].has_value());
+    CHECK_EQ(duel.player(0).spell_trap_zones[4]->id, 1544);
+    CHECK(duel.over());
+    CHECK_EQ(duel.winner(), 0);
+    // The duel ended: no next turn starts and no spurious card is drawn.
+    CHECK_EQ(duel.current_player(), 1);
+    CHECK_EQ(duel.player(0).hand.size(), 5u);
+}
+
+TEST(destiny_board_collapses_when_one_message_leaves_the_field) {
+    Duel duel = make_duel(uniform_deck(1, 40, 1000, 1000),
+                          uniform_deck(2, 40, 1000, 1000), &test_table());
+    place_face_up_spell_trap(duel, 0, 0, trap(1528));
+    place_face_up_spell_trap(duel, 0, 1, spell(1541));
+    place_face_up_spell_trap(duel, 0, 2, spell(1542));
+    CardInstance other = spell(61);  // not a Destiny card
+    duel.set_spell_trap_face_up(0, 3, other);
+    CardEffect wipe{};
+    wipe.timing = EffectTiming::Ignition;
+    wipe.ops.push_back({OpKind::DestroyFirstOpponentSpell, 1, EffectTarget::Opponent});  // trap: the Board itself
+    duel.apply_effect_for_test(0, wipe);
+    for (int z = 0; z < 5; ++z) {
+        if (!duel.player(0).spell_trap_zones[z].has_value()) continue;
+        const auto id = duel.player(0).spell_trap_zones[z]->id;
+        CHECK(id != 1528 && (id < 1541 || id > 1544));
+    }
+    bool found_board = false, found_message = false;
+    for (const auto &c : duel.player(0).graveyard) {
+        if (c.id == 1528) found_board = true;
+        if (c.id == 1541 || c.id == 1542) found_message = true;
+    }
+    CHECK(found_board);
+    CHECK(found_message);
+}

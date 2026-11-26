@@ -201,6 +201,13 @@ public:
 
     // Test/simulation hook; the UI will not need it.
     void set_life_points(int player, int life_points);
+    // Test/simulation hook: place an already face-up S/T card in a zone, for
+    // engines whose activation path does not cover a card (e.g. Destiny
+    // Board's Spirit Messages, which are not in the continuous registry).
+    void set_spell_trap_face_up(int player, int zone, CardInstance card);
+    // Test/simulation hook: resolve an EffectTable row directly, for rules
+    // (e.g. Destiny Board cleanup) that have no convenient activation path.
+    int apply_effect_for_test(int owner, const CardEffect &effect);
 
     // S19.7: installs `player`'s Fusion Deck (card instances). It is NOT part
     // of the main deck: start() neither shuffles nor draws it, and it is

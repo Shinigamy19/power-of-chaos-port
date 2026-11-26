@@ -939,6 +939,60 @@ ActionError Duel::end_turn() {
         }
     }
     return_borrowed_monsters(current_);  // T4 batch 6: Change of Heart ends
+    // Destiny Board (FUN_0053d6c0 + card text): at the end of the opponent's
+    // turn, the controller of face-up 1528 places the next Spirit Message
+    // I/N/A/L face-up from hand or deck. Four messages win the duel.
+    if (!over_) {
+        const int controller = 1 - current_;
+        PlayerState &p = players_[controller];
+        bool board = false;
+        bool have[4] = {false, false, false, false};
+        for (const auto &slot : p.spell_trap_zones) {
+            if (!slot.has_value() || slot->face_down) continue;
+            if (slot->id == 1528) board = true;
+            for (int k = 0; k < 4; ++k) {
+                if (slot->id == 1541 + k) have[k] = true;
+            }
+        }
+        if (board) {
+            int next_index = -1;
+            for (int k = 0; k < 4; ++k) {
+                if (!have[k]) { next_index = k; break; }
+            }
+            if (next_index >= 0) {
+                int free = -1;
+                for (int z = 0; z < 5; ++z) {
+                    if (!p.spell_trap_zones[z].has_value()) { free = z; break; }
+                }
+                const int next_id = 1541 + next_index;
+                auto hand_it = std::find_if(p.hand.begin(), p.hand.end(),
+                                            [next_id](const CardInstance &c) { return c.id == next_id; });
+                auto deck_it = p.deck.end();
+                if (hand_it == p.hand.end()) {
+                    deck_it = std::find_if(p.deck.begin(), p.deck.end(),
+                                           [next_id](const CardInstance &c) { return c.id == next_id; });
+                }
+                if (free >= 0 && (hand_it != p.hand.end() || deck_it != p.deck.end())) {
+                    CardInstance placed = hand_it != p.hand.end() ? *hand_it : *deck_it;
+                    if (hand_it != p.hand.end()) p.hand.erase(hand_it);
+                    else p.deck.erase(deck_it);
+                    placed.face_down = false;
+                    placed.set_this_turn = false;
+                    p.spell_trap_zones[free] = placed;
+                    have[next_index] = true;
+                    bool all = true;
+                    for (bool h : have) if (!h) all = false;
+                    if (all) {
+                        over_ = true;
+                        winner_ = controller;
+                    }
+                }
+            }
+        }
+    }
+    // A Destiny Board win ends the duel here: begin_turn() draws before its
+    // own over_ guard, so starting a new turn would deal a spurious card.
+    if (over_) return ActionError::None;
     current_ = 1 - current_;
     begin_turn();
     return ActionError::None;
@@ -1310,6 +1364,20 @@ void Duel::open_next_self_trigger() {
 
 int Duel::resolve_effect(int owner, const CardEffect &effect) {
     int revived_zone = -1;
+    // FUN_0054e250: if a Destiny card leaves the field while the Board is
+    // active, every other Destiny card of that side goes to the graveyard.
+    // Snapshot before/after so no removal path needs instrumenting.
+    auto destiny_ids = [](const PlayerState &p) {
+        std::vector<std::uint16_t> out;
+        for (const auto &slot : p.spell_trap_zones) {
+            if (!slot.has_value()) continue;
+            const auto id = slot->id;
+            if (id == 1528 || (id >= 1541 && id <= 1544)) out.push_back(id);
+        }
+        return out;
+    };
+    const auto before0 = destiny_ids(players_[0]);
+    const auto before1 = destiny_ids(players_[1]);
     for (const Operation &op : effect.ops) {
         if (over_) break;  // deck-out or LP loss mid-effect ends resolution
         switch (op.kind) {
@@ -1559,6 +1627,21 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                     }
                 }
                 if (best >= 0) destroy_monster(side, best);  // normal funnel
+                break;
+            }
+            case OpKind::RollDiceBoost: {
+                // Graceful/Skull Dice: one six-sided die × param real points,
+                // applied as a temporary ATK/DEF bonus to every monster of
+                // the named side, undone on turn end / when it leaves field.
+                std::uniform_int_distribution<int> die(1, 6);
+                const int delta = die(rng_) * op.param;
+                const int side = op.target == EffectTarget::Opponent ? 1 - owner : owner;
+                const int sign = op.target == EffectTarget::Opponent ? -1 : 1;
+                for (auto &slot : players_[side].monster_zones) {
+                    if (!slot.has_value()) continue;
+                    slot->temp_atk = std::max(-slot->props.atk(), slot->temp_atk + sign * delta);
+                    slot->temp_def = std::max(-slot->props.def(), slot->temp_def + sign * delta);
+                }
                 break;
             }
             case OpKind::PayLife: {
@@ -2366,6 +2449,22 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
     // equips: United We Stand and Mage Power count the field, Megamorph the LP.
     // Rebuilding is idempotent, and the ops that changed LP already did it.
     if (!over_) recompute_equips();
+    for (int side = 0; side < 2; ++side) {
+        const auto &before = side == 0 ? before0 : before1;
+        if (before.empty()) continue;
+        if (std::find(before.begin(), before.end(), 1528) == before.end()) continue;
+        const auto after = destiny_ids(players_[side]);
+        if (after.empty() || after.size() >= before.size()) continue;
+        for (int z = 0; z < 5; ++z) {
+            auto &slot = players_[side].spell_trap_zones[z];
+            if (!slot.has_value()) continue;
+            const auto id = slot->id;
+            if (id != 1528 && (id < 1541 || id > 1544)) continue;
+            CardInstance gone = *slot;
+            players_[side].graveyard.push_back(gone);
+            slot.reset();
+        }
+    }
     return revived_zone;
 }
 
@@ -3868,6 +3967,17 @@ ActionError Duel::attack(int my_zone, int opponent_zone) {
 void Duel::set_life_points(int player, int life_points) {
     players_[player].life_points = life_points;
     check_life_points(player);
+}
+
+int Duel::apply_effect_for_test(int owner, const CardEffect &effect) {
+    return resolve_effect(owner, effect);
+}
+
+void Duel::set_spell_trap_face_up(int player, int zone, CardInstance card) {
+    if (player < 0 || player > 1 || zone < 0 || zone >= 5) return;
+    card.face_down = false;
+    card.set_this_turn = false;
+    players_[player].spell_trap_zones[zone] = std::move(card);
 }
 
 void Duel::set_fusion_deck(int player, std::vector<CardInstance> cards) {

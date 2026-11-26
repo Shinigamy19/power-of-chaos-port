@@ -428,6 +428,14 @@ EffectTable EffectTable::builtin() {
                          {OpKind::SpecialSummonToken, 0, EffectTarget::Self},
                          {OpKind::AttackLock, 1, EffectTarget::Self}},
                         EffectRequirement{0, 0, 0, 0, 4}});
+    // Graceful Dice 1203 / Skull Dice 1204 (card text): roll 1d6, multiply by
+    // 100 and add/subtract ATK and DEF of every monster of the named side
+    // until end of turn. 1203 is a Quickplay Spell (Ignition), 1204 a Normal
+    // Trap activated in its owner's Main Phase (OnMainPhaseTrap).
+    table.define(1203, {EffectTiming::Ignition,
+                        {{OpKind::RollDiceBoost, 100, EffectTarget::Self}}});
+    table.define(1204, {EffectTiming::OnMainPhaseTrap,
+                        {{OpKind::RollDiceBoost, 100, EffectTarget::Opponent}}});
     return table;
 }
 

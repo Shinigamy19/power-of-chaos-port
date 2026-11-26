@@ -440,6 +440,11 @@ enum class OpKind : std::uint8_t {
     // exist, so each op always places its token. Appended to keep existing
     // enum values stable.
     SpecialSummonToken,
+    // Graceful Dice 1203 / Skull Dice 1204: roll one six-sided die, multiply
+    // by `param` (100) and add (Self) or subtract (Opponent) that much ATK and
+    // DEF to every monster of the named side until end of turn. Appended to
+    // keep existing enum values stable.
+    RollDiceBoost,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;
