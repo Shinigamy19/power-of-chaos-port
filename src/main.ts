@@ -1,7 +1,7 @@
 // Punto de entrada del port web — conecta UI con el motor de duelo.
 // Solo se ejecuta en contexto de navegador (document definido).
 // Superficie disjunta de power-of-chaos-android/ y feat/fusion-deck.
-import { createUI, render, handleClick, handleHover, handleKey, maybeAwardReward, maybeAutoSaveReplay, tickNotices, tickStart, tickRps, dealLandedTotal, deckGestureDown, deckGestureMove, deckGestureUp, deckWheel, handleDeckLongPress } from './ui.js';
+import { createUI, render, handleClick, handleHover, handleKey, maybeAwardReward, maybeAutoSaveReplay, recordDuelOutcome, tickNotices, tickStart, tickRps, dealLandedTotal, deckGestureDown, deckGestureMove, deckGestureUp, deckWheel, handleDeckLongPress } from './ui.js';
 import { duelResult, applyAIAction, setAiLevelProvider, setAiHumanSeat } from './duel.js';
 import { loadOptions, gameKey } from './content.js';
 import { holdAfterFx, RIVAL_TURN_OPEN_MS, RIVAL_TURN_END_MS } from './rival-pacing.js';
@@ -36,6 +36,7 @@ if (typeof document !== 'undefined') {
   function frame(now: number) {
     const dtMs = lastFrameAt === 0 ? 0 : Math.max(0, now - lastFrameAt);
     lastFrameAt = now;
+    recordDuelOutcome(ui);
     maybeAwardReward(ui);
     maybeAutoSaveReplay(ui);
     tickNotices(ui, now);
@@ -69,7 +70,14 @@ if (typeof document !== 'undefined') {
         // T3: reproduce el clip del original para este efecto (audio-clips.ts).
         if (ui.duelGame !== null) {
           const key = gameKey(ui.duelGame);
-          ui.audio.play(ev.kind, key);
+          if (ev.kind === 'Exodia') {
+            // Los cinco cues suenan en sus umbrales REA (0/3160/5080/5720/8360ms).
+            for (const at of [0, 3160, 5080, 5720, 8360]) {
+              const name = `exodia_${'abcde'[[0, 3160, 5080, 5720, 8360].indexOf(at)]}`;
+              setTimeout(() => ui.audio.playClip(name, key), at);
+            }
+          } else if (ev.kind === 'CutIn' && ev.voice) ui.audio.playClip(ev.voice, key);
+          else if (ev.silent !== true) ui.audio.play(ev.kind, key);
           // SoundBank.DIRECT_ATTACK_CUE: attack.wav se superpone al daño
           // cuando el ataque fue directo (AudioDirector.kt:59).
           if (ev.kind === 'LpRoll' && ev.direct) ui.audio.playClip('attack', key);

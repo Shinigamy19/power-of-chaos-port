@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { selectClip, clipDurationMs, AUDIO_CLIPS, windowOpened, type FxKind } from '../src/audio-clips';
+import { selectClip, clipDurationMs, AUDIO_CLIPS, windowOpened, rewardClip, type FxKind } from '../src/audio-clips';
 import { FX_KINDS } from '../src/fx';
 
 describe('audio clip selection (pure, no playback)', () => {
@@ -15,6 +15,8 @@ describe('audio clip selection (pure, no playback)', () => {
     expect(selectClip('Activate')).toBe('magic_active');
     expect(selectClip('Set')).toBe('card_move');
     expect(selectClip('Flip')).toBe('card_open');
+    // Flip (audio) y CardFlip (visual) se emiten juntos: card_open suena una vez.
+    expect(selectClip('CardFlip')).toBeNull();
     expect(selectClip('Shuffle')).toBe('card_move');
     expect(selectClip('Battle')).toBe('attack');
     expect(selectClip('LpRoll')).toBe('damage');
@@ -66,6 +68,24 @@ describe('audio clip selection (pure, no playback)', () => {
       for (const [kind, name] of Object.entries(AUDIO_CLIPS)) {
         if (name === null) continue;
         expect(names.has(`${name}.wav`), `${game}: ${kind} -> ${name}`).toBe(true);
+      }
+    }
+  });
+
+  it('the reward jingle uses the per-game clip and exists in every bundle', () => {
+    expect(rewardClip('yugi')).toBe('j_get');
+    expect(rewardClip('kaiba')).toBe('m_get');
+    expect(rewardClip('joey')).toBe('m_get');
+    for (const game of GAMES) {
+      expect(wavNames(game).has(`${rewardClip(game)}.wav`), game).toBe(true);
+    }
+  });
+
+  it('the cues played directly by name exist in all three bundles', () => {
+    for (const game of GAMES) {
+      const names = wavNames(game);
+      for (const cue of ['chain', 'attack', 'life_up', 'coin', 'unable']) {
+        expect(names.has(`${cue}.wav`), `${game}: ${cue}`).toBe(true);
       }
     }
   });

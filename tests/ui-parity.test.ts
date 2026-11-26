@@ -205,6 +205,31 @@ describe('T34 UI parity — duel screen', () => {
     expect(pile).toMatch(/if \(count > 0\) \{[\s\S]*?if \(shadow\)/);
   });
 
+  it('a tribute summon/set opening the original prompt plays the ikenie cue', () => {
+    const impl = uiSrc.slice(
+      uiSrc.indexOf('function applyCardAction('),
+      uiSrc.indexOf('/** Dibujo del popup'),
+    );
+    expect(impl).toMatch(/tributesFor\(/);
+    expect(impl).toMatch(/playClip\('ikenie'/);
+  });
+
+  it('rejected actions play the original unable cue (DuelActivity.onIllegal)', () => {
+    const impl = uiSrc.slice(
+      uiSrc.indexOf('function applyCardAction('),
+      uiSrc.indexOf('/** Dibujo del popup'),
+    );
+    expect(impl).toMatch(/rejectAction\(ui\)/);
+    const reject = uiSrc.slice(
+      uiSrc.indexOf('function rejectAction('),
+      uiSrc.indexOf('function applyCardAction('),
+    );
+    expect(reject).toMatch(/playClip\('unable'/);
+    const clicks = uiSrc.slice(uiSrc.indexOf('export function handleClick('));
+    expect(clicks).toMatch(/if \(!attack\(/);
+    expect(clicks).toMatch(/rejectAction\(ui\)/);
+  });
+
   it('the duel cursor is native art chosen from the same actions as the popup', () => {
     // cursor_s.txt: base cursor01 (7,14); action cursors (7,30). The
     // "¡Ataque!" bubble of 06-04-17 t=71.0 is cursor_s_atk on target selection.

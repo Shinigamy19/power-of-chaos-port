@@ -10,3 +10,5 @@ tools/observe/originals/
 src/generated/
 # Throwaway debugging scripts
 _tmp_*
+# Python bytecode from tools/decode probes
+__pycache__/

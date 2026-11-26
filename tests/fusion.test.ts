@@ -159,6 +159,14 @@ describe('fusion summon T26', () => {
     expect(opts[1].count).toBe(2);
   });
 
+  it('emits the vortex FX carrying the consumed material ids', () => {
+    const { d } = fusionDuel({ hand: [POLY, STEEL_OGRE, LESSER_DRAGON] });
+    expect(fusionSummon(d, Game.Yugi, METAL_DRAGON, handRefs())).toBe(true);
+    const fx = (d.fxEvents ?? []).find((e) => e.kind === 'FusionFx');
+    expect(fx).toBeDefined();
+    expect(fx!.materials).toEqual([STEEL_OGRE, LESSER_DRAGON]);
+  });
+
   it('emits the original two fusion cues in order: fusion1 at start, fusion2 at the result', () => {
     const { d } = fusionDuel({ hand: [POLY, STEEL_OGRE, LESSER_DRAGON] });
     expect(fusionSummon(d, Game.Yugi, METAL_DRAGON, handRefs())).toBe(true);

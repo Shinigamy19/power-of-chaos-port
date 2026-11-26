@@ -2,19 +2,31 @@
 // Port de los 15 presenters de reloj de power-of-chaos-android/ui/*.kt.
 // SIN canvas/DOM: enqueue(events) → advance(dtMs) emite FxDraw data-only;
 // ui.ts decide cómo rasterizarlos y cómo hacer fallback si falta el arte.
+import { cutInScene, cutInLayerAt } from './cut-in-scenes.js';
+import {
+  ExodiaTimeline as ExodiaT, popped, reveal, cardsAlpha, artAlpha,
+  armsOpen, ballScale, whiteAlpha, whiteBand,
+} from './exodia.js';
+import { fusionFrame, FusionFxTimeline } from './fusion-fx.js';
+import {
+  setFxCounter, setFxEnvelope, setFxStars, setFxStarRadius,
+  SET_FLASH_ART_W, SET_FLASH_ART_H, SET_ALIVE_MAX, SET_RADIUS_MIN,
+  SET_STAR_W, SET_STAR_H,
+} from './set-fx.js';
 // Sonido: sin audio system en web ⇒ visual-only (documentado).
 
 export type FxKind =
-  | 'Activate' | 'CutIn' | 'Battle' | 'Destroy' | 'Flip' | 'Set' | 'Shuffle'
+  | 'Activate' | 'CutIn' | 'Battle' | 'Destroy' | 'Flip' | 'Set' | 'Shuffle' | 'Tribute' | 'Dice'
   // Audio-only: el inicio de la fusión suena fusion1 (DuelActivity.startFusionFx).
   | 'Fusion'
+  | 'FusionFx'
   | 'SpecialSummon' | 'Summon' | 'Victory' | 'CardFlip' | 'PhaseBanner'
-  | 'TurnBanner' | 'LpRoll' | 'Grave';
+  | 'TurnBanner' | 'LpRoll' | 'Grave' | 'Exodia';
 
 export const FX_KINDS: readonly FxKind[] = [
-  'Activate', 'CutIn', 'Battle', 'Destroy', 'Flip', 'Set', 'Shuffle', 'Fusion',
+  'Activate', 'CutIn', 'Battle', 'Destroy', 'Flip', 'Set', 'Shuffle', 'Tribute', 'Dice', 'Fusion', 'FusionFx',
   'SpecialSummon', 'Summon', 'Victory', 'CardFlip', 'PhaseBanner',
-  'TurnBanner', 'LpRoll', 'Grave',
+  'TurnBanner', 'LpRoll', 'Grave', 'Exodia',
 ] as const;
 
 /**
@@ -35,6 +47,13 @@ export const DUEL_FX_ASSETS: readonly string[] = [
   ...[1, 2, 3, 4].flatMap((n) => [`effect/sp_sum_a${n}.png`, `effect/sp_sum_d${n}.png`]),
   'effect/eff_rainbow.png',
   'effect/atk_icon.png', 'effect/atk_eff.png',
+  'effect/duel_start_s.png', // lettering "COMENZAR DUELO" (DuelStartOverlay)
+  'effect/fusion_uzu.png', 'effect/fusion_cir.png', // vórtice/anillo de fusión
+  ...[1, 2, 3].map((n) => `effect/fu_kira_a${n}.png`),
+  // Escena de Exodia: brillo de carta, piezas y orbe (duel/exodia/*).
+  ...['card_hikari', 'exo_face1', 'exo_face3', 'exo_arm1', 'exo_arm3',
+    'exo_arml1', 'exo_arml3', 'exo_ball'].map((n) => `exodia/${n}.png`),
+
   // cursor_s.txt: cursor00/01 (OFF/ON) y los cursores de acción — el original
   // dibuja el cursor en el canvas; hotspot (7,14) base y (7,30) en los de acción.
   'cursor/cursor01.png',
@@ -47,12 +66,12 @@ export type FxPolicy = 'single' | 'perZone' | 'cutIn' | 'victory' | 'noop';
 
 /** Política de cola por clase, portada de la semántica de los presenters. */
 export const FX_POLICY: Readonly<Record<FxKind, FxPolicy>> = {
-  Activate: 'single', Set: 'single', Shuffle: 'single', SpecialSummon: 'single',
-  Fusion: 'single',
+  Activate: 'single', Set: 'single', Shuffle: 'single', Tribute: 'single', Dice: 'single', SpecialSummon: 'single',
+  Fusion: 'single', FusionFx: 'single',
   Summon: 'single', Battle: 'single', Flip: 'single',
   PhaseBanner: 'single', TurnBanner: 'single', LpRoll: 'single',
   Destroy: 'perZone', CardFlip: 'perZone',
-  CutIn: 'cutIn', Victory: 'victory', Grave: 'noop',
+  CutIn: 'cutIn', Victory: 'victory', Grave: 'noop', Exodia: 'single',
 };
 
 /** Constantes medidas de los presenters (ticks de 33 ms salvo batalla/LpRoll). */
@@ -130,8 +149,14 @@ export interface FxEvent {
   side?: number;
   /** Zona 0..4 para FX por zona. */
   zone?: number;
+  /** Zonas sacrificadas en un Tribute (duel/effect/sacrifice.txt). */
+  zones?: number[];
+  /** El efecto visual se dibuja pero otro evento aporta el audio (ej. dados). */
+  silent?: boolean;
   /** Zona destino de un ataque. */
   toZone?: number;
+  /** Materiales de una fusión (ids de carta). */
+  materials?: number[];
   cardId?: number;
   /** Daño / LP del evento (Battle, LpRoll). */
   amount?: number;
@@ -146,6 +171,20 @@ export interface FxEvent {
   attackerAlive?: boolean;
   /** Ruta de arte del cut-in relativa a fx/ (null ⇒ sin bust, fallback). */
   art?: string;
+  /** Escena por capas del original (sustituye al busto único cuando existe). */
+  sceneKey?: string;
+  sceneIndex?: number;
+  /** Voz del recorte (CutInPresenter.damageVoice/opponentVoice); sustituye a ikenie. */
+  voice?: string;
+  /** Sólo voz (CutInPresenter.kt:200-209): sin arte, duración 0, no bloquea. */
+  voiceOnly?: boolean;
+  /** Radio del anillo de estrellas del Set, elegido una vez al armarlo. */
+  starRadius?: number;
+  /** Geometría nativa del cut-in en el marco 800x600 (si falta: 320x240 centro). */
+  cutX?: number;
+  cutY?: number;
+  cutW?: number;
+  cutH?: number;
   /** Para CardFlip: si se revela (true) o se cubre (false). Default true. */
   faceUp?: boolean;
 }
@@ -175,6 +214,8 @@ export interface FxDraw {
   z: number;
   rotation?: number;
   faceUp?: boolean;
+  /** Exodia: fracción revelada de arriba abajo (0..1) para el wipe de la carta. */
+  revealH?: number;
 }
 
 interface Timeline {
@@ -225,8 +266,11 @@ function heightAt(frames: number): number {
 function durationOf(kind: FxKind, ev: FxEvent): number {
   switch (kind) {
     case 'Fusion': return 0; // audio-only; el motor lo drena igual que los demás
+    case 'FusionFx': return FusionFxTimeline.TOTAL_MS;
     case 'Activate': return FX.ACTIVATE_TICKS * FX.TICK_MS;
     case 'Set': return FX.SET_TICKS * FX.TICK_MS;
+    case 'Tribute': return FX.SET_TICKS * FX.TICK_MS;
+    case 'Dice': return 0; // audio-only (dice.wav 102 ms)
     case 'Shuffle': return FX.SHUFFLE_TICKS * FX.TICK_MS;
     case 'SpecialSummon': return FX.SPECIAL_SUMMON_FRAMES * FX.TICK_MS;
     case 'Summon': return FX.SUMMON_FRAMES * FX.TICK_MS;
@@ -249,7 +293,8 @@ function durationOf(kind: FxKind, ev: FxEvent): number {
     case 'LpRoll': return LpRoll.HOLD_MS + LpRoll.durationMs(ev.amount ?? 0) + LpRoll.TICK_MS;
     case 'Victory': return FX.VICTORY_LETTERING_MS + FX.VICTORY_BURST_MS + FX.VICTORY_PRIZE_MS
       + FX.VICTORY_WIPE_MS + FX.VICTORY_VICTORY_MS + FX.VICTORY_VANISH_MS;
-    case 'CutIn': return FX.CUTIN_SUMMON_MS;
+    case 'Exodia': return ExodiaT.TOTAL_MS;
+    case 'CutIn': return ev.voiceOnly === true ? 0 : FX.CUTIN_SUMMON_MS;
     case 'Grave': return 0;
   }
 }
@@ -260,6 +305,26 @@ function emit(tl: Timeline, age: number): FxDraw[] {
   const p = Math.max(0, age);
   switch (kind) {
     case 'Fusion': return []; // audio-only, sin dibujo
+    case 'FusionFx': {
+      const ops: FxDraw[] = [];
+      const f = fusionFrame(age, 400, 300, (ev.materials ?? []).map((id) => ({
+        id, x: 400, y: 300, w: 50, h: 72, // origen: el motor no publica rects
+      })));
+      if (!f) return ops;
+      f.cards.forEach((c, i) => ops.push(mk('sprite', ev, { kind: 'point', x: c.cx, y: c.cy }, {
+        cardId: c.id, w: c.w, h: c.h, alpha: c.alpha, z: 15 + i,
+      })));
+      if (f.uzuAlpha > 0) ops.push(mk('sprite', ev, { kind: 'point', x: 400, y: 300 }, {
+        asset: 'effect/fusion_uzu.png', w: 274 * f.uzuScale, h: 274 * f.uzuScale, alpha: f.uzuAlpha, z: 21,
+      }));
+      if (f.sparkle >= 0) ops.push(mk('sprite', ev, { kind: 'point', x: 400, y: 300 }, {
+        asset: `effect/fu_kira_a${(f.sparkle % 3) + 1}.png`, w: 60, h: 60, alpha: 0.9, z: 22,
+      }));
+      if (f.circleAlpha > 0) ops.push(mk('sprite', ev, { kind: 'point', x: 400, y: 300 }, {
+        asset: 'effect/fusion_cir.png', w: 194 * f.circleScale, h: 194 * f.circleScale, alpha: f.circleAlpha, z: 23,
+      }));
+      return ops;
+    }
     case 'Activate': {
       const tick = Math.min(FX.ACTIVATE_TICKS - 1, Math.floor(p / FX.TICK_MS));
       const counter = -0x80 + 0x10 * tick; // -128 .. +256
@@ -274,24 +339,60 @@ function emit(tl: Timeline, age: number): FxDraw[] {
       ];
     }
     case 'Set': {
+      // SetFxPresenter.kt:64-83 (exe 0x4390d0): el flash se ESCALA sobre el
+      // centro de la zona con la envolvente coseno; las 8 estrellas quedan en
+      // un anillo fijo de radio elegido una vez al armar el Set.
       const tick = Math.min(FX.SET_TICKS - 1, Math.floor(p / FX.TICK_MS));
-      const counter = Math.min(0x100, 0x0c * tick);
-      const rise = 176 * Math.min(1, counter / 0x100);
+      const counter = setFxCounter(tick) ?? SET_ALIVE_MAX;
+      const { size, alpha } = setFxEnvelope(counter);
       const suffix = ev.side === 1 ? 'b' : 'y';
-      const ops: FxDraw[] = [
-        mk('sprite', ev, a, { asset: `effect/eff_set_${suffix}.png`, dy: -rise, w: 79, h: 78, alpha: 1, z: 10 }),
-      ];
-      for (let i = 0; i < 8; i++) {
-        const ang = (i / 8) * Math.PI * 2 + counter / 0x100;
-        const r = 16 + (47 - 16) * Math.min(1, counter / 0x100);
+      const ops: FxDraw[] = [];
+      if (size > 0) {
+        const scale = size / SET_FLASH_ART_W;
+        ops.push(mk('sprite', ev, a, {
+          asset: `effect/eff_set_${suffix}.png`,
+          w: SET_FLASH_ART_W * scale, h: SET_FLASH_ART_H * scale, alpha, z: 10,
+        }));
+      }
+      const radius = ev.starRadius ?? setFxStarRadius(SET_RADIUS_MIN / 32);
+      for (const [i, star] of setFxStars(radius).entries()) {
         ops.push(mk('sprite', ev, a, {
           asset: `effect/eff_star${i % 2}_${suffix}.png`,
-          dx: Math.cos(ang) * r, dy: -rise / 2 + Math.sin(ang) * r,
-          w: 16, h: 16, alpha: Math.min(1, counter / 0x40), z: 11,
+          dx: star.x, dy: star.y, w: SET_STAR_W, h: SET_STAR_H, alpha, z: 11,
         }));
       }
       return ops;
     }
+    case 'Tribute': {
+      // sacrifice.txt (exe): card_pika_h + eff_set_y + eff_star0/1_y. The
+      // constructor FUN_004650d0 uses the same cos envelope and radius
+      // (rand&0x1f)+0x10 as the Set flash, so the same model applies.
+      const tick = Math.min(FX.SET_TICKS - 1, Math.floor(p / FX.TICK_MS));
+      const counter = setFxCounter(tick) ?? SET_ALIVE_MAX;
+      const { size, alpha } = setFxEnvelope(counter);
+      const radius = ev.starRadius ?? setFxStarRadius(SET_RADIUS_MIN / 32);
+      const ops: FxDraw[] = [];
+      for (const z of ev.zones ?? [0]) {
+        const za: FxAnchor = { kind: 'zone', side: ev.side ?? 0, zone: z };
+        ops.push(mk('sprite', ev, za, { asset: 'effect/card_pika_h.png', w: 60, h: 84, alpha, z: 9 }));
+        if (size > 0) {
+          const scale = size / SET_FLASH_ART_W;
+          ops.push(mk('sprite', ev, za, {
+            asset: `effect/eff_set_${ev.side === 1 ? 'b' : 'y'}.png`,
+            w: SET_FLASH_ART_W * scale, h: SET_FLASH_ART_H * scale, alpha, z: 10,
+          }));
+        }
+        for (const [i, star] of setFxStars(radius).entries()) {
+          ops.push(mk('sprite', ev, za, {
+            asset: `effect/eff_star${i % 2}_${ev.side === 1 ? 'b' : 'y'}.png`,
+            dx: star.x, dy: star.y, w: SET_STAR_W, h: SET_STAR_H, alpha, z: 11,
+          }));
+        }
+      }
+      return ops;
+    }
+    case 'Dice':
+      return []; // audio-only: el original sólo suena dice.wav al tirar
     case 'Shuffle': {
       const tick = Math.min(FX.SHUFFLE_TICKS - 1, Math.floor(p / FX.TICK_MS));
       const counter = Math.min(0x144, FX.TICK_MS * 0 + 8 * tick);
@@ -419,28 +520,96 @@ function emit(tl: Timeline, age: number): FxDraw[] {
       const remaining = LpRoll.remainingAfter(ev.amount ?? 0, ticks);
       return [mk('text', ev, lpAnchor(ev), { text: `-${remaining}`, color: '#ff3b30', alpha: 1, z: 22 })];
     }
-    case 'Victory': {
-      const x = FX.VICTORY_LETTERING_MS;
-      const b = x + FX.VICTORY_BURST_MS;
-      const pr = b + FX.VICTORY_PRIZE_MS;
-      const w = pr + FX.VICTORY_WIPE_MS;
-      const v = w + FX.VICTORY_VICTORY_MS;
-      const label = p < x ? 'LETTERING' : p < b ? 'BURST' : p < pr ? 'PRIZE'
-        : p < w ? 'WIPE' : p < v ? 'VICTORY' : 'VANISH';
-      return [
-        mk('rect', ev, CENTRE, { color: 'rgba(0,0,0,0.5)', w: 520, h: 320, alpha: 0.9, z: 30 }),
-        mk('text', ev, CENTRE, { text: label, color: '#ffd700', alpha: 1, z: 31 }),
-      ];
-    }
+    case 'Victory':
+      // La secuencia nativa la dibuja ui.ts (drawVictorySequence) con el
+      // arte win/lose/draw del original; aquí no hay texto de fallback.
+      return [];
     case 'CutIn': {
+      // Voz sin escena (CutInPresenter.kt:200-209): no dibuja nada.
+      if (ev.voiceOnly === true) return [];
       const ops: FxDraw[] = [];
+      const scene = ev.sceneKey
+        ? cutInScene('yugi', ev.sceneKey as 'summon' | 'reaction_o' | 'reaction_d' | 'activate', ev.sceneIndex ?? 0)
+        : null;
+      if (scene) {
+        scene.layers.forEach((layer, i) => {
+          const asset = cutInLayerAt(layer, age);
+          // CutInOverlay.renderScene: las capas entran deslizando desde la
+          // derecha (800 - x) salvo la de ancho completo, que hace fade.
+          const fullWidth = layer.x === 0;
+          const enter = Math.min(1, age / 350);
+          const slide = fullWidth ? 0 : (800 - layer.x) * (1 - enter);
+          ops.push(mk('sprite', ev, { kind: 'point', x: layer.x, y: layer.y }, {
+            asset: `bust_up/${asset}.png`, dx: slide, w: 0, h: 0,
+            alpha: fullWidth ? enter : 1, z: 15 + i,
+          }));
+        });
+        return ops;
+      }
       if (ev.art) {
-        ops.push(mk('sprite', ev, CENTRE, { asset: ev.art, w: 320, h: 240, alpha: 1, z: 15 }));
+        const anchor: FxAnchor = ev.cutX !== undefined && ev.cutY !== undefined
+          ? { kind: 'point', x: ev.cutX, y: ev.cutY }
+          : CENTRE;
+        ops.push(mk('sprite', ev, anchor, {
+          asset: ev.art, w: ev.cutW ?? 320, h: ev.cutH ?? 240, alpha: 1, z: 15,
+        }));
       } else {
         ops.push(mk('rect', ev, CENTRE, { color: '#3E3EFF', w: 320, h: 240, alpha: 0.5, z: 15 }));
       }
       if (ev.amount !== undefined && ev.amount > 0) {
         ops.push(mk('text', ev, CENTRE, { text: `-${ev.amount}`, color: '#ff3b30', alpha: 1, z: 16 }));
+      }
+      return ops;
+    }
+    case 'Exodia': {
+      const ops: FxDraw[] = [];
+      const t = age;
+      const darken = ExodiaT.MAX_DIM * Math.min(1, t / ExodiaT.DIM_IN_TO);
+      ops.push(mk('rect', ev, { kind: 'center' }, {
+        color: `rgba(0,0,0,${darken.toFixed(3)})`, w: 800, h: 600, alpha: 1, z: 30,
+      }));
+      // Cinco piezas: la cabeza primero y una cada 0.5s. Primero el brillo
+      // blanco (card_hikari), luego la carta real con wipe arriba-abajo.
+      const ca = cardsAlpha(t);
+      const rv = reveal(t);
+      if (ca > 0) {
+        ExodiaT.PIECE_IDS.forEach((id, i) => {
+          if (!popped(t, i)) return;
+          const [x, y] = ExodiaT.CARD_CENTRES[i];
+          if (rv > 0) {
+            ops.push(mk('sprite', ev, { kind: 'point', x, y }, {
+              asset: '@card', cardId: id, w: 100, h: 146,
+              alpha: ca, revealH: rv, z: 31 + i,
+            }));
+          }
+          if (rv < 1) {
+            ops.push(mk('sprite', ev, { kind: 'point', x, y }, {
+              asset: 'exodia/card_hikari.png', w: 100, h: 146, alpha: ca, z: 32 + i,
+            }));
+          }
+        });
+      }
+      // Exodia dorado: dos estados (brazos cerrados/abiertos) + orbe.
+      if (artAlpha(t) > 0) {
+        const open = armsOpen(t);
+        const parts = open
+          ? [['exodia/exo_face3', 400, 178], ['exodia/exo_arm3', 400 - 233, 315], ['exodia/exo_arml3', 400 + 233, 315]]
+          : [['exodia/exo_face1', 400, 178], ['exodia/exo_arm1', 400 - 167, 289], ['exodia/exo_arml1', 400 + 167, 289]];
+        for (const [asset, x, y] of parts) {
+          ops.push(mk('sprite', ev, { kind: 'point', x: x as number, y: y as number }, {
+            asset: `${asset}.png`, w: 0, h: 0, alpha: artAlpha(t), z: 37,
+          }));
+        }
+        const s = ballScale(t);
+        ops.push(mk('sprite', ev, { kind: 'point', x: 400, y: 409 }, {
+          asset: 'exodia/exo_ball.png', w: 60 * s, h: 60 * s, alpha: artAlpha(t), z: 38,
+        }));
+      }
+      if (whiteAlpha(t) > 0) {
+        const band = whiteBand(t);
+        ops.push(mk('rect', ev, { kind: 'center' }, {
+          color: '#ffffff', w: 800, h: 600 * band, alpha: 1, z: 39,
+        }));
       }
       return ops;
     }

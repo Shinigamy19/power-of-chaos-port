@@ -58,12 +58,14 @@ export function holdAfterFx(kind: FxKind, opts: PacingOpts = {}): number {
         + p.COMMAND_OVERHEAD_MS;
     case 'Set':
     case 'Shuffle':
+    case 'Tribute':
       return p.SET_MS + p.COMMAND_OVERHEAD_MS;
     case 'Summon':
     case 'SpecialSummon':
       return p.SUMMON_MS + p.COMMAND_OVERHEAD_MS;
     case 'Activate':
     case 'Fusion':
+    case 'FusionFx':
     case 'CutIn':
       return p.ACTIVATE_MS + p.COMMAND_OVERHEAD_MS + (opts.lpChanged ? p.LP_CHANGE_MS : 0);
     case 'Flip':
@@ -71,7 +73,9 @@ export function holdAfterFx(kind: FxKind, opts: PacingOpts = {}): number {
       return p.POSITION_MS + p.COMMAND_OVERHEAD_MS;
     case 'LpRoll':
       return p.LP_CHANGE_MS + p.COMMAND_OVERHEAD_MS;
+    case 'Dice':
     case 'Destroy':
+    case 'Exodia':
     case 'Grave':
     case 'Victory':
     case 'TurnBanner':

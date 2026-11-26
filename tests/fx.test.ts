@@ -22,9 +22,13 @@ const SAMPLE: Record<FxKind, FxEvent> = {
   Destroy: { kind: 'Destroy', side: 1, zone: 0, cardId: 2 },
   Flip: { kind: 'Flip', side: 1, zone: 1 },
   Set: { kind: 'Set', side: 0, zone: 2, cardId: 3 },
+  Tribute: { kind: 'Tribute', side: 0, zones: [0], cardId: 3 },
+  Dice: { kind: 'Dice', side: 0 },
   Shuffle: { kind: 'Shuffle', side: 0 },
   SpecialSummon: { kind: 'SpecialSummon', side: 0, zone: 1, cardId: 4 },
   Fusion: { kind: 'Fusion', side: 0, cardId: 4 },
+  FusionFx: { kind: 'FusionFx', side: 0, cardId: 4, materials: [556, 560] },
+  Exodia: { kind: 'Exodia', side: 0 },
   Summon: { kind: 'Summon', side: 1, zone: 1, cardId: 5 },
   Victory: { kind: 'Victory', winner: 0 },
   CardFlip: { kind: 'CardFlip', side: 1, zone: 2 },
@@ -62,7 +66,7 @@ describe('T31 — LpRoll (arithmética pura, port literal de LpRoll.kt)', () => 
   });
 });
 
-describe('T31 — FxSystem: contrato y cobertura de los 16 FX', () => {
+describe('T31 — FxSystem: contrato y cobertura de los 18 FX', () => {
   it('arranca inactivo, no bloqueante y sin draws', () => {
     const fx = new FxSystem();
     expect(fx.active).toBe(false);
@@ -70,8 +74,8 @@ describe('T31 — FxSystem: contrato y cobertura de los 16 FX', () => {
     expect(fx.advance(0)).toEqual([]);
   });
 
-  it('FX_KINDS y FX_POLICY están en lockstep (16 clases)', () => {
-    expect(FX_KINDS.length).toBe(16);
+  it('FX_KINDS y FX_POLICY están en lockstep (20 clases)', () => {
+    expect(FX_KINDS.length).toBe(20);
     expect(Object.keys(FX_POLICY).sort()).toEqual([...FX_KINDS].sort());
   });
 
@@ -89,11 +93,11 @@ describe('T31 — FxSystem: contrato y cobertura de los 16 FX', () => {
       const fx = new FxSystem();
       fx.enqueue(SAMPLE[kind]);
       const ops = fx.advance(0);
-      if (kind === 'Grave' || kind === 'Fusion') {
-        // Grave no se encola; Fusion es audio-only con duración 0.
+      if (kind === 'Grave' || kind === 'Fusion' || kind === 'Dice') {
+        // Grave no se encola; Fusion/Dice son audio-only con duración 0.
         expect(ops.length, kind).toBe(0);
         expect(fx.active, kind).toBe(false);
-      } else if (kind === 'PhaseBanner' || kind === 'TurnBanner' || kind === 'Flip') {
+      } else if (kind === 'PhaseBanner' || kind === 'TurnBanner' || kind === 'Flip' || kind === 'Victory') {
         // El evento sigue vivo para el audio; el arte lo dibuja ui.ts.
         expect(ops.length, kind).toBe(0);
         expect(fx.active, kind).toBe(true);
@@ -156,12 +160,13 @@ describe('T31 — políticas de cola', () => {
     expect(ops.some((o) => o.asset === 'A.png')).toBe(false);
   });
 
-  it('Victory: secuencia por fases, bloqueante, y reset lo limpia', () => {
+  it('Victory: bloqueante con arte nativo dibujado por ui.ts, reset lo limpia', () => {
     const fx = new FxSystem();
     fx.enqueue({ kind: 'Victory', winner: 0 });
     expect(fx.blocking).toBe(true);
-    expect(fx.advance(0).map((o) => o.text)).toContain('LETTERING');
-    expect(fx.advance(FX.VICTORY_LETTERING_MS).map((o) => o.text)).toContain('BURST');
+    // El timeline de fases vive en victory-fx.ts; el FX no emite texto.
+    expect(fx.advance(0)).toEqual([]);
+    expect(fx.advance(FX.VICTORY_LETTERING_MS)).toEqual([]);
     fx.reset();
     expect(fx.active).toBe(false);
     expect(fx.blocking).toBe(false);

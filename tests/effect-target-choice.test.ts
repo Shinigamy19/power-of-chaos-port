@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { newDuel, resolveEffect, changeBattlePosition, endTurn } from '../src/duel';
+import { newDuel, resolveEffect, changeBattlePosition, endTurn, targetChoices } from '../src/duel';
 import { effectTable } from '../src/effects';
 import { Game } from '../src/catalog';
 import { lookupCard } from '../src/content';
@@ -73,9 +73,36 @@ describe('player target choice for monster effects', () => {
     endTurn(d); // paso de turno: se limpia summoningSick
     endTurn(d);
     d.phase = 'Main1';
-    // choice = 1 + zona elegida (débil)
-    expect(changeBattlePosition(d, Game.Yugi, 500, weakZone + 1)).toBe(true);
+    // choice = 1 + (5 + zona rival elegida): bit de lado del core flip.
+    expect(changeBattlePosition(d, Game.Yugi, 500, 6 + weakZone)).toBe(true);
     expect(p2.grave).toContain(weakId);
     expect(p2.field.some((c) => c.id === weakId)).toBe(false);
+  });
+
+  it('flip effects list ANY monster on the field, own side first (filter 0x5505b0)', () => {
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    const p1 = d.players.get(Game.Yugi)!;
+    const p2 = d.players.get(Game.Kaiba)!;
+    p1.field.push(monster(61, Game.Yugi)); // propia zona 0
+    p2.field.push(monster(63, Game.Kaiba)); // rival zona 0
+    // Código del core: < 5 = lado propio, >= 5 = lado rival; choice = 1 + code.
+    expect(targetChoices(d, Game.Yugi, 500).map((c) => c.choice)).toEqual([1, 6]);
+    expect(targetChoices(d, Game.Yugi, 540).map((c) => c.choice)).toEqual([1, 6]);
+  });
+
+  it('flip-summon may target an own monster (the flipped one included)', () => {
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Main1';
+    const p1 = d.players.get(Game.Yugi)!;
+    const p2 = d.players.get(Game.Kaiba)!;
+    p1.field.push({ id: 500, owner: Game.Yugi, zone: 'field', position: 'defense', faceUp: false, summoningSick: true, attacked: false });
+    p2.field.push(monster(61, Game.Kaiba));
+    endTurn(d); endTurn(d);
+    d.phase = 'Main1';
+    // choice = 1 + code; code 0 = zona 0 PROPIA (el propio Man-Eater Bug).
+    expect(changeBattlePosition(d, Game.Yugi, 500, 1)).toBe(true);
+    expect(p1.field.some((c) => c.id === 500)).toBe(false);
+    expect(p1.grave).toContain(500);
+    expect(p2.field.some((c) => c.id === 61)).toBe(true); // rival intacto
   });
 });

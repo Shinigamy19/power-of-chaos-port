@@ -1,0 +1,28 @@
+// Textos de los prompts enmarcados del original (Android DialogText.kt,
+// verbatim de los videos 06-02-49 / 06-05-40 / 12-44-46). Puro, sin DOM.
+
+export const DIALOG = {
+  reviveTarget: 'Selecciona en la lista la carta que deseas designar como objetivo.',
+  position: 'Selecciona la posición de visualización de la carta.',
+  firstOwn: 'Designa al primero de tus monstruos.',
+  secondOwn: 'Designa al segundo de tus monstruos.',
+  rivalToDestroy: 'Designa al monstruo del adversario que deseas destruir.',
+  designateTarget: 'Designa la carta que deseas como objetivo.',
+  designateToDestroy: 'Designa al monstruo que deseas destruir.',
+  // Verbatim de 12-44-46, incluye el typo "realizado" del original.
+  summonTrapPrompt: '¡Tu adversario realizado una Llamada a un monstruo con éxito! ¿Deseas activar una carta de Juego Rápido, Mágica o de Trampa?',
+  fusionTarget: 'Selecciona en la lista el Monstruo de Fusión al que deseas hacer la Llamada Especial.',
+  fusionMaterials: 'Selecciona los 2 monstruos que deseas usar como material de Fusión.',
+} as const;
+
+/** DialogText.tribute(count): el singular es verbatim del video; el plural es concordancia natural. */
+export function tributePrompt(count: number): string {
+  return count === 1
+    ? 'Para Llamar a este monstruo se requiere 1 Tributo. ¿Deseas Llamar?'
+    : `Para Llamar a este monstruo se requieren ${count} Tributos. ¿Deseas Llamar?`;
+}
+
+/** Texto del paso de Ataque dos puntas (1005). */
+export function twoProngedPrompt(step: number): string {
+  return step === 0 ? DIALOG.firstOwn : step === 1 ? DIALOG.secondOwn : DIALOG.rivalToDestroy;
+}

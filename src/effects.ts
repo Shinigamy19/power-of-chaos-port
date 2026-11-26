@@ -33,6 +33,8 @@ export const EffectTiming = {
   OnSpellActivation: 'OnSpellActivation',
   /** Contra-trampa anidada: Seven Tools 1030 responde a una trampa activada (REA 0x553520). */
   OnTrapActivation: 'OnTrapActivation',
+  /** Trampa normal seteada activada manualmente en la Main Phase del dueño (Call of the Haunted, Jar of Greed). */
+  OnMainPhaseTrap: 'OnMainPhaseTrap',
 } as const;
 export type EffectTiming = (typeof EffectTiming)[keyof typeof EffectTiming];
 
@@ -43,6 +45,8 @@ export const OpKind = {
   DestroyOpponentMonsters: 'DestroyOpponentMonsters',
   DestroySummonedMonster: 'DestroySummonedMonster',
   SpecialSummonFromGraveyard: 'SpecialSummonFromGraveyard',
+  /** Ficha de ovejas de Scapegoat (id 1922): se invoca en Defensa en la primeira zona libre. */
+  SpecialSummonToken: 'SpecialSummonToken',
   SearchDeckById: 'SearchDeckById',
   DiscardRandom: 'DiscardRandom',
   DiscardHandDraw: 'DiscardHandDraw',
@@ -66,6 +70,10 @@ export const OpKind = {
   TakeControlOfStrongestOpponentMonster: 'TakeControlOfStrongestOpponentMonster',
   DestroyLowestAtkOpponentFaceUp: 'DestroyLowestAtkOpponentFaceUp',
   GainLife: 'GainLife',
+  /** Dado de 6 caras: `param` puntos por pip, + sobre el bando propio o - sobre el rival. */
+  RollDiceBoost: 'RollDiceBoost',
+  /** Coste de activación (Premature Burial): se paga ANTES del resto del efecto. */
+  PayLife: 'PayLife',
   ShieldBattleDamageThisTurn: 'ShieldBattleDamageThisTurn',
   BoostOwnMonsterAtk: 'BoostOwnMonsterAtk',
   BoostOwnMonsterDef: 'BoostOwnMonsterDef',
@@ -121,7 +129,11 @@ export interface EffectRequirement {
   oppSpells?: number;
   ownGyMonsters?: number;
   ownFreeMonsterZones?: number;
+  /** LP mínimos para poder pagar el coste (Premature Burial: 801 para pagar 800). */
+  ownLpMin?: number;
   anyMonsters?: number;
+  /** Ceasefire 1150 (FUN_00554010): monstruos boca abajo en CUALQUIER campo. */
+  anyFaceDownMonsters?: number;
   anyGyMonsters?: number;
   forbidFieldCard?: number;
   oppFaceUpMonsters?: number;
@@ -191,6 +203,33 @@ export class EffectTable {
     table.define(338, { timing: EffectTiming.Ignition, ops: [op(OpKind.GainLife, 500)] }); // Red Medicine
     table.define(339, { timing: EffectTiming.Ignition, ops: [op(OpKind.GainLife, 600)] }); // Goblin's Secret Remedy
     table.define(341, { timing: EffectTiming.Ignition, ops: [op(OpKind.GainLife, 1000)] }); // Dian Keto
+    // Upstart Goblin (handler 0x55bcb0, core effects.cpp:244-246): roba 1 para
+    // quien activa y luego el RIVAL gana 1000 LP (no se cura quien activa).
+    table.define(1065, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.Draw, 1, EffectTarget.Self), op(OpKind.GainLife, 1000, EffectTarget.Opponent)],
+    }); // Upstart Goblin
+    // Premature Burial (core effects.cpp:212-221): paga 800 LP y revive el
+    // primer monstruo propio del cementerio. Requiere monstruo, zona libre y
+    // 801+ LP para poder pagar.
+    table.define(1160, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.PayLife, 800, EffectTarget.Self), op(OpKind.SpecialSummonFromGraveyard, 0, EffectTarget.GraveyardMonster)],
+      requirement: { ownGyMonsters: 1, ownFreeMonsterZones: 1, ownLpMin: 801 },
+    }); // Premature Burial
+    // Scapegoat (core effects.cpp:419-430): 4 Sheep Tokens (1922) in Defense
+    // + 1-turn attack lock; requires 4 free monster zones.
+    table.define(1902, {
+      timing: EffectTiming.Ignition,
+      ops: [
+        op(OpKind.SpecialSummonToken, 0, EffectTarget.Self),
+        op(OpKind.SpecialSummonToken, 0, EffectTarget.Self),
+        op(OpKind.SpecialSummonToken, 0, EffectTarget.Self),
+        op(OpKind.SpecialSummonToken, 0, EffectTarget.Self),
+        op(OpKind.AttackLock, 1, EffectTarget.Self),
+      ],
+      requirement: { ownFreeMonsterZones: 4 },
+    }); // Scapegoat
     // Monstruos que traen otro al morir en batalla (handler 0x55cfe0,
     // ATK <= 1500, uno por atributo: Tierra 5, Fuego 4, Luz 1, Agua 3,
     // Viento 6, Oscuro 2).
@@ -321,6 +360,21 @@ export class EffectTable {
     // --- Trampas (seteadas; ventanas de trigger) ---
     table.define(1002, { timing: EffectTiming.OnSummon, ops: [op(OpKind.DestroySummonedMonster, 0, EffectTarget.SummonedMonster)] }); // Trap Hole
     table.define(1056, { timing: EffectTiming.OnAttackDeclared, ops: [op(OpKind.DestroyOpponentMonsters, 1, EffectTarget.Opponent)] }); // Mirror Force
+    // Negate Attack (handler 0x5595f0, core effects.cpp:252-253): only cancels
+    // the pending attack, no other state change.
+    table.define(960, { timing: EffectTiming.OnAttackDeclared, ops: [op(OpKind.CancelPendingAttack, 0, EffectTarget.Self)] }); // Negate Attack
+    // Main-phase normal traps (core duel.cpp:731-740, 810-829): activated
+    // manually in the owner's Main Phase, resolve once and leave the field.
+    table.define(1095, {
+      timing: EffectTiming.OnMainPhaseTrap,
+      ops: [op(OpKind.SpecialSummonFromGraveyard, 0, EffectTarget.GraveyardMonster)],
+      requirement: { ownGyMonsters: 1, ownFreeMonsterZones: 1 },
+    }); // Call of the Haunted
+    table.define(1447, { timing: EffectTiming.OnMainPhaseTrap, ops: [op(OpKind.Draw, 1, EffectTarget.Self)] }); // Jar of Greed
+    // Dados (texto de carta): tira 1d6, multiplica por 100 y suma/resta ATK y
+    // DEF de todos los monstruos del bando hasta el fin del turno.
+    table.define(1203, { timing: EffectTiming.Ignition, ops: [op(OpKind.RollDiceBoost, 100, EffectTarget.Self)] }); // Graceful Dice
+    table.define(1204, { timing: EffectTiming.OnMainPhaseTrap, ops: [op(OpKind.RollDiceBoost, 100, EffectTarget.Opponent)] }); // Skull Dice
     // Magic Jammer 1029 (REA 0x55aa80/0x553490): responde a un HECHIZO,
     // descarta 1 carta no-hechizo y lo niega (duel-effects-re.md:545,554-558).
     table.define(1029, { timing: EffectTiming.OnSpellActivation, ops: [], counterSpell: true });
@@ -334,7 +388,7 @@ export class EffectTable {
     // Ceasefire 1150: trampa táctica NO-negante (fuera de la familia 0x55aa80).
     // Voltea boca abajo sin Flip + 500 LP por Effect monster (REA 0x55deb0/0x554010,
     // port de duel.cpp:760-779 del reference Android).
-    table.define(1150, { timing: EffectTiming.OnAttackDeclared, ops: [op(OpKind.Ceasefire)], requirement: { anyMonsters: 1 }, tacticalSpellId: 347 });
+    table.define(1150, { timing: EffectTiming.OnAttackDeclared, ops: [op(OpKind.Ceasefire)], requirement: { anyFaceDownMonsters: 1 }, tacticalSpellId: 347 });
     // Seven Tools 1030: contra-trampa anidada. Niega la trampa activada, paga
     // 1000 LP y requiere LP > 1000 (REA 0x553520, duel-effects-re.md:562-564).
     table.define(1030, { timing: EffectTiming.OnTrapActivation, ops: [], counterSpell: true, counterPayLp: 1000 });

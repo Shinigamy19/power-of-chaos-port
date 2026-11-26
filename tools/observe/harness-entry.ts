@@ -2,8 +2,8 @@
 // Imports the REAL src/ modules, drives duel state on demand and renders
 // synchronously. Exposes window.__H so a browser tool can step/compare.
 import {
-  createUI, render, handleClick, handleHover, handleKey, startDuel, tickRps,
-  type UI,
+  createUI, render, handleClick, handleHover, handleKey, startDuel, tickRps, tickNotices,
+  openCardPopup, type UI,
 } from '../../src/ui.js';
 import {
   newDuel, duelResult, nextPhase, endTurn, enterBattle, enterMain2,
@@ -83,8 +83,20 @@ function snapshot(): Record<string, unknown> {
     result: d ? duelResult(d) : null,
     openingTurn: d?.openingTurn ?? null,
     window: d?.window ?? null,
+    blindsMs: Math.round(performance.now() - ui.blindsAt),
+    victory: ui.victory,
+    summonPromptFor: ui.summonPromptFor ? ui.summonPromptFor.kind : null,
+    ritualPick: ui.ritualPick ? { spellId: ui.ritualPick.spellId, level: ui.ritualPick.level, picked: ui.ritualPick.picked } : null,
+    revivePick: ui.revivePick ? { cardId: ui.revivePick.cardId, targets: ui.revivePick.targets.length, pending: ui.revivePick.pending } : null,
+    offerPick: ui.offerPick,
+    twoProngedPick: ui.twoProngedPick,
+    winArt: ['win04_', 'win03s'].map((s) => {
+      const img = ui.images.get(`assets/yugi/fx/bust_up/win/${s}.png`);
+      return { s, loaded: !!img && img.complete && img.naturalWidth > 0 };
+    }),
     selfTriggers: d?.selfTriggers ?? [],
     fxCount: fx.length,
+    fxDrawCount: ui.fxDraws.length,
     lastFx: fx.slice(-6).map((e) => ({ kind: e.kind, text: e.text, side: e.side })),
     players,
     log: (d?.log ?? []).slice(-8),
@@ -131,6 +143,255 @@ function step(cmd: string, args: unknown[] = []): CmdResult {
   let ok: unknown = null;
   switch (cmd) {
     case 'render': break;
+    // Selector de tributos de ritual: estado directo para observar su layout.
+    case 'ritualview': {
+      ui.ritualPick = {
+        spellId: 672, spellIndex: 0, level: 7,
+        candidates: [
+          { field: true, index: 0, level: 4, name: 'Guerrero Field' },
+          { field: true, index: 1, level: 3, name: 'Mago Field' },
+          { field: false, index: 2, level: 2, name: 'Guerrero Mano' },
+          { field: false, index: 3, level: 5, name: 'Dragón Mano' },
+        ],
+        picked: [],
+      };
+      break;
+    }
+    // Selector de resurrección de Monster Reborn: estado directo para observar.
+    case 'reviveview': {
+      ui.revivePick = {
+        cardId: 1008,
+        targets: [
+          { index: 0, side: 0, id: 171, name: 'Guerrero Oscuro' },
+          { index: 1, side: 0, id: 355, name: 'Bestia Negra' },
+          { index: 0, side: 1, id: 1006, name: 'Dragón Blanco' },
+        ],
+        pending: null,
+      };
+      break;
+    }
+    // Selector de ofrendas: dos monstruos propios + contador para observar.
+    case 'offerview': {
+      const p = d?.players.get(human);
+      if (p) {
+        for (const id of [171, 355]) {
+          if (p.field.length < 5) p.field.push({ id, owner: human, zone: 'field', position: 'attack', faceUp: true, summoningSick: false, attacked: false });
+        }
+      }
+      ui.offerPick = { cardId: 511, need: 2, picked: [] };
+      break;
+    }
+    // Selector de objetivo de boost: ventana + trampa seteada + monstruo propio.
+    case 'boostview': {
+      const me = d?.players.get(human);
+      if (d && me) {
+        if (me.field.length < 5) me.field.push({ id: 171, owner: human, zone: 'field', position: 'attack', faceUp: true, summoningSick: false, attacked: false });
+        if (me.st.length < 5) me.st.push({ id: 1015, owner: human, zone: 'field', position: 'defense', faceUp: false, summoningSick: false, attacked: false, setThisTurn: false });
+        d.window = { kind: 'spell', player: human, cardId: 1079, owner: human, tactical: false };
+      }
+      ui.boostPick = { cardId: 1015 };
+      break;
+    }
+    // Aviso de cartas boca abajo (RevealPresenter) por el canal real de notices.
+    case 'noticeview': {
+      if (d) d.notices = ['Cartas boca abajo del rival: Hane-Hane, Trap Hole.'];
+      ui.noticeConsumed = 0;
+      tickNotices(ui, performance.now());
+      break;
+    }
+    // Ataque dos puntas: ventana + monstruos propios y rivales + picker paso 1.
+    case 'twoprongedview': {
+      const me = d?.players.get(human);
+      const opp = d ? [...d.players.values()].find((p) => p.game !== human) : undefined;
+      if (d && me && opp) {
+        for (const id of [171, 355]) {
+          if (me.field.length < 5) me.field.push({ id, owner: human, zone: 'field', position: 'attack', faceUp: true, summoningSick: false, attacked: false });
+        }
+        if (opp.field.length < 5) opp.field.push({ id: 254, owner: opp.game, zone: 'field', position: 'attack', faceUp: true, summoningSick: false, attacked: false });
+        d.window = { kind: 'spell', player: human, cardId: 1079, owner: human, tactical: false };
+      }
+      ui.twoProngedPick = { trapId: 1005, step: 0, a: -1, b: -1 };
+      break;
+    }
+    // Objetivo de trigger propio (Aqua Spirit/Garuda/Invitación): ventana self.
+    case 'selftargetview': {
+      const me = d?.players.get(human);
+      const opp = d ? [...d.players.values()].find((p) => p.game !== human) : undefined;
+      if (d && opp) {
+        if (opp.field.length < 5) opp.field.push({ id: 254, owner: opp.game, zone: 'field', position: 'attack', faceUp: true, summoningSick: false, attacked: false });
+        d.window = { kind: 'self', player: human, cardId: 1517, owner: human };
+      }
+      void me;
+      ui.selfTargetPick = { cardId: 1517 };
+      break;
+    }
+    // Ventana de flip por batalla: ataque a un Bug seteado y selector abierto.
+    case 'flipview': {
+      if (d) {
+        const me = d.players.get(human);
+        const opp = [...d.players.values()].find((p) => p.game !== human);
+        if (me && opp) {
+          me.field.push({ id: 61, owner: human, zone: 'field', position: 'attack', faceUp: true, summoningSick: false, attacked: false });
+          opp.field.push({ id: 500, owner: opp.game, zone: 'field', position: 'defense', faceUp: false, summoningSick: false, attacked: false });
+          d.openingTurn = false;
+          d.phase = 'Battle';
+          d.turnPlayer = human;
+          step('attack', [61, 500]);
+          ui.flipPick = { cardId: 500 };
+        }
+      }
+      break;
+    }
+    // Editor de mazo: vista ampliada de la carta del panel.
+    case 'deckview': {
+      ui.screen = 'deck';
+      ui.menuGame = human as Game;
+      ui.deckDetail = 61;
+      ui.deckBig = 61;
+      break;
+    }
+    // Colección: vista ampliada de carta (CardMagnifier).
+    case 'collectionview': {
+      ui.screen = 'collection';
+      ui.collBig = 61;
+      break;
+    }
+    // Render aislado de la escena `summon` (invocación signature del rival).
+    case 'summoncutinview': {
+      ui.fx.reset();
+      ui.fx.enqueue({ kind: 'CutIn', side: 1, cardId: 38, sceneKey: 'summon', sceneIndex: 0 });
+      break;
+    }
+    // Popup de acciones como burbujas de cómic (PopupBubblePresenter).
+    case 'bubbleview': {
+      if (d) d.phase = 'Main1';
+      ui.screen = 'duel';
+      ui.cardPopup = openCardPopup(d, ui.duelGame ?? 0,
+        { kind: 'hand', cardId: n(0) || 1010 },
+        { x: 480, y: 600, w: 149, h: 161 });
+      break;
+    }
+    // Render aislado del FX de tributo (sacrifice.txt).
+    case 'tributefxview': {
+      ui.fx.reset();
+      ui.fx.enqueue({ kind: 'Tribute', side: 0, zones: [0, 1], cardId: 38, starRadius: 30 });
+      break;
+    }
+    // Render aislado del flash de Set (envolvente coseno del exe).
+    case 'setfxview': {
+      ui.fx.reset();
+      ui.fx.enqueue({ kind: 'Set', side: 0, zone: 2, cardId: 61, starRadius: 30 });
+      break;
+    }
+    // Render aislado de la escena o1 (activación de magia del humano).
+    case 'activationreactionview': {
+      ui.fx.reset();
+      ui.fx.enqueue({ kind: 'CutIn', side: 0, sceneKey: 'reaction_o', sceneIndex: 0, voice: 'yugi_51' });
+      break;
+    }
+    // Render aislado de la escena o4 (invocación fuerte del humano).
+    case 'summonreactionview': {
+      ui.fx.reset();
+      ui.fx.enqueue({ kind: 'CutIn', side: 0, sceneKey: 'reaction_o', sceneIndex: 3, voice: 'yugi_48' });
+      break;
+    }
+    // Render aislado de la escena `activate` (Swords 347, handler 0x401ca0).
+    case 'activatecutinview': {
+      ui.fx.reset();
+      ui.fx.enqueue({ kind: 'CutIn', side: 0, cardId: 347, sceneKey: 'activate' });
+      break;
+    }
+    // Render aislado de la escena d3 del handler 0x4024c0.
+    case 'damagecutinview': {
+      ui.fx.reset();
+      ui.fx.enqueue({ kind: 'CutIn', side: 1, sceneKey: 'reaction_d', sceneIndex: 2, amount: 2000, voice: 'yugi_36' });
+      break;
+    }
+    // Reacción de daño del rival (handler 0x4024c0): d-series por capas.
+    case 'damagecutin': {
+      if (d) {
+        const me = d.players.get(human);
+        const opp = [...d.players.values()].find((p) => p.game !== human);
+        if (me && opp) {
+          d.phase = 'Battle';
+          d.turnPlayer = human;
+          d.openingTurn = false;
+          me.hand = [];
+          me.field = [{ id: 38, owner: human, zone: 'field', position: 'attack', faceUp: true, summoningSick: false, attacked: false }];
+          opp.field = [];
+          ok = attack(d, 38);
+          // El harness no corre el loop de main.ts; encolamos el CutIn igual.
+          const cut = (d.fxEvents ?? []).find((e) => e.kind === 'CutIn');
+          if (cut) ui.fx.enqueue(cut);
+        }
+      }
+      break;
+    }
+    // Trampa de Main Phase (Call of the Haunted / Jar of Greed): el popup
+    // debe ofrecer "Activar" sobre la carta seteada.
+    case 'maintrapview': {
+      if (d) {
+        const me = d.players.get(human);
+        if (me) {
+          d.phase = 'Main1';
+          d.turnPlayer = human;
+          d.openingTurn = false;
+          me.st = [{ id: n(0) || 1447, owner: human, zone: 'field', position: 'defense', faceUp: false, summoningSick: false, attacked: false, setThisTurn: false }];
+        }
+      }
+      break;
+    }
+    // Ventana de invocación: el original pregunta SÍ/NO antes de la lista.
+    case 'summonview': {
+      if (d) {
+        const me = d.players.get(human);
+        const opp = [...d.players.values()].find((p) => p.game !== human);
+        if (me && opp) {
+          d.phase = 'Main1';
+          d.turnPlayer = human;
+          d.openingTurn = false;
+          opp.st.push({ id: 1002, owner: opp.game, zone: 'field', position: 'defense', faceUp: false, summoningSick: false, attacked: false, setThisTurn: false });
+          step('hand', [61]);
+          step('summon', [61]);
+          // Para observar el prompt del humano: dueño de la ventana = humano.
+          if (d.window) {
+            d.window.owner = human;
+            d.window.player = opp.game;
+          }
+        }
+      }
+      break;
+    }
+    // Selección manual de materiales de fusión (FusionSelectionPresenter).
+    case 'fusionview': {
+      if (d) {
+        const me = d.players.get(human);
+        if (me && me.field.length < 5) me.field.push({ id: 61, owner: human, zone: 'field', position: 'attack', faceUp: true, summoningSick: false, attacked: false });
+        ui.fusionPick = { resultId: 853, need: 2, chosen: [{ fromField: false, index: 0 }, { fromField: true, index: 0 }], confirm: false };
+      }
+      break;
+    }
+    // Confirmación de tributos (SÍ/NO) y selector de zonas propias.
+    case 'tributeview': {
+      if (d) {
+        const me = d.players.get(human);
+        if (me && me.field.length < 5) {
+          me.field.push({ id: 61, owner: human, zone: 'field', position: 'attack', faceUp: true, summoningSick: false, attacked: false });
+          me.field.push({ id: 63, owner: human, zone: 'field', position: 'attack', faceUp: true, summoningSick: false, attacked: false });
+        }
+        ui.tributeConfirm = { cardId: 837, need: 1 };
+      }
+      break;
+    }
+    // Visor de cementerio: panel con ids en orden del engine.
+    case 'graveview': {
+      const me = d?.players.get(human);
+      if (me) {
+        me.grave = [61, 63, 171];
+        ui.graveViewer = { title: 'Mi Cementerio:', rows: ['Harpie Lady', 'Tiger Axe', 'Neo the Magic Swordsman'], cards: [61, 63, 171] };
+      }
+      break;
+    }
     // Observación del reparto: sitúa las blinds `ms` atrás en el tiempo.
     case 'blinds': ui.blindsAt = performance.now() - n(0); break;
     // Observación de FX: avanza el reloj del motor sin rAF.
@@ -143,6 +404,12 @@ function step(cmd: string, args: unknown[] = []): CmdResult {
     case 'cutin': if (d) (d.fxEvents ??= []).push({ kind: 'CutIn', side: 0, cardId: n(0) || 171, art: 'bust_up/shoukan/shoukan_1s.png' }); break;
     // Volteo de carta (el squash medido); Flip es audio-only.
     case 'flip': if (d) (d.fxEvents ??= []).push({ kind: 'CardFlip', side: 0, zone: n(0) || 0, cardId: n(1) || 171, faceUp: true }); break;
+    case 'exodia': if (d) (d.fxEvents ??= []).push({ kind: 'Exodia', side: 0 }); break;
+    case 'win': if (d) { d.winner = human; } break;
+    case 'placeST': if (d) {
+      const me = d.players.get(human);
+      if (me) me.st.push({ id: n(0), owner: human, zone: 'field', position: 'defense', faceUp: true, summoningSick: false, attacked: false });
+    } break;
     case 'rivalsummon': if (d) (d.fxEvents ??= []).push({ kind: 'Summon', side: 1, zone: n(0) || 0, cardId: 171 }); break;
     case 'inspect': ui.inspectedId = n(0); ui.inspectedOwner = human as Game; ui.inspectedZone = 'hand'; break;
     case 'zombyraDemo': {

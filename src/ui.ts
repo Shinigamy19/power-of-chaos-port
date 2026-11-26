@@ -6,9 +6,9 @@ import {
   DuelState, newDuel, PHASES, nextPhase, endTurn, enterBattle, enterMain2, attack, cardAtk, cardDef, canAttackNow,
   normalSummon, setMonster, setSpellTrap,
   changeBattlePosition, duelResult, pendingTriggers, resolveTriggerWindow,
-  activateSetTrap, activateSelfTrigger,
+  activateSetTrap, activateSelfTrigger, chooseFlipTarget,
   activateHandSpell, activateMonsterEffect, activateContinuousTrap,
-  fusionOptions, fusionSummon, findEquip, equipTargets, findRitual, planRitual, targetChoices,
+  fusionOptions, fusionSummon, findEquip, equipTargets, findRitual, planRitual, targetChoices, rescueCandidates,
   isContinuousSpell, isContinuousTrap, Continuous, continuousActive,
   tributesFor, requirementMet, POLYMERIZATION_ID, MAX_FIELD, MAX_ST,
   type CardInstance, type Player, type FusionMaterialRef,
@@ -16,10 +16,25 @@ import {
 import { effectTable, EffectTiming, OpKind } from './effects.js';
 import { isFieldSpell } from './terrain.js';
 import { Game } from './catalog.js';
-import { getCardArtAsset, getCardName, getCardDescription, lookupCard, gameKey, allCards, loadSavedDeck, loadOptions, saveOptions, saveDeck, loadCollection, addToCollection, getRewardPool, type GameOptions, poolMaskById, gameBit, editorMaps, type EditorMaps, loadWorkingDeck, loadCollectionMap, saveCollectionMap, topUpCollection, saveWorkingDeck, decodeImportedDeck, encodeExportDeck, starterDeck, deckPlanNotice, getLastDeckNotice, getCpuDecks } from './content.js';
+import { getCardArtAsset, getCardName, getCardDescription, lookupCard, gameKey, allCards, loadSavedDeck, loadOptions, saveOptions, saveDeck, loadCollection, addToCollection, getRewardPool, type GameOptions, poolMaskById, gameBit, editorMaps, type EditorMaps, loadWorkingDeck, loadCollectionMap, saveCollectionMap, topUpCollection, saveWorkingDeck, decodeImportedDeck, encodeExportDeck, starterDeck, deckPlanNotice, getLastDeckNotice, getCpuDecks, loadOpponentProgress, saveOpponentProgress } from './content.js';
+import { afterDuel, deckName, NEW_PROGRESS } from './opponent-chooser.js';
 import { TRUNK, trunkScroll, trunkThumbTop, trunkRowAt, trunkRowTop, trunkTopZoneItem, trunkMaxFirst } from './trunk.js';
 import { FxSystem, DUEL_FX_ASSETS, type FxDraw, type FxAnchor } from './fx.js';
 import { duelCursorFor } from './cursor.js';
+import { affectIcon, affectAlpha } from './affect-icons.js';
+import { duelStartDim, duelStartAlpha, duelStartScale } from './duel-start.js';
+import { victoryFrame, victoryBubble, VictoryFxTimeline, VictoryPhase } from './victory-fx.js';
+import { ritualPickChoice, ritualPickTotal, type RitualCandidate } from './ritual-pick.js';
+import { reviveCode, type ReviveTarget } from './revive-pick.js';
+import { offerChoice } from './offer-pick.js';
+import { twoProngedChoice } from './two-pronged.js';
+import { selfTargetChoice } from './self-target.js';
+import { gravePanel, type GravePanel } from './grave-viewer.js';
+import { flipPrompt } from './flip-prompt.js';
+import { DIALOG, twoProngedPrompt, tributePrompt } from './dialog-text.js';
+import { collectionFooter, deckMagnifierFooter } from './collection-card.js';
+import { bubbleLayout } from './popup-bubble.js';
+import { toggleFusionPick, fusionPickReady, fusionPickHint } from './fusion-pick.js';
 import { dealState } from './deal.js';
 import { TurnBannerPresenter, TURN } from './turn-banner.js';
 import { AudioPlayer } from './audio.js';
@@ -39,6 +54,12 @@ const SURFACE_HEIGHT = 720;
 // tamaños de sprites/texto con escala uniforme sy=1.2 (sin deformar).
 const SC_X = 1.6;
 const SC_Y = 1.2;
+const kMonsterRebornId = 1008; // RevivePresenter.MONSTER_REBORN_ID
+// PickPresenter.BOOST_IDS: Reinforcements / Castle Walls (choice = 1 + zona propia).
+const BOOST_TRAP_IDS = new Set([1015, 1016]);
+const TWO_PRONGED_ID = 1005; // PickPresenter.TWO_PRONGED_ID
+// Android activateSelfWindow: Aqua Spirit / Garuda / Invitation to a Dark Sleep.
+const SELF_TARGET_IDS = new Set([1517, 1519, 1332]);
 const SX = (v: number) => v * SC_X;
 const SY = (v: number) => v * SC_Y;
 const SS = (v: number) => v * SC_Y;
@@ -185,6 +206,8 @@ export interface UI {
   deckAbc: boolean;
   deckSelected: number | null;
   deckDetail: number | null;
+  /** Vista ampliada de la carta del panel (DeckEditorActivity.showBigCard). */
+  deckBig: number | null;
   deckCollapsed: boolean;
   deckToast: string | null;
   deckToastUntil: number;
@@ -207,6 +230,8 @@ export interface UI {
   deckLoaded: DeckModel | null;
   /** Estado de la colección: página. */
   collPage: number;
+  /** Vista ampliada de una carta de la colección (CardMagnifier). */
+  collBig: number | null;
   /** Torneo: oponentes (índices en getCpuDecks) y ronda actual. */
   tournamentOpponents: number[];
   tournamentRound: number;
@@ -214,8 +239,50 @@ export interface UI {
   tournamentActive: boolean;
   /** Recompensa ya otorgada para el duelo abierto. */
   awarded: boolean;
+  /** result ya registrado en OpponentChooser para este duelo (una sola vez). */
+  outcomeRecorded: boolean;
+  /** Secuencia de victoria del original (fases + respuesta al prompt de replay). */
+  victory: { startAt: number; replayAt: number | null; answered: boolean } | null;
+  /** Ventana de invocación cuya confirmación SÍ/NO está pendiente (una por ventana). */
+  summonPromptFor: DuelState['window'] | null;
+  /** Ventana de invocación ya respondida con SÍ (no volver a preguntar). */
+  summonPromptDoneFor: DuelState['window'] | null;
+  /** Mazo rival elegido para el duelo actual (OpponentChooser del original). */
+  chosenOpponentDeck: { main: number[]; fusion: number[] } | null;
   /** Popup de acciones de carta abierto (T38): filas con rects ya calculados. */
   cardPopup: CardPopupState | null;
+  /** Selector de tributos de ritual: magia + candidatos ya elegidos. */
+  ritualPick: {
+    spellId: number;
+    spellIndex: number;
+    level: number;
+    candidates: RitualCandidate[];
+    picked: [boolean, number][];
+  } | null;
+  /** Selector de resurrección de Monster Reborn (RevivePresenter). */
+  revivePick: {
+    cardId: number;
+    targets: ReviveTarget[];
+    pending: { index: number; side: number } | null; // null = objetivo, sino posición
+  } | null;
+  /** Selector de monstruos propios a ofrecer (pickOfferedMonsters). */
+  offerPick: { cardId: number; need: number; picked: number[] } | null;
+  /** Selección de objetivo para Reinforcements/Castle Walls (BOOST_IDS). */
+  boostPick: { cardId: number } | null;
+  /** Ataque dos puntas (1005): 3 zonas, propia / propia / rival. */
+  twoProngedPick: { trapId: number; step: 0 | 1 | 2; a: number; b: number } | null;
+  /** Objetivo rival de un trigger propio (Aqua Spirit / Garuda / Invitación). */
+  selfTargetPick: { cardId: number } | null;
+  /** Visor del cementerio (GravePresenter): panel en engine order. */
+  graveViewer: GravePanel | null;
+  /** Ventana de flip por batalla: objetivo elegido por el dueño del monstruo. */
+  flipPick: { cardId: number } | null;
+  /** Confirmación SÍ/NO previa a invocar con tributos (SÓLO invocar). */
+  tributeConfirm: { cardId: number; need: number } | null;
+  /** Selección de zonas propias a ofrecer como tributo. */
+  tributePick: { cardId: number; kind: 'summon' | 'set'; need: number; picked: number[] } | null;
+  /** Selección manual de materiales de fusión (FusionSelectionPresenter). */
+  fusionPick: { resultId: number; need: number; chosen: FusionMaterialRef[]; confirm: boolean } | null;
   /** T31: motor de FX reloj; main.ts lo alimenta con fxEvents y advance(dt). */
   fx: FxSystem;
   /** T31: operaciones data-only del frame actual, resueltas a píxeles por drawFx. */
@@ -258,17 +325,34 @@ export function createUI(canvas: HTMLCanvasElement): UI {
     rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsAt: 0, rpsHumanWins: false, rpsFirstPlayer: undefined, rpsMsg: '', blindsAt: 0, dealSounded: 0, lpSumSeen: 0, lastDuelPhase: '', phaseBannerAt: 0, turnBanner: new TurnBannerPresenter(), rpsCarousel: new RpsCarousel(), rpsHeldSlot: -1, rpsLitEye: -1, rpsChoiceFirst: true, rpsAutoAt: 0,
     deckCounts: new Map(), fusionCounts: new Map(), sideCounts: new Map(),
     deckCategory: 'TODAS', deckSideMode: false, deckPage: 0,
-    deckAttr: null, deckAbc: true, deckSelected: null, deckDetail: null,
+    deckAttr: null, deckAbc: true, deckSelected: null, deckDetail: null, deckBig: null,
     deckCollapsed: true, deckToast: null, deckToastUntil: 0, deckFirst: 0, deckDescScroll: 0,
     deckDialog: null, deckInitGame: null, deckDrag: null, deckSwipe: null,
     deckLastTap: null, deckLoaded: null,
     collPage: 0,
+    collBig: null,
     tournamentOpponents: [],
     tournamentRound: 0,
     tournamentWins: 0,
     tournamentActive: false,
     awarded: false,
+    outcomeRecorded: false,
+    victory: null,
+    summonPromptFor: null,
+    summonPromptDoneFor: null,
+    chosenOpponentDeck: null,
     cardPopup: null,
+    ritualPick: null,
+    revivePick: null,
+    offerPick: null,
+    boostPick: null,
+    twoProngedPick: null,
+    selfTargetPick: null,
+    graveViewer: null,
+    flipPick: null,
+    tributeConfirm: null,
+    tributePick: null,
+    fusionPick: null,
     fx: new FxSystem(),
     fxDraws: [],
     fxConsumed: 0,
@@ -373,6 +457,33 @@ function preloadImages(ui: UI): void {
     // Los sprites de efecto se piden lazy en el primer FX; precargarlos evita
     // que el primer summon/ataque muestre el rectángulo de fallback.
     for (const rel of DUEL_FX_ASSETS) loadImage(ui, assetPath(key, `fx/${rel}`));
+    // Las cinco piezas de Exodia usan arte de carta real (bajo cards/).
+    for (const id of [20, 18, 16, 17, 19]) {
+      const a = getCardArtAsset(Game.Yugi, id);
+      if (a) loadImage(ui, assetPath(gameKey(a.game), `cards/${a.art}.png`));
+    }
+    // Arte de la secuencia de fin de duelo (bust_up/win del original).
+    for (const pre of ['win', 'lose', 'draw']) {
+      for (const suf of ['04_', '03s']) loadImage(ui, assetPath(key, `fx/bust_up/win/${pre}${suf}.png`));
+    }
+    // Busto y ojos de la pantalla de victoria + frames de boca.
+    for (const rel of ['win00_', 'win_e_1', 'win_m_0', 'win_m_1']) {
+      loadImage(ui, assetPath(key, `fx/bust_up/win/${rel}.png`));
+    }
+    // Líneas de diálogo del CPU (el original las muestra en VICTORY).
+    for (const owner of ['win', 'lose']) {
+      for (let i = 0; i < 3; i++) loadImage(ui, assetPath(key, `fx/bust_up/win/${owner}_f0${i}_s.png`));
+    }
+    // El empate tiene una línea (draw_f00); draw_f02 es el fallback de Kaiba.
+    for (const rel of ['draw_f00_s.png', 'draw_f02_s.png']) {
+      loadImage(ui, assetPath(key, `fx/bust_up/win/${rel}`));
+    }
+    // Pantalla de recompensa (duel/get del original).
+    for (const rel of ['you_get_s1', 'card_new_s']) loadImage(ui, assetPath(key, `fx/get/${rel}.png`));
+    // Lettering de fin de duelo (duel/effect/duel_*_s del original).
+    for (const pre of ['win', 'lose', 'draw']) loadImage(ui, assetPath(key, `fx/effect/duel_${pre}_s.png`));
+    // Ventana del prompt de replay (deck_c/replay_s del original).
+    loadImage(ui, assetPath(key, 'fx/replay/replay_s/w_replay_q.png'));
   }
 }
 
@@ -839,8 +950,29 @@ function drawFx(ui: UI, duel: DuelState, zMin: number, zMax: number): void {
       ctx.translate(-cx, -cy);
     }
     if (op.op === 'sprite') {
-      const img = op.asset ? fxImage(ui, game, op.asset) : null;
-      if (img) ctx.drawImage(img, cx - w / 2, cy - h / 2, w, h);
+      // @card: resuelve el arte real de la carta por id (Exodia).
+      const cardArt = op.asset === '@card' && op.cardId !== undefined
+        ? getCardArtAsset(game, op.cardId) : null;
+      const img = op.asset === '@card'
+        ? (cardArt ? (loadImage(ui, assetPath(gameKey(cardArt.game), `cards/${cardArt.art}.png`)),
+          getImage(ui, cardArt.game, `cards/${cardArt.art}.png`)) : null)
+        : op.asset ? fxImage(ui, game, op.asset) : null;
+      if (img) {
+        if (op.revealH !== undefined && op.revealH < 1) {
+          // Wipe arriba-abajo: se recorta la parte aún no revelada.
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(cx - w / 2, cy - h / 2, w, h * op.revealH);
+          ctx.clip();
+          ctx.drawImage(img, cx - w / 2, cy - h / 2, w, h);
+          ctx.restore();
+        } else if (op.w === 0 && op.h === 0) {
+          // Capas de cut-in: tamaño nativo, ancladas por su esquina superior.
+          ctx.drawImage(img, cx, cy);
+        } else {
+          ctx.drawImage(img, cx - w / 2, cy - h / 2, w, h);
+        }
+      }
       else drawRect(ctx, cx - w / 2, cy - h / 2, w, h, op.color ?? '#3E3EFF', true);
     } else if (op.op === 'rect') {
       drawRect(ctx, cx - w / 2, cy - h / 2, w, h, op.color ?? 'rgba(62,62,255,0.5)', true);
@@ -1376,9 +1508,31 @@ function openSelectedReplay(ui: UI): void {
 }
 
 /** Se llama cada frame; guarda UNA vez el replay cuando el duelo termina. */
+/** Guarda el replay con el nombre elegido en la ventana del original. */
+function saveNamedReplay(ui: UI, name: string): void {
+  const duel = ui.duel;
+  if (!duel || ui.duelGame === null) return;
+  const human = ui.duelGame;
+  const opponent = human === Game.Yugi ? Game.Kaiba : human === Game.Kaiba ? Game.Joey : Game.Yugi;
+  const winner = duelResult(duel);
+  const data: ReplayData = {
+    game: gameKey(human),
+    winner: winner === 'draw' ? -1 : winner === human ? 0 : 1,
+    seed: ui.replaySeed,
+    startingPlayer: ui.replayStartingPlayer,
+    actions: duel.replayActions ?? [],
+  };
+  const storage = replayStorage();
+  const existing = listReplays(storage).map((e) => e.name);
+  const fileName = uniqueReplayName(existing, makeReplayFileName(name));
+  saveReplay(storage, fileName, serializeReplay(data));
+}
+
 export function maybeAutoSaveReplay(ui: UI): void {
   const duel = ui.duel;
   if (!duel || ui.replayAutoSaved || ui.screen !== 'duel') return;
+  // El original espera la respuesta SÍ/NO en la fase REPLAY antes de guardar.
+  if (ui.victory && !ui.victory.answered) return;
   const result = duelResult(duel);
   if (result === 'ongoing' || ui.duelGame === null) return;
   const human = ui.duelGame;
@@ -1712,6 +1866,12 @@ function renderDeckEditor(ui: UI): void {
   // 9. Diálogo + toast.
   renderDeckDialog(ui, game);
   renderDeckToast(ui);
+  if (ui.deckBig !== null) {
+    const owned = loadCollection()[ui.deckBig] ?? 0;
+    const inDeck = (ui.deckCounts.get(ui.deckBig) ?? 0) + (ui.fusionCounts.get(ui.deckBig) ?? 0)
+      + (ui.sideCounts.get(ui.deckBig) ?? 0);
+    drawBigCard(ui, game, ui.deckBig, deckMagnifierFooter(owned, inDeck));
+  }
 }
 
 function renderDeckTitleFallback(ui: UI): void {
@@ -1950,6 +2110,16 @@ function renderDeckDetail(ui: UI, game: Game, maps: EditorMaps, id: number): voi
     ctx.fillText(info.name.slice(0, 20), art.x + art.w / 2, art.y + art.h / 2);
     ctx.restore();
   }
+  // Lupa (CardMagnifier.icon): abre la vista ampliada de esta carta.
+  const lensX = art.x + art.w - SS(30), lensY = art.y + art.h - SS(30);
+  ctx.save();
+  ctx.fillStyle = 'rgba(244,228,190,0.9)';
+  ctx.beginPath(); ctx.arc(lensX + SS(13), lensY + SS(13), SS(13), 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#6B3A1A'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.strokeStyle = '#2A1408'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(lensX + SS(11), lensY + SS(11), SS(5), 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(lensX + SS(15), lensY + SS(15)); ctx.lineTo(lensX + SS(21), lensY + SS(21)); ctx.stroke();
+  ctx.restore();
   // Nombre (17px serif bold gold, 1 línea).
   ctx.save();
   ctx.fillStyle = '#FFD24A';
@@ -2416,9 +2586,18 @@ function handleDeckClick(ui: UI, x: number, y: number): void {
     return;
   }
 
-  // 2. Detalle izquierdo: ✕.
+  // Vista ampliada: cualquier clic la cierra.
+  if (ui.deckBig !== null) { ui.deckBig = null; return; }
+
+  // 2. Detalle izquierdo: ✕ y lupa sobre el arte.
   if (deckShowDetail(ui) !== null) {
     const clip = deckRect(DECK_LEFT.clip);
+    const art = { x: clip.x, y: clip.y + SY(18), w: clip.w, h: SY(280) };
+    const lens = { x: art.x + art.w - SS(30), y: art.y + art.h - SS(30), w: SS(26), h: SS(26) };
+    if (inRect(x, y, lens.x, lens.y, lens.w, lens.h)) {
+      ui.deckBig = deckShowDetail(ui);
+      return;
+    }
     const close = { x: clip.x + clip.w - SX(6) - SX(20), y: clip.y + SY(2), w: SX(20), h: SY(14) };
     if (inRect(x, y, close.x, close.y, close.w, close.h)) {
       ui.deckDetail = null;
@@ -2708,6 +2887,35 @@ function renderCollection(ui: UI): void {
   titleButton(ctx, SX(200), SY(532), SS(110), SS(38), '◄', 'idle');
   centerText(ctx, `${ui.collPage + 1}/${pages}`, SX(400), SY(558), '#fff', SS(12));
   titleButton(ctx, SX(490), SY(532), SS(110), SS(38), '►', 'idle');
+  if (ui.collBig !== null) {
+    drawBigCard(ui, game, ui.collBig,
+      collectionFooter(collection[ui.collBig] ?? 0, poolMaskById().get(ui.collBig) ?? 0, game));
+  }
+}
+
+/** Vista ampliada de una carta (Android CardMagnifier / CollectionActivity). */
+function drawBigCard(ui: UI, game: Game, id: number, footer: string): void {
+  const { ctx } = ui;
+  const def = lookupCard(id);
+  if (!def) return;
+  drawRect(ctx, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT, 'rgba(8,6,4,0.92)', true);
+  const card = ensureCardImage(ui, game, id);
+  if (card && card.complete && card.naturalWidth > 0) {
+    ctx.drawImage(card, SX(70), SY(90), SX(260), SY(378));
+  }
+  const x = SX(360), w = SX(420);
+  drawRect(ctx, x, SY(90), w, SY(380), 'rgba(20,16,10,0.95)', true);
+  drawRect(ctx, x, SY(90), w, SY(380), '#d4af37', false, 3);
+  drawText(ctx, def.name, x + SS(12), SY(120), '#ffd700', SS(17));
+  drawText(ctx, `[${def.type}${def.subtype && def.subtype !== 'Normal' ? `/${def.subtype}` : ''}]`,
+    x + SS(12), SY(150), '#eee', SS(13));
+  if (!def.isSpell && !def.isTrap) {
+    drawText(ctx, `Nv ${def.level}  ATK ${def.atk}  DEF ${def.def}`, x + SS(12), SY(176), '#eee', SS(13));
+  }
+  ctx.fillStyle = '#ddd';
+  wrapText(ctx, getCardDescription(id), x + SS(12), SY(210), w - SS(24), SS(14));
+  drawText(ctx, footer, x + SS(12), SY(410), '#9aa7bd', SS(11));
+  titleButton(ctx, SX(500), SY(500), SS(120), SS(38), 'VOLVER', 'idle');
 }
 
 // Pila compuesta (chasis 60x82): sombra + páginas + repisa + dorso.
@@ -2873,7 +3081,7 @@ const WINDOW_PROMPT_ROWS_TOP = 50;
 const WINDOW_PROMPT_PAD = 8;
 
 /** Decisión de ventana: activar una carta id, activar el trigger propio, o declinar. */
-export type WindowDecision = `activate:${number}` | `discard:${number}@${number}` | 'activateSelf' | 'decline' | 'ignore';
+export type WindowDecision = `activate:${number}` | `chooseBoost:${number}` | `chooseTwoPronged:${number}` | `chooseSelfTarget:${number}` | `chooseFlipTarget:${number}` | `discard:${number}@${number}` | 'activateSelf' | 'decline' | 'ignore';
 
 export interface WindowPromptRow {
   label: string;
@@ -2985,7 +3193,38 @@ export function windowClickDecision(duel: DuelState | null, human: Game | null, 
         const card = me.st[zone];
         if (!card || card.faceUp || !eligible.includes(card.id)) continue;
         const slot = zoneRect(0, zone, false);
-        if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) return `activate:${card.id}`;
+        if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
+          // Boost traps need the monster zone (Android PickPresenter.BOOST_IDS).
+          if (BOOST_TRAP_IDS.has(card.id)) return `chooseBoost:${card.id}`;
+          if (card.id === TWO_PRONGED_ID) return `chooseTwoPronged:${card.id}`;
+          return `activate:${card.id}`;
+        }
+      }
+    }
+  }
+  // Trigger propio que designa un monstruo rival (Aqua Spirit / Garuda /
+  // Invitation): clic en una zona rival boca arriba abre el selector.
+  if (w.kind === 'self' && SELF_TARGET_IDS.has(w.cardId)) {
+    const opp = [...duel.players.values()].find((p) => p.game !== human);
+    if (opp) {
+      for (let zone = 0; zone < 5; zone++) {
+        const card = opp.field[zone];
+        if (!card || !card.faceUp) continue;
+        const slot = zoneRect(1, zone, true);
+        if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) return `chooseSelfTarget:${w.cardId}`;
+      }
+    }
+  }
+  // Flip por batalla: el dueño del monstruo volteado elige CUALQUIER monstruo
+  // en campo (ambos lados), igual que el FieldPick del original.
+  if (w.kind === 'flip') {
+    for (const player of duel.players.values()) {
+      const side = player.game === human ? 0 : 1;
+      for (let zone = 0; zone < 5; zone++) {
+        const card = player.field[zone];
+        if (!card) continue;
+        const slot = zoneRect(side, zone, true);
+        if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) return `chooseFlipTarget:${w.cardId}`;
       }
     }
   }
@@ -3021,6 +3260,25 @@ function applyWindowDecision(ui: UI, decision: WindowDecision): void {
     activateSetTrap(duel, human, 1029, zone + 1);
     return;
   }
+  // Boost trap: abre el selector de zona (la ventana sigue abierta).
+  if (decision.startsWith('chooseBoost:')) {
+    ui.boostPick = { cardId: Number(decision.slice('chooseBoost:'.length)) };
+    return;
+  }
+  // Ataque dos puntas: selector de 3 zonas (propia, propia, rival).
+  if (decision.startsWith('chooseTwoPronged:')) {
+    ui.twoProngedPick = { trapId: Number(decision.slice('chooseTwoPronged:'.length)), step: 0, a: -1, b: -1 };
+    return;
+  }
+  // Trigger propio con objetivo rival: selector de zona (la ventana sigue abierta).
+  if (decision.startsWith('chooseSelfTarget:')) {
+    ui.selfTargetPick = { cardId: Number(decision.slice('chooseSelfTarget:'.length)) };
+    return;
+  }
+  if (decision.startsWith('chooseFlipTarget:')) {
+    ui.flipPick = { cardId: Number(decision.slice('chooseFlipTarget:'.length)) };
+    return;
+  }
   // 'activate:<id>': el motor valida dueño/timing/setThisTurn; si rechaza, el
   // clic se ignora y la ventana sigue esperando.
   activateSetTrap(duel, human, Number(decision.slice('activate:'.length)));
@@ -3034,8 +3292,15 @@ function drawWindowPrompt(ui: UI, duel: DuelState, human: Game): void {
   drawRect(ctx, box.x, box.y, box.w, box.h, 'rgba(20,16,10,0.94)', true);
   drawRect(ctx, box.x, box.y, box.w, box.h, '#d4af37', false, 3);
   centerText(ctx, 'VENTANA DE RESPUESTA', box.x + box.w / 2, box.y + SS(18), '#ffd700', SS(15), true);
+  if (ui.summonPromptFor === w) {
+    ctx.fillStyle = '#eee';
+    wrapText(ctx, DIALOG.summonTrapPrompt, box.x + SS(12), box.y + SS(38), box.w - SS(24), SS(12));
+    centerText(ctx, 'SÍ', box.x + box.w / 4, box.y + box.h - SS(22), '#7f8', SS(16), true);
+    centerText(ctx, 'NO', box.x + box.w * 3 / 4, box.y + box.h - SS(22), '#f88', SS(16), true);
+    return;
+  }
   const context = w.kind === 'summon'
-    ? `¿Responder a la invocación de ${getCardName(w.cardId)}?`
+    ? DIALOG.summonTrapPrompt
     : w.kind === 'attack'
       ? `¿Responder al ataque de ${getCardName(w.cardId)}?`
       : w.kind === 'spell'
@@ -3052,6 +3317,27 @@ function drawWindowPrompt(ui: UI, duel: DuelState, human: Game): void {
       affirmative ? '#ffd700' : '#f66', size, affirmative,
     );
   }
+}
+
+/** Confirmación SÍ/NO de una ventana de invocación (DuelActivity showWindowPopup). */
+function handleSummonPromptClick(ui: UI, x: number, y: number): boolean {
+  if (!ui.summonPromptFor) return false;
+  const duel = ui.duel;
+  if (!duel || !duel.window) { ui.summonPromptFor = null; return true; }
+  const box = windowPromptBox();
+  const cy = box.y + box.h - SS(22);
+  const siX = box.x + box.w / 4, noX = box.x + box.w * 3 / 4;
+  if (inRect(x, y, siX - SS(40), cy - SS(14), SS(80), SS(28))) {
+    ui.summonPromptDoneFor = duel.window; // SÍ: ahora sí se muestra la lista
+    ui.summonPromptFor = null;
+    return true;
+  }
+  if (inRect(x, y, noX - SS(40), cy - SS(14), SS(80), SS(28))) {
+    ui.summonPromptFor = null;
+    resolveTriggerWindow(duel); // NO
+    return true;
+  }
+  return true; // el cuadro exige respuesta: otros clics no hacen nada
 }
 
 // --- Acciones del humano por carta (T38) ------------------------------------
@@ -3087,9 +3373,16 @@ export interface CardActionRow { label: string; action: CardAction }
 export interface CardPopupRow extends CardActionRow {
   rect: { x: number; y: number; w: number; h: number };
 }
+export interface CardPopupBubble {
+  label: string;
+  enabled: boolean;
+  rect: { x: number; y: number; w: number; h: number };
+  chain: Array<{ x: number; y: number; w: number; h: number }>;
+}
 export interface CardPopupState {
   box: { x: number; y: number; w: number; h: number };
   rows: CardPopupRow[];
+  bubbles: CardPopupBubble[];
 }
 
 /** Espíritus (duel.ts:3608 — SPIRIT_ATTRIBUTES no está exportado): 1517 Water, 1519 Wind. */
@@ -3166,6 +3459,10 @@ function setContinuousAllowedNow(duel: DuelState, human: Game, card: CardInstanc
     const opp = otherPlayer(duel, human);
     return opp !== undefined && opp.hand.length >= 6 && p.hand.length <= 2; // duel.ts:2111-2115
   }
+  // Main-phase traps (Call of the Haunted 1095 / Jar of Greed 1447): el core
+  // duel.cpp:733-744 las acepta con su requirement cumplido.
+  const fx = effectTable.find(card.id);
+  if (fx && fx.timing === EffectTiming.OnMainPhaseTrap && requirementMet(duel, human, fx.requirement)) return true;
   return isContinuousTrap(card.id);
 }
 
@@ -3286,7 +3583,26 @@ export function cardActions(duel: DuelState | null, human: Game | null, ctx: Car
         rows.push({ label: 'Activar: Cara', action: { type: 'effectAt', cardId: card.id, choice: 1 } });
         rows.push({ label: 'Activar: Cruz', action: { type: 'effectAt', cardId: card.id, choice: 2 } });
       } else {
-        rows.push({ label: 'Activar', action: { type: 'effect', cardId: card.id } });
+        // Rescue (RescuePickPresenter): el original lista los monstruos
+        // destruidos en batalla este turno y choice = 1 + índice del pool.
+        const fxDef = effectTable.find(card.id);
+        // Relinquished / Thousand-Eyes Restrict: el original deja designar el
+        // monstruo rival a equipar (PickPresenter.EQUIP_RIVAL_IDS).
+        const equip = fxDef?.ops[0]?.kind === OpKind.EquipRivalMonster
+          ? targetChoices(duel, human, card.id) : [];
+        const rescue = fxDef?.ops[0]?.kind === OpKind.RescueBattleDead
+          ? rescueCandidates(duel, human) : [];
+        if (equip.length > 0) {
+          for (const t of equip) {
+            rows.push({ label: `Activar: ${t.label}`, action: { type: 'effectAt', cardId: card.id, choice: t.choice } });
+          }
+        } else if (rescue.length > 0) {
+          rescue.forEach((id, i) => {
+            rows.push({ label: `Activar: ${getCardName(id)}`, action: { type: 'effectAt', cardId: card.id, choice: 1 + i } });
+          });
+        } else {
+          rows.push({ label: 'Activar', action: { type: 'effect', cardId: card.id } });
+        }
       }
     }
     return rows;
@@ -3299,24 +3615,6 @@ export function cardActions(duel: DuelState | null, human: Game | null, ctx: Car
     rows.push({ label: 'Activar', action: { type: 'activateSet', cardId: st.id } });
   }
   return rows;
-}
-
-// Geometría del popup en marco 800×600 escalado (mismo idiom que el prompt T30).
-const CARD_POPUP_W = 170;
-const CARD_POPUP_ROW_H = 22;
-const CARD_POPUP_PAD_Y = 5;
-const CARD_POPUP_PAD_X = 6;
-
-/** Caja del popup sobre el ancla: arriba si cabe, si no debajo, clamp al borde. */
-export function cardPopupBox(anchor: { x: number; y: number; w: number; h: number }, rowCount: number): { x: number; y: number; w: number; h: number } {
-  const w = SX(CARD_POPUP_W);
-  const h = SS(CARD_POPUP_PAD_Y) * 2 + rowCount * SS(CARD_POPUP_ROW_H);
-  let x = anchor.x;
-  let y = anchor.y - h;
-  if (y < 2) y = anchor.y + anchor.h;
-  x = Math.min(Math.max(x, 2), SURFACE_WIDTH - w - 2);
-  y = Math.min(Math.max(y, 2), SURFACE_HEIGHT - h - 2);
-  return { x, y, w, h };
 }
 
 /**
@@ -3333,17 +3631,29 @@ export function openCardPopup(
   const actions = cardActions(duel, human, ctx);
   if (actions.length === 0) return null;
   const all: CardActionRow[] = [...actions, { label: 'Cancelar', action: { type: 'cancel' } }];
-  const box = cardPopupBox(anchor, all.length);
-  const rows: CardPopupRow[] = all.map((row, i) => ({
-    ...row,
-    rect: {
-      x: box.x + SS(CARD_POPUP_PAD_X),
-      y: box.y + SS(CARD_POPUP_PAD_Y) + i * SS(CARD_POPUP_ROW_H),
-      w: box.w - SS(CARD_POPUP_PAD_X) * 2,
-      h: SS(CARD_POPUP_ROW_H),
-    },
+  // PopupBubblePresenter.kt:58-87: una burbuja por acción apilada sobre el
+  // ancla. El layout puro trabaja en el marco 800x600; convertimos al lienzo.
+  const frameAnchor = { x: anchor.x / SC_X, y: anchor.y / SC_Y, w: anchor.w / SC_X, h: anchor.h / SC_Y };
+  const laidOut = bubbleLayout(
+    all.map((r) => ({ label: r.label, enabled: r.action.type !== 'cancel' })),
+    frameAnchor,
+  );
+  const toScreen = (r: { x: number; y: number; w: number; h: number }) => ({
+    x: SX(r.x), y: SY(r.y), w: SX(r.w), h: SY(r.h),
+  });
+  const bubbles: CardPopupBubble[] = laidOut.map((b) => ({
+    label: b.label, enabled: b.enabled, rect: toScreen(b.rect), chain: b.chain.map(toScreen),
   }));
-  return { box, rows };
+  const rows: CardPopupRow[] = all.map((row, i) => ({ ...row, rect: bubbles[i].rect }));
+  const xs = rows.map((r) => r.rect.x);
+  const ys = rows.map((r) => r.rect.y);
+  const left = Math.min(...xs), top = Math.min(...ys);
+  const box = {
+    x: left, y: top,
+    w: Math.max(...rows.map((r) => r.rect.x + r.rect.w)) - left,
+    h: Math.max(...rows.map((r) => r.rect.y + r.rect.h)) - top,
+  };
+  return { box, rows, bubbles };
 }
 
 /** Fila bajo el clic → su acción; fuera del popup → null (el llamador cierra). */
@@ -3356,49 +3666,663 @@ export function cardClickDecision(popup: CardPopupState | null, x: number, y: nu
 }
 
 /** Despacha la fila por el motor; un rechazo cierra el popup sin ruido extra. */
+/** DuelActivity.onIllegal: el motor rechaza la acción → unable.wav. */
+function rejectAction(ui: UI): void {
+  const human = ui.duelGame ?? ui.duel?.turnPlayer;
+  if (human !== null && human !== undefined) ui.audio.playClip('unable', gameKey(human));
+}
+
+/** Abre el selector de tributos del original para una magia ritual. */
+function openRitualPick(ui: UI, duel: DuelState, human: Game, spellId: number): void {
+  const p = duel.players.get(human);
+  const rule = findRitual(spellId);
+  if (!p || !rule) return;
+  const spellIndex = p.hand.findIndex((c) => c.id === spellId);
+  const monsterIndex = p.hand.findIndex((c, i) => i !== spellIndex && c.id === rule.monster);
+  if (spellIndex < 0 || monsterIndex < 0) return;
+  const candidates: RitualCandidate[] = [];
+  for (let z = 0; z < p.field.length; z++) {
+    const def = lookupCard(p.field[z].id);
+    candidates.push({ field: true, index: z, level: def?.level ?? 0, name: getCardName(p.field[z].id) });
+  }
+  for (let i = 0; i < p.hand.length; i++) {
+    if (i === monsterIndex || i === spellIndex) continue;
+    const def = lookupCard(p.hand[i].id);
+    if (def && !def.isSpell && !def.isTrap) {
+      candidates.push({ field: false, index: i, level: def.level ?? 0, name: getCardName(p.hand[i].id) });
+    }
+  }
+  ui.ritualPick = { spellId, spellIndex, level: rule.level, candidates, picked: [] };
+}
+
+/** Candidatos aún no elegidos (RitualPickPresenter.rows). */
+function ritualPickRows(rp: NonNullable<UI['ritualPick']>): RitualCandidate[] {
+  return rp.candidates.filter((c) =>
+    !rp.picked.some(([f, i]) => f === c.field && i === c.index));
+}
+
+/** Procesa un clic en el selector de tributos; devuelve true si lo consumió. */
+function handleRitualPickClick(ui: UI, x: number, y: number): boolean {
+  const rp = ui.ritualPick;
+  if (!rp) return false;
+  const rows = ritualPickRows(rp);
+  const box = ritualPickBox(rows.length);
+  if (!inRect(x, y, box.x, box.y, box.w, box.h)) {
+    ui.ritualPick = null; // clic fuera = cancelar (como el popup de Android)
+    return true;
+  }
+  const rh = SS(20);
+  for (let i = 0; i < rows.length; i++) {
+    const ry = box.y + SS(26) + i * rh;
+    if (inRect(x, y, box.x + SS(6), ry, box.w - SS(12), rh - SS(2))) {
+      const c = rows[i];
+      rp.picked.push([c.field, c.index]);
+      if (ritualPickTotal(rp.candidates, rp.picked) >= rp.level) confirmRitualPick(ui);
+      return true;
+    }
+  }
+  return true; // clic dentro del cuadro pero fuera de una fila: no hacer nada
+}
+
+/** Rect de la ventana del selector de tributos. */
+function ritualPickBox(rowCount: number): { x: number; y: number; w: number; h: number } {
+  const w = SX(480), h = SY(80 + rowCount * 20);
+  return { x: SX(280), y: SY(220 + (8 - Math.min(rowCount, 8)) * 10), w, h };
+}
+
+/** Dibuja el selector de tributos del original (Nivel gathered/level). */
+function drawRitualPick(ui: UI): void {
+  const rp = ui.ritualPick;
+  if (!rp) return;
+  const { ctx } = ui;
+  const rows = ritualPickRows(rp);
+  const box = ritualPickBox(rows.length);
+  const gathered = ritualPickTotal(rp.candidates, rp.picked);
+  drawRect(ctx, box.x, box.y, box.w, box.h, 'rgba(20,16,10,0.96)', true);
+  drawRect(ctx, box.x, box.y, box.w, box.h, '#d4af37', false, 3);
+  centerText(ctx, `Designa la carta que deseas como objetivo. (Nivel ${gathered}/${rp.level})`,
+    box.x + box.w / 2, box.y + SS(16), '#ffd700', SS(11), true);
+  const rh = SS(20);
+  for (let i = 0; i < rows.length; i++) {
+    const c = rows[i];
+    const ry = box.y + SS(24) + i * rh;
+    const where = c.field ? 'campo' : 'mano';
+    drawRect(ctx, box.x + SS(6), ry, box.w - SS(12), rh - SS(2), 'rgba(60,48,20,0.8)', true);
+    drawText(ctx, `${c.name} (Nv ${c.level}, ${where})`, box.x + SS(12), ry + rh - SS(6), '#ffe9a8', SS(11));
+  }
+}
+
+/** Cierra el selector y activa la ritual con la máscara de tributos elegida. */
+function confirmRitualPick(ui: UI): void {
+  const duel = ui.duel;
+  const rp = ui.ritualPick;
+  const human = ui.duelGame;
+  if (!duel || !rp || human === null) return;
+  const chosen: RitualCandidate[] = rp.candidates.filter((c) =>
+    rp.picked.some(([f, i]) => f === c.field && i === c.index));
+  const choice = ritualPickChoice(chosen);
+  ui.ritualPick = null;
+  activateHandSpell(duel, human, rp.spellId, choice);
+}
+
+/** Abre el selector de resurrección de Monster Reborn (RevivePresenter). */
+function openRevivePick(ui: UI, duel: DuelState, human: Game, cardId: number): void {
+  const p = duel.players.get(human);
+  const opp = otherPlayer(duel, human);
+  if (!p || !opp) return;
+  const targets: ReviveTarget[] = [];
+  for (const side of [0, 1]) {
+    const src = side === 0 ? p : opp;
+    src.grave.forEach((id, index) => {
+      const def = lookupCard(id);
+      if (def && !def.isSpell && !def.isTrap) {
+        targets.push({ index, side, id, name: getCardName(id) });
+      }
+    });
+  }
+  ui.revivePick = { cardId, targets, pending: null };
+}
+
+/** Rect de la ventana del selector de resurrección. */
+function revivePickBox(rowCount: number): { x: number; y: number; w: number; h: number } {
+  const w = SX(480), h = SY(70 + rowCount * 20);
+  return { x: SX(280), y: SY(230 + (8 - Math.min(rowCount, 8)) * 10), w, h };
+}
+
+/** Procesa un clic en el selector de resurrección; devuelve true si lo consumió. */
+function handleRevivePickClick(ui: UI, x: number, y: number): boolean {
+  const rp = ui.revivePick;
+  if (!rp) return false;
+  let labels: string[];
+  if (rp.pending) {
+    labels = ['Posición de ataque', 'Posición de defensa'];
+  } else {
+    labels = rp.targets.map((t) => `${t.name} (${t.side === 0 ? 'tuyo' : 'rival'})`);
+  }
+  const box = revivePickBox(labels.length);
+  if (!inRect(x, y, box.x, box.y, box.w, box.h)) {
+    ui.revivePick = null; // clic fuera = cancelar
+    return true;
+  }
+  const rh = SS(20);
+  for (let i = 0; i < labels.length; i++) {
+    const ry = box.y + SS(26) + i * rh;
+    if (inRect(x, y, box.x + SS(6), ry, box.w - SS(12), rh - SS(2))) {
+      if (rp.pending) {
+        const choice = reviveCode(rp.pending.index, rp.pending.side, i === 1);
+        const duel = ui.duel, human = ui.duelGame, cardId = rp.cardId;
+        ui.revivePick = null;
+        if (duel && human !== null) activateHandSpell(duel, human, cardId, choice);
+      } else {
+        const t = rp.targets[i];
+        rp.pending = { index: t.index, side: t.side };
+      }
+      return true;
+    }
+  }
+  return true; // dentro del cuadro, fuera de una fila
+}
+
+/** Dibuja el selector de resurrección del original. */
+function drawRevivePick(ui: UI): void {
+  const rp = ui.revivePick;
+  if (!rp) return;
+  const { ctx } = ui;
+  const labels = rp.pending
+    ? ['Posición de ataque', 'Posición de defensa']
+    : rp.targets.map((t) => `${t.name} (${t.side === 0 ? 'tuyo' : 'rival'})`);
+  const box = revivePickBox(labels.length);
+  drawRect(ctx, box.x, box.y, box.w, box.h, 'rgba(20,16,10,0.96)', true);
+  drawRect(ctx, box.x, box.y, box.w, box.h, '#d4af37', false, 3);
+  centerText(ctx, rp.pending ? DIALOG.position : DIALOG.reviveTarget,
+    box.x + box.w / 2, box.y + SS(16), '#ffd700', SS(11), true);
+  const rh = SS(20);
+  for (let i = 0; i < labels.length; i++) {
+    const ry = box.y + SS(24) + i * rh;
+    drawRect(ctx, box.x + SS(6), ry, box.w - SS(12), rh - SS(2), 'rgba(60,48,20,0.8)', true);
+    drawText(ctx, labels[i], box.x + SS(12), ry + rh - SS(6), '#ffe9a8', SS(11));
+  }
+}
+
+/** Abre el selector de monstruos propios a ofrecer (pickOfferedMonsters). */
+function openOfferPick(ui: UI, cardId: number, need: number): void {
+  ui.offerPick = { cardId, need, picked: [] };
+}
+
+/** Clic en el campo propio mientras se ofrecen monstruos; true si lo consumió. */
+function handleOfferPickClick(ui: UI, x: number, y: number): boolean {
+  const op = ui.offerPick;
+  if (!op) return false;
+  const duel = ui.duel, human = ui.duelGame;
+  if (!duel || human === null) { ui.offerPick = null; return true; }
+  const p = duel.players.get(human);
+  if (!p) { ui.offerPick = null; return true; }
+  for (let z = 0; z < p.field.length; z++) {
+    if (op.picked.includes(z)) continue;
+    const slot = zoneRect(0, z, true);
+    if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
+      op.picked.push(z);
+      if (op.picked.length >= op.need) {
+        const cardId = op.cardId, choice = offerChoice(op.picked);
+        ui.offerPick = null;
+        activateMonsterEffect(duel, human, cardId, choice);
+      }
+      return true;
+    }
+  }
+  ui.offerPick = null; // clic fuera = cancelar
+  return true;
+}
+
+/** Realce de las zonas elegidas y contador del selector de ofrendas. */
+function drawOfferPick(ui: UI): void {
+  const op = ui.offerPick;
+  if (!op) return;
+  const { ctx } = ui;
+  const human = ui.duelGame ?? 0;
+  const p = ui.duel?.players.get(human);
+  if (!p) return;
+  op.picked.forEach((z) => {
+    const slot = zoneRect(0, z, true);
+    drawRect(ctx, slot.x, slot.y, slot.w, slot.h, 'rgba(212,175,55,0.45)', false, 3);
+  });
+  drawRect(ctx, SX(300), SY(300), SX(400), SY(40), 'rgba(20,16,10,0.94)', true);
+  drawRect(ctx, SX(300), SY(300), SX(400), SY(40), '#d4af37', false, 3);
+  centerText(ctx, `Designa ${op.need} monstruo(s): ${op.picked.length}/${op.need}`,
+    SX(500), SY(324), '#ffd700', SS(14), true);
+}
+
+/** Clic en el campo propio para elegir el objetivo del boost; true si lo consumió. */
+function handleBoostPickClick(ui: UI, x: number, y: number): boolean {
+  const bp = ui.boostPick;
+  if (!bp) return false;
+  const duel = ui.duel, human = ui.duelGame;
+  if (!duel || human === null) { ui.boostPick = null; return true; }
+  const p = duel.players.get(human);
+  if (!p) { ui.boostPick = null; return true; }
+  for (let z = 0; z < p.field.length; z++) {
+    const slot = zoneRect(0, z, true);
+    if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
+      const cardId = bp.cardId;
+      ui.boostPick = null;
+      if (!activateSetTrap(duel, human, cardId, 1 + z)) rejectAction(ui);
+      return true;
+    }
+  }
+  return true; // clic fuera: mantiene el selector (la ventana sigue esperando)
+}
+
+/** Realce del objetivo del boost sobre el campo propio. */
+function drawBoostPick(ui: UI): void {
+  const bp = ui.boostPick;
+  if (!bp) return;
+  const { ctx } = ui;
+  const human = ui.duelGame ?? 0;
+  const p = ui.duel?.players.get(human);
+  if (!p) return;
+  for (let z = 0; z < p.field.length; z++) {
+    const slot = zoneRect(0, z, true);
+    drawRect(ctx, slot.x, slot.y, slot.w, slot.h, 'rgba(212,175,55,0.35)', false, 2);
+  }
+  drawRect(ctx, SX(300), SY(300), SX(400), SY(40), 'rgba(20,16,10,0.94)', true);
+  drawRect(ctx, SX(300), SY(300), SX(400), SY(40), '#d4af37', false, 3);
+  centerText(ctx, `Elige un monstruo para ${getCardName(bp.cardId)}`,
+    SX(500), SY(324), '#ffd700', SS(13), true);
+}
+
+/** Clic en el campo para Ataque dos puntas: propia, propia (distinta), rival. */
+function handleTwoProngedPickClick(ui: UI, x: number, y: number): boolean {
+  const tp = ui.twoProngedPick;
+  if (!tp) return false;
+  const duel = ui.duel, human = ui.duelGame;
+  if (!duel || human === null) { ui.twoProngedPick = null; return true; }
+  const me = duel.players.get(human);
+  const opp = [...duel.players.values()].find((p) => p.game !== human);
+  if (!me || !opp) { ui.twoProngedPick = null; return true; }
+  const side = tp.step === 2 ? opp : me;
+  for (let z = 0; z < side.field.length; z++) {
+    if (tp.step === 1 && z === tp.a) continue; // la segunda propia debe ser distinta
+    const slot = zoneRect(tp.step === 2 ? 1 : 0, z, true);
+    if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
+      if (tp.step === 0) { tp.a = z; tp.step = 1; }
+      else if (tp.step === 1) { tp.b = z; tp.step = 2; }
+      else {
+        const trapId = tp.trapId;
+        const choice = twoProngedChoice(tp.a, tp.b, z);
+        ui.twoProngedPick = null;
+        if (!activateSetTrap(duel, human, trapId, choice)) rejectAction(ui);
+      }
+      return true;
+    }
+  }
+  return true; // clic fuera: mantiene el selector (cancelable = false en el original)
+}
+
+/** Cartel del paso actual del selector de Ataque dos puntas. */
+function drawTwoProngedPick(ui: UI): void {
+  const tp = ui.twoProngedPick;
+  if (!tp) return;
+  const { ctx } = ui;
+  const human = ui.duelGame ?? 0;
+  const me = ui.duel?.players.get(human);
+  if (!me) return;
+  if (tp.step === 0 || tp.step === 1) {
+    for (let z = 0; z < me.field.length; z++) {
+      if (tp.step === 1 && z === tp.a) continue;
+      const slot = zoneRect(0, z, true);
+      drawRect(ctx, slot.x, slot.y, slot.w, slot.h, 'rgba(212,175,55,0.35)', false, 2);
+    }
+  } else {
+    const opp = [...(ui.duel?.players.values() ?? [])].find((p) => p.game !== human);
+    for (let z = 0; z < (opp?.field.length ?? 0); z++) {
+      const slot = zoneRect(1, z, true);
+      drawRect(ctx, slot.x, slot.y, slot.w, slot.h, 'rgba(212,175,55,0.35)', false, 2);
+    }
+  }
+  const label = twoProngedPrompt(tp.step);
+  drawRect(ctx, SX(280), SY(300), SX(440), SY(40), 'rgba(20,16,10,0.94)', true);
+  drawRect(ctx, SX(280), SY(300), SX(440), SY(40), '#d4af37', false, 3);
+  centerText(ctx, label, SX(500), SY(324), '#ffd700', SS(13), true);
+}
+
+/** Clic en el campo rival para el objetivo del trigger propio; true si lo consumió. */
+function handleSelfTargetClick(ui: UI, x: number, y: number): boolean {
+  const sp = ui.selfTargetPick;
+  if (!sp) return false;
+  const duel = ui.duel, human = ui.duelGame;
+  if (!duel || human === null) { ui.selfTargetPick = null; return true; }
+  const opp = [...duel.players.values()].find((p) => p.game !== human);
+  if (!opp) { ui.selfTargetPick = null; return true; }
+  for (let z = 0; z < opp.field.length; z++) {
+    if (!opp.field[z].faceUp) continue;
+    const slot = zoneRect(1, z, true);
+    if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
+      const cardId = sp.cardId, choice = selfTargetChoice(z);
+      ui.selfTargetPick = null;
+      if (!activateSelfTrigger(duel, human, choice)) rejectAction(ui);
+      return true;
+    }
+  }
+  return true; // clic fuera de los candidatos: mantiene la ventana
+}
+
+/** Realce de los monstruos rivales elegibles como objetivo del trigger. */
+function drawSelfTargetPick(ui: UI): void {
+  const sp = ui.selfTargetPick;
+  if (!sp) return;
+  const { ctx } = ui;
+  const human = ui.duelGame ?? 0;
+  const opp = [...(ui.duel?.players.values() ?? [])].find((p) => p.game !== human);
+  if (!opp) return;
+  for (let z = 0; z < opp.field.length; z++) {
+    if (!opp.field[z].faceUp) continue;
+    const slot = zoneRect(1, z, true);
+    drawRect(ctx, slot.x, slot.y, slot.w, slot.h, 'rgba(212,175,55,0.35)', false, 2);
+  }
+  drawRect(ctx, SX(300), SY(300), SX(400), SY(40), 'rgba(20,16,10,0.94)', true);
+  drawRect(ctx, SX(300), SY(300), SX(400), SY(40), '#d4af37', false, 3);
+  centerText(ctx, `Designa un monstruo rival para ${getCardName(sp.cardId)}`,
+    SX(500), SY(324), '#ffd700', SS(13), true);
+}
+
+/** Dibuja el panel del cementerio con miniaturas y nombres en orden del engine. */
+function drawGraveViewer(ui: UI): void {
+  const gv = ui.graveViewer;
+  if (!gv) return;
+  const { ctx } = ui;
+  const x = SX(250), y = SY(120), w = SX(300), h = SY(380);
+  drawRect(ctx, x, y, w, h, 'rgba(28,22,14,0.97)', true);
+  drawRect(ctx, x, y, w, h, '#d4af37', false, 3);
+  centerText(ctx, gv.title, x + w / 2, y + SS(24), '#ffd700', SS(15), true);
+  const game = ui.duelGame ?? Game.Yugi;
+  const rowH = SS(26);
+  const max = Math.min(gv.cards.length, Math.floor((h - SS(50)) / rowH));
+  for (let i = 0; i < max; i++) {
+    const id = gv.cards[i];
+    const ry = y + SS(34) + i * rowH;
+    const img = ensureCardImage(ui, game, id);
+    if (img) ctx.drawImage(img, x + SS(8), ry, SS(20), SS(22));
+    drawText(ctx, gv.rows[i], x + SS(34), ry + SS(17), '#ffe9a8', SS(11));
+  }
+  if (gv.cards.length > max) centerText(ctx, `+${gv.cards.length - max} más`, x + w / 2, y + h - SS(10), '#9aa7bd', SS(10));
+}
+
+/** Clic en el campo para la ventana de flip: cualquier monstruo, ambos lados. */
+function handleFlipPickClick(ui: UI, x: number, y: number): boolean {
+  const fp = ui.flipPick;
+  if (!fp) return false;
+  const duel = ui.duel, human = ui.duelGame;
+  if (!duel || human === null) { ui.flipPick = null; return true; }
+  for (const player of duel.players.values()) {
+    const side = player.game === human ? 0 : 1;
+    for (let z = 0; z < player.field.length; z++) {
+      const slot = zoneRect(side, z, true);
+      if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
+        const cardId = fp.cardId;
+        const choice = 1 + side * 5 + z;
+        ui.flipPick = null;
+        if (!chooseFlipTarget(duel, choice)) rejectAction(ui);
+        return true;
+      }
+    }
+  }
+  return true; // cancelable=false: no cerrar la ventana
+}
+
+/** Realce de los candidatos de la ventana de flip. */
+function drawFlipPick(ui: UI): void {
+  const fp = ui.flipPick;
+  if (!fp) return;
+  const { ctx } = ui;
+  for (const player of ui.duel?.players.values() ?? []) {
+    for (let z = 0; z < player.field.length; z++) {
+      const slot = zoneRect(player.game === (ui.duelGame ?? 0) ? 0 : 1, z, true);
+      drawRect(ctx, slot.x, slot.y, slot.w, slot.h, 'rgba(212,175,55,0.35)', false, 2);
+    }
+  }
+  drawRect(ctx, SX(300), SY(300), SX(400), SY(40), 'rgba(20,16,10,0.94)', true);
+  drawRect(ctx, SX(300), SY(300), SX(400), SY(40), '#d4af37', false, 3);
+  centerText(ctx, flipPrompt(fp.cardId), SX(500), SY(324), '#ffd700', SS(13), true);
+}
+
+/** Pasa de la confirmación al selector de zonas propias. */
+function openTributePick(ui: UI, cardId: number, kind: 'summon' | 'set', need: number): void {
+  ui.tributeConfirm = null;
+  ui.tributePick = { cardId, kind, need, picked: [] };
+}
+
+/** Responde al cuadro SÍ/NO de la invocación con tributos. */
+function handleTributeConfirmClick(ui: UI, x: number, y: number): boolean {
+  const tc = ui.tributeConfirm;
+  if (!tc) return false;
+  if (inRect(x, y, SX(314), SY(440), SS(75), SS(19))) {
+    openTributePick(ui, tc.cardId, 'summon', tc.need);
+    return true;
+  }
+  if (inRect(x, y, SX(409), SY(440), SS(77), SS(19))) {
+    ui.tributeConfirm = null; // NO: cancelar sin invocar
+    return true;
+  }
+  return true;
+}
+
+/** Clic en una zona propia para ofrecerla como tributo. */
+function handleTributePickClick(ui: UI, x: number, y: number): boolean {
+  const tp = ui.tributePick;
+  if (!tp) return false;
+  const duel = ui.duel, human = ui.duelGame;
+  if (!duel || human === null) { ui.tributePick = null; return true; }
+  const p = duel.players.get(human);
+  if (!p) { ui.tributePick = null; return true; }
+  for (let z = 0; z < p.field.length; z++) {
+    if (tp.picked.includes(z)) continue;
+    const slot = zoneRect(0, z, true);
+    if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
+      tp.picked.push(z);
+      if (tp.picked.length >= tp.need) {
+        const cardId = tp.cardId, kind = tp.kind, picked = tp.picked;
+        ui.tributePick = null;
+        const ok = kind === 'summon'
+          ? normalSummon(duel, human, cardId, 'attack', picked)
+          : setMonster(duel, human, cardId, picked);
+        if (!ok) rejectAction(ui);
+      }
+      return true;
+    }
+  }
+  return true; // clic fuera: no cancelar (el original permite re-tap)
+}
+
+/** Dibuja la confirmación o el contador de tributos con realce de zonas. */
+function drawTributeFlow(ui: UI): void {
+  const { ctx } = ui;
+  const tc = ui.tributeConfirm;
+  if (tc) {
+    drawRect(ctx, SX(240), SY(300), SX(320), SY(160), 'rgba(20,16,10,0.96)', true);
+    drawRect(ctx, SX(240), SY(300), SX(320), SY(160), '#d4af37', false, 3);
+    centerText(ctx, tributePrompt(tc.need), SX(400), SY(350), '#ffd700', SS(13), true);
+    centerText(ctx, getCardName(tc.cardId), SX(400), SY(390), '#eee', SS(12), true);
+    centerText(ctx, 'SÍ', SX(351), SY(449), '#7f8', SS(16), true);
+    centerText(ctx, 'NO', SX(447), SY(449), '#f88', SS(16), true);
+    return;
+  }
+  const tp = ui.tributePick;
+  if (!tp) return;
+  const human = ui.duelGame ?? 0;
+  const p = ui.duel?.players.get(human);
+  if (!p) return;
+  tp.picked.forEach((z) => {
+    const slot = zoneRect(0, z, true);
+    drawRect(ctx, slot.x, slot.y, slot.w, slot.h, 'rgba(212,175,55,0.45)', false, 3);
+  });
+  drawRect(ctx, SX(300), SY(300), SX(400), SY(40), 'rgba(20,16,10,0.94)', true);
+  drawRect(ctx, SX(300), SY(300), SX(400), SY(40), '#d4af37', false, 3);
+  centerText(ctx, `Tributos: ${tp.picked.length}/${tp.need}`, SX(500), SY(324), '#ffd700', SS(14), true);
+}
+
+/** Clic en mano/campo propios para alternar materiales de fusión. */
+function handleFusionPickClick(ui: UI, x: number, y: number): boolean {
+  const fp = ui.fusionPick;
+  if (!fp) return false;
+  const duel = ui.duel, human = ui.duelGame;
+  if (!duel || human === null) { ui.fusionPick = null; return true; }
+  const me = duel.players.get(human);
+  if (!me) { ui.fusionPick = null; return true; }
+  if (fp.confirm) {
+    if (inRect(x, y, SX(314), SY(440), SS(75), SS(19))) {
+      const resultId = fp.resultId, chosen = fp.chosen;
+      ui.fusionPick = null;
+      if (!fusionSummon(duel, human, resultId, chosen)) rejectAction(ui);
+    } else if (inRect(x, y, SX(409), SY(440), SS(77), SS(19))) {
+      ui.fusionPick = null; // Cancelar
+    }
+    return true;
+  }
+  for (let i = 0; i < me.hand.length; i++) {
+    const r = handRect(i, me.hand.length);
+    if (inRect(x, y, r.x, r.y, r.w, r.h)) {
+      fp.chosen = toggleFusionPick(fp.chosen, { fromField: false, index: i }, fp.need);
+      if (fusionPickReady(fp.chosen, fp.need)) fp.confirm = true;
+      return true;
+    }
+  }
+  for (let z = 0; z < me.field.length; z++) {
+    const slot = zoneRect(0, z, true);
+    if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
+      fp.chosen = toggleFusionPick(fp.chosen, { fromField: true, index: z }, fp.need);
+      if (fusionPickReady(fp.chosen, fp.need)) fp.confirm = true;
+      return true;
+    }
+  }
+  return true;
+}
+
+/** Dibuja el prompt de materiales y el resaltado de las cartas elegidas. */
+function drawFusionPick(ui: UI): void {
+  const fp = ui.fusionPick;
+  if (!fp) return;
+  const { ctx } = ui;
+  const human = ui.duelGame ?? 0;
+  const p = ui.duel?.players.get(human);
+  if (!p) return;
+  for (const ref of fp.chosen) {
+    const r = ref.fromField ? zoneRect(0, ref.index, true) : handRect(ref.index, p.hand.length);
+    drawRect(ctx, r.x, r.y, r.w, r.h, 'rgba(212,175,55,0.45)', false, 3);
+  }
+  drawRect(ctx, SX(230), SY(230), SX(540), SY(160), 'rgba(20,16,10,0.97)', true);
+  drawRect(ctx, SX(230), SY(230), SX(540), SY(160), '#d4af37', false, 3);
+  ctx.fillStyle = '#ffd700';
+  wrapText(ctx, DIALOG.fusionMaterials, SX(250), SY(260), SX(500), SS(14));
+  centerText(ctx, `${getCardName(fp.resultId)} — ${fusionPickHint(fp.need, fp.chosen.length)}`,
+    SX(500), SY(320), '#eee', SS(12), true);
+  if (fp.confirm) {
+    centerText(ctx, 'Fusionar', SX(351), SY(449), '#7f8', SS(16), true);
+    centerText(ctx, 'Cancelar', SX(447), SY(449), '#f88', SS(16), true);
+  }
+}
+
 function applyCardAction(ui: UI, action: CardAction): void {
   const duel = ui.duel;
   const human = ui.duelGame;
   ui.cardPopup = null;
   ui.selectedCardId = null;
   if (!duel || human === null || duelResult(duel) !== 'ongoing') return;
+  let ok = true;
   switch (action.type) {
     case 'cancel': break;
-    case 'summon': normalSummon(duel, human, action.cardId); break; // auto-tributo: zonas primeras (duel.ts:342-345)
-    case 'setMonster': setMonster(duel, human, action.cardId); break; // ídem
-    case 'activate': activateHandSpell(duel, human, action.cardId, 0); break; // choice 0 = equip primero / ritual auto
-    case 'activateAt': activateHandSpell(duel, human, action.cardId, action.choice); break; // target elegido (filtros +8)
-    case 'setST': setSpellTrap(duel, human, action.cardId); break;
-    case 'effect': activateMonsterEffect(duel, human, action.cardId, 0); break;
-    case 'effectAt': activateMonsterEffect(duel, human, action.cardId, action.choice); break;
-    case 'changePos': changeBattlePosition(duel, human, action.cardId); break;
-    case 'changePosAt': changeBattlePosition(duel, human, action.cardId, action.choice); break; // flip target elegido
-    case 'activateSet': activateContinuousTrap(duel, human, action.cardId); break;
-    case 'fusion': fusionSummon(duel, human, action.resultId, action.materials); break; // materiales del motor (S21.5)
+    case 'summon': {
+      // DuelActivity.onSummonClicked: ikenie + confirmación SÍ/NO antes de
+      // pasar a elegir los tributos. Set NO confirma (onSetMonsterClicked).
+      const def = lookupCard(action.cardId);
+      const need = def && !def.isSpell && !def.isTrap ? tributesFor(def.level) : 0;
+      if (need > 0) {
+        ui.audio.playClip('ikenie', gameKey(human));
+        ui.tributeConfirm = { cardId: action.cardId, need };
+        ok = true; break;
+      }
+      ok = normalSummon(duel, human, action.cardId); break;
+    }
+    case 'setMonster': {
+      const def = lookupCard(action.cardId);
+      const need = def && !def.isSpell && !def.isTrap ? tributesFor(def.level) : 0;
+      if (need > 0) {
+        ui.audio.playClip('ikenie', gameKey(human));
+        openTributePick(ui, action.cardId, 'set', need);
+        ok = true; break;
+      }
+      ok = setMonster(duel, human, action.cardId); break;
+    }
+    case 'activate': {
+      // Ritual: el original deja elegir los tributos (RitualPickPresenter).
+      if (findRitual(action.cardId)) { openRitualPick(ui, duel, human, action.cardId); ok = true; break; }
+      // Monster Reborn: el original pregunta objetivo (ambos cementerios) y posición.
+      if (action.cardId === kMonsterRebornId) { openRevivePick(ui, duel, human, action.cardId); ok = true; break; }
+      ok = activateHandSpell(duel, human, action.cardId, 0); break; // choice 0 = equip primero
+    }
+    case 'activateAt': ok = activateHandSpell(duel, human, action.cardId, action.choice); break; // target elegido (filtros +8)
+    case 'setST': ok = setSpellTrap(duel, human, action.cardId); break;
+    case 'effect': {
+      // El original deja designar qué monstruos propios se ofrecen
+      // (pickOfferedMonsters): choice = 1 + máscara de zonas.
+      const fxDef = effectTable.find(action.cardId);
+      const offer = fxDef?.ops.find((o) => o.kind === OpKind.OfferOwnMonsters);
+      if (offer && offer.param > 0) { openOfferPick(ui, action.cardId, offer.param); ok = true; break; }
+      ok = activateMonsterEffect(duel, human, action.cardId, 0); break;
+    }
+    case 'effectAt': ok = activateMonsterEffect(duel, human, action.cardId, action.choice); break;
+    case 'changePos': ok = changeBattlePosition(duel, human, action.cardId); break;
+    case 'changePosAt': ok = changeBattlePosition(duel, human, action.cardId, action.choice); break; // flip target elegido
+    case 'activateSet': ok = activateContinuousTrap(duel, human, action.cardId); break;
+    case 'fusion': {
+      // El original pre-rellena con la sugerencia del motor pero deja elegir
+      // las copias físicas (mano/campo) y confirma "Fusionar"/"Cancelar".
+      ui.fusionPick = { resultId: action.resultId, need: action.materials.length, chosen: action.materials.map((m) => ({ ...m })), confirm: false };
+      ok = true; break;
+    }
   }
+  if (!ok) rejectAction(ui);
 }
 
 /** Dibujo del popup: backdrop del prompt T30 + filas Activar/Set/Cancelar. */
 function drawCardPopup(ui: UI, popup: CardPopupState): void {
   const { ctx } = ui;
-  const b = popup.box;
-  drawRect(ctx, b.x, b.y, b.w, b.h, 'rgba(20,16,10,0.94)', true);
-  drawRect(ctx, b.x, b.y, b.w, b.h, '#d4af37', false, 3);
-  for (const row of popup.rows) {
-    const cancel = row.action.type === 'cancel';
-    const size = SS(12);
-    // Truncado al ancho de fila (nombres de fusión largos).
-    ctx.font = `${cancel ? '' : 'bold '}${size}px monospace`;
-    let text = row.label;
-    while (text.length > 1 && ctx.measureText(`${text}…`).width > row.rect.w - SS(4)) {
+  if (popup.rows.some((r) => r.action.type === 'fusion')) {
+    ctx.save();
+    ctx.fillStyle = '#ffd700';
+    ctx.font = `bold ${SS(12)}px serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(DIALOG.fusionTarget, popup.box.x + popup.box.w / 2, popup.box.y - SS(10));
+    ctx.restore();
+  }
+  // Burbujas de cómic (PopupBubblePresenter / DuelView.kt:918-952): elipse
+  // blanca con borde negro, texto negro en negrita y cadena de óvalos
+  // descendente hacia la carta. Se dibuja la cadena primero (detrás).
+  for (const bubble of popup.bubbles) {
+    ctx.save();
+    ctx.fillStyle = '#fff';
+    ctx.strokeStyle = '#111';
+    ctx.lineWidth = 1;
+    for (const o of bubble.chain) {
+      ctx.beginPath();
+      ctx.ellipse(o.x + o.w / 2, o.y + o.h / 2, o.w / 2, o.h / 2, 0, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+    }
+    const r = bubble.rect;
+    ctx.beginPath();
+    ctx.ellipse(r.x + r.w / 2, r.y + r.h / 2, r.w / 2, r.h / 2, 0, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = bubble.enabled ? '#000' : '#666';
+    ctx.font = `bold ${SS(13)}px serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    let text = bubble.label;
+    while (text.length > 1 && ctx.measureText(`${text}…`).width > r.w - SS(8)) {
       text = text.slice(0, -1);
     }
-    if (text !== row.label) text = `${text}…`;
-    centerText(
-      ctx, text,
-      row.rect.x + row.rect.w / 2, row.rect.y + row.rect.h / 2 + SS(4),
-      cancel ? '#f66' : '#ffd700', size, !cancel,
-    );
+    if (text !== bubble.label) text = `${text}…`;
+    ctx.fillText(text, r.x + r.w / 2, r.y + r.h / 2);
+    ctx.restore();
   }
 }
 
@@ -3420,6 +4344,136 @@ export function dealLandedTotal(ui: UI, duel: DuelState, now: number): number {
   const own = Math.min(me?.hand.length ?? 0, 12);
   const d = dealView(ui, now, rival, own);
   return d ? Math.min(d.oppLanded + d.ownLanded, rival + own) : rival + own;
+}
+
+/** Sale del duelo al menú (el original lo hace solo al terminar la secuencia). */
+function leaveDuelToMenu(ui: UI): void {
+  ui.screen = ui.menuGame !== null ? 'menu' : 'select';
+  ui.duel = null;
+  ui.duelGame = null;
+  ui.selectedCardId = null;
+  ui.cardPopup = null;
+  ui.ritualPick = null;
+  ui.revivePick = null;
+  ui.offerPick = null;
+  ui.boostPick = null;
+  ui.twoProngedPick = null;
+  ui.selfTargetPick = null;
+  ui.flipPick = null;
+  ui.tributeConfirm = null;
+  ui.tributePick = null;
+  ui.fusionPick = null;
+  ui.graveViewer = null;
+  ui.victory = null;
+  ui.summonPromptFor = null;
+  ui.summonPromptDoneFor = null;
+}
+
+/** Dibuja la secuencia de fin de duelo con el arte nativo del original. */
+function drawVictorySequence(ui: UI, result: Game | 'draw' | 'ongoing', vf: { phase: VictoryPhase; progress: number }): void {
+  const { ctx } = ui;
+  const game = ui.duelGame ?? Game.Yugi;
+  const winner = result === 'draw' ? -1 : result === game ? 0 : 1;
+  const prefix = winner === 0 ? 'win' : winner === 1 ? 'lose' : 'draw';
+  // DuelActivity.startVictorySequence: el lettering es duel/effect/duel_*_s,
+  // NO el bust_up/win/*03s (ese es el cartel sobre la pantalla de victoria).
+  const lettering = getImage(ui, game, `fx/effect/duel_${prefix}_s.png`);
+  const background = getImage(ui, game, `fx/bust_up/win/${prefix}04_.png`);
+  const P = VictoryPhase;
+  if (vf.phase === P.LETTERING) {
+    // DuelActivity: victoryBg GONE y victoryDim = 0x59000000 sobre el campo;
+    // el lettering queda a plena luz y la pared no aparece hasta el WIPE.
+    ctx.fillStyle = 'rgba(0,0,0,0.349)';
+    ctx.fillRect(0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
+    if (lettering) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, vf.progress * 4);
+      ctx.drawImage(lettering, SX(400 - lettering.width / 2), SY(300 - lettering.height / 2),
+        SX(lettering.width), SY(lettering.height));
+      ctx.restore();
+    }
+  } else if (vf.phase === P.REPLAY) {
+    ctx.fillStyle = 'rgba(0,0,0,0.349)';
+    ctx.fillRect(0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
+  } else if (vf.phase === P.VANISH) {
+    ctx.fillStyle = `rgba(0,0,0,${vf.progress.toFixed(3)})`;
+    ctx.fillRect(0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
+  } else if (vf.phase === P.PRIZE) {
+    // Du get/you_get_s1 + carta de recompensa con flip a mitad de fase
+    // (DuelActivity.showPrize: flip = 1-|2p-1|, NUEVO desde p>=0.45).
+    const caption = getImage(ui, game, 'fx/get/you_get_s1.png');
+    if (caption) ctx.drawImage(caption, SX(134), SY(140), SX(532), SY(77));
+    const reward = ui.inspectedId;
+    const art = reward !== null && reward !== undefined ? getCardArtAsset(game, reward) : null;
+    const card = art ? getImage(ui, art.game, `cards/${art.art}.png`) : null;
+    if (card) {
+      const flip = Math.max(0.05, vf.phase === P.PRIZE
+        ? Math.abs(vf.progress < 0.5 ? 1 - vf.progress * 2 : (vf.progress - 0.5) * 2) : 1);
+      ctx.save();
+      ctx.translate(SX(400), SY(400));
+      ctx.scale(flip, 1);
+      ctx.drawImage(card, -SX(99), -SY(144), SX(198), SY(288));
+      ctx.restore();
+    }
+    if (vf.progress >= 0.45) {
+      const nuevo = getImage(ui, game, 'fx/get/card_new_s.png');
+      if (nuevo) ctx.drawImage(nuevo, SX(329), SY(379), SX(139), SY(45));
+    }
+  } else if (vf.phase >= P.BURST && vf.phase <= P.VICTORY) {
+    if (background) ctx.drawImage(background, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
+    if (vf.phase === P.WIPE) {
+      // VictoryWipeView: barras negras de 16px que crecen de arriba abajo,
+      // con stagger progresivo por fila (no columnas alternas).
+      const count = VictoryFxTimeline.slatCount();
+      const pitch = VictoryFxTimeline.SLAT_PITCH;
+      const stag = VictoryFxTimeline.SLAT_STAGGER;
+      ctx.fillStyle = '#000';
+      for (let i = 0; i < count; i++) {
+        const start = (i / count) * stag;
+        const local = Math.max(0, Math.min(1, (vf.progress - start) / (1 - stag)));
+        if (local <= 0) continue;
+        ctx.fillRect(0, SY(i * pitch), SURFACE_WIDTH, SY(pitch * local));
+      }
+    }
+    if (vf.phase === P.VICTORY) {
+      // DuelActivity añade las capas en orden `bust_up/win.txt`: fondo,
+      // busto, ojos, cartel 03s, globo y boca (el fondo ya va dibujado).
+      const bust = getImage(ui, game, 'fx/bust_up/win/win00_.png');
+      if (bust) ctx.drawImage(bust, 0, 0, SX(504), SY(600));
+      const eyes = getImage(ui, game, 'fx/bust_up/win/win_e_1.png');
+      if (eyes) ctx.drawImage(eyes, SX(220), SY(180), SX(108), SY(40));
+      // VictoryArt.letter: RGBA a pantalla completa (alpha <= 105), NO el
+      // lettering de transición duel_*_s.
+      const letter = getImage(ui, game, `fx/bust_up/win/${prefix}03s.png`);
+      if (letter) ctx.drawImage(letter, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
+      // Línea del CPU en (346,35) a tamaño nativo 417x224; en empate
+      // draw_f00 no siempre está y el original cae a draw_f02.
+      const bubble = getImage(ui, game, `fx/${victoryBubble(winner, ui.replaySeed % 3)}`)
+        ?? (winner === -1 ? getImage(ui, game, 'fx/bust_up/win/draw_f02_s.png') : null);
+      if (bubble) ctx.drawImage(bubble, SX(346), SY(35), SX(417), SY(224));
+      // victoryMouthArt: 0 = sin boca, 1 = win_m_0, 2 = win_m_1.
+      const mouth = VictoryFxTimeline.mouthState(vf.progress * VictoryFxTimeline.VICTORY_MS);
+      if (mouth > 0) {
+        const frame = getImage(ui, game, `fx/bust_up/win/win_m_${mouth - 1}.png`);
+        if (frame) ctx.drawImage(frame, SX(256), SY(232), SX(24), SY(24));
+      }
+    }
+  }
+}
+
+/** Prompt SÍ/NO de guardado de replay: arte del original (w_replay_q). */
+function drawReplayPrompt(ui: UI): void {
+  const { ctx } = ui;
+  const game = ui.duelGame ?? Game.Yugi;
+  const art = getImage(ui, game, 'fx/replay/replay_s/w_replay_q.png');
+  if (art) {
+    ctx.drawImage(art, SX(207), SY(384), SX(386), SY(88));
+    return;
+  }
+  // Fallback si falta el arte (mismo layout que DuelActivity).
+  drawRect(ctx, SX(207), SY(384), SX(386), SY(88), 'rgba(10,6,2,0.92)', true);
+  drawRect(ctx, SX(207), SY(384), SX(386), SY(88), '#d4af37', false, 3);
+  centerText(ctx, '¿Guardar replay?', SX(400), SY(410), '#ffd700', SS(14), true);
 }
 
 function renderDuel(ui: UI, duel: DuelState): void {
@@ -3535,6 +4589,21 @@ function renderDuel(ui: UI, duel: DuelState): void {
       // Face-down monsters show ATK/DEF to their owner only (zone flags in the exe).
       const withStats = row.monsterRow && (card.faceUp || row.player === 0);
       drawMiniCard(ui, ownerGame, card.id, slot, card.faceUp, rotated, selected, row.monsterRow ? withStats : card.faceUp);
+      // affect.txt: las S/T boca arriba de tipo Equip/Continuous/Field
+      // muestran un icono que late con la tabla coseno del original.
+      if (!row.monsterRow && card.faceUp) {
+        const def = lookupCardLocal(card.id);
+        const icon = def ? affectIcon(def.subtype) : null;
+        if (icon) {
+          const img = fxImage(ui, ownerGame, icon);
+          if (img) {
+            ctx.save();
+            ctx.globalAlpha = affectAlpha(performance.now());
+            ctx.drawImage(img, slot.x + slot.w / 2 - SS(25), slot.y + slot.h / 2 - SS(25), SS(50), SS(50));
+            ctx.restore();
+          }
+        }
+      }
       if (withStats) {
         // T34: stats efectivos en campo (base + terreno + equip + temp),
         // vía el accessor compartido con el motor — no el catálogo crudo.
@@ -3595,6 +4664,23 @@ function renderDuel(ui: UI, duel: DuelState): void {
   if (ui.cardPopup && !duel.window && duelResult(duel) === 'ongoing') {
     drawCardPopup(ui, ui.cardPopup);
   }
+  if (ui.graveViewer && duelResult(duel) === 'ongoing') {
+    drawGraveViewer(ui);
+  }
+  if ((ui.tributeConfirm || ui.tributePick) && duelResult(duel) === 'ongoing') {
+    drawTributeFlow(ui);
+  }
+  if (ui.fusionPick && duelResult(duel) === 'ongoing') drawFusionPick(ui);
+  // Selector de tributos de ritual (RitualPickPresenter), sobre el popup.
+  if (ui.ritualPick && !duel.window && duelResult(duel) === 'ongoing') {
+    drawRitualPick(ui);
+  }
+  if (ui.revivePick && !duel.window && duelResult(duel) === 'ongoing') {
+    drawRevivePick(ui);
+  }
+  if (ui.offerPick && !duel.window && duelResult(duel) === 'ongoing') {
+    drawOfferPick(ui);
+  }
 
   // Coin toss effect (the exe's coin effect), above the field and under the result message.
   drawCoin(ui, ui.duelGame ?? duel.turnPlayer);
@@ -3613,12 +4699,44 @@ function renderDuel(ui: UI, duel: DuelState): void {
   // de resultado. Las líneas "window open/activate/decline" ya las escribe el
   // motor en duel.log (T23): este prompt no duplica el registro.
   if (duelResult(duel) === 'ongoing' && duel.window && ui.duelGame !== null && duel.window.owner === ui.duelGame) {
+    const w = duel.window;
+    // DuelActivity.showWindowPopup: la ventana de invocación pregunta SÍ/NO
+    // una sola vez antes de mostrar la lista de trampas.
+    if (w.kind === 'summon' && ui.duelGame !== null && ui.summonPromptFor !== duel.window
+        && ui.summonPromptDoneFor !== duel.window) {
+      ui.summonPromptFor = duel.window;
+    }
+    if (!w) ui.summonPromptDoneFor = null;
     drawWindowPrompt(ui, duel, ui.duelGame);
+    if (ui.boostPick) drawBoostPick(ui);
+    if (ui.twoProngedPick) drawTwoProngedPick(ui);
+    if (ui.selfTargetPick) drawSelfTargetPick(ui);
   }
+  // La ventana de flip pertenece al dueño del monstruo volteado (aquí el rival),
+  // así que su selector se dibuja aunque no se muestre el prompt del humano.
+  if (ui.flipPick && duelResult(duel) === 'ongoing') drawFlipPick(ui);
 
-  // Resultado.
+  // Secuencia de victoria del original: LETTERING 4.67s → REPLAY (espera
+  // SÍ/NO) → BURST/PRIZE/WIPE/VICTORY/VANISH. Armada al terminar el duelo.
   const result = duelResult(duel);
   if (result !== 'ongoing') {
+    const now = performance.now();
+    if (!ui.victory) ui.victory = { startAt: now, replayAt: null, answered: false };
+    const vf = victoryFrame(
+      ui.victory.answered && ui.victory.replayAt !== null
+        ? now - ui.victory.replayAt
+        : now - ui.victory.startAt,
+      ui.victory.answered,
+    );
+    drawVictorySequence(ui, result, vf);
+    if (vf.phase === VictoryPhase.REPLAY) drawReplayPrompt(ui);
+    // El original regresa al menú solo al terminar (fase DONE), sin prompt.
+    if (vf.phase === VictoryPhase.DONE) leaveDuelToMenu(ui);
+  }
+
+  // Resultado (texto accesible) — se oculta mientras corre la secuencia nativa.
+  const victoryRunning = result !== 'ongoing' && ui.victory !== null;
+  if (result !== 'ongoing' && !victoryRunning) {
     const winner = result === 'draw' ? 'EMPATE' : result === playerGame ? '¡GANÁS!' : 'PIERDES';
     drawRect(ctx, SX(200), SY(200), SX(400), SY(200), 'rgba(26,26,58,0.95)', true);
     drawRect(ctx, SX(200), SY(200), SX(400), SY(200), '#d4af37', false, 3);
@@ -3642,6 +4760,25 @@ function renderDuel(ui: UI, duel: DuelState): void {
       const h = period * k;
       if (h <= 0) break;
       ctx.fillRect(0, SY(vy), SURFACE_WIDTH, SY(h));
+    }
+  }
+  // Beat "COMENZAR DUELO" (DuelStartOverlay): oscurece y muestra el lettering
+  // con zoom 1.4→1.0 tras el blinds, medido desde el mismo blindsAt.
+  if (ui.blindsAt > 0 && blindsMs < 2650) {
+    const dim = duelStartDim(blindsMs);
+    if (dim > 0) {
+      ctx.fillStyle = `rgba(0,0,0,${dim.toFixed(3)})`;
+      ctx.fillRect(0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
+    }
+    const alpha = duelStartAlpha(blindsMs);
+    const lettering = getImage(ui, playerGame, 'fx/effect/duel_start_s.png');
+    if (alpha > 0 && lettering) {
+      const scale = duelStartScale(blindsMs);
+      const w = SS(486) * scale, h = SS(115) * scale;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(lettering, SX(400) - w / 2, SY(300) - h / 2, w, h);
+      ctx.restore();
     }
   }
   drawDuelCursor(ui, duel);
@@ -3816,6 +4953,29 @@ const SOON_TEXT: Record<string, string> = {
 };
 
 export function handleClick(ui: UI, x: number, y: number): void {
+  // Prompt de replay de la secuencia de victoria (fase REPLAY del original).
+  if (ui.screen === 'duel' && ui.victory && !ui.victory.answered
+      && performance.now() - ui.victory.startAt >= VictoryFxTimeline.LETTERING_MS) {
+    if (inRect(x, y, SX(314), SY(440), SS(75), SS(19))) {
+      ui.victory.answered = true;
+      ui.victory.replayAt = performance.now();
+      if (ui.duel && ui.duelGame !== null) {
+        // SÍ: el original abre una ventana para escribir el nombre del replay.
+        const typed = typeof prompt === 'function' ? prompt('Nombre del replay:', '') : '';
+        if (typed !== null && typed.trim() !== '') {
+          saveNamedReplay(ui, typed.trim());
+        }
+        ui.replayAutoSaved = true; // ya se guardó (o se canceló) por esta respuesta
+      }
+      return;
+    }
+    if (inRect(x, y, SX(409), SY(440), SS(77), SS(19))) {
+      ui.victory.answered = true;
+      ui.victory.replayAt = performance.now();
+      ui.replayAutoSaved = true; // NO guardar
+      return;
+    }
+  }
   if (ui.screen === 'start') {
     advanceStartLine(ui);
     return;
@@ -3950,9 +5110,22 @@ export function handleClick(ui: UI, x: number, y: number): void {
   }
 
   if (ui.screen === 'collection') {
+    if (ui.collBig !== null) {
+      ui.collBig = null; // cualquier clic cierra la vista ampliada
+      return;
+    }
     const all = allCards();
     const perPage = 12;
     const pages = Math.max(1, Math.ceil(all.length / perPage));
+    const pageCards = all.slice(ui.collPage * perPage, ui.collPage * perPage + perPage);
+    for (let i = 0; i < pageCards.length; i++) {
+      const col = i % 2, row = Math.floor(i / 2);
+      const rx = SX(84 + col * 330), ry = SY(100 + row * 72);
+      if (inRect(x, y, rx, ry, SS(36), SS(52))) {
+        ui.collBig = pageCards[i].id;
+        return;
+      }
+    }
     if (inRect(x, y, SX(200), SY(532), SS(110), SS(38))) {
       ui.collPage = Math.max(0, ui.collPage - 1);
       return;
@@ -4036,12 +5209,44 @@ export function handleClick(ui: UI, x: number, y: number): void {
 
   // T30: con una ventana abierta el clic va al prompt (activar/declinar) y
   // nunca ejecuta acciones normales ni cambia selección.
+  // Selector de objetivo del boost: va ANTES del prompt T30 (la ventana sigue abierta).
+  if (ui.boostPick && handleBoostPickClick(ui, x, y)) return;
+  if (ui.twoProngedPick && handleTwoProngedPickClick(ui, x, y)) return;
+  if (ui.selfTargetPick && handleSelfTargetClick(ui, x, y)) return;
+  if (ui.flipPick && handleFlipPickClick(ui, x, y)) return;
+  if (ui.tributeConfirm && handleTributeConfirmClick(ui, x, y)) return;
+  if (ui.tributePick && handleTributePickClick(ui, x, y)) return;
+  if (ui.fusionPick && handleFusionPickClick(ui, x, y)) return;
+  // Visor de cementerio: clic en la pila propia o del rival abre el panel.
+  if (ui.graveViewer) { ui.graveViewer = null; return; }
+  const gyOwn = { x: SX(PILE_MY_GY.x), y: SY(PILE_MY_GY.y), w: SX(PILE_CHASSIS_W), h: SY(PILE_CHASSIS_H) };
+  const gyOpp = { x: SX(PILE_OPP_GY.x), y: SY(PILE_OPP_GY.y), w: SX(PILE_CHASSIS_W), h: SY(PILE_CHASSIS_H) };
+  const gyMe = duel.players.get(ui.duelGame ?? duel.turnPlayer);
+  const gyOppPlayer = [...duel.players.values()].find((p) => p !== gyMe);
+  const nameOf = (id: number) => (lookupCard(id) ? getCardName(id) : null);
+  if (gyMe && inRect(x, y, gyOwn.x, gyOwn.y, gyOwn.w, gyOwn.h)) {
+    ui.graveViewer = gravePanel(gyMe.grave, nameOf, true);
+    return;
+  }
+  if (gyOppPlayer && inRect(x, y, gyOpp.x, gyOpp.y, gyOpp.w, gyOpp.h)) {
+    ui.graveViewer = gravePanel(gyOppPlayer.grave, nameOf, false);
+    return;
+  }
+  if (ui.summonPromptFor && handleSummonPromptClick(ui, x, y)) return;
   const windowDecision = windowClickDecision(duel, ui.duelGame, x, y);
   if (windowDecision !== null) {
     ui.cardPopup = null; // T30 manda: el popup de carta se descarta
     applyWindowDecision(ui, windowDecision);
     return;
   }
+
+  // Selector de tributos de ritual (RitualPickPresenter): cada fila agrega un
+  // tributo; al llegar al nivel se activa. Clic fuera cancela.
+  if (ui.ritualPick && handleRitualPickClick(ui, x, y)) return;
+  // Selector de resurrección de Monster Reborn (RevivePresenter).
+  if (ui.revivePick && handleRevivePickClick(ui, x, y)) return;
+  // Selector de ofrendas: clic en zonas propias hasta completar el coste.
+  if (ui.offerPick && handleOfferPickClick(ui, x, y)) return;
 
   // T38: popup de acciones de carta abierto: una fila decide; un clic fuera
   // lo cierra y la entrada sigue normal (DuelActivity dismissPopup + re-tap).
@@ -4157,7 +5362,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
         return;
       }
       if (duel.phase === 'Battle' && ui.selectedCardId === card.id) {
-        changeBattlePosition(duel, playerGame, card.id);
+        if (!changeBattlePosition(duel, playerGame, card.id)) rejectAction(ui);
         ui.selectedCardId = null;
         return;
       }
@@ -4191,7 +5396,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
         // acepta — sin gate propio de summoningSick (el motor permite
         // atacar el turno de la invocación) y con openingTurn reflejado.
         if (attacker && canAttackNow(duel, attacker)) {
-          attack(duel, attacker.id, target.id);
+          if (!attack(duel, attacker.id, target.id)) rejectAction(ui);
           ui.selectedCardId = null;
         }
       }
@@ -4203,7 +5408,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
     const attacker = me.field.find((c) => c.id === ui.selectedCardId);
     // Mismo predicado que el ataque con objetivo (ver arriba).
     if (attacker && canAttackNow(duel, attacker)) {
-      attack(duel, attacker.id);
+      if (!attack(duel, attacker.id)) rejectAction(ui);
       ui.selectedCardId = null;
       return;
     }
@@ -4312,8 +5517,18 @@ function resetDuelFx(ui: UI): void {
 export function startDuel(ui: UI, gameId: Game, first?: Game): void {
   // Oponente: el siguiente juego del ciclo (Yugi→Kaiba→Joey→Yugi).
   const opponent: Game = gameId === Game.Yugi ? Game.Kaiba : gameId === Game.Kaiba ? Game.Joey : Game.Yugi;
+  // OpponentChooser: el original sube la dificultad eligiendo un mazo de CPU
+  // más fuerte por racha/colección (Yugi/Kaiba) o stage (Joey), no subiendo IA.
+  const key = gameKey(gameId);
+  const opts = loadOptions()[key as keyof ReturnType<typeof loadOptions>];
+  const prog = loadOpponentProgress()[key] ?? NEW_PROGRESS;
+  const owned = Object.keys(loadCollection()).length;
+  const pct = Math.min(100, Math.round((owned / Math.max(1, getRewardPool(gameId).length)) * 100));
+  const name = deckName(key, pct, prog, opts?.fullDeck ?? false, false, (n) => Math.floor(Math.random() * n));
+  ui.chosenOpponentDeck = getCpuDecks(gameId).find((d) => d.name === name)
+    ?? getCpuDecks(gameId)[0] ?? null;
   ui.duelGame = gameId;
-  ui.duel = newDuel(gameId, opponent, first);
+  ui.duel = newDuel(gameId, opponent, first, ui.chosenOpponentDeck);
   ui.blindsAt = performance.now(); // transición blinds del janken -> tablero (REA 520ms)
   ui.dealSounded = 0;
   ui.lpSumSeen = [...ui.duel.players.values()].reduce((sum, p) => sum + p.lp, 0);
@@ -4321,8 +5536,23 @@ export function startDuel(ui: UI, gameId: Game, first?: Game): void {
   ui.screen = 'duel';
   ui.selectedCardId = null;
   ui.cardPopup = null;
+  ui.ritualPick = null;
+  ui.revivePick = null;
+  ui.offerPick = null;
+  ui.boostPick = null;
+  ui.twoProngedPick = null;
+  ui.selfTargetPick = null;
+  ui.flipPick = null;
+  ui.tributeConfirm = null;
+  ui.tributePick = null;
+  ui.fusionPick = null;
+  ui.graveViewer = null;
   ui.hoveredCardId = null;
   ui.awarded = false;
+  ui.outcomeRecorded = false;
+  ui.victory = null;
+  ui.summonPromptFor = null;
+  ui.summonPromptDoneFor = null;
   // T32: cada duelo nuevo arranca sin replay guardado y con la cabecera
   // lista para el ganador del RPS (first ?? gameId ocupa el asiento 0).
   ui.replayAutoSaved = false;
@@ -4371,6 +5601,21 @@ export function tickNotices(ui: UI, now: number): void {
   ui.noticeConsumed = list.length;
 }
 
+/** Registra el resultado del duelo una sola vez para la próxima elección de mazo. */
+export function recordDuelOutcome(ui: UI): void {
+  const duel = ui.duel;
+  if (!duel || ui.outcomeRecorded || ui.screen !== 'duel' || ui.duelGame === null) return;
+  const result = duelResult(duel);
+  if (result === 'ongoing') return;
+  ui.outcomeRecorded = true;
+  const key = gameKey(ui.duelGame);
+  const all = loadOpponentProgress();
+  const cur = all[key] ?? NEW_PROGRESS;
+  all[key] = afterDuel(key, cur, result === ui.duelGame,
+    loadOptions()[key as keyof ReturnType<typeof loadOptions>]?.fullDeck ?? false);
+  saveOpponentProgress(all);
+}
+
 export function maybeAwardReward(ui: UI): void {
   const duel = ui.duel;
   if (!duel || ui.awarded || ui.screen !== 'duel') return;
@@ -4381,6 +5626,7 @@ export function maybeAwardReward(ui: UI): void {
   if (pool.length === 0) return;
   const rewardId = pool[Math.floor(Math.random() * pool.length)];
   addToCollection(rewardId);
+  ui.audio.playReward(gameKey(ui.duelGame)); // SoundBank.rewardJingle (j_get/m_get)
   ui.awarded = true;
   ui.inspectedId = rewardId;
   ui.inspectedOwner = ui.duelGame;
@@ -4452,10 +5698,31 @@ export function handleKey(ui: UI, key: string): void {
   // duelo) y el resto de las teclas queda bloqueado; sin ventana, la tecla
   // maneja el duelo normal de siempre.
   if (ui.screen === 'duel') {
+    // El selector de boost vive con la ventana abierta: Escape lo cierra sin
+    // declinar la ventana (T30 no debe ver esta tecla).
+    if (ui.boostPick && key === 'Escape') { ui.boostPick = null; return; }
+    if (ui.twoProngedPick && key === 'Escape') { ui.twoProngedPick = null; return; }
+    if (ui.selfTargetPick && key === 'Escape') { ui.selfTargetPick = null; return; }
+    if (ui.flipPick && key === 'Escape') { ui.flipPick = null; return; }
+    if (ui.tributeConfirm && key === 'Escape') { ui.tributeConfirm = null; return; }
+    if (ui.tributePick && key === 'Escape') { ui.tributePick = null; return; }
+    if (ui.fusionPick && key === 'Escape') { ui.fusionPick = null; return; }
     const keyAction = windowKeyAction(ui.duel, ui.duelGame, key);
     if (keyAction !== null) ui.cardPopup = null; // T30 manda sobre el popup
     if (keyAction === 'decline') { resolveTriggerWindow(ui.duel!); return; }
     if (keyAction === 'block') return;
+    // Selectores de ritual/resurrección: Escape cancela, sin salir del duelo.
+    if (ui.ritualPick) { ui.ritualPick = null; return; }
+    if (ui.revivePick) { ui.revivePick = null; return; }
+    if (ui.offerPick) { ui.offerPick = null; return; }
+    if (ui.boostPick) { ui.boostPick = null; return; }
+    if (ui.twoProngedPick) { ui.twoProngedPick = null; return; }
+    if (ui.selfTargetPick) { ui.selfTargetPick = null; return; }
+    if (ui.flipPick) { ui.flipPick = null; return; }
+    if (ui.tributeConfirm) { ui.tributeConfirm = null; return; }
+    if (ui.tributePick) { ui.tributePick = null; return; }
+    if (ui.fusionPick) { ui.fusionPick = null; return; }
+    if (ui.graveViewer) { ui.graveViewer = null; return; }
     // T38: con el popup de acciones abierto cualquier tecla lo cierra (modal:
     // Escape no sale del duelo hasta cerrarlo).
     if (ui.cardPopup) { ui.cardPopup = null; return; }

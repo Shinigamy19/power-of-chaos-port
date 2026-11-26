@@ -12,6 +12,9 @@ IMG = pe.get_memory_mapped_image()
 md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32); md.detail = True
 M32 = 0xffffffff
 LO = {'al':'eax','bl':'ebx','cl':'ecx','dl':'edx'}
+SET_TO_J = {"sete": "je", "setne": "jne", "setl": "jl", "setle": "jle",
+            "setg": "jg", "setge": "jge", "sets": "js", "setns": "jns",
+            "setb": "jb", "setae": "jae"}
 def s32(v): v &= M32; return v - (1 << 32) if v & 0x80000000 else v
 class Emu:
     def __init__(s):
@@ -80,6 +83,14 @@ class Emu:
             elif m == "lea": s.put(ops[0], s.ea(ops[1]))
             elif m == "push": s.push(s.get(ops[0]))
             elif m == "pop": s.put(ops[0], s.pop())
+            elif m in ("adc", "sbb"):
+                a, b = s.get(ops[0]), s.get(ops[1])
+                cin = s.cf
+                r = a + b + cin if m == "adc" else a - b - cin
+                of = ((a ^ r) & (b ^ r)) >> 31 & 1
+                cf = (r >> 32 & 1) if m == "adc" else int(a < b + cin)
+                s.fl(r, of, cf)
+                if m != "cmp": s.put(ops[0], r)
             elif m in ("add", "sub", "cmp"):
                 a, b = s.get(ops[0]), s.get(ops[1])
                 if m == "add": r = a + b; of = ((a ^ r) & (b ^ r)) >> 31 & 1; cf = r >> 32 & 1
@@ -115,5 +126,14 @@ class Emu:
             elif m.startswith("j"):
                 if s.cond(m): eip = ops[0].imm; continue
             elif m == "nop": pass
+            elif m in SET_TO_J: s.put(ops[0], int(s.cond(SET_TO_J[m])))
+            elif m in ("movsx", "movzx"):
+                src = s.get(ops[1]); width = ops[1].size
+                if m == "movzx": val = src & ((1 << (width * 8)) - 1)
+                else:
+                    mask = (1 << (width * 8)) - 1
+                    v = src & mask
+                    val = v - (1 << (width * 8)) if v & (1 << (width * 8 - 1)) else v
+                s.put(ops[0], val)
             else: raise Exception(f"unhandled {m} {i.op_str} @ {i.address:x}")
             eip = nxt

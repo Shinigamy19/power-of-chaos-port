@@ -322,6 +322,20 @@ function storageSet(key: string, value: string): void {
 const OPTIONS_KEY = 'poc_options';
 const DECK_KEY = 'poc_deck_';
 const COLLECTION_KEY = 'poc_collection';
+// OpponentChooser: progreso por juego (último resultado, racha, stage de Joey).
+const OPPONENT_PROGRESS_KEY = 'poc_opponent_progress';
+
+export interface OpponentProgress { last: number; streak: number; stage: number }
+
+export function loadOpponentProgress(): Record<string, OpponentProgress> {
+  const raw = storageGet(OPPONENT_PROGRESS_KEY);
+  if (!raw) return {};
+  try { return JSON.parse(raw) as Record<string, OpponentProgress>; } catch { return {}; }
+}
+
+export function saveOpponentProgress(progress: Record<string, OpponentProgress>): void {
+  storageSet(OPPONENT_PROGRESS_KEY, JSON.stringify(progress));
+}
 
 export function loadOptions(): Record<GameKey, GameOptions> {
   const fallback: Record<GameKey, GameOptions> = {

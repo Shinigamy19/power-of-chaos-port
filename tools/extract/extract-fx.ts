@@ -38,7 +38,7 @@ function keyColorOf(bitmap: Bitmap): [number, number, number] | null {
   return null;
 }
 
-function bmpToRgbaPng(bitmap: Bitmap): Uint8Array {
+function bmpToRgba(bitmap: Bitmap): Uint8Array {
   const count = bitmap.width * bitmap.height;
   const rgba = new Uint8Array(count * 4);
   const key = keyColorOf(bitmap);
@@ -47,6 +47,55 @@ function bmpToRgbaPng(bitmap: Bitmap): Uint8Array {
     rgba[i * 4] = r; rgba[i * 4 + 1] = g; rgba[i * 4 + 2] = b;
     rgba[i * 4 + 3] = key !== null && r === key[0] && g === key[1] && b === key[2] ? 0 : 255;
   }
+  return rgba;
+}
+
+function bmpToRgbaPng(bitmap: Bitmap): Uint8Array {
+  return encodePngRgba(bitmap.width, bitmap.height, bmpToRgba(bitmap));
+}
+
+/** CutInLayer.Key.FLOOD: vuelve transparente el matte negro contiguo a los bordes. */
+function floodBlackMatte(rgba: Uint8Array, w: number, h: number): void {
+  const at = (x: number, y: number) => (y * w + x) * 4;
+  const black = (i: number) => rgba[i] < 12 && rgba[i + 1] < 12 && rgba[i + 2] < 12;
+  const stack: number[] = [];
+  for (let x = 0; x < w; x++) { stack.push(at(x, 0), at(x, h - 1)); }
+  for (let y = 0; y < h; y++) { stack.push(at(0, y), at(w - 1, y)); }
+  while (stack.length) {
+    const i = stack.pop()!;
+    if (rgba[i + 3] === 0 || !black(i)) continue;
+    rgba[i + 3] = 0;
+    const p = i / 4, x = p % w, y = Math.floor(p / w);
+    if (x > 0) stack.push(i - 4);
+    if (x < w - 1) stack.push(i + 4);
+    if (y > 0) stack.push(i - 4 * w);
+    if (y < h - 1) stack.push(i + 4 * w);
+  }
+}
+
+/** CutInLayer/REPLAY_MATTE: flood-key del magenta 0xFFB541FF contiguo a bordes. */
+function floodMatteColor(rgba: Uint8Array, w: number, h: number, key: [number, number, number]): void {
+  const at = (x: number, y: number) => (y * w + x) * 4;
+  const match = (i: number) => Math.abs(rgba[i] - key[0]) < 24
+    && Math.abs(rgba[i + 1] - key[1]) < 24 && Math.abs(rgba[i + 2] - key[2]) < 24;
+  const stack: number[] = [];
+  for (let x = 0; x < w; x++) { stack.push(at(x, 0), at(x, h - 1)); }
+  for (let y = 0; y < h; y++) { stack.push(at(0, y), at(w - 1, y)); }
+  while (stack.length) {
+    const i = stack.pop()!;
+    if (rgba[i + 3] === 0 || !match(i)) continue;
+    rgba[i + 3] = 0;
+    const p = i / 4, x = p % w, y = Math.floor(p / w);
+    if (x > 0) stack.push(i - 4);
+    if (x < w - 1) stack.push(i + 4);
+    if (y > 0) stack.push(i - 4 * w);
+    if (y < h - 1) stack.push(i + 4 * w);
+  }
+}
+
+function floodReplayMatte(bitmap: Bitmap): Uint8Array {
+  const rgba = bmpToRgba(bitmap);
+  floodMatteColor(rgba, bitmap.width, bitmap.height, [0xB5, 0x41, 0xFF]);
   return encodePngRgba(bitmap.width, bitmap.height, rgba);
 }
 
@@ -109,6 +158,54 @@ for (const game of GAMES) {
     }
   }
 
+  // Ventana de guardado de replay (deck_c/replay_<lang>/w_replay_q) y
+  // botones SÍ/NO (q_y_*/q_n_*), con el matte magenta recortado.
+  const replayNames = archive.find(`${p}\\deck_c\\replay_`).filter((n) =>
+    /(w_replay_q|q_y_[12]|q_n_[12])\.bmp$/i.test(n.split('\\').pop()!));
+  for (const name of replayNames) {
+    try {
+      const group = name.split('\\')[2]?.toLowerCase() ?? 's';
+      const png = floodReplayMatte(decodeBmp(archive.read(name)));
+      writeAsset(`${game.key}/fx/replay/${group}/${slug(name)}.png`, png);
+      files++;
+    } catch (err) {
+      skipped++;
+      console.log(`  aviso: ${name} omitido (${err instanceof Error ? err.message : err})`);
+    }
+  }
+
+  // Escena de Exodia (duel/exodia/*): piezas, brazos y orbe del original.
+  const exodiaNames = archive.find(`${p}\\duel\\exodia\\`).filter((n) => /\.(yga|bmp)$/i.test(n));
+  for (const name of exodiaNames) {
+    try {
+      const raw = archive.read(name);
+      const png = /\.yga$/i.test(name)
+        ? (() => { const yga = decodeYga(raw); return encodePngRgba(yga.width, yga.height, bgraToRgba(yga.bgra)); })()
+        : bmpToRgbaPng(decodeBmp(raw));
+      writeAsset(`${game.key}/fx/exodia/${slug(name)}.png`, png);
+      files++;
+    } catch (err) {
+      skipped++;
+      console.log(`  aviso: ${name} omitido (${err instanceof Error ? err.message : err})`);
+    }
+  }
+
+  // Pantalla de recompensa (duel/get/*): "YOU GET", carta nueva y destellos.
+  const getNames = archive.find(`${p}\\duel\\get\\`).filter((n) => /\.(yga|bmp)$/i.test(n));
+  for (const name of getNames) {
+    try {
+      const raw = archive.read(name);
+      const png = /\.yga$/i.test(name)
+        ? (() => { const yga = decodeYga(raw); return encodePngRgba(yga.width, yga.height, bgraToRgba(yga.bgra)); })()
+        : bmpToRgbaPng(decodeBmp(raw));
+      writeAsset(`${game.key}/fx/get/${slug(name)}.png`, png);
+      files++;
+    } catch (err) {
+      skipped++;
+      console.log(`  aviso: ${name} omitido (${err instanceof Error ? err.message : err})`);
+    }
+  }
+
   // Cut-ins, arte de victoria y escena de discurso: bust_up/**/*.{bmp,yga}
   // (shoukan, reaction, win, start_1, start_font, kage, ...).
   const bustNames = archive.find(`${p}\\bust_up\\`).filter((n) => /\.(bmp|yga)$/i.test(n));
@@ -119,7 +216,12 @@ for (const game of GAMES) {
       const raw = archive.read(name);
       const png = /\.yga$/i.test(name)
         ? (() => { const yga = decodeYga(raw); return encodePngRgba(yga.width, yga.height, bgraToRgba(yga.bgra)); })()
-        : bmpToRgbaPng(decodeBmp(raw));
+        : (() => {
+            const bmp = decodeBmp(raw);
+            const rgba = bmpToRgba(bmp);
+            floodBlackMatte(rgba, bmp.width, bmp.height);
+            return encodePngRgba(bmp.width, bmp.height, rgba);
+          })();
       writeAsset(`${game.key}/fx/bust_up/${group}/${slug(name)}.png`, png);
       files++;
     } catch (err) {

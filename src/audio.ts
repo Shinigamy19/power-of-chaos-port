@@ -1,8 +1,9 @@
 // Reproductor de audio del port web. Único módulo con DOM/AudioContext; la
 // selección de clips y duraciones vive pura en audio-clips.ts. Los wavs son los
 // del original extraídos de Voice.dat (assets/<game>/audio/...), regenerables.
-import { DUEL_MUSIC, jingleClip, selectClip, type SelectOpts } from './audio-clips.js';
+import { DUEL_MUSIC, jingleClip, rewardClip, selectClip, type SelectOpts } from './audio-clips.js';
 import type { FxKind } from './fx.js';
+import { SfxRateLimiter } from './sfx-rate-limiter.js';
 
 type CtxFactory = () => AudioContext;
 
@@ -18,10 +19,17 @@ export class AudioPlayer {
   lastError: string | null = null;
 
   private readonly musicFactory: (url: string) => HTMLAudioElement;
+  /** Android AudioDirector: tope de 4 SFX cortos por segundo (ventana deslizante). */
+  private readonly sfxLimiter: SfxRateLimiter;
 
-  constructor(factory?: CtxFactory, musicFactory?: (url: string) => HTMLAudioElement) {
+  constructor(
+    factory?: CtxFactory,
+    musicFactory?: (url: string) => HTMLAudioElement,
+    clock: () => number = () => performance.now(),
+  ) {
     this.factory = factory ?? (() => new AudioContext());
     this.musicFactory = musicFactory ?? ((url) => new Audio(url));
+    this.sfxLimiter = new SfxRateLimiter(4, 1000, clock);
   }
 
   /** Debe llamarse desde un gesto del usuario para desbloquear el audio. */
@@ -113,6 +121,11 @@ export class AudioPlayer {
     }
   }
 
+  /** Reward dialog jingle (AudioDirector.onReward / SoundBank.rewardJingle). */
+  playReward(gameKey: string): void {
+    this.playStream(gameKey, rewardClip(gameKey), 'stream');
+  }
+
   /** Streamed loop (HTMLAudioElement): the duel tracks are 5-28 MB wavs, not worth decoding. */
   playMusic(gameKey: string, name: string): void {
     this.stopMusic();
@@ -150,6 +163,7 @@ export class AudioPlayer {
   playClip(name: string, gameKey: string): void {
     if (this.muted) return;
     if (!this.ctx) return; // aún no desbloqueado por un gesto
+    if (!this.sfxLimiter.tryAcquire()) return; // AudioDirector: 4 SFX/s
     const ctx = this.ctx;
     void this.loadClip(gameKey, name).then((buf) => {
       if (!buf) return;

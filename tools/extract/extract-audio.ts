@@ -49,7 +49,8 @@ for (const game of GAMES) {
   }
   // Duel music and the "m_" win/lose jingles live only in each game's own stream/.
   if (existsSync(jankenSrc)) {
-    for (const wav of readdirSync(jankenSrc).filter((f) => /^(stage\d|m_duel\d|m_win|m_lose)\.wav$/.test(f))) {
+    // m_get es el jingle de recompensa de Kaiba/Joey (SoundBank.rewardJingle).
+    for (const wav of readdirSync(jankenSrc).filter((f) => /^(stage\d|m_duel\d|m_win|m_lose|m_get)\.wav$/.test(f))) {
       copyFileSync(join(jankenSrc, wav), join(jankenDst, wav));
       copied++;
     }

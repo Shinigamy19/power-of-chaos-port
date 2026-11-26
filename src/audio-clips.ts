@@ -13,10 +13,15 @@ export interface SelectOpts {
 export const AUDIO_CLIPS: Readonly<Record<FxKind, string | null>> = {
   Activate: 'magic_active',
   Set: 'card_move',
+  // El sonido del tributo ya suena al abrir la confirmación (ikenie, L46).
+  Tribute: null,
+  // duel-effects-re.md:230 — dice.wav (102 ms) al tirar el dado.
+  Dice: 'dice',
   Shuffle: 'card_move',
   // DuelActivity.startFusionFx (audio-only FX 'Fusion') suena fusion1 al
   // iniciar la fusión; AudioDirector suena fusion2 cuando aparece el resultado.
   Fusion: 'fusion1',
+  FusionFx: null, // la animación visual suena fusion1/fusion2 vía Fusion/SpecialSummon
   SpecialSummon: 'fusion2',
   // SoundBank.kt:139 — MonsterSummoned -> card_normal_brake.wav (REA
   // duel-effects-re.md:234). El nombre 'summon' no tiene WAV en ningún bundle.
@@ -24,8 +29,13 @@ export const AUDIO_CLIPS: Readonly<Record<FxKind, string | null>> = {
   Battle: 'attack',
   Destroy: 'card_attacked_brake',
   Flip: 'card_open',
-  CardFlip: 'card_open',
+  // `Flip` (audio-only) y `CardFlip` (squash visual) se emiten JUNTOS para el
+  // mismo volteo: si ambos sonaran, card_open se oiría dos veces. Android
+  // (DuelActivity.resolveCardFlips) lo suena una sola. El arte lo hace CardFlip.
+  CardFlip: null,
   CutIn: 'ikenie',
+  // La escena de Exodia dispara五个 cues `exodia_a..e` en sus umbrales REA.
+  Exodia: 'exodia_a',
   Victory: 'gofuken',
   LpRoll: 'damage',
   Grave: null,
@@ -90,4 +100,9 @@ export const DUEL_MUSIC: Readonly<Record<string, readonly string[]>> = {
 /** Win/lose jingle in stream/ (SoundBank.kt:158-161): Yugi's own, Kaiba/Joey's "m_" ones. */
 export function jingleClip(gameKey: string, won: boolean): string {
   return `${gameKey === 'yugi' ? 'j' : 'm'}_${won ? 'win' : 'lose'}`;
+}
+
+/** Reward dialog jingle (SoundBank.rewardJingle: j_get for Yugi, m_get otherwise). */
+export function rewardClip(gameKey: string): string {
+  return gameKey === 'yugi' ? 'j_get' : 'm_get';
 }

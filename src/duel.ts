@@ -6,7 +6,11 @@ import { getDeck, lookupCard, getCardName, getCardDef } from './content.js';
 import { effectTable, EffectTiming, OpKind, EffectTarget, CardEffect, EffectRequirement } from './effects.js';
 import { isFieldSpell, terrainDelta, terrainEffect } from './terrain.js';
 import type { FxEvent } from './fx.js';
+import { damageSceneIndex, damageVoice, opponentVoice, rivalActivationVoice } from './cut-in-voice.js';
 import { actionLine, fusionLine } from './replay.js';
+import { setFxStarRadius } from './set-fx.js';
+import { DESTINY_BOARD_ID, hasDestinyWin, isDestinyId, nextSpiritMessage } from './destiny-board.js';
+import { revealMessage } from './reveal.js';
 
 // T37: las tablas de terreno se portan desde terrain.cpp en su propio
 // archivo, pero el test las importa desde acá (el contrato público del motor).
@@ -133,7 +137,7 @@ export interface HeldMonster {
 
 /** Ventana de respuesta abierta (T23).`trap` = contra-ventana anidada (Seven Tools). */
 export interface DuelWindow {
-  kind: 'summon' | 'attack' | 'self' | 'spell' | 'trap';
+  kind: 'summon' | 'attack' | 'self' | 'spell' | 'trap' | 'flip';
   player: Game;
   cardId: number;
   owner: Game;
@@ -196,6 +200,8 @@ export interface DuelState {
   coinFx?: CoinToss[];
   /** Ataque pendiente cancelado por trampa (Magic Cylinder, T23). */
   pendingAttackCancelled?: boolean;
+  /** Batalla en espera de que el dueño del flip elija objetivo (choose_flip_target). */
+  pendingFlip?: { attackerPlayer: Game; attackerId: number; targetId: number; attackerAtk: number };
   /**
    * Hechizo pendiente de resolución mientras una contra-magia (Magic Jammer)
    * tiene abierta su ventana de respuesta. REA: handler 0x55aa80, pending type 0x16.
@@ -314,9 +320,14 @@ export function beginTurn(state: DuelState, game: Game, skipDraw: boolean): void
   resetAiMemo(state);
 }
 
-export function newDuel(game1: Game, game2: Game, first?: Game): DuelState {
+export function newDuel(
+  game1: Game,
+  game2: Game,
+  first?: Game,
+  rivalDeck?: { main: number[]; fusion: number[] } | null,
+): DuelState {
   const d1 = getDeck(game1);
-  const d2 = getDeck(game2);
+  const d2 = rivalDeck ?? getDeck(game2);
   const p1 = newPlayer(game1, d1.main, d1.fusion);
   const p2 = newPlayer(game2, d2.main, d2.fusion);
   const players = new Map<Game, Player>([
@@ -405,6 +416,7 @@ export function drawCards(state: DuelState, game: Game, count: number, checkExod
       if (checkExodia && holdsAllExodia(p)) {
         state.winner = game;
         state.log.push(`${gameName(game)} holds all five pieces of Exodia and wins the Duel.`);
+        fxPush(state, { kind: 'Exodia', side: fxSide(state, game) });
         fxPush(state, { kind: 'Victory', side: fxSide(state, game) });
         return;
       }
@@ -471,6 +483,9 @@ export function normalSummon(state: DuelState, game: Game, cardId: number, posit
   // Tributos: monstruos propios al cementerio (en orden inverso para no
   // invalidar índices al borrar).
   const sortedZones = [...resolvedZones].sort((a, b) => b - a);
+  if (sortedZones.length > 0) {
+    fxPush(state, { kind: 'Tribute', side: fxSide(state, game), zones: [...resolvedZones] });
+  }
   for (const zone of sortedZones) {
     const tribute = p.field[zone];
     if (tribute) {
@@ -491,6 +506,27 @@ export function normalSummon(state: DuelState, game: Game, cardId: number, posit
   recomputeTerrain(state); // el nuevo monstruo siente el terreno (duel.cpp:1039)
   state.log.push(`${gameName(game)} Normal Summons card ${getCardName(cardId)} in ${position === 'attack' ? 'Attack' : 'Defense'} Position.`);
   fxPush(state, { kind: 'Summon', side: fxSide(state, game), zone: p.field.length - 1, cardId });
+  // Reacción o-series a la entrada de un monstruo fuerte (handlers 0x402090 /
+  // 0x4023d0, Android CutInPresenter.kt:216-222): ATK >= 2000 en invocación
+  // NORMAL. El bando humano usa o4; el rival usa o3 salvo en las invocaciones
+  // signature, que tienen su propia escena `summon`.
+  const humanSide = state.players.keys().next().value as Game | undefined;
+  if (humanSide === Game.Yugi && getCardProps(cardId).atk >= STRONG_ATK) {
+    const side = fxSide(state, game);
+    const index = side === 0 ? 3 : (SIGNATURE_SUMMONS.has(cardId) ? -1 : 2);
+    if (index >= 0) {
+      const cycle = (state.fxEvents ?? []).filter(
+        (e) => e.kind === 'CutIn' && e.sceneKey === 'reaction_o' && e.side === side,
+      ).length;
+      fxPush(state, { kind: 'CutIn', side, cardId, sceneKey: 'reaction_o', sceneIndex: index, voice: opponentVoice(index, cycle) });
+    }
+  }
+  // T44 (CutInPresenter.kt:223-227): las invocaciones del bando humano no
+  // animan; las del rival levantan la escena `summon` sólo en las 9 cartas
+  // signature (la banda diagonal de animations.md:194-195).
+  if (humanSide === Game.Yugi && game !== humanSide && SIGNATURE_SUMMONS.has(cardId)) {
+    fxPush(state, { kind: 'CutIn', side: fxSide(state, game), cardId, sceneKey: 'summon', sceneIndex: 0 });
+  }
   replayRecord(state, actionLine('summon', cardId, resolvedZones.reduce((m, z) => m | (1 << z), 0)));
   // T4b (duel.cpp:936-947): una invocación cara arriba abre la ventana
   // OnSummon del OPONENTE; la seteada boca abajo no es invocación para las
@@ -532,7 +568,7 @@ export function setSpellTrap(state: DuelState, game: Game, cardId: number): bool
   card.circleBound = undefined; // una trampa re-seteada no conserva el atado de círculo
   p.st.push(card);
   state.log.push(`${gameName(game)} sets ${getCardName(cardId)} in the Spell/Trap row.`);
-  fxPush(state, { kind: 'Set', side: fxSide(state, game), zone: p.st.length - 1, cardId });
+  fxPush(state, { kind: 'Set', side: fxSide(state, game), zone: p.st.length - 1, cardId, starRadius: setFxStarRadius(Math.random()) });
   replayRecord(state, actionLine('set_st', cardId, 0));
   return true;
 }
@@ -576,6 +612,9 @@ export function setMonster(state: DuelState, game: Game, cardId: number, tribute
 
   const card = p.hand.splice(idx, 1)[0];
   const sortedZones = [...resolvedZones].sort((a, b) => b - a);
+  if (sortedZones.length > 0) {
+    fxPush(state, { kind: 'Tribute', side: fxSide(state, game), zones: [...resolvedZones] });
+  }
   for (const zone of sortedZones) {
     const tribute = p.field[zone];
     if (tribute) {
@@ -603,7 +642,7 @@ export function setMonster(state: DuelState, game: Game, cardId: number, tribute
   state.log.push(faceDown
     ? `${gameName(game)} Sets a monster in Defense Position (face-down).`
     : `${gameName(game)} Sets a monster in Defense Position (face-up by Light of Intervention).`);
-  fxPush(state, { kind: 'Set', side: fxSide(state, game), zone: p.field.length - 1, cardId });
+  fxPush(state, { kind: 'Set', side: fxSide(state, game), zone: p.field.length - 1, cardId, starRadius: setFxStarRadius(Math.random()) });
   replayRecord(state, actionLine('set_monster', cardId, resolvedZones.reduce((m, z) => m | (1 << z), 0)));
   if (!faceDown) {
     maybeOpenSummonWindow(state, game, card); // duel.cpp:1042
@@ -871,7 +910,11 @@ export function requirementMet(state: DuelState, owner: Game, req?: EffectRequir
   if ((req.oppSpells ?? 0) > opp.st.filter((c) => isSpellId(c.id)).length) return false;
   if ((req.ownGyMonsters ?? 0) > ownGyMonsters) return false;
   if ((req.ownFreeMonsterZones ?? 0) > MAX_FIELD - own.field.length) return false;
+  if (req.ownLpMin !== undefined && own.lp < req.ownLpMin) return false;
   if ((req.anyMonsters ?? 0) > own.field.length + opp.field.length) return false;
+  // Ceasefire (FUN_00554010): al menos un monstruo boca abajo en cualquier lado.
+  if ((req.anyFaceDownMonsters ?? 0) >
+      own.field.filter((c) => !c.faceUp).length + opp.field.filter((c) => !c.faceUp).length) return false;
   if ((req.anyGyMonsters ?? 0) > ownGyMonsters + oppGyMonsters) return false;
   if (req.forbidFieldCard) {
     const onField = (p: Player) =>
@@ -900,12 +943,41 @@ export interface TargetChoice {
  * ops de resolveEffect: 1+zona (monstruos) o 1+lado*5+zona (S/T).
  */
 export function targetChoices(state: DuelState, owner: Game, cardId: number): TargetChoice[] {
+  // Las magias de equip NO viven en la EffectTable: el motor lista los huéspedes
+  // legales con equipTargets() (Android onActivateClicked / handTargets).
+  if (findEquip(cardId) !== null) {
+    return equipTargets(state, owner, cardId).map((code) => {
+      const rel = Math.floor((code - 1) / 5);
+      const zone = (code - 1) % 5;
+      const side = rel === 0 ? owner : otherGame(state, owner);
+      const p = playerOf(state, side);
+      const name = p?.field[zone] ? getCardName(p.field[zone].id) : `#${code}`;
+      return { choice: code, label: `${rel === 0 ? 'Propia' : 'Rival'}: ${name} (zona ${zone + 1})` };
+    });
+  }
+  // Man-Eater Bug 500 / Hane-Hane 540 (filtro 0x5505b0): el dueño del flip
+  // puede nombrar CUALQUIER monstruo en campo, propio o rival; code < 5 es
+  // propio y >= 5 rival (choose_flip_target, duel.cpp:3486).
+  if (cardId === 500 || cardId === 540) {
+    const out: TargetChoice[] = [];
+    for (const [rel, side] of [owner, otherGame(state, owner)].entries()) {
+      const p = playerOf(state, side);
+      if (!p) continue;
+      for (let z = 0; z < p.field.length; z++) {
+        const show = rel === 0 || p.field[z].faceUp;
+        const name = show ? getCardName(p.field[z].id) : '?';
+        out.push({ choice: 1 + rel * 5 + z, label: `${rel === 0 ? 'Propia' : 'Rival'}: ${name} (zona ${z + 1})` });
+      }
+    }
+    return out;
+  }
   const effect = effectTable.find(cardId);
   if (!effect) return [];
   const oppGame = otherGame(state, owner);
   const out: TargetChoice[] = [];
   for (const o of effect.ops) {
     switch (o.kind) {
+      case OpKind.EquipRivalMonster:
       case OpKind.DestroyStrongestOpponentMonster:
       case OpKind.ReturnStrongestOpponentToHand:
       case OpKind.TakeControlOfStrongestOpponentMonster: {
@@ -959,6 +1031,8 @@ export interface EffectRun {
   sourceId?: number;
   /** Índice de la carta fuente en el campo del controller (ops de campo). */
   sourceIndex?: number;
+  /**choice del flip usa bit de lado (core choose_flip_target): <5 propio, >=5 rival. */
+  flipChoice?: boolean;
 }
 
 /**
@@ -969,7 +1043,19 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
   const oppGame = otherGame(state, owner);
   let revivedZone = -1;
   let lastOfferedAtk = 0;
+  // FUN_0054e250: si una carta de Destiny sale del campo con la Junta activa,
+  // las demás también van al cementerio. Se compara antes/después de los ops
+  // para no tener que interceptar cada ruta de borrado de S/T.
+  const destinyBefore = new Map<Game, number[]>();
+  for (const g of [owner, oppGame]) {
+    const pl = playerOf(state, g);
+    destinyBefore.set(g, pl ? pl.st.map((c) => c.id).filter(isDestinyId) : []);
+  }
   const choiceCode = choice - 1; // 0 = sin elección
+  // choose_flip_target (duel.cpp:3486): code < 5 = lado del flippeado, >= 5 rival.
+  const flipTarget = (): { game: Game; zone: number } => choiceCode >= 5
+    ? { game: oppGame, zone: choiceCode % 5 }
+    : { game: owner, zone: choiceCode };
 
   for (const o of effect.ops) {
     if (duelOver(state)) break; // deck-out o LP 0 a mitad del efecto
@@ -1006,6 +1092,20 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
             if (idx >= 0) destroyMonster(state, w.player, idx);
           }
         }
+        break;
+      }
+      case OpKind.SpecialSummonToken: {
+        // Scapegoat (duel.cpp:1573-1594): Sheep Token 1922 en la primera zona
+        // libre, en Defensa, como invocación por efecto. El requirement ya
+        // garantiza 4 zonas; si el campo se llenó, no-op defensivo.
+        const p = playerOf(state, owner)!;
+        const zone = freeZone(p);
+        if (zone < 0) break;
+        p.field.push({
+          id: 1922, owner, zone: 'field', position: 'defense', faceUp: true,
+          summoningSick: false, attacked: false, specialSummoned: true,
+          summonedThisTurn: true,
+        });
         break;
       }
       case OpKind.SpecialSummonFromGraveyard: {
@@ -1131,13 +1231,46 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
       }
       case OpKind.DestroyStrongestOpponentMonster: {
         // MAYOR ATK real de cualquier posición (los set cuentan); empates →
-        // zona más baja; no-op con campo rival vacío. Con choice del jugador
-        // (filtro +8 del original) se respeta la zona elegida.
-        const p = playerOf(state, oppGame)!;
-        const best = choice !== 0
-          ? (choiceCode >= 0 && choiceCode < p.field.length ? choiceCode : -1)
-          : strongestIndex(p);
-        if (best >= 0) destroyMonster(state, oppGame, best);
+        // zona más baja; no-op con campo vacío. Con choice del jugador se
+        // respeta la zona elegida; los flips permiten cualquiera de los dos lados.
+        let side = oppGame;
+        let best = -1;
+        if (choice !== 0) {
+          const t = run.flipChoice ? flipTarget() : { game: oppGame, zone: choiceCode };
+          const p = playerOf(state, t.game)!;
+          side = t.game;
+          if (t.zone >= 0 && t.zone < p.field.length) best = t.zone;
+        } else {
+          best = strongestIndex(playerOf(state, oppGame)!);
+        }
+        if (best >= 0) destroyMonster(state, side, best);
+        break;
+      }
+      case OpKind.RollDiceBoost: {
+        // Graceful/Skull Dice: 1d6 × param sobre ATK y DEF de todos los
+        // monstruos del bando nombrado, hasta el fin del turno (tempAtk/Def
+        // se limpian en endTurn). Los monstruos invocados después no se ven
+        // afectados: no tenían el bonus al resolver.
+        const roll = 1 + Math.floor(Math.random() * 6);
+        const delta = roll * o.param;
+        const g = o.target === EffectTarget.Opponent ? oppGame : owner;
+        const target = playerOf(state, g);
+        state.log.push(`${gameName(owner)} rolls a ${roll} on a die.`);
+        fxPush(state, { kind: 'Dice', side: fxSide(state, owner) });
+        if (target) {
+          for (const card of target.field) {
+            card.tempAtk = Math.max(-getCardProps(card.id).atk, (card.tempAtk ?? 0)
+              + (o.target === EffectTarget.Opponent ? -delta : delta));
+            card.tempDef = Math.max(-getCardProps(card.id).def, (card.tempDef ?? 0)
+              + (o.target === EffectTarget.Opponent ? -delta : delta));
+          }
+        }
+        break;
+      }
+      case OpKind.PayLife: {
+        // Coste pagado ANTES del resto del efecto (duel.cpp:1564-1571).
+        playerOf(state, owner)!.lp -= o.param;
+        checkLifePoints(state, owner);
         break;
       }
       case OpKind.GainLife: {
@@ -1173,12 +1306,19 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         break;
       }
       case OpKind.ReturnStrongestOpponentToHand: {
-        // Hane-Hane: con choice se respeta la zona elegida (filtro +8).
-        const p = playerOf(state, oppGame)!;
-        const best = choice !== 0
-          ? (choiceCode >= 0 && choiceCode < p.field.length ? choiceCode : -1)
-          : strongestIndex(p);
-        if (best >= 0) returnMonsterToHand(state, oppGame, best);
+        // Hane-Hane: con choice se respeta la zona elegida (filtro 0x5505b0),
+        // que en un flip puede ser de cualquier lado.
+        let side = oppGame;
+        let best = -1;
+        if (choice !== 0) {
+          const t = run.flipChoice ? flipTarget() : { game: oppGame, zone: choiceCode };
+          const p = playerOf(state, t.game)!;
+          side = t.game;
+          if (t.zone >= 0 && t.zone < p.field.length) best = t.zone;
+        } else {
+          best = strongestIndex(playerOf(state, oppGame)!);
+        }
+        if (best >= 0) returnMonsterToHand(state, side, best);
         break;
       }
       case OpKind.ReturnFirstSpellFromGyToHand:
@@ -1559,9 +1699,19 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         recomputeTerrain(state);
         break;
       }
-      case OpKind.RevealAllFaceDown:
       case OpKind.RevealRivalFaceDown: {
-        // Solo información: sin cambio de estado (el UI los lista).
+        // Seal of the Ancients (RevealPresenter): named dialog, no field change.
+        const rival = playerOf(state, oppGame)!;
+        const monsters = rival.field.filter((c) => !c.faceUp).map((c) => getCardName(c.id));
+        const spellTraps = rival.st.filter((c) => !c.faceUp).map((c) => getCardName(c.id));
+        const text = revealMessage(monsters, spellTraps);
+        if (text) (state.notices ??= []).push(text);
+        const names = monsters.concat(spellTraps);
+        state.log.push(`${gameName(owner)} reveals the face-down cards${names.length ? `: ${names.join(', ')}` : ''}.`);
+        break;
+      }
+      case OpKind.RevealAllFaceDown: {
+        // The Stern Mystic: only information, no field change.
         state.log.push(`${gameName(owner)} reveals the face-down cards.`);
         break;
       }
@@ -1803,6 +1953,21 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
       shuffleDeck(playerOf(state, owner)!.deck);
       fxPush(state, { kind: 'Shuffle', side: fxSide(state, owner) });
     }
+  }
+  for (const g of [owner, oppGame]) {
+    const before = destinyBefore.get(g) ?? [];
+    if (before.length === 0 || !before.includes(DESTINY_BOARD_ID)) continue;
+    const pl = playerOf(state, g);
+    if (!pl) continue;
+    const remaining = pl.st.map((c) => c.id).filter(isDestinyId);
+    if (remaining.length === 0 || remaining.length >= before.length) continue;
+    for (let z = pl.st.length - 1; z >= 0; z--) {
+      if (!isDestinyId(pl.st[z].id)) continue;
+      const card = pl.st.splice(z, 1)[0];
+      card.zone = 'grave';
+      pl.grave.push(card.id);
+    }
+    state.log.push(`${gameName(g)}'s Destiny Board collapses — all Spirit Messages are sent to the Graveyard.`);
   }
   return revivedZone;
 }
@@ -2384,6 +2549,25 @@ export function activateContinuousTrap(state: DuelState, game: Game, cardId: num
     openNextSelfTrigger(state); // duel.cpp:719
     return true;
   }
+  // Main-phase normal traps (core duel.cpp:731-740, 760-765): una trampa
+  // seteada con OnMainPhaseTrap se activa manualmente, resuelve UNA vez y
+  // sale del campo (a diferencia de las continuas, que quedan boca arriba).
+  const mainFx = effectTable.find(cardId);
+  if (mainFx && mainFx.timing === EffectTiming.OnMainPhaseTrap
+      && requirementMet(state, game, mainFx.requirement)) {
+    p.st.splice(idx, 1);
+    card.zone = 'grave';
+    p.grave.push(card.id);
+    state.log.push(`${gameName(game)} activates ${getCardName(cardId)}.`);
+    // Skull Dice 1204: el fx del dado ya aporta dice.wav (Android reemplaza
+    // magic_active), así que el Activate no debe sonar también.
+    fxPush(state, { kind: 'Activate', side: fxSide(state, game), cardId, silent: cardId === 1204 });
+    replayRecord(state, actionLine('activate_set', idx, 0));
+    resolveEffect(state, game, mainFx, 0, { sourceId: cardId });
+    pushActivationReaction(state, game, cardId, true);
+    openNextSelfTrigger(state);
+    return true;
+  }
   if (!isContinuousTrap(card.id)) return false; // NoEffect (duel.cpp:646-648)
   card.faceUp = true;
   card.setThisTurn = false;
@@ -2391,6 +2575,7 @@ export function activateContinuousTrap(state: DuelState, game: Game, cardId: num
   fxPush(state, { kind: 'Activate', side: fxSide(state, game), cardId });
   replayRecord(state, actionLine('activate_set', idx, 0));
   recomputeTerrain(state); // ref: recompute_terrain (duel.cpp:686)
+  pushActivationReaction(state, game, cardId, true);
   openNextSelfTrigger(state); // duel.cpp:687
   return true;
 }
@@ -2736,7 +2921,26 @@ export function activateHandSpell(state: DuelState, game: Game, cardId: number, 
   if (!payHandPlayCost(state, game)) return false;
   const card = p.hand.splice(idx, 1)[0];
   state.log.push(`${gameName(game)} activates ${getCardName(cardId)}.`);
-  fxPush(state, { kind: 'Activate', side: fxSide(state, game), cardId });
+  // Graceful Dice 1203: Android reemplaza magic_active por dice.wav en el
+  // evento de activación; el fx RollDiceBoost ya emite el clip del dado.
+  fxPush(state, { kind: 'Activate', side: fxSide(state, game), cardId, silent: cardId === 1203 });
+  // Swords of Revealing Light 347 (exe handler 0x401ca0): el original levanta
+  // la escena `activate` por regla de carta, para CUALQUIER bando que la active
+  // (CutInPresenter.kt:175-194). Sólo Yugi trae el arte gofu de esa escena.
+  const human = state.players.keys().next().value as Game | undefined;
+  if (human === Game.Yugi) {
+    if (cardId === kSwordsOfRevealingLight) {
+      fxPush(state, { kind: 'CutIn', side: fxSide(state, game), cardId, sceneKey: 'activate' });
+    } else if (game === human) {
+      pushActivationReaction(state, game, cardId, false);
+    }
+    // La activación PROPIA del rival suena una voz por carta (handler 0x401e00,
+    // CutInPresenter.kt:200-209): sin escena, duración 0, no bloquea cut-ins.
+    if (game !== human) {
+      const voice = rivalActivationVoice(cardId, false);
+      if (voice) fxPush(state, { kind: 'CutIn', side: fxSide(state, game), cardId, voiceOnly: true, voice });
+    }
+  }
   replayRecord(state, actionLine('activate_spell', cardId, choice));
   card.zone = 'grave';
   p.grave.push(card.id);
@@ -2827,6 +3031,7 @@ function windowTiming(kind: DuelWindow['kind']): EffectTiming {
   if (kind === 'attack') return EffectTiming.OnAttackDeclared;
   if (kind === 'spell') return EffectTiming.OnSpellActivation;
   if (kind === 'trap') return EffectTiming.OnTrapActivation;
+  if (kind === 'flip') return EffectTiming.OnFlipSelf;
   return EffectTiming.OnDestroyedSelf;
 }
 
@@ -3378,13 +3583,20 @@ function applyZombyraDebuff(state: DuelState, attacker: CardInstance): void {
  * el ataque (lo marcan los callers: attack o resumePendingAttack). Las
  * destrucciones pasan por destroyMonster para encolar self-triggers.
  */
-function resolveAttackDamage(state: DuelState, attackerPlayer: Game, attackerId: number, targetId?: number): void {
+function resolveAttackDamage(
+  state: DuelState, attackerPlayer: Game, attackerId: number, targetId?: number,
+  skipFlip = false, attackerGoneAtStart = false, declaredAtkOverride?: number,
+): void {
   const p = playerOf(state, attackerPlayer);
   const opp = opponentOf(state, attackerPlayer);
   if (!p || !opp) return;
   const attacker = p.field.find(c => c.id === attackerId && c.zone === 'field' && c.faceUp);
-  if (!attacker || attacker.position !== 'attack') return; // fuera de campo: fizzles
-  fxPush(state, { kind: 'Battle', side: fxSide(state, attackerPlayer), cardId: attackerId, zone: p.field.indexOf(attacker), toZone: targetId === undefined ? undefined : opp.field.findIndex(c => c.id === targetId), amount: atkOf(attacker) });
+  // En la reanudación post-flip el atacante puede haber salido del campo: el
+  // core igual aplica el resultado (attacker_gone, duel.cpp:3699).
+  if (!attacker && !attackerGoneAtStart) return;
+  if (attacker && attacker.position !== 'attack' && !attackerGoneAtStart) return;
+  const declaredAtk = declaredAtkOverride ?? atkOf(attacker!);
+  fxPush(state, { kind: 'Battle', side: fxSide(state, attackerPlayer), cardId: attackerId, zone: attacker ? p.field.indexOf(attacker) : -1, toZone: targetId === undefined ? undefined : opp.field.findIndex(c => c.id === targetId), amount: declaredAtk });
   if (targetId !== undefined) {
     const target = opp.field.find(c => c.id === targetId && c.zone === 'field');
     if (!target) return; // objetivo desapareció: sin retarget (era 2003)
@@ -3404,13 +3616,26 @@ function resolveAttackDamage(state: DuelState, attackerPlayer: Game, attackerId:
       // sin daño (ya gastó su ataque).
       const fx = effectTable.find(target.id);
       if (fx && fx.timing === EffectTiming.OnFlipSelf) {
+        // flip_needs_choice (core duel.cpp:3645): un flip de una sola op que
+        // nombra monstruo abre la ventana para que su dueño elija objetivo.
+        const kind = fx.ops.length === 1 ? fx.ops[0].kind : null;
+        const needsChoice = kind === OpKind.DestroyStrongestOpponentMonster ||
+          kind === OpKind.ReturnStrongestOpponentToHand;
+        if (!skipFlip && needsChoice && targetId !== undefined) {
+          state.pendingFlip = { attackerPlayer, attackerId, targetId, attackerAtk: declaredAtk };
+          state.window = { kind: 'flip', player: opp.game, cardId: target.id, owner: opp.game, targetId };
+          state.log.push(`Flip window opens: ${gameName(opp.game)} may choose the target of ${getCardName(target.id)}.`);
+          return; // la batalla continúa en choose_flip_target
+        }
         const tIdx = opp.field.indexOf(target);
-        resolveEffect(state, opp.game, fx, 0, { sourceId: target.id, sourceIndex: tIdx >= 0 ? tIdx : undefined });
-        if (!p.field.includes(attacker)) {
-          state.log.push(`${gameName(attackerPlayer)}'s attack ends: the attacker left the field.`);
-          return;
+        resolveEffect(state, opp.game, fx, 0, { sourceId: target.id, sourceIndex: tIdx >= 0 ? tIdx : undefined, flipChoice: true });
+        // attacker_gone (core duel.cpp:3699): si el flip sacó al atacante, el
+        // monstruo volteado IGUAL recibe el resultado de la batalla.
+        if (!attacker || !p.field.includes(attacker)) {
+          state.log.push(`${gameName(attackerPlayer)}'s attacker left the field; the flipped monster still resolves the battle.`);
         }
       }
+      if (!opp.field.includes(target)) return; // objetivo perdido: fizzles
     }
     // Wall of Illusion (duel.cpp:2892-2903, battle_after_flip): se calcula
     // con el defensor ANTES del daño y se cumple DESPUÉS, si el atacante
@@ -3423,35 +3648,38 @@ function resolveAttackDamage(state: DuelState, attackerPlayer: Game, attackerId:
       // Rama defensa (duel.cpp:3331-3345): gana → destruye SIN daño de vida;
       // empata → nadie muere ni paga; pierde → el dueño del ATACANTE paga la
       // diferencia y el atacante NO se destruye.
-      const aAtk = atkOf(attacker);
+      const aAtk = declaredAtk; // capturado antes del flip (attacker_gone)
       const dDef = defOf(target);
+      const attackerGone = attackerGoneAtStart || !attacker || !p.field.includes(attacker);
       if (aAtk > dDef) {
         // relinquished_guard: el sostenido muere en vez de Relinquished (duel.cpp:3335).
         const slayed = isSlateFamily(target.id); // duel.cpp:3334
         const guarded = relinquishedGuard(state, target);
         if (!guarded) {
           destroyMonster(state, opp.game, opp.field.indexOf(target), true); // batalla (duel.cpp:3336)
-          if (slayed) applySlayerDebuff(state, attacker); // duel.cpp:3337
-          applyZombyraDebuff(state, attacker);
+          if (slayed && !attackerGone) applySlayerDebuff(state, attacker); // duel.cpp:3337
+          if (!attackerGone) applyZombyraDebuff(state, attacker);
         }
         state.log.push(
           guarded
             ? `${gameName(attackerPlayer)}'s ${attackerId} is blocked by the held monster.`
             : `${gameName(attackerPlayer)}'s ${attackerId} destroys ${targetId} (Defense).${targetWasFaceDown ? ' (flipped)' : ''}`,
         );
-      } else if (aAtk < dDef) {
+      } else if (aAtk < dDef && !attackerGone) {
+        // core duel.cpp:3716: sin daño si el flip ya sacó al atacante.
         const damage = dDef - aAtk;
         loseBattleLife(state, p.game, damage);
         checkLifePoints(state, p.game); // duel.cpp:3342-3343
         state.log.push(`${gameName(attackerPlayer)}'s ${attackerId} attacks ${targetId} (Defense) but is not destroyed; inflicts ${damage} damage to ${gameName(attackerPlayer)}.`);
         fxPush(state, { kind: 'LpRoll', side: fxSide(state, p.game), amount: damage });
+        pushDamageCutIn(state, fxSide(state, p.game), damage);
       } else {
         // Empate (duel.cpp:3345): el defensor sobrevive y no hay daño.
         state.log.push(`${gameName(attackerPlayer)}'s ${attackerId} attacks ${targetId} (Defense) but neither monster is destroyed.`);
       }
     } else {
       // Ataque a monstruo en ataque (el seteado ya quedó volteado en Defensa).
-      const aAtk = atkOf(attacker);
+      const aAtk = declaredAtk;
       const dAtk = atkOf(target);
       if (aAtk > dAtk) {
         // Relinquished con sostenido: reflejo = el controller del ATACANTE
@@ -3462,8 +3690,8 @@ function resolveAttackDamage(state: DuelState, attackerPlayer: Game, attackerId:
         const guarded = relinquishedGuard(state, target); // el sostenido muere en su lugar
         if (!guarded) {
           destroyMonster(state, opp.game, opp.field.indexOf(target), true); // batalla (duel.cpp:3266)
-          if (slayed) applySlayerDebuff(state, attacker); // duel.cpp:3342
-          applyZombyraDebuff(state, attacker);
+          if (slayed && attacker) applySlayerDebuff(state, attacker); // duel.cpp:3342
+          if (attacker) applyZombyraDebuff(state, attacker);
         }
         const damage = aAtk - dAtk;
         loseBattleLife(state, opp.game, damage);
@@ -3480,34 +3708,37 @@ function resolveAttackDamage(state: DuelState, attackerPlayer: Game, attackerId:
             : `${gameName(attackerPlayer)}'s ${attackerId} destroys ${targetId} and inflicts ${damage} damage.${targetWasFaceDown ? ' (flipped)' : ''}`,
         );
         fxPush(state, { kind: 'LpRoll', side: fxSide(state, opp.game), amount: damage });
+        pushDamageCutIn(state, fxSide(state, opp.game), damage);
       } else if (aAtk === dAtk) {
-        destroyMonster(state, p.game, p.field.indexOf(attacker), true);
+        destroyMonster(state, p.game, p.field.indexOf(attacker!), true);
         destroyMonster(state, opp.game, opp.field.indexOf(target), true);
         state.log.push(`${gameName(attackerPlayer)}'s ${attackerId} and ${targetId} are both destroyed.`);
       } else {
         const damage = dAtk - aAtk;
-        const slayed = isSlateFamily(attacker.id); // duel.cpp:3351
+        const slayed = isSlateFamily(attacker!.id); // duel.cpp:3351
         loseBattleLife(state, p.game, damage);
-        destroyMonster(state, p.game, p.field.indexOf(attacker), true); // batalla (duel.cpp:3277)
+        destroyMonster(state, p.game, p.field.indexOf(attacker!), true); // batalla (duel.cpp:3277)
         if (slayed) applySlayerDebuff(state, target); // duel.cpp:3353
         checkLifePoints(state, p.game); // duel.cpp:3279-3280
         state.log.push(`${gameName(attackerPlayer)}'s ${attackerId} is destroyed by ${targetId}; ${gameName(attackerPlayer)} takes ${damage} damage.`);
         fxPush(state, { kind: 'LpRoll', side: fxSide(state, p.game), amount: damage });
+        pushDamageCutIn(state, fxSide(state, p.game), damage);
       }
     }
     // Wall of Illusion se cumple después del daño (duel.cpp:2901-2903).
-    if (wall && duelResult(state) === 'ongoing' && p.field.includes(attacker)) {
+    if (wall && duelResult(state) === 'ongoing' && attacker && p.field.includes(attacker)) {
       returnMonsterToHand(state, attackerPlayer, p.field.indexOf(attacker));
     }
   } else {
     // Ataque directo (sin monstruos en campo del oponente); la fila se
     // validó ya en attack(), aquí es un guard defensivo en el resume.
     if (opp.field.length > 0) return;
-    const damage = atkOf(attacker);
+    const damage = declaredAtk;
     loseBattleLife(state, opp.game, damage);
     checkLifePoints(state, opp.game); // duel.cpp:3114-3115
     state.log.push(`${gameName(attackerPlayer)}'s ${attackerId} attacks directly for ${damage} damage.`);
     fxPush(state, { kind: 'LpRoll', side: fxSide(state, opp.game), amount: damage, direct: true });
+    pushDamageCutIn(state, fxSide(state, opp.game), damage);
   }
 }
 
@@ -3543,7 +3774,7 @@ export function changeBattlePosition(state: DuelState, game: Game, cardId: numbe
     const fx = effectTable.find(card.id);
     if (fx && fx.timing === EffectTiming.OnFlipSelf) {
       const idx = p.field.indexOf(card);
-      resolveEffect(state, game, fx, choice, { sourceId: card.id, sourceIndex: idx >= 0 ? idx : undefined });
+      resolveEffect(state, game, fx, choice, { sourceId: card.id, sourceIndex: idx >= 0 ? idx : undefined, flipChoice: true });
     }
   } else {
     // Cambio de posición de un YA VOLTEADO (duel.cpp:1176-1197): Crass Clown
@@ -3559,6 +3790,38 @@ export function changeBattlePosition(state: DuelState, game: Game, cardId: numbe
   }
   // El efecto Flip pudo destruir monstruos con trigger (Man-Eater Bug →
   // Sangan): los self-triggers encolados se abren al terminar (duel.cpp:1050).
+  openNextSelfTrigger(state);
+  return true;
+}
+
+/**
+ * choose_flip_target (core duel.cpp:3466): responde la ventana de flip abierta
+ * con choice = 1 + side*5 + zone (bit de lado del flippeado), resuelve el
+ * efecto y reanuda la batalla que estaba en espera.
+ */
+export function chooseFlipTarget(state: DuelState, choice: number): boolean {
+  const w = state.window;
+  const pending = state.pendingFlip;
+  if (!w || w.kind !== 'flip' || !pending) return false;
+  const owner = w.owner;
+  const fx = effectTable.find(w.cardId);
+  if (!fx || fx.timing !== EffectTiming.OnFlipSelf) return false;
+  const code = choice === 0 ? -1 : choice - 1;
+  if (choice !== 0) {
+    const side = code >= 5 ? otherGame(state, owner) : owner;
+    const zone = code % 5;
+    const p = playerOf(state, side);
+    if (!p || zone < 0 || zone >= p.field.length) return false; // invalida: ventana sigue abierta
+  }
+  const flipper = playerOf(state, owner);
+  const fIdx = flipper ? flipper.field.findIndex((c) => c.id === w.cardId) : -1;
+  resolveEffect(state, owner, fx, choice, { sourceId: w.cardId, sourceIndex: fIdx >= 0 ? fIdx : undefined, flipChoice: true });
+  state.window = undefined;
+  state.pendingFlip = undefined;
+  if (!duelOver(state)) {
+    const attackerStillThere = playerOf(state, pending.attackerPlayer)?.field.some((c) => c.id === pending.attackerId) ?? false;
+    resolveAttackDamage(state, pending.attackerPlayer, pending.attackerId, pending.targetId, true, !attackerStillThere, pending.attackerAtk);
+  }
   openNextSelfTrigger(state);
   return true;
 }
@@ -3589,6 +3852,34 @@ function returnBorrowedMonsters(state: DuelState, controller: Game): void {
       home.grave.push(card.id);
       state.log.push(`${getCardName(card.id)} returns to ${gameName(original)}'s Graveyard (no free Zone).`);
     }
+  }
+}
+
+/**
+ * Junta de Destiny (FUN_0053d6c0 + texto de carta): al terminar el turno del
+ * rival, quien controla la Junta coloca el siguiente Mensaje I/N/A/L boca
+ * arriba desde su mano o mazo. Con los cuatro en campo gana el duelo.
+ */
+function destinyEndStep(state: DuelState, game: Game): void {
+  const p = playerOf(state, game);
+  if (!p || !p.st.some((c) => c.id === DESTINY_BOARD_ID && c.faceUp)) return;
+  const next = nextSpiritMessage(p.st.map((c) => c.id));
+  if (next === null || p.st.length >= MAX_ST) return;
+  const handIndex = p.hand.findIndex((c) => c.id === next);
+  const fromHand = handIndex >= 0;
+  const deckIndex = fromHand ? -1 : p.deck.findIndex((id) => id === next);
+  if (!fromHand && deckIndex < 0) return;
+  if (fromHand) p.hand.splice(handIndex, 1);
+  else p.deck.splice(deckIndex, 1);
+  p.st.push({
+    id: next, owner: game, zone: 'field', position: 'defense', faceUp: true,
+    summoningSick: false, attacked: false,
+  });
+  state.log.push(`${gameName(game)} places Spirit Message ${getCardName(next)} face-up (Destiny Board).`);
+  if (hasDestinyWin(p.st.map((c) => c.id))) {
+    state.winner = game;
+    state.log.push(`${gameName(game)} assembles I-N-A-L and wins the Duel.`);
+    fxPush(state, { kind: 'Victory', side: fxSide(state, game) });
   }
 }
 
@@ -3644,6 +3935,16 @@ export function endTurn(state: DuelState): boolean {
   // termina; web ya resetea ambos lados en monstruos, se hace igual acá).
   for (const card of [...p.st, ...np.st]) {
     card.setThisTurn = false;
+  }
+  // Destiny Board: el jugador que NO termina el turno es quien ve terminar
+  // el turno de su rival y coloca el siguiente mensaje.
+  if (duelResult(state) === 'ongoing') destinyEndStep(state, next);
+  // Una victoria por Destiny Board termina el duelo acá: beginTurn roba ANTES
+  // de su guard de winner, así que iniciar el turno siguiente daría una carta
+  // espuria al rival (igual que en core, duel.cpp end_turn).
+  if (duelResult(state) !== 'ongoing') {
+    replayRecord(state, actionLine('end_turn', 0, 0));
+    return true;
   }
   // Escudo de daño de batalla (Waboku): dura "durante el turno en que se
   // activó" — se limpia en el primer cambio de turno posterior (igual que
@@ -3958,11 +4259,84 @@ export function fusionOptions(state: DuelState, game: Game): FusionOption[] {
  * no incluyen la fusión.
  */
 /** CutInArt.summon (CutInPresenter.kt:527-532): busto de invocación por juego. */
+/**
+ * El rival reacciona a la activación del humano con o1 (magia) u o2 (trampa)
+ * más su voz (handlers 0x401ca0 / 0x401e00, CutInPresenter.kt:175-215).
+ * Swords 347 queda fuera: tiene su propia escena `activate`.
+ */
+function pushActivationReaction(state: DuelState, game: Game, cardId: number, trap: boolean): void {
+  const human = state.players.keys().next().value as Game | undefined;
+  if (human !== Game.Yugi || game !== human || cardId === kSwordsOfRevealingLight) return;
+  const side = fxSide(state, game);
+  const index = trap ? 1 : 0;
+  const cycle = (state.fxEvents ?? []).filter(
+    (e) => e.kind === 'CutIn' && e.sceneKey === 'reaction_o' && e.side === side,
+  ).length;
+  fxPush(state, { kind: 'CutIn', side, cardId, sceneKey: 'reaction_o', sceneIndex: index, voice: opponentVoice(index, cycle) });
+}
+
+/** CutInPresenter.SIGNATURE_SUMMONS (Android): monstruos con escena `summon`. */
+const SIGNATURE_SUMMONS = new Set([21, 34, 36, 38, 721, 759, 808, 1210, 2034]);
+/** ATK a partir del cual el original reacciona a una invocación (0x7d0). */
+const STRONG_ATK = 2000;
+
 const SUMMON_CUTIN_ART: Partial<Record<Game, string>> = {
   [Game.Yugi]: 'bust_up/shoukan/shoukan_1s.png',
   [Game.Joey]: 'bust_up/summon/reaction11.png',
   // Kaiba: summon.txt no trae busto; el original omite el cut-in.
 };
+
+/** CutInArt.reaction (CutInPresenter.kt:535-540) + tamaño nativo del busto. */
+const REACTION_CUTIN_ART: Partial<Record<Game, readonly [string, number, number][]>> = {
+  [Game.Yugi]: [
+    ['bust_up/reaction/yugi_d1_1.png', 800, 398],
+    ['bust_up/reaction/yugi_o1_1.png', 800, 292],
+  ],
+  [Game.Kaiba]: [
+    ['bust_up/reaction/reaction01_1.png', 703, 330],
+    ['bust_up/reaction/reaction02_1.png', 276, 583],
+  ],
+  [Game.Joey]: [
+    ['bust_up/reaction/reaction01.png', 504, 240],
+    ['bust_up/reaction/reaction02.png', 336, 547],
+  ],
+};
+
+/**
+ * Reacción al daño de batalla. El footage (animations.md:216-224, 06-06-53)
+ * fija que el d-series del handler 0x4024c0 responde al daño del RIVAL: con
+ * `originalDamageRules` (Android CutInPresenter.kt:229-237, activo en Yugi)
+ * el daño al humano NO muestra cut-in, y el del rival elige escena/voz por
+ * daño y LP restante. Kaiba/Joey conservan el busto legacy de un solo layer.
+ */
+function pushDamageCutIn(state: DuelState, side: number, amount: number): void {
+  const games = [...state.players.keys()];
+  const human = games[0] as Game | undefined;
+  const spec = human !== undefined ? REACTION_CUTIN_ART[human]?.[side === 1 ? 1 : 0] : undefined;
+  if (!spec) return;
+  const cycle = (state.fxEvents ?? []).filter((e) => e.kind === 'CutIn').length;
+  if (human === Game.Yugi) {
+    if (side !== 1) return; // daño al humano: sin cut-in (regla del original)
+    const loser = games[side] as Game | undefined;
+    const lifeAfter = loser !== undefined ? playerOf(state, loser)?.lp ?? null : null;
+    const sceneIndex = damageSceneIndex(amount, lifeAfter, cycle);
+    if (sceneIndex === null) return;
+    fxPush(state, {
+      kind: 'CutIn', side, amount,
+      voice: damageVoice(sceneIndex, amount, cycle),
+      sceneKey: 'reaction_d', sceneIndex,
+    });
+    return;
+  }
+  // Kaiba/Joey: busto legacy encajado en la región (300,60,500x465),
+  // anclado abajo (CutInOverlay.layoutBust:318-328), sin voz.
+  const [art, w, h] = spec;
+  const scale = Math.min(500 / w, 465 / h);
+  const dw = w * scale, dh = h * scale;
+  const cx = 300 + (500 - dw) / 2 + dw / 2;
+  const cy = 60 + 465 - dh / 2;
+  fxPush(state, { kind: 'CutIn', side, amount, art, cutX: cx, cutY: cy, cutW: dw, cutH: dh });
+}
 
 export function fusionSummon(
   state: DuelState,
@@ -4015,6 +4389,9 @@ export function fusionSummon(
   const insertAt = fieldZones.length > 0 ? Math.min(...fieldZones) : p.field.length;
 
   // --- Éxito: todo lo que sigue muta (duel.cpp:3536-3578) ---
+  // Ids de los materiales ANTES de moverlos al cementerio (para el FX visual).
+  const materialIds = materials.map((m) =>
+    m.fromField ? (p.field[m.index]?.id ?? 0) : (p.hand[m.index]?.id ?? 0));
   p.fusionDeck.splice(fusionIdx, 1);
 
   // Materiales de campo → cementerio de SU dueño (duel.cpp:3542-3553); los
@@ -4060,7 +4437,11 @@ export function fusionSummon(
   // DuelActivity.startFusionFx suena fusion1 al arrancar la animación; el
   // SpecialSummon de abajo suena fusion2 al materializarse el resultado.
   fxPush(state, { kind: 'Fusion', side: fxSide(state, game), cardId: resultId });
+  fxPush(state, { kind: 'FusionFx', side: fxSide(state, game), cardId: resultId, materials: materialIds });
   fxPush(state, { kind: 'SpecialSummon', side: fxSide(state, game), zone: insertAt, cardId: resultId });
+  if (game === Game.Yugi) {
+    fxPush(state, { kind: 'CutIn', side: fxSide(state, game), cardId: resultId, sceneKey: 'summon', sceneIndex: 0 });
+  }
   replayRecord(state, fusionLine(resultId, materials));
   const cutInArt = SUMMON_CUTIN_ART[game];
   if (cutInArt) fxPush(state, { kind: 'CutIn', side: fxSide(state, game), cardId: resultId, art: cutInArt });
@@ -4735,6 +5116,11 @@ function aiRespondWindow(state: DuelState, owner: Game): void {
   // nivel (ai.cpp:739-748); choice 0 = auto (duel.cpp:2893-2905).
   if (w.kind === 'self') {
     if (!activateSelfTrigger(state, owner, 0)) resolveTriggerWindow(state);
+    return;
+  }
+  // Flip por batalla: el original responde con el default (rival más fuerte).
+  if (w.kind === 'flip') {
+    if (!chooseFlipTarget(state, 0)) resolveTriggerWindow(state);
     return;
   }
   // Nivel <= 2: ventanas tontas — siempre declinar (ai.cpp:761).

@@ -155,6 +155,25 @@ describe('parity duel (duel_test.cpp)', () => {
     expect(p2.grave).toContain(50);
   });
 
+  it('emits the original reaction cut-in for the side that took battle damage', () => {
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    const p1 = d.players.get(Game.Yugi)!;
+    toMain1(d);
+    pastOpeningTurn(d);
+    p1.field.push(fieldCard(38, Game.Yugi));
+    expect(enterBattle(d)).toBe(true);
+    expect(attack(d, 38)).toBe(true);
+    const cut = (d.fxEvents ?? []).find((e) => e.kind === 'CutIn');
+    expect(cut).toBeDefined();
+    // animations.md:216-224 (footage 06-06-53): el d-series responde al daño
+    // del RIVAL. 2000 de daño con 6000 LP → d3 (ciclo 0), voz 0x41.
+    expect(cut!.side).toBe(1);
+    expect(cut!.sceneKey).toBe('reaction_d');
+    expect(cut!.sceneIndex).toBe(2);
+    expect(cut!.amount).toBe(2000);
+    expect(cut!.voice).toBe('yugi_36');
+  });
+
   it('marks the LpRoll of a direct attack so the extra attack cue can layer on the damage', () => {
     const d = newDuel(Game.Yugi, Game.Kaiba);
     const p1 = d.players.get(Game.Yugi)!;

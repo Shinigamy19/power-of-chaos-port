@@ -199,8 +199,9 @@ describe('T38 card action popup (pure action model)', () => {
     p2.field.push(fieldCard(61, Game.Kaiba), fieldCard(63, Game.Kaiba));
     const rows = cardActions(d, Game.Yugi, { kind: 'field', zone: 0 });
     const targetRows = rows.filter((r) => r.action.type === 'changePosAt');
-    expect(targetRows.length).toBe(2);
-    expect(targetRows.map((r) => (r.action as { choice: number }).choice)).toEqual([1, 2]);
+    // filter 0x5505b0: cualquier monstruo en campo; code < 5 propio, >= 5 rival.
+    expect(targetRows.length).toBe(3);
+    expect(targetRows.map((r) => (r.action as { choice: number }).choice)).toEqual([1, 6, 7]);
   });
 
   it('spell with player targets (Fissure 1001) offers one Activar fila per target with its choice', () => {

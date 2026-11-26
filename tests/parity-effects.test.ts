@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   newDuel, normalSummon, setMonster, setSpellTrap, attack, endTurn,
   enterBattle, changeBattlePosition, activateHandSpell, activateSetTrap,
-  resolveTriggerWindow, activateSelfTrigger, pendingTriggers, duelResult,
+  resolveTriggerWindow, activateSelfTrigger, pendingTriggers, duelResult, chooseFlipTarget,
   type CardInstance, type DuelState,
 } from '../src/duel';
 import { Game } from '../src/catalog';
@@ -328,6 +328,9 @@ describe('parity effects (effects_test.cpp)', () => {
     expect(normalSummon(d, Game.Yugi, 601)).toBe(true);
     expect(enterBattle(d)).toBe(true);
     expect(attack(d, 601, 500)).toBe(true);
+    // El flip abre la ventana (choose_flip_target): respuesta default = auto.
+    expect(d.window?.kind).toBe('flip');
+    expect(chooseFlipTarget(d, 0)).toBe(true);
     // El Bug volteado queda en Defensa 600 < 750: muere SIN daño de vida
     // (reglas de defensa, duel.cpp:3331-3345).
     expect(p2.field.length).toBe(0);
