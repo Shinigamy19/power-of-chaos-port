@@ -4,13 +4,15 @@
 
 export const TURN = {
   /** Permanencia del rótulo. */
-  BANNER_MS: 1500,
+  // turn_change.wav mide 1.947 s / 58 frames (duel-parity.md L17): 1.5 s
+  // cortaba la palabra antes de que terminara el sonido.
+  BANNER_MS: 1900,
   /** Un paso de color (aprox. un frame a 30fps). */
   CYCLE_STEP_MS: 90,
   /** Fracción del paso que el color puro se mantiene antes de rodar. */
   HOLD_FRACTION: 0.45,
   /** Barrido de la banda azul. */
-  FLASH_MS: 380,
+  FLASH_MS: 1200,
   /** Azul sólido medido de s084. */
   FLASH_BLUE: 0x3e3eff,
   /** Rótulo del original (no hay bitmap: se renderiza con glifos). */
