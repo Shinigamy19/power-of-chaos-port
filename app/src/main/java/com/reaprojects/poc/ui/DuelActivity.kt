@@ -4241,7 +4241,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             val file = File(dir, "$base.$ext")
             if (file.isFile) return BitmapFactory.decodeFile(file.absolutePath)
         }
-        return if (mini) null else decodeCard(id, mini = true)
+        // Only ~half the pack ships `<id>_mini`; without this fallback those
+        // cards had NO thumbnail in the graveyard viewer (S6). Scale the full
+        // face-up art into the thumb slot, like the original's gravelist.
+        return if (mini) decodeCard(id, mini = false) else null
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

@@ -13,7 +13,9 @@ class CardArt(private val packDirs: List<File>) {
 
     private val cache = HashMap<Pair<Int, Boolean>, Bitmap?>()
 
-    fun mini(id: Int): Bitmap? = get(id, mini = true)
+    // Half the packs ship only full art; fall back so no card is silently
+    // missing in the collection grid, deck editor or grave viewer.
+    fun mini(id: Int): Bitmap? = get(id, mini = true) ?: get(id, mini = false)
 
     fun full(id: Int): Bitmap? = get(id, mini = false) ?: get(id, mini = true)
 
