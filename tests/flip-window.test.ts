@@ -50,6 +50,20 @@ describe('flip window on attack (core choose_flip_target)', () => {
     expect(p2.grave).toContain(500);
   });
 
+  it('Dark-Eyes Illusionist (LockOpponentMonster) also opens the flip window', () => {
+    // flip_needs_choice (core duel.cpp:3761-3764) includes LockOpponentMonster;
+    // the web previously only opened the window for two of the five op kinds.
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.openingTurn = false;
+    d.phase = 'Battle';
+    d.turnPlayer = Game.Yugi;
+    d.players.get(Game.Yugi)!.field.push(field(61, Game.Yugi));
+    d.players.get(Game.Kaiba)!.field.push(field(729, Game.Kaiba, { faceUp: false, position: 'defense' }));
+    expect(attack(d, 61, 729)).toBe(true);
+    expect(d.window?.kind).toBe('flip');
+    expect(d.window?.owner).toBe(Game.Kaiba);
+  });
+
   it('the AI answers the flip window with the default target', () => {
     const { d } = armed();
     attack(d, 61, 500);

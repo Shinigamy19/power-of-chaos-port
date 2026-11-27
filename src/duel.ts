@@ -3616,11 +3616,24 @@ function resolveAttackDamage(
       // sin daño (ya gastó su ataque).
       const fx = effectTable.find(target.id);
       if (fx && fx.timing === EffectTiming.OnFlipSelf) {
-        // flip_needs_choice (core duel.cpp:3645): un flip de una sola op que
-        // nombra monstruo abre la ventana para que su dueño elija objetivo.
-        const kind = fx.ops.length === 1 ? fx.ops[0].kind : null;
-        const needsChoice = kind === OpKind.DestroyStrongestOpponentMonster ||
-          kind === OpKind.ReturnStrongestOpponentToHand;
+        // flip_needs_choice (core duel.cpp:3748-3765): el mismo conjunto de
+        // operative effects que abren ventana en el port Android (antes el
+        // web sólo cubría dos de los cinco).
+        const op = fx.ops.length === 1 ? fx.ops[0] : null;
+        let needsChoice = false;
+        if (op?.kind === OpKind.TakeControlOfStrongestOpponentMonster) {
+          // Electromagnetic Bagworm: only when a face-up Machine of that race
+          // exists in the rival's field (core checks type_code == op.param).
+          needsChoice = opp.field.some((c) => c.faceUp
+            && (getCardDef(c.id)?.typeCode ?? -1) === op.param);
+        } else if (op) {
+          needsChoice = op.kind === OpKind.DestroyStrongestOpponentMonster ||
+            op.kind === OpKind.ReturnStrongestOpponentToHand ||
+            op.kind === OpKind.LockOpponentMonster;
+          // DestroyFirstOpponentSpell (Armed Ninja) is intentionally NOT
+          // opened here: the web flip picker only accepts monster zones
+          // (ui.ts:4102), so a spell-target window could not be answered.
+        }
         if (!skipFlip && needsChoice && targetId !== undefined) {
           state.pendingFlip = { attackerPlayer, attackerId, targetId, attackerAtk: declaredAtk };
           state.window = { kind: 'flip', player: opp.game, cardId: target.id, owner: opp.game, targetId };
