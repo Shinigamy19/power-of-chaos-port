@@ -15,6 +15,16 @@ import {
 } from './duel.js';
 import { effectTable, EffectTiming, OpKind } from './effects.js';
 import { isFieldSpell } from './terrain.js';
+
+/** S9: exe terrain table (terrain.cpp:15-21) -> the shipped field art. */
+const FIELD_ART: Readonly<Record<number, string>> = {
+  329: 'chrome/field_fie_mori.png',
+  330: 'chrome/field_fie_kouya.png',
+  331: 'chrome/field_fie_yama.png',
+  332: 'chrome/field_fie_sougen.png',
+  333: 'chrome/field_fie_umi.png',
+  334: 'chrome/field_fie_yami.png',
+};
 import { Game } from './catalog.js';
 import { getCardArtAsset, getCardName, getCardDescription, lookupCard, gameKey, allCards, loadSavedDeck, loadOptions, saveOptions, saveDeck, loadCollection, addToCollection, getRewardPool, type GameOptions, poolMaskById, gameBit, editorMaps, type EditorMaps, loadWorkingDeck, loadCollectionMap, saveCollectionMap, topUpCollection, saveWorkingDeck, decodeImportedDeck, encodeExportDeck, starterDeck, deckPlanNotice, getLastDeckNotice, getCpuDecks, loadOpponentProgress, saveOpponentProgress } from './content.js';
 import { afterDuel, deckName, NEW_PROGRESS } from './opponent-chooser.js';
@@ -410,6 +420,7 @@ function preloadImages(ui: UI): void {
     loadImage(ui, assetPath(key, 'chrome/menu_duel_joey.png'));
     loadImage(ui, assetPath(key, 'chrome/menu_duel_press.png'));
     loadImage(ui, assetPath(key, 'chrome/field_fie_normal.png'));
+  for (const rel of Object.values(FIELD_ART)) loadImage(ui, assetPath(key, rel));
     loadImage(ui, assetPath(key, 'chrome/detail.png'));
     loadImage(ui, assetPath(key, 'chrome/detail_line.png'));
     loadImage(ui, assetPath(key, 'chrome/detail_scroll.png'));
@@ -4350,6 +4361,16 @@ export function dealLandedTotal(ui: UI, duel: DuelState, now: number): number {
   return d ? Math.min(d.oppLanded + d.ownLanded, rival + own) : rival + own;
 }
 
+/** S1: true mientras el reparto inicial sigue en curso (null = ya terminó). */
+export function dealRunning(ui: UI, duel: DuelState, now: number): boolean {
+  const playerGame = ui.duelGame ?? duel.turnPlayer;
+  const players = [...duel.players.values()];
+  const me = duel.players.get(playerGame) ?? players[0];
+  const opp = players.find((p) => p !== me) ?? players[0];
+  return dealView(ui, now, Math.min(opp?.hand.length ?? 0, 12),
+                  Math.min(me?.hand.length ?? 0, 12)) !== null;
+}
+
 /** Sale del duelo al menú (el original lo hace solo al terminar la secuencia). */
 function leaveDuelToMenu(ui: UI): void {
   ui.screen = ui.menuGame !== null ? 'menu' : 'select';
@@ -4498,7 +4519,7 @@ function renderDuel(ui: UI, duel: DuelState): void {
   const detail = getImage(ui, playerGame, 'chrome/detail.png');
   if (detail) ctx.drawImage(detail, 0, 0, SX(230), SURFACE_HEIGHT);
   else { drawRect(ctx, 0, 0, SX(230), SURFACE_HEIGHT, '#181008', true); drawRect(ctx, 0, 0, SX(230), SURFACE_HEIGHT, '#d4af37', false, 2); }
-  const field = getImage(ui, playerGame, 'chrome/field_fie_normal.png');
+  const field = getImage(ui, playerGame, FIELD_ART[duel.fieldCard ?? 0] ?? 'chrome/field_fie_normal.png');
   if (field) ctx.drawImage(field, SX(230), 0, SURFACE_WIDTH - SX(230), SURFACE_HEIGHT);
   else {
     drawRect(ctx, SX(230), 0, SURFACE_WIDTH - SX(230), SURFACE_HEIGHT, '#8b6b4f', true);
@@ -4617,6 +4638,17 @@ function renderDuel(ui: UI, duel: DuelState): void {
         // Igual que los LP: el original usa la fuente del juego seleccionado
         // para TODOS los stats en campo (ChromeArt carga una sola fuente).
         if (stats) drawStats(ui, playerGame, slot, cardAtk(duel, card), cardDef(duel, card));
+      }
+      // S8: espada sobre cada monstruo que aún puede atacar en Battle Phase
+      // (mismo arte que el FX de ataque; posición según captura 4 del original).
+      if (row.monsterRow && row.player === 0 && duel.phase === 'Battle'
+          && canAttackNow(duel, card)) {
+        const sword = fxImage(ui, playerGame, 'effect/atk_icon.png');
+        if (sword) {
+          const sx = slot.x + slot.w * 0.18;
+          const sy = slot.y + slot.h * 0.72;
+          ctx.drawImage(sword, sx - SS(9), sy - SS(18), SS(18), SS(36));
+        }
       }
     }
   }
