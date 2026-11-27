@@ -208,15 +208,16 @@ describe('T31 — cadencia de timelines', () => {
     expect(number.anchor).toMatchObject({ kind: 'point', x: 528, y: 135 });
   });
 
-  it('CardFlip: squash anclado abajo y cara al midpoint', () => {
+  it('CardFlip: squash de la carta real y cara al midpoint', () => {
     const fx = new FxSystem();
     fx.enqueue({ kind: 'CardFlip', side: 1, zone: 2 });
-    const h0 = fx.advance(0).find((o) => o.op === 'rect')!.h;
+    const h0 = fx.advance(0).find((o) => o.op === 'sprite')!.h;
     const mid = fx.advance(100); // age 100 → frame 3 (HEIGHT 0.758)
-    const h3 = mid.find((o) => o.op === 'rect')!.h;
+    const h3 = mid.find((o) => o.op === 'sprite')!.h;
     expect(h3).toBeLessThan(h0);
-    expect(mid.some((o) => o.text === 'BACK')).toBe(true);
-    expect(fx.advance(100).some((o) => o.text === 'FACE')).toBe(true); // age 200 → frame 6
+    expect(mid.some((o) => o.asset === 'cards/back.png')).toBe(true);
+    // age 200 → frame 6: la carta real, no un rectángulo con texto FACE.
+    expect(fx.advance(100).some((o) => o.asset === '@card')).toBe(true);
   });
 
   it('the damage number stays up until the LP roll ends (animations.md:109-112)', () => {

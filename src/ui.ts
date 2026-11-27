@@ -2750,6 +2750,7 @@ function handleDeckClick(ui: UI, x: number, y: number): void {
     const r = deckRect({ x0, y0, x1: x0 + DECK_GRID.tileW, y1: y0 + DECK_GRID.tileH });
     if (inRect(x, y, r.x, r.y, r.w, r.h)) {
       ui.deckDetail = pageCards[index];
+      ui.newCards.delete(pageCards[index]);
       return;
     }
   }
@@ -4066,16 +4067,16 @@ function drawGraveViewer(ui: UI): void {
   drawRect(ctx, x, y, w, h, '#d4af37', false, 3);
   centerText(ctx, gv.title, x + w / 2, y + SS(24), '#ffd700', SS(15), true);
   const game = ui.duelGame ?? Game.Yugi;
-  const rowH = SS(26);
-  const max = Math.min(gv.cards.length, Math.floor((h - SS(50)) / rowH));
-  for (let i = 0; i < max; i++) {
+  // Compact rows list EVERY destroyed card, matching Android's ScrollView
+  // (no '+N más' truncation: that hid the cards the user reported missing).
+  const rowH = SS(16);
+  for (let i = 0; i < gv.cards.length; i++) {
     const id = gv.cards[i];
-    const ry = y + SS(34) + i * rowH;
+    const ry = y + SS(30) + i * rowH;
     const img = ensureCardImage(ui, game, id);
-    if (img) ctx.drawImage(img, x + SS(8), ry, SS(20), SS(22));
-    drawText(ctx, gv.rows[i], x + SS(34), ry + SS(17), '#ffe9a8', SS(11));
+    if (img) ctx.drawImage(img, x + SS(6), ry, SS(12), SS(17));
+    drawText(ctx, gv.rows[i], x + SS(22), ry + SS(11), '#ffe9a8', SS(9));
   }
-  if (gv.cards.length > max) centerText(ctx, `+${gv.cards.length - max} más`, x + w / 2, y + h - SS(10), '#9aa7bd', SS(10));
 }
 
 /** Clic en el campo para la ventana de flip: cualquier monstruo, ambos lados. */
@@ -4663,7 +4664,8 @@ function renderDuel(ui: UI, duel: DuelState): void {
         if (sword) {
           const sx = slot.x + slot.w * 0.18;
           const sy = slot.y + slot.h * 0.72;
-          ctx.drawImage(sword, sx - SS(9), sy - SS(18), SS(18), SS(36));
+          // Android uses 0.6x the 35x71 atk_icon; match that exact size.
+          ctx.drawImage(sword, sx - SS(10.5), sy - SS(21.3), SS(21), SS(42.6));
         }
       }
     }

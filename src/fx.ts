@@ -532,9 +532,14 @@ function emit(tl: Timeline, age: number): FxDraw[] {
       const frames = p / (1000 / FX.CARD_FLIP_FPS);
       const height = heightAt(frames);
       const front = ev.faceUp === false ? frames < FX.CARD_FLIP_FRAMES / 2 : frames >= FX.CARD_FLIP_FRAMES / 2;
+      // The Android port squashes the REAL card bitmap (DuelView.kt:557-562).
+      // The old rect + 'FACE'/'BACK' text placeholder is gone: draw the card
+      // art, or its back while it is still face-down.
       return [
-        mk('rect', ev, a, { color: front ? '#c8a24a' : '#2b2b4a', w: 50, h: 96 * height, alpha: 1, z: 12, faceUp: front }),
-        mk('text', ev, a, { text: front ? 'FACE' : 'BACK', color: '#fff', alpha: 1, z: 13 }),
+        mk('sprite', ev, a, {
+          asset: front ? '@card' : 'cards/back.png', cardId: ev.cardId,
+          w: 50, h: 96 * height, alpha: 1, z: 12, faceUp: front,
+        }),
       ];
     }
     case 'PhaseBanner': {
