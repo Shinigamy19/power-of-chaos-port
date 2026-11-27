@@ -375,6 +375,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     @Volatile private var dealDone = false
     /** S9: the six field-spell terrains from the exe table (terrain.cpp:15-21). */
     private var fieldArt: Map<Int, Bitmap> = emptyMap()
+    /** S6/T5: original grave-viewer frames (list_grave0 own, list_grave1 rival). */
+    private var graveFrames: List<Bitmap?> = listOf(null, null)
+    private var graveScrollBar: Bitmap? = null
+    private var graveScrollBox: Bitmap? = null
     private var dealOwnLanded = Int.MAX_VALUE
     private var dealSounded = 0
     private var dealOwnFlight = -1f
@@ -1359,6 +1363,13 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             chromeArt.load("duel/field/$name")?.let { id to it }
         }.toMap()
         fieldArt = fieldArtMap
+        // S6/T5: original grave viewer frames and scroll art.
+        graveFrames = listOf(
+            chromeArt.load("duel/list/list_grave0"),
+            chromeArt.load("duel/list/list_grave1"),
+        )
+        graveScrollBar = chromeArt.load("duel/list/scroll_bar")
+        graveScrollBox = chromeArt.load("duel/list/scroll_box")
         val field = fieldArtMap[0]
         val crystal = chromeArt.load("duel/life/lp_crystal")
         val digits = chromeArt.loadRedKeyed("duel/life/lp_123")
@@ -2572,102 +2583,84 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
      * makes its 300x360 frame box render at the field's 1.8x, and it is
      * replaced on the next state publish (`currentPopup`).
      */
+    /** S6/T5: original grave viewer — `gravelist1/2` frame, five face-up
+     *  cards per page 64 px apart (x 397..653, y 300) with level/ATK/DEF,
+     *  and the decoded scroll range `count - 5`. */
+    private var graveScroll = 0
+
     private fun showGrave(player: Int) {
         dismissPopup()
         val st = state ?: return
-        val panel = GravePresenter.panel(player, st.gy.getOrElse(player) { emptyList() }) { id ->
-            catalogById[id]?.name
-        }
+        val ids = st.gy.getOrElse(player) { emptyList() }
+        val maxScroll = maxOf(0, ids.size - 5)
+        graveScroll = graveScroll.coerceIn(0, maxScroll)
         val density = resources.displayMetrics.density
-        val pad = (6 * density).toInt()
-        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        column.addView(
-            TextView(this).apply {
-                text = panel.title
-                setTextColor(0xFFFFE9B0.toInt())
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
-                typeface = Typeface.DEFAULT_BOLD
-                setPadding(pad, pad / 2, pad, pad / 2)
-            },
-        )
-        // Bug 4: the original's graveyard viewer (RE: 0x42e820,
-        // duel/list/gravelist1.txt, list_grave.bmp) renders the destroyed
-        // cards FACE-UP as thumbnails in a scrollable list, not a plain text
-        // list. Render each card's mini art next to its name; cards whose art
-        // is missing still show the name row so nothing silently vanishes.
-        val thumbW = (DuelFrame.GRAVE_W * 0.24f).toInt()
-        val thumbH = (thumbW * 72f / 50f).toInt()
-        for ((index, label) in panel.rows.withIndex()) {
-            val rowView = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val art = miniArt(panel.cards[index])
-            if (art != null) {
-                rowView.addView(
-                    ImageView(this).apply {
-                        setImageBitmap(art)
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                        layoutParams = LinearLayout.LayoutParams(thumbW, thumbH).apply {
-                            setMargins(0, 0, pad, 0)
-                        }
-                    },
-                )
-            }
-            rowView.addView(
-                TextView(this).apply {
-                    text = label
-                    setTextColor(Color.WHITE)
-                    setTextSize(TypedValue.COMPLEX_UNIT_PX, 11f)
-                    setPadding(0, pad / 3, pad, pad / 3)
-                    gravity = android.view.Gravity.CENTER_VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(
-                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
-                    )
-                },
-            )
-            column.addView(rowView)
-        }
-        val scroll = ScrollView(this).apply {
-            addView(column)
-            isFillViewport = true
-        }
         val panelView = FrameLayout(this).apply {
-            val back = chromeArt.load("duel/dialog/back")
-            if (back != null) {
-                // S20.1: the pack ships a parchment TEXTURE (363x208), not a
-                // nine-patch. Stretching it into the 300x360 panel squashes
-                // the grain and the panel reads as a flat brown slab, so it is
-                // COVER-cropped: one uniform scale, the excess width trimmed.
-                val crop = GravePresenter.coverCrop(
-                    back.width,
-                    back.height,
-                    DuelFrame.GRAVE_W,
-                    DuelFrame.GRAVE_H,
-                )
-                val piece = Bitmap.createBitmap(back, crop.left, crop.top, crop.width, crop.height)
-                background = BitmapDrawable(
-                    resources,
-                    Bitmap.createScaledBitmap(piece, DuelFrame.GRAVE_W, DuelFrame.GRAVE_H, true),
-                )
-            } else {
-                setBackgroundColor(0xEE202838.toInt())
+            val frame = graveFrames.getOrElse(player) { null }
+            if (frame != null) background = BitmapDrawable(resources, frame)
+            else setBackgroundColor(0xEE202838.toInt())
+            // Frame is 421x186 at (315,207); thumbnails are centered at
+            // (397+i*64, 300) in frame px, i.e. (62+i*64, 93) inside it.
+            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            for (i in 0 until 5) {
+                val index = graveScroll + i
+                val cell = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = android.view.Gravity.CENTER_HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams((64 * density).toInt(), (112 * density).toInt())
+                }
+                if (index < ids.size) {
+                    val id = ids[index]
+                    val art = miniArt(id) ?: fullArt(id)
+                    if (art != null) {
+                        cell.addView(ImageView(context).apply {
+                            setImageBitmap(art)
+                            scaleType = ImageView.ScaleType.FIT_CENTER
+                            layoutParams = LinearLayout.LayoutParams((40 * density).toInt(), (58 * density).toInt())
+                        })
+                    }
+                    val card = catalogById[id]
+                    cell.addView(TextView(context).apply {
+                        text = if (card != null) "N${card.level} A${card.atk} D${card.def}" else "#$id"
+                        setTextColor(0xFFFFE9B0.toInt())
+                        setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
+                        gravity = android.view.Gravity.CENTER
+                    })
+                }
+                row.addView(cell)
             }
-            addView(
-                scroll,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                ),
-            )
+            addView(row, frameLayout(62f, 64f, 320f, 112f))
+            if (ids.size > 5) {
+                graveScrollBar?.let { bar ->
+                    addView(ImageView(context).apply { setImageBitmap(bar); scaleType = ImageView.ScaleType.FIT_XY },
+                        frameLayout(20f, 160f, 328f, 16f))
+                }
+                val box = graveScrollBox
+                val boxX = 20f + 312f * (graveScroll.toFloat() / maxScroll)
+                if (box != null) {
+                    addView(ImageView(context).apply { setImageBitmap(box); scaleType = ImageView.ScaleType.FIT_XY },
+                        frameLayout(boxX, 160f, 16f, 16f))
+                } else {
+                    addView(View(context).apply { setBackgroundColor(0xFFD4AF37.toInt()) },
+                        frameLayout(boxX, 160f, 16f, 16f))
+                }
+            }
+            var touchDownX = 0f
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) touchDownX = event.x
+                if (event.actionMasked == android.view.MotionEvent.ACTION_UP) {
+                    val dx = event.x - touchDownX
+                    if (kotlin.math.abs(dx) > 40f) {
+                        graveScroll = (graveScroll + if (dx < 0) 1 else -1).coerceIn(0, maxScroll)
+                        dismissPopup()
+                        showGrave(player)
+                    }
+                }
+                true
+            }
         }
         lockAspect(panelView, register = false)
-        popupHost.addView(
-            panelView,
-            frameLayout(
-                DuelFrame.GRAVE_LEFT,
-                DuelFrame.GRAVE_TOP,
-                DuelFrame.GRAVE_W.toFloat(),
-                DuelFrame.GRAVE_H.toFloat(),
-            ),
-        )
+        popupHost.addView(panelView, frameLayout(315f, 207f, 421f, 186f))
         currentPopup = panelView
     }
 
