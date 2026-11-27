@@ -115,8 +115,9 @@ class TurnBannerPresenter(
     }
 
     companion object {
-        /** Banner dwell (parent: ~1.2 s, comparable to the phase banner). */
-        const val BANNER_MS = 1500L
+        /** Banner dwell: the original's `turn_change.wav` is 1.947 s / 58 frames
+         *  (duel-parity.md L17), so 1.5 s cut the wordmark before the cue ended. */
+        const val BANNER_MS = 1900L
 
         /** One palette step (measured ~1 frame at 30fps). */
         const val CYCLE_STEP_MS = 90L
@@ -124,8 +125,8 @@ class TurnBannerPresenter(
         /** Fraction of a step holding the pure color before rolling. */
         const val HOLD_FRACTION = 0.45f
 
-        /** Transition flash sweep. */
-        const val FLASH_MS = 380L
+        /** Transition flash sweep inside the 1.947 s cue (shorter than the banner). */
+        const val FLASH_MS = 1200L
 
         /** Measured glyph-body palette, cyan -> red -> yellow (ARGB). */
         val PALETTE = intArrayOf(
