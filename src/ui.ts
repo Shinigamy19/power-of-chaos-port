@@ -4118,6 +4118,18 @@ function handleFlipPickClick(ui: UI, x: number, y: number): boolean {
       }
     }
   }
+  // Armed Ninja / Reaper of the Cards designate an S/T zone instead.
+  for (const player of duel.players.values()) {
+    const side = player.game === human ? 0 : 1;
+    for (let z = 0; z < player.st.length; z++) {
+      const slot = zoneRect(side, z, false);
+      if (!inRect(x, y, slot.x, slot.y, slot.w, slot.h)) continue;
+      const choice = 1 + side * 5 + z;
+      ui.flipPick = null;
+      if (!chooseFlipTarget(duel, choice)) rejectAction(ui);
+      return true;
+    }
+  }
   return true; // cancelable=false: no cerrar la ventana
 }
 

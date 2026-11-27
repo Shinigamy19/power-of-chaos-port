@@ -3629,10 +3629,8 @@ function resolveAttackDamage(
         } else if (op) {
           needsChoice = op.kind === OpKind.DestroyStrongestOpponentMonster ||
             op.kind === OpKind.ReturnStrongestOpponentToHand ||
-            op.kind === OpKind.LockOpponentMonster;
-          // DestroyFirstOpponentSpell (Armed Ninja) is intentionally NOT
-          // opened here: the web flip picker only accepts monster zones
-          // (ui.ts:4102), so a spell-target window could not be answered.
+            op.kind === OpKind.LockOpponentMonster ||
+            op.kind === OpKind.DestroyFirstOpponentSpell;
         }
         if (!skipFlip && needsChoice && targetId !== undefined) {
           state.pendingFlip = { attackerPlayer, attackerId, targetId, attackerAtk: declaredAtk };
@@ -3824,7 +3822,8 @@ export function chooseFlipTarget(state: DuelState, choice: number): boolean {
     const side = code >= 5 ? otherGame(state, owner) : owner;
     const zone = code % 5;
     const p = playerOf(state, side);
-    if (!p || zone < 0 || zone >= p.field.length) return false; // invalida: ventana sigue abierta
+    // Armed Ninja / Reaper target an S/T zone, so validate against both rows.
+    if (!p || zone < 0 || zone >= Math.max(p.field.length, p.st.length)) return false;
   }
   const flipper = playerOf(state, owner);
   const fIdx = flipper ? flipper.field.findIndex((c) => c.id === w.cardId) : -1;
