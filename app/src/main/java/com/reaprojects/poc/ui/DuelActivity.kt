@@ -2437,6 +2437,15 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         currentPopup = null
     }
 
+    /** BACK closes the in-duel panel (notably the graveyard viewer) first. */
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        if (keyCode == android.view.KeyEvent.KEYCODE_BACK && currentPopup != null) {
+            dismissPopup()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
     /** Auto-shown trap window popup (owner 0) - same zones as the old bar. */
     private var flipPrompt = false
     private var summonPrompt = false
