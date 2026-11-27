@@ -1567,7 +1567,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 val (index, side) = RevivePresenter.parsePick(item.id)!!
                 popupMonsterZone = -1
                 originalDialog.showMessage(DialogText.POSITION) {
-                    showPopup(FrameRect(300f, 240f, 480f, 360f), RevivePresenter.positions(index, side))
+                    // Same framed panel as the target step (no thumbnails:
+                    // these rows are the two position choices).
+                    showRevivePick(RevivePresenter.positions(index, side))
                 }
             } else if (RevivePresenter.parsePosition(item.id) != null) {
                 controller.activateSpell(selectedHandIndex, RevivePresenter.parsePosition(item.id)!!)
