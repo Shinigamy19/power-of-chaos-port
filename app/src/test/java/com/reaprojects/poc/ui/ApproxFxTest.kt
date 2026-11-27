@@ -17,19 +17,28 @@ class ApproxFxTest {
 
     @Test
     fun `dice spins then settles on the rolled face`() {
-        assertTrue(DiceFx.frame(10, 1, 4).any { it.sprite == DiceFx.Sprite.SPIN_A })
-        assertTrue(DiceFx.frame(10, 1, 4).none { it.sprite == DiceFx.Sprite.DECIDE })
+        assertTrue(DiceFx.frame(10, 1, 4).any { it.sprite == "random" })
+        assertTrue(DiceFx.frame(10, 1, 4).none { it.sprite == "decide" })
+        assertTrue(DiceFx.frame(72, 1, 4).any { it.sprite == "spin2453" })
         val end = DiceFx.frame(DiceFx.TICKS - 4, 1, 4)
-        assertTrue(end.any { it.sprite == DiceFx.Sprite.DECIDE && it.frame == 4 })
-        assertTrue(end.none { it.sprite == DiceFx.Sprite.SPIN_A })
+        assertTrue(end.any { it.sprite == "decide" && it.frame == 4 })
+        assertTrue(end.none { it.sprite == "spin2453" })
+    }
+
+    @Test
+    fun `every face settles on its own decoded sprite`() {
+        for (face in 1..6) {
+            val ops = DiceFx.frame(DiceFx.TICKS - 1, 1, face)
+            assertEquals("effect/dice_decide$face.png", DiceFx.sheet(ops.first { it.sprite == "decide" }).asset)
+        }
     }
 
     @Test
     fun `dice ops map to the real dice sheets`() {
-        val spin = DiceFx.frame(0, 1, 3).first { it.sprite == DiceFx.Sprite.SPIN_A }
+        val spin = DiceFx.frame(72, 1, 4).first { it.sprite == "spin2453" }
         assertEquals("effect/dice_ani_2453.png", DiceFx.sheet(spin).asset)
         assertEquals(32, DiceFx.sheet(spin).sheetW)
-        val face = DiceFx.frame(DiceFx.TICKS - 1, 1, 3).first { it.sprite == DiceFx.Sprite.DECIDE }
+        val face = DiceFx.frame(DiceFx.TICKS - 1, 1, 3).first { it.sprite == "decide" }
         assertEquals("effect/dice_decide3.png", DiceFx.sheet(face).asset)
     }
 

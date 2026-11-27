@@ -16,7 +16,7 @@ class ApproxFxPresenterTest {
         now = 16L
         val frame = p.frame()
         assertNotNull(frame)
-        assertTrue(frame!!.ops.any { it.sprite == DiceFx.Sprite.SPIN_A })
+        assertTrue(frame!!.ops.any { it.sprite == "random" })
         assertEquals(17L, p.dueInMs())
         now = (DiceFx.TICKS * DiceFx.TICK_MS).toLong() + 1L
         assertNull(p.frame())
@@ -30,7 +30,7 @@ class ApproxFxPresenterTest {
         p.onRoll(1, 6)
         now = ((DiceFx.TICKS - 4) * DiceFx.TICK_MS).toLong()
         val ops = p.frame()!!.ops
-        assertTrue(ops.any { it.sprite == DiceFx.Sprite.DECIDE && it.frame == 6 })
+        assertTrue(ops.any { it.sprite == "decide" && it.frame == 6 })
     }
 
     @Test
