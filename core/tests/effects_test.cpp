@@ -5244,6 +5244,11 @@ TEST(graceful_dice_adds_a_d6_multiple_to_own_monsters) {
     CHECK(bonus >= 100 && bonus <= 600 && bonus % 100 == 0);
     CHECK_EQ(slot->temp_def, bonus);
     CHECK(!duel.player(1).monster_zones[0].has_value());
+    // The UI needs the roll for the dice animation (web passes amount: roll).
+    const auto &die = duel.activations().back();
+    CHECK(die.kind == Duel::ActivationKind::Dice);
+    CHECK_EQ(die.zone, bonus / 100);
+    CHECK(die.zone >= 1 && die.zone <= 6);
 }
 
 TEST(skull_dice_subtracts_a_d6_multiple_from_rival_monsters) {

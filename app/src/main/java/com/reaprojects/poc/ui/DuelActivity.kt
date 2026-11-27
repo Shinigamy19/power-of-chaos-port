@@ -149,6 +149,11 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     /** S24: tribute sacrifice flash (sacrifice.txt). */
     private lateinit var tributeFx: TributeFxPresenter
     private val tributeFxTick = Runnable { runTributeFxTick() }
+    /** Approximate dice / Destiny Board FX: real art, inferred timing (DiceFx/VijaFx). */
+    private lateinit var diceFxPresenter: DiceFxPresenter
+    private val diceFxTick = Runnable { runDiceFxTick() }
+    private lateinit var vijaFxPresenter: VijaFxPresenter
+    private val vijaFxTick = Runnable { runVijaFxTick() }
     private lateinit var shuffleFx: ShuffleFxPresenter
     private val shuffleFxTick = Runnable { runShuffleFxTick() }
     private val setFxTick = Runnable { runSetFxTick() }
@@ -576,6 +581,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         coinFx = CoinFxPresenter()
         setFx = SetFxPresenter()
         tributeFx = TributeFxPresenter()
+        diceFxPresenter = DiceFxPresenter()
+        vijaFxPresenter = VijaFxPresenter()
         shuffleFx = ShuffleFxPresenter()
         affectIcons = AffectIconPresenter()
         specialSummonFx = SpecialSummonFxPresenter()
@@ -1389,6 +1396,24 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val coinKir = chromeArt.load("duel/effect/coin_kirari")
         val coinRef = chromeArt.load("duel/effect/coin_ref")
         val coinMask = chromeArt.load("duel/effect/coin_mask")
+        // Approximate dice / vija overlays: the real dice.txt and vija.txt sheets.
+        // BMP sheets sit on the green matte; the PNG sheets already carry alpha.
+        val diceSheets = buildMap {
+            put("effect/dice_random.png", chromeArt.loadColorKey("duel/effect/dice_random"))
+            put("effect/dice_shadow.png", chromeArt.load("duel/effect/dice_shadow"))
+            put("effect/dice_ani_2453.png", chromeArt.loadColorKey("duel/effect/dice_ani_2453"))
+            put("effect/dice_ani_5621.png", chromeArt.loadColorKey("duel/effect/dice_ani_5621"))
+            put("effect/dice_dci_sha.png", chromeArt.load("duel/effect/dice_dci_sha"))
+            for (n in 1..6) put("effect/dice_decide$n.png", chromeArt.loadColorKey("duel/effect/dice_decide$n"))
+        }
+        val vijaSheets = buildMap {
+            for (name in listOf("vija_moji_iro", "vija_moji_mask", "vija_skel")) {
+                put("effect/$name.png", chromeArt.loadColorKey("duel/effect/$name"))
+            }
+            for (name in listOf("vija_moji_smo", "vija_smoke")) {
+                put("effect/$name.png", chromeArt.load("duel/effect/$name"))
+            }
+        }
         // S15.2/T75: the set flash + the star specks (green-matte art).
         // The deck shuffle: the Spanish panel `deck_shuf_waku_s` and the five green-matte deck frames.
         val shufflePanel = chromeArt.load("duel/effect/deck_shuf_waku_s")
@@ -1418,6 +1443,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 koukaBlueUpper, koukaBlueLower, koukaYellowUpper, koukaYellowLower,
             )
             duelView.setCoinArt(coinRot, coinSha, coinRip, coinKir, coinRef, coinMask)
+            duelView.setDiceArt(diceSheets)
+            duelView.setVijaArt(vijaSheets)
             duelView.setSetArt(setFlashYellow, setFlashBlue, starsYellow, starsBlue)
             duelView.setTributeArt(tributeHighlight)
             duelView.setShuffleArt(shufflePanel, shuffleFrames)
@@ -3472,6 +3499,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         mainHandler.removeCallbacks(tributeFxTick)
         tributeFx.cancel()
         duelView.setTributeFx(null)
+        mainHandler.removeCallbacks(diceFxTick)
+        diceFxPresenter.cancel()
+        duelView.setDiceFx(emptyList())
+        mainHandler.removeCallbacks(vijaFxTick)
+        vijaFxPresenter.cancel()
+        duelView.setVijaFx(emptyList())
         mainHandler.removeCallbacks(affectTick)
         duelView.setAffectIcons(emptyList(), 0f)
         mainHandler.removeCallbacks(specialSummonTick)
@@ -3567,6 +3600,34 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 mainHandler.postDelayed({ originalDialog.showMessage(text) {} }, CoinFxModel.durationMs(faces.size))
             }
         }
+        // Dice roll: the core logs the result in the activation's zone (1..6),
+        // the same payload the web port passes as the Dice fx `amount`.
+        val diceRolls = events.filterIsInstance<com.reaprojects.poc.audio.PocEvent.CardActivated>()
+            .filter { it.kind == "dice" }
+        if (diceRolls.isNotEmpty()) {
+            mainHandler.post {
+                diceFxPresenter.onRoll(diceRolls.size, diceRolls.first().zone)
+                mainHandler.removeCallbacks(diceFxTick)
+                mainHandler.post(diceFxTick)
+            }
+        }
+        // Destiny Board win: the Spirit Message zones come from the published
+        // state (the core has no vija activation), as in the web fxPush.
+        events.filterIsInstance<com.reaprojects.poc.audio.PocEvent.DuelWon>()
+            .firstOrNull()?.let { win ->
+                val destinyIds = setOf(1528, 1541, 1542, 1543, 1544)
+                val zones = state?.st?.getOrNull(win.winner).orEmpty()
+                    .mapIndexed { i, card -> i to card?.id }
+                    .filter { it.second in destinyIds }
+                    .map { it.first }
+                if (zones.isNotEmpty()) {
+                    mainHandler.post {
+                        vijaFxPresenter.onWin(zones)
+                        mainHandler.removeCallbacks(vijaFxTick)
+                        mainHandler.post(vijaFxTick)
+                    }
+                }
+            }
         // Seal of the Ancients: show the rival's face-down cards (nothing changes on the field).
         if (events.any { it is com.reaprojects.poc.audio.PocEvent.CardActivated && it.kind == "reveal" && it.side == 0 }) {
             val st = state
@@ -3585,7 +3646,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             ?.let { startShuffleFx(it.side) }
         if (events.any {
                 it is com.reaprojects.poc.audio.PocEvent.SpellActivated ||
-                    (it is com.reaprojects.poc.audio.PocEvent.CardActivated && it.kind != "shuffle" && it.kind != "coin" && it.kind != "reveal")
+                    (it is com.reaprojects.poc.audio.PocEvent.CardActivated && it.kind != "shuffle" && it.kind != "coin" && it.kind != "reveal" && it.kind != "dice")
             }) {
             activateFx.onActivated()
             mainHandler.removeCallbacks(activateFxTick)
@@ -3976,6 +4037,17 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private fun runTributeFxTick() {
         duelView.setTributeFx(tributeFx.frame())
         tributeFx.dueInMs()?.let { mainHandler.postDelayed(tributeFxTick, it) }
+    }
+
+    /** Approximate dice / vija frames (real art, inferred timing). */
+    private fun runDiceFxTick() {
+        duelView.setDiceFx(diceFxPresenter.frame()?.ops.orEmpty())
+        diceFxPresenter.dueInMs()?.let { mainHandler.postDelayed(diceFxTick, it) }
+    }
+
+    private fun runVijaFxTick() {
+        duelView.setVijaFx(vijaFxPresenter.frame()?.ops.orEmpty())
+        vijaFxPresenter.dueInMs()?.let { mainHandler.postDelayed(vijaFxTick, it) }
     }
 
     /**

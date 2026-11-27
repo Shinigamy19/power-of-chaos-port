@@ -1634,7 +1634,11 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 // applied as a temporary ATK/DEF bonus to every monster of
                 // the named side, undone on turn end / when it leaves field.
                 std::uniform_int_distribution<int> die(1, 6);
-                const int delta = die(rng_) * op.param;
+                // The web port emits a Dice fx with the roll; expose the same
+                // value to the UI through the activation log (zone = 1..6).
+                const int roll = die(rng_);
+                log_activation(owner, 0, ActivationKind::Dice, roll);
+                const int delta = roll * op.param;
                 const int side = op.target == EffectTarget::Opponent ? 1 - owner : owner;
                 const int sign = op.target == EffectTarget::Opponent ? -1 : 1;
                 for (auto &slot : players_[side].monster_zones) {

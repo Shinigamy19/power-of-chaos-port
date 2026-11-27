@@ -281,7 +281,7 @@ public:
     // resolution order, so the UI can play one activation FX per entry
     // even when a whole AI turn runs inside a single native call. `seq`
     // grows monotonically; only the last kMaxActivations entries are kept.
-    enum class ActivationKind : std::uint8_t { Spell, Trap, Flip, Self, Shuffle, Coin, Reveal };
+    enum class ActivationKind : std::uint8_t { Spell, Trap, Flip, Self, Shuffle, Coin, Reveal, Dice };
     struct Activation {
         std::uint32_t seq{0};
         int player{-1};

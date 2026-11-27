@@ -119,6 +119,12 @@ class DuelView(
         xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.ADD)
     }
 
+    /** Approximate dice / vija FX: real dice.txt and vija.txt art, inferred timing. */
+    private var diceFx: List<DiceFx.Op> = emptyList()
+    private val diceArt = HashMap<String, Bitmap?>()
+    private var vijaFx: List<VijaFx.Op> = emptyList()
+    private val vijaArt = HashMap<String, Bitmap?>()
+
     /** S15.2/T75: set flash frame + art. */
     private var setFx: SetFxPresenter.Fx? = null
     /** S24: tribute sacrifice flash (sacrifice.txt), one Set frame per zone. */
@@ -209,6 +215,30 @@ class DuelView(
 
     fun setTributeFx(frame: TributeFxPresenter.Fx?) {
         tributeFx = frame
+        invalidate()
+    }
+
+    /** Dice roll overlay (approximation, see DiceFx). */
+    fun setDiceFx(ops: List<DiceFx.Op>) {
+        diceFx = ops
+        invalidate()
+    }
+
+    fun setDiceArt(art: Map<String, Bitmap?>) {
+        diceArt.clear()
+        diceArt.putAll(art)
+        invalidate()
+    }
+
+    /** Destiny Board overlay (approximation, see VijaFx). */
+    fun setVijaFx(ops: List<VijaFx.Op>) {
+        vijaFx = ops
+        invalidate()
+    }
+
+    fun setVijaArt(art: Map<String, Bitmap?>) {
+        vijaArt.clear()
+        vijaArt.putAll(art)
         invalidate()
     }
 
@@ -567,6 +597,9 @@ class DuelView(
         drawActivateFx(canvas)
         // The coin toss, over the field.
         drawCoinFx(canvas)
+        // Approximate dice / vija overlays (real art, inferred timing).
+        drawDiceFx(canvas)
+        drawVijaFx(canvas)
         // S15.2/T75: the set flash.
         drawSetFx(canvas)
         drawTributeFx(canvas)
@@ -996,9 +1029,9 @@ class DuelView(
             val dst = RectF(op.x.toFloat(), op.y.toFloat(), (op.x + op.w).toFloat(), (op.y + op.h).toFloat())
             spritePaint.alpha = (255f * op.alpha.coerceIn(0f, 1f)).toInt()
             when (op.sprite) {
-                CoinFxModel.Sprite.ROT -> coinStrip(canvas, coinRot, op.frame, CoinFxModel.FRAME_W, dst)
-                CoinFxModel.Sprite.SHA -> coinStrip(canvas, coinSha, op.frame, CoinFxModel.SHADOW, dst)
-                CoinFxModel.Sprite.KIR -> coinStrip(canvas, coinKir, op.frame, CoinFxModel.SPARK, dst)
+                CoinFxModel.Sprite.ROT -> fxStrip(canvas, coinRot, op.frame, CoinFxModel.FRAME_W, dst)
+                CoinFxModel.Sprite.SHA -> fxStrip(canvas, coinSha, op.frame, CoinFxModel.SHADOW, dst)
+                CoinFxModel.Sprite.KIR -> fxStrip(canvas, coinKir, op.frame, CoinFxModel.SPARK, dst)
                 CoinFxModel.Sprite.RIP -> coinRip?.let { canvas.drawBitmap(it, null, dst, spritePaint) }
                 CoinFxModel.Sprite.GLINT -> drawCoinGlint(canvas, op, dst)
             }
@@ -1006,7 +1039,28 @@ class DuelView(
         spritePaint.alpha = 255
     }
 
-    private fun coinStrip(canvas: Canvas, strip: Bitmap?, frame: Int, frameW: Int, dst: RectF) {
+    /** Die roll: every blit of the current tick, using the real dice.txt sheets. */
+    private fun drawDiceFx(canvas: Canvas) {
+        for (op in diceFx) {
+            val sheet = DiceFx.sheet(op)
+            val dst = RectF(op.x.toFloat(), op.y.toFloat(), (op.x + op.w).toFloat(), (op.y + op.h).toFloat())
+            spritePaint.alpha = (255f * op.alpha.coerceIn(0f, 1f)).toInt()
+            fxStrip(canvas, diceArt[sheet.asset], sheet.frame, sheet.sheetW, dst)
+        }
+        spritePaint.alpha = 255
+    }
+
+    /** Destiny Board overlay: the five vija.txt strips for each Spirit Message. */
+    private fun drawVijaFx(canvas: Canvas) {
+        for (op in vijaFx) {
+            val dst = RectF(op.x.toFloat(), op.y.toFloat(), (op.x + op.w).toFloat(), (op.y + op.h).toFloat())
+            spritePaint.alpha = (255f * op.alpha.coerceIn(0f, 1f)).toInt()
+            fxStrip(canvas, vijaArt[op.asset], op.frame, op.sheetW, dst)
+        }
+        spritePaint.alpha = 255
+    }
+
+    private fun fxStrip(canvas: Canvas, strip: Bitmap?, frame: Int, frameW: Int, dst: RectF) {
         val bmp = strip ?: return
         val x = frame * frameW
         canvas.drawBitmap(bmp, Rect(x, 0, x + frameW, bmp.height), dst, spritePaint)
