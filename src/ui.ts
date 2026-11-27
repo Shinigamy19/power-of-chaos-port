@@ -164,6 +164,8 @@ export interface UI {
   inspectedOwner: Game | null;
   /** Zona de la carta inspeccionada: 'field' ⇒ el panel muestra stats efectivos (T34). */
   inspectedZone: 'hand' | 'field' | 'st' | 'other' | null;
+  /** S12: cards won this session that still wear the original's NUEVO stamp. */
+  newCards: Set<number>;
   selectedGame: Game | null;
   hoveredGame: Game | null;
   hoveredDuelar: boolean;
@@ -332,7 +334,7 @@ export function createUI(canvas: HTMLCanvasElement): UI {
     inspectedId: null, inspectedOwner: null, inspectedZone: null,
     images: new Map(), duelGame: null,
     menuGame: null, soonMsg: null, pressGlow: null,
-    rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsAt: 0, rpsHumanWins: false, rpsFirstPlayer: undefined, rpsMsg: '', blindsAt: 0, dealSounded: 0, lpSumSeen: 0, lastDuelPhase: '', phaseBannerAt: 0, turnBanner: new TurnBannerPresenter(), rpsCarousel: new RpsCarousel(), rpsHeldSlot: -1, rpsLitEye: -1, rpsChoiceFirst: true, rpsAutoAt: 0,
+    rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsAt: 0, rpsHumanWins: false, rpsFirstPlayer: undefined, rpsMsg: '', blindsAt: 0, dealSounded: 0, lpSumSeen: 0, lastDuelPhase: '', phaseBannerAt: 0, turnBanner: new TurnBannerPresenter(), rpsCarousel: new RpsCarousel(), rpsHeldSlot: -1, rpsLitEye: -1, rpsChoiceFirst: true, rpsAutoAt: 0, newCards: new Set<number>(),
     deckCounts: new Map(), fusionCounts: new Map(), sideCounts: new Map(),
     deckCategory: 'TODAS', deckSideMode: false, deckPage: 0,
     deckAttr: null, deckAbc: true, deckSelected: null, deckDetail: null, deckBig: null,
@@ -1959,6 +1961,14 @@ function renderDeckGrid(ui: UI, game: Game, maps: EditorMaps): void {
     const img = full && full.complete && full.naturalWidth > 0 ? full : mini;
     if (img && img.complete && img.naturalWidth > 0) ctx.drawImage(img, r.x, r.y, r.w, r.h);
     else drawRect(ctx, r.x, r.y, r.w, r.h, '#16100A', true);
+    // S12: NUEVO stamp (shipped duel/get/card_new_s, 139x45) on new cards.
+    if (ui.newCards.has(id)) {
+      const nuevo = getImage(ui, game, 'fx/get/card_new_s.png');
+      if (nuevo && nuevo.complete && nuevo.naturalWidth > 0) {
+        const h = r.w * 45 / 139;
+        ctx.drawImage(nuevo, r.x, r.y + r.h - h, r.w, h);
+      }
+    }
   }
 }
 
@@ -2895,6 +2905,12 @@ function renderCollection(ui: UI): void {
       if (count === 0) ctx.globalAlpha = 0.35;
       ctx.drawImage(mini, x, y, SS(36), SS(52));
       ctx.restore();
+    }
+    if (count > 0 && ui.newCards.has(c.id)) {
+      const nuevo = getImage(ui, game, 'fx/get/card_new_s.png');
+      if (nuevo && nuevo.complete && nuevo.naturalWidth > 0) {
+        ctx.drawImage(nuevo, x, y + SS(52) - SS(36 * 45 / 139), SS(36), SS(36 * 45 / 139));
+      }
     }
     drawText(ctx, c.name.slice(0, 22), x + SX(44), y + SS(22), count > 0 ? '#fff' : '#777', SS(12));
     drawText(ctx, count > 0 ? `x${count}` : 'no obtenida', x + SX(44), y + SS(40), '#ccc', SS(11));
@@ -5159,6 +5175,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
       const rx = SX(84 + col * 330), ry = SY(100 + row * 72);
       if (inRect(x, y, rx, ry, SS(36), SS(52))) {
         ui.collBig = pageCards[i].id;
+        ui.newCards.delete(pageCards[i].id);
         return;
       }
     }
@@ -5662,6 +5679,7 @@ export function maybeAwardReward(ui: UI): void {
   if (pool.length === 0) return;
   const rewardId = pool[Math.floor(Math.random() * pool.length)];
   addToCollection(rewardId);
+  ui.newCards.add(rewardId);
   ui.audio.playReward(gameKey(ui.duelGame)); // SoundBank.rewardJingle (j_get/m_get)
   ui.awarded = true;
   ui.inspectedId = rewardId;
