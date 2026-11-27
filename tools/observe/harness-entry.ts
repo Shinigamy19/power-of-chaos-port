@@ -406,7 +406,7 @@ function step(cmd: string, args: unknown[] = []): CmdResult {
       const me = d?.players.get(human);
       if (me) {
         me.grave = [61, 63, 171];
-        ui.graveViewer = { title: 'Mi Cementerio:', rows: ['Harpie Lady', 'Tiger Axe', 'Neo the Magic Swordsman'], cards: [61, 63, 171] };
+        ui.graveViewer = { title: 'Mi Cementerio:', rows: ['Harpie Lady', 'Tiger Axe', 'Neo the Magic Swordsman'], cards: [61, 63, 171], scroll: 0 };
       }
       break;
     }
