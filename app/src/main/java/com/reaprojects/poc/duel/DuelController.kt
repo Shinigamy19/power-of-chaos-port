@@ -67,6 +67,8 @@ class DuelController(
     private val onResult: (Boolean) -> Unit = {},
     /** Real-time pause between the rival's published turn steps; tests inject a recorder. */
     private val pause: (Long) -> Unit = RivalPacing::sleep,
+    /** S1: hold the rival pump until the opening deal animation has finished. */
+    private val waitBeforeRival: () -> Unit = {},
 ) : DuelSession {
 
     /**
@@ -230,6 +232,9 @@ class DuelController(
                     return
                 }
                 state.current == OPPONENT -> {
+                    // The original waits for the whole opening deal before it
+                    // starts the rival's first turn (draw after all cards land).
+                    waitBeforeRival()
                     val beats = engine.aiRunTurnBeats(handle)
                     if (beats == null) {
                         publish(state)  // lets the UI show the opponent-turn overlay

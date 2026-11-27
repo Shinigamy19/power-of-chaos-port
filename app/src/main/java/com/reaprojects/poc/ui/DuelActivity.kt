@@ -371,6 +371,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
     /** Opening deal (null = not dealing): when it began, uptime ms. */
     private var dealStart: Long? = null
+    /** S1: false while the opening deal is still running; gates the rival pump. */
+    @Volatile private var dealDone = false
+    /** S9: the six field-spell terrains from the exe table (terrain.cpp:15-21). */
+    private var fieldArt: Map<Int, Bitmap> = emptyMap()
     private var dealOwnLanded = Int.MAX_VALUE
     private var dealSounded = 0
     private var dealOwnFlight = -1f
@@ -402,6 +406,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
     /** Hides the hands now and deals them after the lettering. */
     private fun beginDeal() {
+        dealDone = false
         dealStart = null
         dealSounded = 0
         duelView.oppDealLanded = 0
@@ -416,6 +421,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     }
 
     private fun endDeal() {
+        dealDone = true
         dealStart = null
         duelView.oppDealLanded = Int.MAX_VALUE
         duelView.oppDealFlight = -1f
@@ -423,6 +429,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         dealOwnFlight = -1f
         duelView.invalidate()
         applyDealToHandStrip()
+    }
+
+    /** S9: swap the tiled field background to the active terrain's shipped art. */
+    private fun updateFieldArt(state: com.reaprojects.poc.engine.DuelState) {
+        val id = state.field.firstOrNull { it > 0 } ?: 0
+        (fieldArt[id] ?: fieldArt[0])?.let { fieldBg.setImageBitmap(it) }
     }
 
     /** The player's hand cards: hidden until dealt, the one in the air rises from below. */
@@ -678,6 +690,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                     if (!replayMode) progressStore.record(game, won, fullDeck)
                 },
                 demoGame = game,
+                waitBeforeRival = {
+                    val begun = android.os.SystemClock.uptimeMillis()
+                    while (!dealDone && android.os.SystemClock.uptimeMillis() - begun < 12000L) {
+                        Thread.sleep(16L)
+                    }
+                },
             )
         }
         controller.start()
@@ -1237,6 +1255,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             if (BlindsTransition.play(this) && ::chromeArt.isInitialized) {
                 DuelStartOverlay.play(this, chromeArt)
                 beginDeal()
+            } else {
+                // No opening deal on this path: release the rival pump.
+                dealDone = true
             }
         }
         // Full-bleed per-axis scale (L38), applied ONCE per laid-out size
@@ -1329,7 +1350,16 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
      */
     private fun loadChromeArt() {
         val detail = chromeArt.load("duel/detail/detail")
-        val field = chromeArt.load("duel/field/fie_normal")
+        // S9: the exe's terrain table (terrain.cpp:15-21) -> the shipped field art.
+        val terrains = listOf(
+            0 to "fie_normal", 329 to "fie_mori", 330 to "fie_kouya",
+            331 to "fie_yama", 332 to "fie_sougen", 333 to "fie_umi", 334 to "fie_yami",
+        )
+        val fieldArtMap = terrains.mapNotNull { (id, name) ->
+            chromeArt.load("duel/field/$name")?.let { id to it }
+        }.toMap()
+        fieldArt = fieldArtMap
+        val field = fieldArtMap[0]
         val crystal = chromeArt.load("duel/life/lp_crystal")
         val digits = chromeArt.loadRedKeyed("duel/life/lp_123")
         val water = chromeArt.load("duel/life/lp_water")
@@ -2223,6 +2253,13 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                     }
                 }
             }
+            player == 1 && monsterRow && !state.over -> {
+                // The original lets the player inspect the rival's monster:
+                // show its stats in the detail panel (a face-down card stays
+                // hidden). During attackMode the branch above handles it.
+                val slot = state.mon[1].getOrNull(zone)
+                updateDetail(if (slot?.down == true) null else slot?.id?.let { catalogById[it] })
+            }
             else -> {
                 clearSelection()
             }
@@ -2613,6 +2650,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         }
         prevState = this.state
         this.state = state
+        updateFieldArt(state)
         if (!duelBegun) {
             // The first published state means the duel exists: start the music.
             duelBegun = true

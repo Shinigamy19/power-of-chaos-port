@@ -566,6 +566,25 @@ class DuelView(
                                 drawStatsText(canvas, slot, atk, defv)
                             }
                         }
+                        // S8: the original leaves the `atk_icon` sword resting on
+                        // every monster that can still attack in the Battle Phase.
+                        // The art is measured; the resting offset follows the
+                        // user's capture 4 (no decoded per-zone coordinate exists).
+                        if (player == 0 && state.phase == "Battle"
+                            && PopupPresenter.canAttackWith(mon, state.canAct)) {
+                            sheetArt?.atkIcon?.let { bmp ->
+                                val sx = slot.left + slot.width * 0.18f
+                                val sy = slot.top + slot.height * 0.72f
+                                withAspect(canvas, sx, sy) {
+                                    drawBitmap(
+                                        bmp, null,
+                                        RectF(-bmp.width * 0.3f, -bmp.height * 0.3f,
+                                              bmp.width * 0.3f, bmp.height * 0.3f),
+                                        glyphPaint,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 state.st[player].getOrNull(zone)?.let { set ->
