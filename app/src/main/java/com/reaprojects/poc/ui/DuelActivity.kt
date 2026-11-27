@@ -1842,7 +1842,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             if (rows.isNotEmpty()) {
                 popupMonsterZone = -1
                 originalDialog.showMessage(DialogText.REVIVE_TARGET) {
-                    showPopup(FrameRect(300f, 240f, 480f, 360f), rows)
+                    showRevivePick(rows)
                 }
                 return
             }
@@ -2429,6 +2429,52 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             topMargin = anchor.top.toInt().coerceIn(2, 600 - 220)
         }
         popupHost.addView(wrapper, lp)
+        currentPopup = wrapper
+    }
+
+    /**
+     * S2/S13: the Monster Reborn target list. The original lists both
+     * graveyards as face-up cards (duel-parity.md L11/L39); the old text-only
+     * popup was easy to miss. Show real card thumbnails beside each row.
+     */
+    private fun showRevivePick(items: List<PopupItem>) {
+        dismissPopup()
+        val density = resources.displayMetrics.density
+        val pad = (6 * density).toInt()
+        val st = state ?: return
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for (item in items) {
+            val pick = RevivePresenter.parsePick(item.id)
+            val cardId = pick?.let { (index, side) ->
+                st.gy.getOrNull(side)?.getOrNull(index)
+            }
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            cardId?.let { id ->
+                miniArt(id)?.let { art ->
+                    row.addView(ImageView(this).apply {
+                        setImageBitmap(art)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        layoutParams = LinearLayout.LayoutParams((20 * density).toInt(), (29 * density).toInt())
+                    })
+                }
+            }
+            row.addView(TextView(this).apply {
+                text = item.label
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
+                setPadding(pad, pad / 2, pad, pad / 2)
+                setOnClickListener { onPopupAction(item) }
+            })
+            row.isClickable = true
+            row.setOnClickListener { onPopupAction(item) }
+            panel.addView(row)
+        }
+        val wrapper = FrameLayout(this).apply {
+            setBackgroundColor(0xEE202838.toInt())
+            addView(panel)
+        }
+        lockAspect(wrapper, register = false)
+        popupHost.addView(wrapper, frameLayout(300f, 120f, 480f, 420f))
         currentPopup = wrapper
     }
 
