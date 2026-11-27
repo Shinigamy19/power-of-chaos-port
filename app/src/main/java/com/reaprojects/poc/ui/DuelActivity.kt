@@ -3605,8 +3605,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val diceRolls = events.filterIsInstance<com.reaprojects.poc.audio.PocEvent.CardActivated>()
             .filter { it.kind == "dice" }
         if (diceRolls.isNotEmpty()) {
+            // The web FxSystem uses the `single` policy for Dice: when a batch
+            // carries several rolls, the LAST one replaces the earlier ones.
+            // Match that instead of drawing every roll with the first result.
+            val roll = diceRolls.last().zone
             mainHandler.post {
-                diceFxPresenter.onRoll(diceRolls.size, diceRolls.first().zone)
+                diceFxPresenter.onRoll(1, roll)
                 mainHandler.removeCallbacks(diceFxTick)
                 mainHandler.post(diceFxTick)
             }
