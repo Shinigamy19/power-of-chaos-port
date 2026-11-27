@@ -2639,6 +2639,26 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
     // ------------------------------------------------------- rendering
 
+    /** Diagnostic-only: records the exact flip/grave published state per frame.
+     *  No behaviour change; read with `adb logcat -s PoCDiag` while reproducing. */
+    private fun logBattleDiff(before: DuelState?, after: DuelState) {
+        if (before == null) return
+        for (side in 0..1) {
+            for (z in 0..4) {
+                val a = before.mon.getOrNull(side)?.getOrNull(z)
+                val b = after.mon.getOrNull(side)?.getOrNull(z)
+                if (b != null && (a == null || a.down != b.down)) {
+                    Log.i("PoCDiag", "flip side=$side zone=$z id=${b.id} down=${b.down} pos=${b.pos}")
+                }
+            }
+            val ga = before.gy.getOrElse(side) { emptyList() }
+            val gb = after.gy.getOrElse(side) { emptyList() }
+            if (ga.size != gb.size) {
+                Log.i("PoCDiag", "grave side=$side ${ga.size}->${gb.size} last=${gb.lastOrNull()}")
+            }
+        }
+    }
+
     override fun onState(state: DuelState) {
         if (networkMode) {
             Log.i(
@@ -2648,6 +2668,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                     "over=${state.over} winner=${state.winner}",
             )
         }
+        logBattleDiff(this.state, state)
         prevState = this.state
         this.state = state
         updateFieldArt(state)
