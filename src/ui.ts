@@ -493,6 +493,10 @@ function preloadImages(ui: UI): void {
     }
     // Pantalla de recompensa (duel/get del original).
     for (const rel of ['you_get_s1', 'card_new_s']) loadImage(ui, assetPath(key, `fx/get/${rel}.png`));
+    // Listas del duelo: marco y barra del visor de cementerio.
+    for (const rel of ['list_grave0', 'list_grave1', 'scroll_bar', 'scroll_box']) {
+      loadImage(ui, assetPath(key, `fx/list/${rel}.png`));
+    }
     // Lettering de fin de duelo (duel/effect/duel_*_s del original).
     for (const pre of ['win', 'lose', 'draw']) loadImage(ui, assetPath(key, `fx/effect/duel_${pre}_s.png`));
     // Ventana del prompt de replay (deck_c/replay_s del original).
@@ -4057,44 +4061,52 @@ function drawSelfTargetPick(ui: UI): void {
     SX(500), SY(324), '#ffd700', SS(13), true);
 }
 
-/** Dibuja el panel del cementerio con miniaturas y nombres en orden del engine. */
+/** Panel del cementerio del original: marco `list_grave0/1`, 5 cartas por
+ *  fila (64 px entre centros, x 397/461/525/589/653, y 300) y barra de
+ *  scroll `scroll_bar`/`scroll_box`. Coordenadas del marco inferidas del
+ *  centro 525,300 del ctor y del tamaño nativo 421x186 del PNG — el offset
+ *  exacto del marco sigue sin decodificar (REA: +0x2c/+0x30 resource-driven). */
 function drawGraveViewer(ui: UI): void {
   const gv = ui.graveViewer;
   if (!gv) return;
   const { ctx } = ui;
-  const x = SX(250), y = SY(120), w = SX(300), h = SY(380);
-  drawRect(ctx, x, y, w, h, 'rgba(28,22,14,0.97)', true);
-  drawRect(ctx, x, y, w, h, '#d4af37', false, 3);
-  centerText(ctx, gv.title, x + w / 2, y + SS(24), '#ffd700', SS(15), true);
   const game = ui.duelGame ?? Game.Yugi;
-  // Compact rows list EVERY destroyed card, matching Android's ScrollView
-  // (no '+N más' truncation: that hid the cards the user reported missing).
-  const rowH = SS(16);
-  const visible = Math.max(1, Math.floor((h - SS(50)) / rowH));
-  const start = Math.max(0, Math.min(gv.scroll, gv.cards.length - visible));
-  for (let i = start; i < Math.min(gv.cards.length, start + visible); i++) {
-    const id = gv.cards[i];
-    const ry = y + SS(30) + (i - start) * rowH;
+  const fx = SX(315), fy = SY(207), fw = SX(421), fh = SY(186);
+  const frame = getImage(ui, game, gv.own ? 'fx/list/list_grave0.png' : 'fx/list/list_grave1.png');
+  if (frame && frame.complete && frame.naturalWidth > 0) ctx.drawImage(frame, fx, fy, fw, fh);
+  else { drawRect(ctx, fx, fy, fw, fh, 'rgba(28,22,14,0.97)', true); drawRect(ctx, fx, fy, fw, fh, '#d4af37', false, 3); }
+  const start = Math.max(0, Math.min(gv.scroll, gv.cards.length - 5));
+  for (let i = 0; i < 5 && start + i < gv.cards.length; i++) {
+    const id = gv.cards[start + i];
+    const cx = SX(397 + i * 64), cy = SY(300);
     const img = ensureCardImage(ui, game, id);
-    if (img) ctx.drawImage(img, x + SS(6), ry, SS(12), SS(17));
-    drawText(ctx, gv.rows[i], x + SS(22), ry + SS(11), '#ffe9a8', SS(9));
+    if (img && img.complete && img.naturalWidth > 0) {
+      ctx.drawImage(img, cx - SS(20), cy - SS(29), SS(40), SS(58));
+    }
+    const stats = lookupCardLocal(id);
+    if (stats) {
+      drawText(ctx, `N${stats.level} A${stats.atk} D${stats.def}`, cx, cy + SS(36), '#ffe9a8', SS(8));
+    }
   }
-  if (gv.cards.length > visible) {
-    const trackH = h - SS(50);
-    const thumbH = Math.max(SS(12), trackH * visible / gv.cards.length);
-    const thumbY = y + SS(30) + (trackH - thumbH) * start / Math.max(1, gv.cards.length - visible);
-    drawRect(ctx, x + w - SS(8), thumbY, SS(4), thumbH, '#d4af37', true);
+  if (gv.cards.length > 5) {
+    const bar = getImage(ui, game, 'fx/list/scroll_bar.png');
+    const box = getImage(ui, game, 'fx/list/scroll_box.png');
+    const bx = SX(335), by = SY(367), bw = SX(328), bh = SY(16);
+    if (bar && bar.complete && bar.naturalWidth > 0) ctx.drawImage(bar, bx, by, bw, bh);
+    const max = gv.cards.length - 5;
+    const px = bx + (bw - SS(16)) * (start / max);
+    if (box && box.complete && box.naturalWidth > 0) ctx.drawImage(box, px, by, SS(16), bh);
+    else drawRect(ctx, px, by, SS(16), bh, '#d4af37', true);
   }
 }
 
-/** Rueda sobre el visor: desplaza filas como el ScrollView de Android. */
+/** Rueda sobre el visor: el original desplaza de a una carta y para en count-5. */
 export function graveWheel(ui: UI, x: number, y: number, delta: number): boolean {
   const gv = ui.graveViewer;
   if (!gv) return false;
-  const px = SX(250), py = SY(120), pw = SX(300), ph = SY(380);
+  const px = SX(315), py = SY(207), pw = SX(421), ph = SY(186);
   if (!inRect(x, y, px, py, pw, ph)) return false;
-  const visible = Math.max(1, Math.floor((ph - SS(50)) / SS(16)));
-  const max = Math.max(0, gv.cards.length - visible);
+  const max = Math.max(0, gv.cards.length - 5);
   gv.scroll = Math.max(0, Math.min(max, gv.scroll + (delta > 0 ? 1 : -1)));
   return true;
 }

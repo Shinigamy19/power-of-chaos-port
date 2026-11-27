@@ -206,6 +206,23 @@ for (const game of GAMES) {
     }
   }
 
+  // Listas del duelo (gravelist1/2, selectlist, fusionlist): marcos,
+  // miniaturas y barra de scroll del original (duel/list/*).
+  const listNames = archive.find(`${p}\\duel\\list\\`).filter((n) => /\.(yga|bmp)$/i.test(n));
+  for (const name of listNames) {
+    try {
+      const raw = archive.read(name);
+      const png = /\.yga$/i.test(name)
+        ? (() => { const yga = decodeYga(raw); return encodePngRgba(yga.width, yga.height, bgraToRgba(yga.bgra)); })()
+        : bmpToRgbaPng(decodeBmp(raw));
+      writeAsset(`${game.key}/fx/list/${slug(name)}.png`, png);
+      files++;
+    } catch (err) {
+      skipped++;
+      console.log(`  aviso: ${name} omitido (${err instanceof Error ? err.message : err})`);
+    }
+  }
+
   // Cut-ins, arte de victoria y escena de discurso: bust_up/**/*.{bmp,yga}
   // (shoukan, reaction, win, start_1, start_font, kage, ...).
   const bustNames = archive.find(`${p}\\bust_up\\`).filter((n) => /\.(bmp|yga)$/i.test(n));
