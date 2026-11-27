@@ -1656,9 +1656,21 @@ class DeckEditorActivity : PortActivity() {
             setImageBitmap(cardArt.full(id) ?: cardArt.mini(id))
         }
         host.addView(mini)
+        // S12: the shipped NUEVO stamp over a card won this session.
+        if (NewCardBadge.has(id)) {
+            host.addView(ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_XY
+                layoutParams = frameLayoutParams(
+                    0f, DeckEditorFrame.TILE_H - DeckEditorFrame.TILE_W * 45f / 139f,
+                    DeckEditorFrame.TILE_W.toFloat(), DeckEditorFrame.TILE_W * 45f / 139f,
+                )
+                setImageBitmap(chromeArt.load("duel/get/card_new_s"))
+            })
+        }
         // L170: drag the card onto the trunk to take it out of the deck.
         attachCardDrag(host, id, DropZone.DECK, horizontalOnly = false)
         host.setOnClickListener {
+            NewCardBadge.seen(id)
             detailCardId = id
             renderAll()
         }

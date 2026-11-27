@@ -524,6 +524,7 @@ class CollectionActivity : PortActivity() {
             contentDescription = if (row.owned) row.name else "Carta no obtenida"
             setOnClickListener {
                 // Owned: show it in the left panel; unowned: back to the card back.
+                if (row.owned) NewCardBadge.seen(row.id)
                 selectedId = if (row.owned) row.id else null
                 render()
             }
@@ -534,6 +535,16 @@ class CollectionActivity : PortActivity() {
             setImageBitmap(if (row.owned) cardArt.mini(row.id) else cardBack())
         }
         host.addView(image)
+        // S12: NUEVO stamp over cards won in this session (real youget.txt art).
+        if (row.owned && NewCardBadge.has(row.id)) {
+            val h = CollectionFrame.CELL_W * 45f / 139f
+            host.addView(ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_XY
+                layoutParams = frameLayoutParams(0f, CollectionFrame.CELL_H - h,
+                    CollectionFrame.CELL_W.toFloat(), h)
+                setImageBitmap(chromeArt.load("duel/get/card_new_s"))
+            })
+        }
         return host
     }
 

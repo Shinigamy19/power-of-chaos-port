@@ -3482,6 +3482,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     }
 
     override fun onReward(cards: IntArray) {
+        NewCardBadge.mark(cards)
         pendingReward = cards
         audioDirector.onReward()
     }
