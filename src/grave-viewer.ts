@@ -15,6 +15,8 @@ export interface GravePanel {
   title: string;
   rows: string[];
   cards: number[];
+  /** First visible row (Android's ScrollView offset). */
+  scroll: number;
 }
 
 /** Una fila por carta, en el mismo orden del engine; id desconocido → #id. */
@@ -23,5 +25,6 @@ export function gravePanel(ids: number[], nameOf: (id: number) => string | null,
     title: graveTitle(own),
     rows: ids.map((id) => nameOf(id) ?? `#${id}`),
     cards: ids.slice(),
+    scroll: 0,
   };
 }

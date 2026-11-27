@@ -4070,13 +4070,33 @@ function drawGraveViewer(ui: UI): void {
   // Compact rows list EVERY destroyed card, matching Android's ScrollView
   // (no '+N más' truncation: that hid the cards the user reported missing).
   const rowH = SS(16);
-  for (let i = 0; i < gv.cards.length; i++) {
+  const visible = Math.max(1, Math.floor((h - SS(50)) / rowH));
+  const start = Math.max(0, Math.min(gv.scroll, gv.cards.length - visible));
+  for (let i = start; i < Math.min(gv.cards.length, start + visible); i++) {
     const id = gv.cards[i];
-    const ry = y + SS(30) + i * rowH;
+    const ry = y + SS(30) + (i - start) * rowH;
     const img = ensureCardImage(ui, game, id);
     if (img) ctx.drawImage(img, x + SS(6), ry, SS(12), SS(17));
     drawText(ctx, gv.rows[i], x + SS(22), ry + SS(11), '#ffe9a8', SS(9));
   }
+  if (gv.cards.length > visible) {
+    const trackH = h - SS(50);
+    const thumbH = Math.max(SS(12), trackH * visible / gv.cards.length);
+    const thumbY = y + SS(30) + (trackH - thumbH) * start / Math.max(1, gv.cards.length - visible);
+    drawRect(ctx, x + w - SS(8), thumbY, SS(4), thumbH, '#d4af37', true);
+  }
+}
+
+/** Rueda sobre el visor: desplaza filas como el ScrollView de Android. */
+export function graveWheel(ui: UI, x: number, y: number, delta: number): boolean {
+  const gv = ui.graveViewer;
+  if (!gv) return false;
+  const px = SX(250), py = SY(120), pw = SX(300), ph = SY(380);
+  if (!inRect(x, y, px, py, pw, ph)) return false;
+  const visible = Math.max(1, Math.floor((ph - SS(50)) / SS(16)));
+  const max = Math.max(0, gv.cards.length - visible);
+  gv.scroll = Math.max(0, Math.min(max, gv.scroll + (delta > 0 ? 1 : -1)));
+  return true;
 }
 
 /** Clic en el campo para la ventana de flip: cualquier monstruo, ambos lados. */
