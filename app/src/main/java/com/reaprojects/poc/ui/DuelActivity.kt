@@ -377,12 +377,16 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private var fieldArt: Map<Int, Bitmap> = emptyMap()
     /** S6/T5: original grave-viewer frames (list_grave0 own, list_grave1 rival). */
     private var graveFrames: List<Bitmap?> = listOf(null, null)
-    private var graveScrollBar: Bitmap? = null
-    private var graveScrollBox: Bitmap? = null
+    private var graveScrollBars: List<Bitmap?> = listOf(null, null)
+    private var graveScrollBoxes: List<Bitmap?> = listOf(null, null)
     /** S2/S13: Monster Reborn uses the SAME generic list viewer, with
-     *  `list_select0`/`list_select1` frames (REA: selectlist1/2.txt). */
+     *  `list_select0`/`list_select1` frames (REA: selectlist1/2.txt).
+     *  Its scroll comes from select_scroll.txt, NOT from the grave script:
+     *  Joey has no bar there and uses sele_box as the cursor. */
     private var reviveFrames: List<Bitmap?> = listOf(null, null)
     private var reviveSelectBox: Bitmap? = null
+    private var reviveScrollBar: Bitmap? = null
+    private var reviveScrollBox: Bitmap? = null
     /** First-visible row of the chooser (decoded scroll clamp count-5). */
     private var reviveScroll = 0
     /** Frame shown in the target step is reused by the position prompt. */
@@ -1381,8 +1385,14 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             firstArt("duel/list/list_grave0", "duel/list/waku_boti_jibu"),
             firstArt("duel/list/list_grave1", "duel/list/waku_boti_aite"),
         )
-        graveScrollBar = firstArt("duel/list/scroll_bar", "duel/list/grave_bar_jibu", "duel/list/line_bar")
-        graveScrollBox = firstArt("duel/list/scroll_box", "duel/list/grave_box_jibu")
+        graveScrollBars = listOf(
+            firstArt("duel/list/scroll_bar", "duel/list/grave_bar_jibu", "duel/list/line_bar"),
+            firstArt("duel/list/scroll_bar", "duel/list/grave_bar_aite", "duel/list/line_bar"),
+        )
+        graveScrollBoxes = listOf(
+            firstArt("duel/list/scroll_box", "duel/list/grave_box_jibu"),
+            firstArt("duel/list/scroll_box", "duel/list/grave_box_aite"),
+        )
         // sele_box is absent in the yugi pack; its list_scroll.txt names the
         // plain scroll_box instead, so use that as the chooser highlight.
         reviveFrames = listOf(
@@ -1390,6 +1400,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             firstArt("duel/list/list_select1", "duel/list/waku_sentaku_r"),
         )
         reviveSelectBox = firstArt("duel/list/sele_box", "duel/list/scroll_box")
+        // select_scroll.txt: Yugi scroll_bar/scroll_box, Kaiba line_bar (no
+        // box), Joey no bar + sele_box cursor.
+        reviveScrollBar = firstArt("duel/list/scroll_bar", "duel/list/line_bar")
+        reviveScrollBox = firstArt("duel/list/sele_box", "duel/list/scroll_box")
         val field = fieldArtMap[0]
         val crystal = chromeArt.load("duel/life/lp_crystal")
         val digits = chromeArt.loadRedKeyed("duel/life/lp_123")
@@ -2491,10 +2505,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val left = 525f - fw / 2f
         val top = 300f - fh / 2f
         val rowTop = 271f - top
-        val barW = graveScrollBar?.width?.toFloat() ?: 328f
-        val barH = graveScrollBar?.height?.toFloat() ?: 16f
+        val barW = reviveScrollBar?.width?.toFloat() ?: 328f
+        val barH = reviveScrollBar?.height?.toFloat() ?: 16f
         val barY = fh - 22f
-        val boxW = graveScrollBox?.width?.toFloat() ?: 16f
+        val boxW = reviveScrollBox?.width?.toFloat() ?: 16f
         val panelView = FrameLayout(this).apply {
             if (frame != null) background = BitmapDrawable(resources, frame)
             else setBackgroundColor(0xEE202838.toInt())
@@ -2596,16 +2610,16 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 }
                 addView(row, frameLayout(62f, rowTop, 320f, 112f))
                 if (items.size > REVIVE_PER_PAGE) {
-                    graveScrollBar?.let { bar ->
+                    reviveScrollBar?.let { bar ->
                         addView(ImageView(context).apply {
                             setImageBitmap(bar)
                             scaleType = ImageView.ScaleType.FIT_XY
                         }, frameLayout(20f, barY, barW, barH))
                     }
                     val boxX = 20f + (barW - boxW) * (start.toFloat() / maxScroll)
-                    if (graveScrollBox != null) {
+                    if (reviveScrollBox != null) {
                         addView(ImageView(context).apply {
-                            setImageBitmap(graveScrollBox)
+                            setImageBitmap(reviveScrollBox)
                             scaleType = ImageView.ScaleType.FIT_XY
                         }, frameLayout(boxX, barY, boxW, barH))
                     } else {
@@ -2752,10 +2766,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val left = 525f - fw / 2f
         val top = 300f - fh / 2f
         val rowTop = 271f - top
-        val barW = graveScrollBar?.width?.toFloat() ?: 328f
-        val barH = graveScrollBar?.height?.toFloat() ?: 16f
+        val graveBar = graveScrollBars.getOrElse(player) { null }
+        val graveBox = graveScrollBoxes.getOrElse(player) { null }
+        val barW = graveBar?.width?.toFloat() ?: 328f
+        val barH = graveBar?.height?.toFloat() ?: 16f
         val barY = fh - 26f
-        val boxW = graveScrollBox?.width?.toFloat() ?: 16f
+        val boxW = graveBox?.width?.toFloat() ?: 16f
         val panelView = FrameLayout(this).apply {
             if (frame != null) background = BitmapDrawable(resources, frame)
             else setBackgroundColor(0xEE202838.toInt())
@@ -2805,11 +2821,11 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             }
             addView(row, frameLayout(62f, rowTop, 320f, 112f))
             if (ids.size > 5) {
-                graveScrollBar?.let { bar ->
+                graveBar?.let { bar ->
                     addView(ImageView(context).apply { setImageBitmap(bar); scaleType = ImageView.ScaleType.FIT_XY },
                         frameLayout(20f, barY, barW, barH))
                 }
-                val box = graveScrollBox
+                val box = graveBox
                 val boxX = 20f + (barW - boxW) * (graveScroll.toFloat() / maxScroll)
                 if (box != null) {
                     addView(ImageView(context).apply { setImageBitmap(box); scaleType = ImageView.ScaleType.FIT_XY },
