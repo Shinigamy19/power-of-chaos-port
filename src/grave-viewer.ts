@@ -11,6 +11,18 @@ export function graveTitle(own: boolean): string {
   return own ? GRAVE_TITLES.own : GRAVE_TITLES.opponent;
 }
 
+/**
+ * Text rows of the original's generic list viewer (FUN_0042e2c0). REA: ATK
+ * (`y-3`) and DEF (`y+27`) are drawn as PLAIN decimal digits — there is no
+ * "ATK"/"DEF" prefix — and the level bits only gate/decode those values; the
+ * level itself is never drawn (the middle symbol is a fixed glyph whose
+ * identity lives in `duel/font/number.txt`, so it is UNDECODED). Per the
+ * user's correction the port puts the card NAME on that middle row.
+ */
+export function listRowText(name: string, atk: number, def: number): [string, string, string] {
+  return [String(atk), name, String(def)];
+}
+
 export interface GravePanel {
   title: string;
   rows: string[];

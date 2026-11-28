@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { graveTitle, gravePanel, GRAVE_TITLES } from '../src/grave-viewer';
+import { graveTitle, gravePanel, GRAVE_TITLES, listRowText } from '../src/grave-viewer';
 
 describe('grave viewer (Android GravePresenter, dlg_textspa.bin #327/#328)', () => {
   it('uses the game-owned labels', () => {
@@ -22,6 +22,13 @@ describe('grave viewer (Android GravePresenter, dlg_textspa.bin #327/#328)', () 
     const p = gravePanel([], () => null, false);
     expect(p.title).toBe('Cementerio del adversario:');
     expect(p.rows).toEqual([]);
+  });
+});
+
+describe('generic list row text (REA FUN_0042e2c0)', () => {
+  it('shows name, plain ATK digits and plain DEF digits (no level, no prefixes)', () => {
+    expect(listRowText('Harpie Lady', 1300, 1100)).toEqual(['1300', 'Harpie Lady', '1100']);
+    expect(listRowText('Sin nombre', 0, 0)).toEqual(['0', 'Sin nombre', '0']);
   });
 });
 

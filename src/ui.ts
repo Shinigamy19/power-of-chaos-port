@@ -39,7 +39,7 @@ import { reviveCode, reviveMaxScroll, revivePageStart, reviveThumbX, REVIVE_LIST
 import { offerChoice } from './offer-pick.js';
 import { twoProngedChoice } from './two-pronged.js';
 import { selfTargetChoice } from './self-target.js';
-import { gravePanel, type GravePanel } from './grave-viewer.js';
+import { gravePanel, listRowText, type GravePanel } from './grave-viewer.js';
 import { flipPrompt } from './flip-prompt.js';
 import { DIALOG, twoProngedPrompt, tributePrompt } from './dialog-text.js';
 import { collectionFooter, deckMagnifierFooter } from './collection-card.js';
@@ -3956,13 +3956,15 @@ function drawRevivePick(ui: UI): void {
     if (img && img.complete && img.naturalWidth > 0) ctx.drawImage(img, cx - SS(20), cy - SS(29), SS(40), SS(58));
     const stats = lookupCardLocal(t.id);
     if (stats) {
-      // Mismo reparto que el visor de cementerio (FUN_0042e2c0).
-      drawText(ctx, `ATK ${stats.atk}`, cx, cy - SS(36), '#ffe9a8', SS(9));
-      drawText(ctx, `N${stats.level}`, cx, cy + SS(3), '#ffe9a8', SS(8));
-      drawText(ctx, `DEF ${stats.def}`, cx, cy + SS(42), '#ffe9a8', SS(9));
+      // Mismo reparto que el visor de cementerio (FUN_0042e2c0): ATK y DEF
+      // son dígitos sin prefijo; el nombre ocupa la fila central.
+      const [atkText, nameText, defText] = listRowText(t.name, stats.atk, stats.def);
+      centerText(ctx, atkText, cx, cy - SS(36), '#ffe9a8', SS(9));
+      centerText(ctx, nameText, cx, cy + SS(37), '#ffe9a8', SS(8));
+      centerText(ctx, defText, cx, cy + SS(48), '#ffe9a8', SS(9));
+    } else {
+      centerText(ctx, t.name, cx, cy + SS(37), '#ffe9a8', SS(8));
     }
-    // Modos 2/3 (Monster Reborn, FUN_00460730): también dibuja el NOMBRE.
-    centerText(ctx, t.name, cx, cy + SS(50), '#ffe9a8', SS(8));
     if (i === hovered) highlight(cx - SS(22), cy - SS(31), SS(44), SS(62));
   }
   if (rp.targets.length > REVIVE_LIST.perPage) {
@@ -4182,12 +4184,13 @@ function drawGraveViewer(ui: UI): void {
     }
     const stats = lookupCardLocal(id);
     if (stats) {
-      // The original puts ATK just above the thumbnail, the level at the
-      // midpoint and DEF below (duel 0x42e2c0: y-3 / y+3 / y+27). Use the
-      // frame's vertical room instead of one cramped line under the card.
-      drawText(ctx, `ATK ${stats.atk}`, cx, cy - SS(36), '#ffe9a8', SS(9));
-      drawText(ctx, `N${stats.level}`, cx, cy + SS(3), '#ffe9a8', SS(8));
-      drawText(ctx, `DEF ${stats.def}`, cx, cy + SS(42), '#ffe9a8', SS(9));
+      // REA 0x42e2c0: plain ATK digits above, plain DEF digits below; the
+      // level is never drawn. The card name goes on the middle row by the
+      // user's correction (the original's fixed glyph is UNDECODED).
+      const [atkText, nameText, defText] = listRowText(gv.rows[start + i], stats.atk, stats.def);
+      centerText(ctx, atkText, cx, cy - SS(36), '#ffe9a8', SS(9));
+      centerText(ctx, nameText, cx, cy + SS(37), '#ffe9a8', SS(8));
+      centerText(ctx, defText, cx, cy + SS(48), '#ffe9a8', SS(9));
     }
   }
   if (gv.cards.length > 5) {
