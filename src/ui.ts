@@ -4085,7 +4085,12 @@ function drawGraveViewer(ui: UI): void {
     }
     const stats = lookupCardLocal(id);
     if (stats) {
-      drawText(ctx, `N${stats.level} A${stats.atk} D${stats.def}`, cx, cy + SS(36), '#ffe9a8', SS(8));
+      // The original puts ATK just above the thumbnail, the level at the
+      // midpoint and DEF below (duel 0x42e2c0: y-3 / y+3 / y+27). Use the
+      // frame's vertical room instead of one cramped line under the card.
+      drawText(ctx, `ATK ${stats.atk}`, cx, cy - SS(36), '#ffe9a8', SS(9));
+      drawText(ctx, `N${stats.level}`, cx, cy + SS(3), '#ffe9a8', SS(8));
+      drawText(ctx, `DEF ${stats.def}`, cx, cy + SS(42), '#ffe9a8', SS(9));
     }
   }
   if (gv.cards.length > 5) {
