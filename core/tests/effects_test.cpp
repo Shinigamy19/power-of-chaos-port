@@ -4475,6 +4475,75 @@ TEST(spear_cretin_revives_a_monster_for_each_player_once_it_was_flipped_and_dest
     CHECK(p0_has_9910);
 }
 
+namespace {
+// D12: the same staged sequence as the auto-pick Spear Cretin test above,
+// stopped with the OnDestroyedSelf window open and the graveyards filled:
+// P0 = [9910 (1200), Cretin (500)], P1 = [9911 (1700)].
+Duel spear_cretin_flipped_and_destroyed() {
+    std::vector<CardInstance> d0 = {monster_with(1116, Attribute::Dark, 3, 5, 500, 500), vanilla(9910, 1200, 800)};
+    d0.insert(d0.end(), 38, spell(9990));
+    std::vector<CardInstance> d1 = {vanilla(9906, 2500, 900), vanilla(9911, 1700, 700)};
+    d1.insert(d1.end(), 38, spell(9991));
+    Duel duel = make_duel(std::move(d0), std::move(d1), &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9910), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9911), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 1116), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9906), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(1, 0), ActionError::None);
+    CHECK(duel.trigger_window_open());
+    return duel;
+}
+}  // namespace
+
+TEST(spear_cretin_uses_the_answering_players_chosen_monster_and_position) {
+    Duel duel = spear_cretin_flipped_and_destroyed();
+    // Monster Reborn encoding, own side only: 1 + (gy_index << 2) + defense.
+    // Pick P0's graveyard index 1 (Cretin, 500) in Defense: 1 + 4 + 1 = 6.
+    CHECK_EQ(duel.activate_self_trigger(6), ActionError::None);
+    const CardInstance *chosen = nullptr;
+    const CardInstance *automatic = nullptr;
+    for (int z = 0; z < 5; ++z) {
+        const auto &p0 = duel.monster_slot(0, z);
+        const auto &p1 = duel.monster_slot(1, z);
+        if (p0.has_value() && p0->id == 1116) chosen = &*p0;
+        if (p1.has_value() && p1->id == 9911) automatic = &*p1;
+    }
+    CHECK(chosen != nullptr);
+    CHECK(automatic != nullptr);
+    if (chosen != nullptr) CHECK_EQ(chosen->position, Position::Defense);
+    if (automatic != nullptr) CHECK_EQ(automatic->position, Position::Attack);
+    CHECK_EQ(duel.player(0).graveyard.size(), 1);  // 9910 was NOT taken
+}
+
+TEST(spear_cretin_refuses_an_invalid_pick_without_consuming_the_window) {
+    Duel duel = spear_cretin_flipped_and_destroyed();
+    const std::size_t gy_before = duel.player(0).graveyard.size();
+    // 1 + (0 << 2) + 2: the Monster Reborn rival-side bit, which Spear Cretin
+    // does not accept (it always picks from the answering player's own GY).
+    CHECK_EQ(duel.activate_self_trigger(3), ActionError::InvalidTarget);
+    // 1 + (9 << 2): past the end of that Graveyard.
+    CHECK_EQ(duel.activate_self_trigger(37), ActionError::InvalidTarget);
+    CHECK(duel.trigger_window_open());
+    CHECK_EQ(duel.player(0).graveyard.size(), gy_before);
+    for (int z = 0; z < 5; ++z) CHECK(!duel.monster_slot(0, z).has_value());
+    // P1's zone 1 already holds the 9906 attacker staged before the window.
+    const auto &rival_attacker = duel.player(1).monster_zones[1];
+    CHECK(rival_attacker.has_value());
+    CHECK_EQ(rival_attacker->id, 9906);
+    // The window is intact: the default answer still resolves it.
+    CHECK_EQ(duel.activate_self_trigger(0), ActionError::None);
+    CHECK(!duel.trigger_window_open());
+}
+
 TEST(spear_cretin_destroyed_without_ever_being_flipped_does_nothing) {
     Duel duel = relinquished_duel({monster_with(1116, Attribute::Dark, 3, 5, 500, 500)},
                                   {vanilla(9906, 2500, 900)});

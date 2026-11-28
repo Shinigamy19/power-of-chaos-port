@@ -717,6 +717,12 @@ private:
     int winner_{-1};
     bool exodia_victory_{false};
     int effect_choice_{0};  // see activate_hand_spell
+    // D12 (Spear Cretin 1116): which player answered a self window with a
+    // non-zero choice. The port treats that player as the human and applies
+    // the pick to THAT side only; the other side (the original's CPU) keeps
+    // the automatic strongest/Attack revival. Reset together with
+    // effect_choice_ after every resolution.
+    int choice_player_{-1};
     // Waboku: battle damage to this player is 0 until the turn changes.
     bool battle_damage_shield_[2]{false, false};
     // Two-Pronged Attack: effect_choice_ carries its three picks.

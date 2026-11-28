@@ -685,6 +685,7 @@ ActionError Duel::activate_monster_effect(int zone, int choice) {
     resolve_effect(current_, *effect);
     effect_zone_ = -1;
     effect_choice_ = 0;
+    choice_player_ = -1;
     open_next_self_trigger();
     return ActionError::None;
 }
@@ -2005,15 +2006,27 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 break;
             }
             case OpKind::ReviveBothGraveyards: {
-                // The turn player first, then the other one; each takes its strongest
-                // Graveyard monster while a zone is free.
+                // The turn player first, then the other one; each takes a
+                // Graveyard monster while a zone is free. D12: only the
+                // answering player uses the picked index + position; the
+                // other side keeps its strongest/Attack auto-pick.
+                const int code = effect_choice_ - 1;
                 for (int turn = 0; turn < 2; ++turn) {
                     const int side = turn == 0 ? current_ : 1 - current_;
                     PlayerState &state = players_[side];
+                    const bool chosen = effect_choice_ != 0 && side == choice_player_;
                     auto best = state.graveyard.end();
-                    for (auto it = state.graveyard.begin(); it != state.graveyard.end(); ++it) {
-                        if (!it->props.is_monster()) continue;
-                        if (best == state.graveyard.end() || it->props.atk() > best->props.atk()) best = it;
+                    if (chosen) {
+                        const std::size_t index = static_cast<std::size_t>(code >> 2);
+                        if (index < state.graveyard.size() &&
+                            state.graveyard[index].props.is_monster()) {
+                            best = state.graveyard.begin() + static_cast<long>(index);
+                        }
+                    } else {
+                        for (auto it = state.graveyard.begin(); it != state.graveyard.end(); ++it) {
+                            if (!it->props.is_monster()) continue;
+                            if (best == state.graveyard.end() || it->props.atk() > best->props.atk()) best = it;
+                        }
                     }
                     int zone = -1;
                     for (int z = 0; z < 5 && zone < 0; ++z) {
@@ -2023,7 +2036,8 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                     CardInstance revived = *best;
                     state.graveyard.erase(best);
                     revived.face_down = false;
-                    revived.position = Position::Attack;
+                    revived.position = chosen && (code & 1) != 0 ? Position::Defense
+                                                                 : Position::Attack;
                     revived.set_this_turn = false;
                     revived.summoned_this_turn = true;
                     revived.position_changed_this_turn = false;
@@ -2817,6 +2831,7 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
     choice_two_pronged_ = two_pronged;
     const int revived_zone = resolve_effect(current_, *effect);
     effect_choice_ = 0;
+    choice_player_ = -1;
     choice_two_pronged_ = false;
     state.graveyard.push_back(card);  // the used spell goes to its GY
     // A special summon (e.g. Monster Reborn) can open the opponent's
@@ -3417,6 +3432,7 @@ ActionError Duel::activate_set_trap(int zone, int choice) {
     choice_two_pronged_ = two_pronged;
     resolve_effect(window_.owner, *effect);  // reads window_ summon context
     effect_choice_ = 0;
+    choice_player_ = -1;
     choice_two_pronged_ = false;
     if (persistent) {
         // Spellbinding Circle stays face-up, bound to the attacker it locked.
@@ -3522,7 +3538,28 @@ ActionError Duel::activate_self_trigger(int choice) {
     // Original handler 0x558750 (filter 0x54fc20): the designated monster is one
     // of the OPPONENT's, picked by the player; 0 keeps the automatic pick.
     const OpKind first_op = effect->ops.empty() ? OpKind::GainLife : effect->ops.front().kind;
-    if (choice != 0 && (first_op == OpKind::LockOpponentMonster || first_op == OpKind::ChangeRivalPosition)) {
+    if (choice != 0 && first_op == OpKind::ReviveBothGraveyards) {
+        // Spear Cretin 1116 (handler 0x55d7a0): the original asks BOTH players
+        // (turn player first) to pick a Graveyard monster and its position.
+        // INFERRED SIMPLIFICATION of this PC port: the answering player is the
+        // human, so only THEIR pick is carried; the other side is automated
+        // exactly like the original's CPU side (strongest in Attack).
+        // Reuses Monster Reborn's encoding 1 + (index << 2) + (side << 1) +
+        // defense, with side forced to 0 by the own-graveyard chooser.
+        const int code = choice - 1;
+        const std::size_t index = code < 0 ? static_cast<std::size_t>(-1)
+                                           : static_cast<std::size_t>(code >> 2);
+        const auto &grave = players_[trigger.player].graveyard;
+        int free = -1;
+        for (int z = 0; z < 5 && free < 0; ++z) {
+            if (!players_[trigger.player].monster_zones[z].has_value()) free = z;
+        }
+        if ((code & 2) != 0 || free < 0 || index >= grave.size() ||
+            !grave[index].props.is_monster()) {
+            return ActionError::InvalidTarget;  // the window stays open
+        }
+    } else if (choice != 0 &&
+               (first_op == OpKind::LockOpponentMonster || first_op == OpKind::ChangeRivalPosition)) {
         const int zone = choice - 1;
         const auto &target =
             players_[1 - trigger.player].monster_zones[zone < 0 || zone >= 5 ? 0 : zone];
@@ -3537,8 +3574,10 @@ ActionError Duel::activate_self_trigger(int choice) {
     log_activation(trigger.player, trigger.id, ActivationKind::Self, -1);
     effect_source_id_ = trigger.id;
     effect_choice_ = choice;
+    choice_player_ = trigger.player;
     resolve_effect(trigger.player, *effect);
     effect_choice_ = 0;
+    choice_player_ = -1;
     effect_source_id_ = 0;
     self_triggers_.erase(self_triggers_.begin());
     window_ = TriggerWindow{};
@@ -3625,6 +3664,7 @@ ActionError Duel::choose_flip_target(int choice) {
         effect_choice_ = choice;
         resolve_effect(owner, *effect);
         effect_choice_ = 0;
+        choice_player_ = -1;
     } else if (effect->ops.front().kind == OpKind::DestroyStrongestOpponentMonster) {
         destroy_monster(side, zone);
     } else if (effect->ops.front().kind == OpKind::LockOpponentMonster) {
@@ -3633,6 +3673,7 @@ ActionError Duel::choose_flip_target(int choice) {
         effect_choice_ = 1 + zone;  // the take-control op reads the picked rival zone
         resolve_effect(owner, *effect);
         effect_choice_ = 0;
+        choice_player_ = -1;
     } else {
         return_monster_to_hand(side, zone);
     }

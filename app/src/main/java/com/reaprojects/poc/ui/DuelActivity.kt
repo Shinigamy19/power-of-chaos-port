@@ -391,6 +391,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private var reviveScroll = 0
     /** Frame shown in the target step is reused by the position prompt. */
     private var reviveFrameSide = 0
+    /** D12: a Spear Cretin chooser answers a self window (activateSelf), not a spell. */
+    private var reviveSelfTrigger = false
     private var dealOwnLanded = Int.MAX_VALUE
     private var dealSounded = 0
     private var dealOwnFlight = -1f
@@ -1617,7 +1619,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                     showRevivePick(RevivePresenter.positions(index, side))
                 }
             } else if (RevivePresenter.parsePosition(item.id) != null) {
-                controller.activateSpell(selectedHandIndex, RevivePresenter.parsePosition(item.id)!!)
+                val code = RevivePresenter.parsePosition(item.id)!!
+                // D12: Spear Cretin answers a self window; Monster Reborn
+                // keeps the existing activateSpell(selectedHandIndex, code).
+                if (reviveSelfTrigger) controller.activateSelf(code)
+                else controller.activateSpell(selectedHandIndex, code)
+                reviveSelfTrigger = false
             } else {
                 // S21.2/S21.6: a chooser row carries the result and the
                 // engine's suggested materials; it now opens the manual
@@ -1842,6 +1849,27 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     /** "Activar" in a summon/destroyed trigger window; Invitation to a Dark Sleep designates a target. */
     private fun activateSelfWindow() {
         val st = state ?: return
+        if (st.window.card == SPEAR_CRETIN_ID) {
+            // D12 (handler 0x55d7a0): the original asks BOTH players for a
+            // Graveyard monster and its position. INFERRED SIMPLIFICATION of
+            // this PC port: the answering player is the human, so reuse the
+            // Monster Reborn chooser restricted to their OWN graveyard; the
+            // other side keeps the engine's strongest/Attack auto-pick.
+            // RevivePresenter's `revive:<index>:<side>` / `revive_pos:<code>`
+            // encoding is unchanged (side is always 0 here), and the position
+            // step routes to activateSelf instead of activateSpell.
+            val rows = RevivePresenter.targets(
+                listOf(st.gy.getOrNull(0).orEmpty()),
+                isMonster = { id -> catalogById[id]?.let { PopupPresenter.isMonster(it) } == true },
+                label = { id -> catalogById[id]?.name ?: "#$id" },
+            )
+            if (rows.isNotEmpty()) {
+                popupMonsterZone = -1
+                reviveSelfTrigger = true
+                originalDialog.showMessage(DialogText.REVIVE_TARGET) { showRevivePick(rows) }
+                return
+            }
+        }
         val spirit = st.window.card in PopupPresenter.SPIRIT_IDS
         if (spirit || st.window.card == PickPresenter.INVITATION_TO_A_DARK_SLEEP_ID) {
             // Aqua Spirit / Garuda change the position of a FACE-UP rival monster.
@@ -1857,6 +1885,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 return
             }
         }
+        reviveSelfTrigger = false
         controller.activateSelf()
     }
 
@@ -1881,6 +1910,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val st = state
         val cardId = st?.hand?.getOrNull(0)?.getOrNull(selectedHandIndex)
         if (st != null && cardId == RevivePresenter.MONSTER_REBORN_ID) {
+            reviveSelfTrigger = false  // Monster Reborn always answers via activateSpell
             val rows = RevivePresenter.targets(
                 st.gy,
                 isMonster = { id -> catalogById[id]?.let { PopupPresenter.isMonster(it) } == true },
@@ -4503,6 +4533,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
          * Frame-local cell x = 62+i*64 (the panel is placed at 315,215).
          */
         const val REVIVE_PER_PAGE = 5
+        // D12: Spear Cretin's OnDestroyedSelf window (handler 0x55d7a0).
+        private const val SPEAR_CRETIN_ID = 1116
         const val REVIVE_CELL_X0 = 62f
         const val REVIVE_CELL_PITCH = 64f
         internal fun reviveCellX(i: Int): Float = REVIVE_CELL_X0 + REVIVE_CELL_PITCH * i
