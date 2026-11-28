@@ -2543,7 +2543,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                         val card = id?.let { catalogById[it] }
                         // REA FUN_0042e2c0: plain ATK digits above, plain DEF
                         // digits below; the level is never drawn. The name
-                        // takes the middle row (user's correction).
+                        // takes the top row, ATK and DEF below (user's correction).
                         val rows = listRowText(
                             card?.name, card?.atk, card?.def,
                             items[idx].label.substringBefore(" ("),
@@ -2553,13 +2553,13 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                             setTextColor(0xFFFFE9A8.toInt())
                             setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
                             gravity = Gravity.CENTER
+                            isSingleLine = true
                         })
                         cell.addView(TextView(context).apply {
                             text = rows[1]
                             setTextColor(0xFFFFE9A8.toInt())
                             setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
                             gravity = Gravity.CENTER
-                            isSingleLine = true
                         })
                         cell.addView(TextView(context).apply {
                             text = rows[2]
@@ -2753,20 +2753,20 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                     }
                     val card = catalogById[id]
                     // REA 0x42e2c0: plain ATK/DEF digits, no level value and
-                    // no prefixes; the card name occupies the middle row.
+                    // no prefixes; the card name is the top row, ATK/DEF below.
                     val rows = listRowText(card?.name, card?.atk, card?.def, "#$id")
                     cell.addView(TextView(context).apply {
                         text = rows[0]
                         setTextColor(0xFFFFE9B0.toInt())
                         setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
                         gravity = android.view.Gravity.CENTER
+                        isSingleLine = true
                     })
                     cell.addView(TextView(context).apply {
                         text = rows[1]
                         setTextColor(0xFFFFE9B0.toInt())
                         setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
                         gravity = android.view.Gravity.CENTER
-                        isSingleLine = true
                     })
                     cell.addView(TextView(context).apply {
                         text = rows[2]
@@ -4473,10 +4473,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
          * are plain digits with NO prefixes, and the level value is never
          * drawn (it only gates/decodes the two numbers; the middle symbol is a
          * fixed glyph from an undecoded font script). The port puts the card
-         * NAME on that middle row per the user's correction.
+         * NAME on the TOP row and the two digits below it, per the user's
+         * correction.
          */
         internal fun listRowText(name: String?, atk: Int?, def: Int?, fallback: String = ""): List<String> =
-            listOf(atk?.toString() ?: "", name ?: fallback, def?.toString() ?: "")
+            // Display order per the user: name on top, ATK then DEF below it.
+            listOf(name ?: fallback, atk?.toString() ?: "", def?.toString() ?: "")
 
         /**
          * T34 (S13.3): turn-change wordmark. The original ships no asset
