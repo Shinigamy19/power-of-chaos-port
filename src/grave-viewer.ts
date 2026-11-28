@@ -21,8 +21,10 @@ export function graveTitle(own: boolean): string {
  * plain ATK and DEF digits on the two rows below it.
  */
 export function listRowText(name: string, atk: number, def: number): [string, string, string] {
-  // Display order per the user: name on top, ATK then DEF below it.
-  return [name, String(atk), String(def)];
+  // Display order per the user: name on top, ATK then DEF below it. The
+  // "ATK "/"DEF " labels are a port readability decision requested later by
+  // the user; the original's own digits carry no prefix (see the note above).
+  return [name, `ATK ${atk}`, `DEF ${def}`];
 }
 
 export interface GravePanel {

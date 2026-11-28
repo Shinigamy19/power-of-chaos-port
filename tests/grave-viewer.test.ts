@@ -27,8 +27,8 @@ describe('grave viewer (Android GravePresenter, dlg_textspa.bin #327/#328)', () 
 
 describe('generic list row text (REA FUN_0042e2c0)', () => {
   it('shows name, plain ATK digits and plain DEF digits (no level, no prefixes)', () => {
-    expect(listRowText('Harpie Lady', 1300, 1100)).toEqual(['Harpie Lady', '1300', '1100']);
-    expect(listRowText('Sin nombre', 0, 0)).toEqual(['Sin nombre', '0', '0']);
+    expect(listRowText('Harpie Lady', 1300, 1100)).toEqual(['Harpie Lady', 'ATK 1300', 'DEF 1100']);
+    expect(listRowText('Sin nombre', 0, 0)).toEqual(['Sin nombre', 'ATK 0', 'DEF 0']);
   });
 });
 
