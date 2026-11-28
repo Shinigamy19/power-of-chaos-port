@@ -4478,7 +4478,13 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
          */
         internal fun listRowText(name: String?, atk: Int?, def: Int?, fallback: String = ""): List<String> =
             // Display order per the user: name on top, ATK then DEF below it.
-            listOf(name ?: fallback, atk?.toString() ?: "", def?.toString() ?: "")
+            // The "ATK "/"DEF " labels are a port readability decision; the
+            // original's own digits carry no prefix.
+            listOf(
+                name ?: fallback,
+                atk?.let { "ATK $it" } ?: "",
+                def?.let { "DEF $it" } ?: "",
+            )
 
         /**
          * T34 (S13.3): turn-change wordmark. The original ships no asset

@@ -23,8 +23,8 @@ class ReviveChooserLayoutTest {
 
     @Test
     fun `row text is name with plain ATK and DEF digits, no level`() {
-        assertEquals(listOf("Harpie Lady", "1300", "1100"), DuelActivity.listRowText("Harpie Lady", 1300, 1100))
-        assertEquals(listOf("#999", "0", "0"), DuelActivity.listRowText(null, 0, 0, "#999"))
+        assertEquals(listOf("Harpie Lady", "ATK 1300", "DEF 1100"), DuelActivity.listRowText("Harpie Lady", 1300, 1100))
+        assertEquals(listOf("#999", "ATK 0", "DEF 0"), DuelActivity.listRowText(null, 0, 0, "#999"))
     }
 
     @Test
