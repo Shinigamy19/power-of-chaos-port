@@ -83,4 +83,69 @@ describe('flip window on attack (core choose_flip_target)', () => {
     expect(d.window).toBeUndefined();
     expect(d.pendingFlip).toBeUndefined();
   });
+
+  // D12 Rigras Leever: the flip controller picks a card from the OTHER hand
+  // (code = 1 + hand index); the other side still discards at random.
+  function rigrasArmed() {
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.openingTurn = false;
+    d.phase = 'Battle';
+    d.turnPlayer = Game.Kaiba;
+    const yugi = d.players.get(Game.Yugi)!;
+    const kaiba = d.players.get(Game.Kaiba)!;
+    kaiba.field.push(field(61, Game.Kaiba));
+    yugi.field.push(field(1256, Game.Yugi, { faceUp: false, position: 'defense' }));
+    yugi.hand.length = 0;
+    kaiba.hand.length = 0;
+    yugi.hand.push({ id: 9100, owner: Game.Yugi, zone: 'hand', position: 'attack', faceUp: true, summoningSick: true, attacked: false });
+    for (const id of [9200, 9201, 9202]) {
+      kaiba.hand.push({ id, owner: Game.Kaiba, zone: 'hand', position: 'attack', faceUp: true, summoningSick: true, attacked: false });
+    }
+    expect(attack(d, 61, 1256)).toBe(true);
+    return { d, yugi, kaiba };
+  }
+
+  it('Rigras Leever opens a flip window owned by the flipped monster controller', () => {
+    const { d } = rigrasArmed();
+    expect(d.window?.kind).toBe('flip');
+    expect(d.window?.cardId).toBe(1256);
+    expect(d.window?.owner).toBe(Game.Yugi);
+  });
+
+  it('Rigras Leever discards the chosen other-hand card and keeps the other side random', () => {
+    const { d, yugi, kaiba } = rigrasArmed();
+    // Choice 1 + index 2 in Kaiba's (the OTHER) hand -> 9202.
+    expect(chooseFlipTarget(d, 3)).toBe(true);
+    expect(d.window).toBeUndefined();
+    expect(d.pendingFlip).toBeUndefined();
+    expect(kaiba.hand.some((c) => c.id === 9202)).toBe(false);
+    expect(kaiba.grave).toContain(9202);
+    expect(kaiba.hand).toHaveLength(2);
+    // Kaiba, as the other chooser, discarded a random card from Yugi's hand.
+    expect(yugi.hand).toHaveLength(0);
+  });
+
+  it('Rigras Leever refuses an out-of-range hand pick without consuming the window', () => {
+    const { d, yugi, kaiba } = rigrasArmed();
+    expect(chooseFlipTarget(d, 4)).toBe(false); // Kaiba holds 3 cards: index 3 is past the end
+    expect(chooseFlipTarget(d, 99)).toBe(false);
+    expect(d.window?.kind).toBe('flip');
+    expect(kaiba.hand).toHaveLength(3);
+    expect(yugi.hand).toHaveLength(1);
+    expect(kaiba.grave).not.toContain(9200);
+    expect(kaiba.grave).not.toContain(9201);
+    expect(kaiba.grave).not.toContain(9202);
+    // A valid pick still resolves the same window.
+    expect(chooseFlipTarget(d, 1)).toBe(true);
+    expect(d.window).toBeUndefined();
+    expect(kaiba.grave).toContain(9200);
+  });
+
+  it('Rigras Leever default answer keeps both discards automatic', () => {
+    const { d, yugi, kaiba } = rigrasArmed();
+    expect(chooseFlipTarget(d, 0)).toBe(true);
+    expect(d.window).toBeUndefined();
+    expect(kaiba.hand).toHaveLength(2);
+    expect(yugi.hand).toHaveLength(0);
+  });
 });

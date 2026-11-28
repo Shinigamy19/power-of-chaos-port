@@ -1749,14 +1749,22 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         break;
       }
       case OpKind.DiscardEachOtherHand: {
-        // Rigras Leever: el controller y luego el oponente descartan una
-        // carta del OTRO (al azar), sólo si el chooser aún tiene cartas.
+        // D12: Rigras Leever. El jugador que responde (pickPlayer) elige del
+        // OTRO mano con choice = 1 + índice; el otro lado sigue descartando
+        // al azar, igual que el original. Misma forma que el descarte de Jammer.
+        const pickGame = run.pickPlayer ?? owner;
+        const chosen = choice !== 0;
         for (const chooser of [owner, oppGame]) {
           const victim = otherGame(state, chooser);
           const cp = playerOf(state, chooser)!;
           const vp = playerOf(state, victim)!;
           if (cp.hand.length === 0 || vp.hand.length === 0) continue;
-          const idx = Math.floor(Math.random() * vp.hand.length);
+          let idx: number;
+          if (chosen && chooser === pickGame && choiceCode >= 0 && choiceCode < vp.hand.length) {
+            idx = choiceCode;
+          } else {
+            idx = Math.floor(Math.random() * vp.hand.length);
+          }
           const card = vp.hand.splice(idx, 1)[0];
           card.zone = 'grave';
           vp.grave.push(card.id);
@@ -3655,6 +3663,11 @@ function resolveAttackDamage(
           // exists in the rival's field (core checks type_code == op.param).
           needsChoice = opp.field.some((c) => c.faceUp
             && (getCardDef(c.id)?.typeCode ?? -1) === op.param);
+        } else if (op?.kind === OpKind.DiscardEachOtherHand) {
+          // D12: Rigras Leever — the answering player picks from the OTHER
+          // hand; open only when both hands hold a card (core's op gate).
+          const victim = playerOf(state, otherGame(state, opp.game));
+          needsChoice = !!opp && opp.hand.length > 0 && !!victim && victim.hand.length > 0;
         } else if (op) {
           needsChoice = op.kind === OpKind.DestroyStrongestOpponentMonster ||
             op.kind === OpKind.ReturnStrongestOpponentToHand ||
@@ -3838,6 +3851,8 @@ export function changeBattlePosition(state: DuelState, game: Game, cardId: numbe
  * choose_flip_target (core duel.cpp:3466): responde la ventana de flip abierta
  * con choice = 1 + side*5 + zone (bit de lado del flippeado), resuelve el
  * efecto y reanuda la batalla que estaba en espera.
+ * D12: Rigras Leever usa choice = 1 + índice en la mano del OTRO; la respuesta
+ * la da el dueño del monstruo volteado (pickPlayer) y el otro lado va al azar.
  */
 export function chooseFlipTarget(state: DuelState, choice: number): boolean {
   const w = state.window;
@@ -3847,7 +3862,13 @@ export function chooseFlipTarget(state: DuelState, choice: number): boolean {
   const fx = effectTable.find(w.cardId);
   if (!fx || fx.timing !== EffectTiming.OnFlipSelf) return false;
   const code = choice === 0 ? -1 : choice - 1;
-  if (choice !== 0) {
+  const handPick = fx.ops.length === 1 && fx.ops[0].kind === OpKind.DiscardEachOtherHand;
+  if (choice !== 0 && handPick) {
+    // El dueño del flip elige de la mano contraria; un índice fuera de rango
+    // NO consume la ventana (igual que el core).
+    const victim = playerOf(state, otherGame(state, owner));
+    if (!victim || code < 0 || code >= victim.hand.length) return false;
+  } else if (choice !== 0) {
     const side = code >= 5 ? otherGame(state, owner) : owner;
     const zone = code % 5;
     const p = playerOf(state, side);
@@ -3856,7 +3877,7 @@ export function chooseFlipTarget(state: DuelState, choice: number): boolean {
   }
   const flipper = playerOf(state, owner);
   const fIdx = flipper ? flipper.field.findIndex((c) => c.id === w.cardId) : -1;
-  resolveEffect(state, owner, fx, choice, { sourceId: w.cardId, sourceIndex: fIdx >= 0 ? fIdx : undefined, flipChoice: true });
+  resolveEffect(state, owner, fx, choice, { sourceId: w.cardId, sourceIndex: fIdx >= 0 ? fIdx : undefined, flipChoice: true, pickPlayer: owner });
   state.window = undefined;
   state.pendingFlip = undefined;
   if (!duelOver(state)) {

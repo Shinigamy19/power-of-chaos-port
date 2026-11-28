@@ -15,6 +15,7 @@ import {
 } from './duel.js';
 import { effectTable, EffectTiming, OpKind } from './effects.js';
 import { isFieldSpell } from './terrain.js';
+import { handPickRows, handPickIndexAt, handPickChoice } from './hand-pick.js';
 
 /** S9: exe terrain table (terrain.cpp:15-21) -> the shipped field art. */
 const FIELD_ART: Readonly<Record<number, string>> = {
@@ -70,6 +71,7 @@ const SC_X = 1.6;
 const SC_Y = 1.2;
 const kMonsterRebornId = 1008; // RevivePresenter.MONSTER_REBORN_ID
 const kSpearCretinId = 1116; // D12: OnDestroyedSelf -> ReviveBothGraveyards
+const kRigrasLeeverId = 1256; // D12: OnFlipSelf -> DiscardEachOtherHand (pick from the OTHER hand)
 // PickPresenter.BOOST_IDS: Reinforcements / Castle Walls (choice = 1 + zona propia).
 const BOOST_TRAP_IDS = new Set([1015, 1016]);
 const TWO_PRONGED_ID = 1005; // PickPresenter.TWO_PRONGED_ID
@@ -299,6 +301,8 @@ export interface UI {
   graveViewer: GravePanel | null;
   /** Ventana de flip por batalla: objetivo elegido por el dueño del monstruo. */
   flipPick: { cardId: number } | null;
+  /** D12: Rigras Leever — selector de una carta boca abajo de la mano rival. */
+  handPick: { cardId: number } | null;
   /** Confirmación SÍ/NO previa a invocar con tributos (SÓLO invocar). */
   tributeConfirm: { cardId: number; need: number } | null;
   /** Selección de zonas propias a ofrecer como tributo. */
@@ -372,6 +376,7 @@ export function createUI(canvas: HTMLCanvasElement): UI {
     selfTargetPick: null,
     graveViewer: null,
     flipPick: null,
+    handPick: null,
     tributeConfirm: null,
     tributePick: null,
     fusionPick: null,
@@ -3126,7 +3131,7 @@ const WINDOW_PROMPT_ROWS_TOP = 50;
 const WINDOW_PROMPT_PAD = 8;
 
 /** Decisión de ventana: activar una carta id, activar el trigger propio, o declinar. */
-export type WindowDecision = `activate:${number}` | `chooseBoost:${number}` | `chooseTwoPronged:${number}` | `chooseSelfTarget:${number}` | `chooseFlipTarget:${number}` | `discard:${number}@${number}` | 'activateSelf' | 'decline' | 'ignore';
+export type WindowDecision = `activate:${number}` | `chooseBoost:${number}` | `chooseTwoPronged:${number}` | `chooseSelfTarget:${number}` | `chooseFlipTarget:${number}` | `chooseHandTarget:${number}` | `discard:${number}@${number}` | 'activateSelf' | 'decline' | 'ignore';
 
 export interface WindowPromptRow {
   label: string;
@@ -3170,6 +3175,10 @@ export function windowPromptRows(duel: DuelState | null, human: Game | null): Wi
       for (const id of eligible) labels.push({ label: `Activar: ${getCardName(id)}`, decision: `activate:${id}` });
     }
     if (labels.length === 0) labels.push({ label: 'Sin cartas elegibles', decision: 'decline' });
+  } else if (w.kind === 'flip' && w.cardId === kRigrasLeeverId) {
+    // D12: el flip de Rigras no apunta a una zona del campo sino a una carta
+    // boca abajo de la mano contraria; abre el selector de mano.
+    labels.push({ label: 'Elegir carta de la mano rival', decision: `chooseHandTarget:${kRigrasLeeverId}` });
   } else {
     const eligible = [...new Set(pendingTriggers(duel))];
     if (eligible.length === 0) labels.push({ label: 'Sin cartas elegibles', decision: 'decline' });
@@ -3332,6 +3341,11 @@ function applyWindowDecision(ui: UI, decision: WindowDecision): void {
   }
   if (decision.startsWith('chooseFlipTarget:')) {
     ui.flipPick = { cardId: Number(decision.slice('chooseFlipTarget:'.length)) };
+    return;
+  }
+  // D12: Rigras abre el selector de la mano contraria (la ventana sigue abierta).
+  if (decision.startsWith('chooseHandTarget:')) {
+    ui.handPick = { cardId: Number(decision.slice('chooseHandTarget:'.length)) };
     return;
   }
   // 'activate:<id>': el motor valida dueño/timing/setThisTurn; si rechaza, el
@@ -4313,6 +4327,50 @@ function drawFlipPick(ui: UI): void {
   centerText(ctx, flipPrompt(fp.cardId), SX(500), SY(324), '#ffd700', SS(13), true);
 }
 
+// D12: selector de la mano contraria de Rigras Leever. Coordenadas del marco 800x600.
+const HAND_PICK_BOX = { x: 110, y: 216, w: 580, h: 128 };
+const HAND_PICK_TITLE_Y = 204;
+function handPickBox() {
+  return { x: SX(HAND_PICK_BOX.x), y: SY(HAND_PICK_BOX.y), w: SX(HAND_PICK_BOX.w), h: SY(HAND_PICK_BOX.h) };
+}
+
+/** Fila de cartas boca abajo de la mano rival (sin identidades). */
+function drawHandPick(ui: UI): void {
+  const hp = ui.handPick;
+  if (!hp) return;
+  const duel = ui.duel;
+  const human = ui.duelGame;
+  if (!duel || human === null) return;
+  const { ctx } = ui;
+  const victim = [...duel.players.values()].find((p) => p.game !== human);
+  const box = handPickBox();
+  drawRect(ctx, box.x, box.y, box.w, box.h, 'rgba(20,16,10,0.94)', true);
+  drawRect(ctx, box.x, box.y, box.w, box.h, '#d4af37', false, 3);
+  centerText(ctx, 'Elige una carta de la mano rival', box.x + box.w / 2, SY(HAND_PICK_TITLE_Y), '#ffd700', SS(14), true);
+  for (const row of handPickRows(victim?.hand.length ?? 0, box)) {
+    drawRect(ctx, row.rect.x, row.rect.y, row.rect.w, row.rect.h, 'rgba(90,74,52,0.85)', true);
+    drawRect(ctx, row.rect.x, row.rect.y, row.rect.w, row.rect.h, '#9b8a6a', false, 1);
+    centerText(ctx, row.label, row.rect.x + row.rect.w / 2, row.rect.y + row.rect.h / 2 + SS(4), '#eee', SS(12));
+  }
+}
+
+/** Toca una fila y responde la ventana de flip con choice = 1 + índice. */
+function handleHandPickClick(ui: UI, x: number, y: number): boolean {
+  const hp = ui.handPick;
+  if (!hp) return false;
+  const duel = ui.duel;
+  const human = ui.duelGame;
+  if (!duel || human === null) { ui.handPick = null; return true; }
+  const victim = [...duel.players.values()].find((p) => p.game !== human);
+  const rows = handPickRows(victim?.hand.length ?? 0, handPickBox());
+  const index = handPickIndexAt(rows, x, y);
+  if (index >= 0) {
+    ui.handPick = null;
+    if (!chooseFlipTarget(duel, handPickChoice(index))) rejectAction(ui);
+  }
+  return true; // cancelable=false: la ventana sigue abierta si se toca fuera
+}
+
 /** Pasa de la confirmación al selector de zonas propias. */
 function openTributePick(ui: UI, cardId: number, kind: 'summon' | 'set', need: number): void {
   ui.tributeConfirm = null;
@@ -4598,6 +4656,7 @@ function leaveDuelToMenu(ui: UI): void {
   ui.twoProngedPick = null;
   ui.selfTargetPick = null;
   ui.flipPick = null;
+  ui.handPick = null;
   ui.tributeConfirm = null;
   ui.tributePick = null;
   ui.fusionPick = null;
@@ -4966,6 +5025,7 @@ function renderDuel(ui: UI, duel: DuelState): void {
   // La ventana de flip pertenece al dueño del monstruo volteado (aquí el rival),
   // así que su selector se dibuja aunque no se muestre el prompt del humano.
   if (ui.flipPick && duelResult(duel) === 'ongoing') drawFlipPick(ui);
+  if (ui.handPick && duelResult(duel) === 'ongoing') drawHandPick(ui);
 
   // Secuencia de victoria del original: LETTERING 4.67s → REPLAY (espera
   // SÍ/NO) → BURST/PRIZE/WIPE/VICTORY/VANISH. Armada al terminar el duelo.
@@ -5466,6 +5526,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
   if (ui.twoProngedPick && handleTwoProngedPickClick(ui, x, y)) return;
   if (ui.selfTargetPick && handleSelfTargetClick(ui, x, y)) return;
   if (ui.flipPick && handleFlipPickClick(ui, x, y)) return;
+  if (ui.handPick && handleHandPickClick(ui, x, y)) return;
   if (ui.tributeConfirm && handleTributeConfirmClick(ui, x, y)) return;
   if (ui.tributePick && handleTributePickClick(ui, x, y)) return;
   if (ui.fusionPick && handleFusionPickClick(ui, x, y)) return;
@@ -5798,6 +5859,7 @@ export function startDuel(ui: UI, gameId: Game, first?: Game): void {
   ui.twoProngedPick = null;
   ui.selfTargetPick = null;
   ui.flipPick = null;
+  ui.handPick = null;
   ui.tributeConfirm = null;
   ui.tributePick = null;
   ui.fusionPick = null;
@@ -5961,6 +6023,7 @@ export function handleKey(ui: UI, key: string): void {
     if (ui.twoProngedPick && key === 'Escape') { ui.twoProngedPick = null; return; }
     if (ui.selfTargetPick && key === 'Escape') { ui.selfTargetPick = null; return; }
     if (ui.flipPick && key === 'Escape') { ui.flipPick = null; return; }
+    if (ui.handPick && key === 'Escape') { ui.handPick = null; return; }
     if (ui.tributeConfirm && key === 'Escape') { ui.tributeConfirm = null; return; }
     if (ui.tributePick && key === 'Escape') { ui.tributePick = null; return; }
     if (ui.fusionPick && key === 'Escape') { ui.fusionPick = null; return; }
@@ -5976,6 +6039,7 @@ export function handleKey(ui: UI, key: string): void {
     if (ui.twoProngedPick) { ui.twoProngedPick = null; return; }
     if (ui.selfTargetPick) { ui.selfTargetPick = null; return; }
     if (ui.flipPick) { ui.flipPick = null; return; }
+    if (ui.handPick) { ui.handPick = null; return; }
     if (ui.tributeConfirm) { ui.tributeConfirm = null; return; }
     if (ui.tributePick) { ui.tributePick = null; return; }
     if (ui.fusionPick) { ui.fusionPick = null; return; }
