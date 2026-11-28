@@ -379,6 +379,14 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private var graveFrames: List<Bitmap?> = listOf(null, null)
     private var graveScrollBar: Bitmap? = null
     private var graveScrollBox: Bitmap? = null
+    /** S2/S13: Monster Reborn uses the SAME generic list viewer, with
+     *  `list_select0`/`list_select1` frames (REA: selectlist1/2.txt). */
+    private var reviveFrames: List<Bitmap?> = listOf(null, null)
+    private var reviveSelectBox: Bitmap? = null
+    /** First-visible row of the chooser (decoded scroll clamp count-5). */
+    private var reviveScroll = 0
+    /** Frame shown in the target step is reused by the position prompt. */
+    private var reviveFrameSide = 0
     private var dealOwnLanded = Int.MAX_VALUE
     private var dealSounded = 0
     private var dealOwnFlight = -1f
@@ -1370,6 +1378,13 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         )
         graveScrollBar = chromeArt.load("duel/list/scroll_bar")
         graveScrollBox = chromeArt.load("duel/list/scroll_box")
+        // S2/S13: the chooser's generic viewer frames; sele_box is absent in
+        // some packs (yugi), so the row highlight falls back to a drawn rect.
+        reviveFrames = listOf(
+            chromeArt.load("duel/list/list_select0"),
+            chromeArt.load("duel/list/list_select1"),
+        )
+        reviveSelectBox = chromeArt.load("duel/list/sele_box")
         val field = fieldArtMap[0]
         val crystal = chromeArt.load("duel/life/lp_crystal")
         val digits = chromeArt.loadRedKeyed("duel/life/lp_123")
@@ -2446,49 +2461,167 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     }
 
     /**
-     * S2/S13: the Monster Reborn target list. The original lists both
-     * graveyards as face-up cards (duel-parity.md L11/L39); the old text-only
-     * popup was easy to miss. Show real card thumbnails beside each row.
+     * S2/S13: Monster Reborn uses the ORIGINAL's generic list viewer — the
+     * same ctor/vtable/draw as the graveyard (REA: FUN_0042e820 / 0x59b0f8 /
+     * FUN_0042e2c0) — with the `list_select0/1` frames, five face-up
+     * thumbnails per page on the 64px grid, card names (effect display modes
+     * 2/3 draw them via FUN_00460730) and the decoded scroll range count-5.
+     * The position prompt reuses the same frame. Choice strings and encoding
+     * stay in RevivePresenter; each row still routes its own PopupItem.
      */
     private fun showRevivePick(items: List<PopupItem>) {
         dismissPopup()
-        val density = resources.displayMetrics.density
-        val pad = (6 * density).toInt()
         val st = state ?: return
-        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        for (item in items) {
-            val pick = RevivePresenter.parsePick(item.id)
-            val cardId = pick?.let { (index, side) ->
-                st.gy.getOrNull(side)?.getOrNull(index)
+        if (items.isEmpty()) return
+        val density = resources.displayMetrics.density
+        val isPosition = RevivePresenter.parsePosition(items.first().id) != null
+        if (!isPosition) {
+            reviveFrameSide = RevivePresenter.parsePick(items.first().id)?.second ?: 0
+        }
+        val frame = reviveFrames.getOrElse(reviveFrameSide) { null }
+        val panelView = FrameLayout(this).apply {
+            if (frame != null) background = BitmapDrawable(resources, frame)
+            else setBackgroundColor(0xEE202838.toInt())
+            // Original selection cursor; sele_box is absent in some packs
+            // (yugi), in which case draw a translucent rect instead.
+            val cursor = View(context).apply {
+                if (reviveSelectBox != null) background = BitmapDrawable(resources, reviveSelectBox)
+                else setBackgroundColor(0x445CDCE8.toInt())
+                visibility = View.GONE
+                isClickable = false
             }
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            cardId?.let { id ->
-                miniArt(id)?.let { art ->
-                    row.addView(ImageView(this).apply {
-                        setImageBitmap(art)
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                        layoutParams = LinearLayout.LayoutParams((20 * density).toInt(), (29 * density).toInt())
-                    })
+            val placeCursor = { x: Float, y: Float, w: Float, h: Float ->
+                cursor.layoutParams = frameLayout(x, y, w, h)
+                cursor.visibility = View.VISIBLE
+            }
+            if (isPosition) {
+                // Same framed panel, two labeled rows (revive_pos codes).
+                for (i in items.indices) {
+                    val item = items[i]
+                    addView(TextView(context).apply {
+                        text = item.label
+                        setTextColor(0xFFFFE9A8.toInt())
+                        setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
+                        gravity = Gravity.CENTER
+                        setBackgroundColor(0xCC3C3014.toInt())
+                        setOnClickListener { onPopupAction(item) }
+                        setOnTouchListener { _, ev ->
+                            if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                                placeCursor(20f, 70f + i * 34f, 381f, 30f)
+                            }
+                            false
+                        }
+                    }, frameLayout(20f, 70f + i * 34f, 381f, 30f))
+                }
+            } else {
+                val maxScroll = reviveMaxScroll(items.size)
+                val start = revivePageStart(reviveScroll, items.size)
+                reviveScroll = start
+                val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+                for (i in 0 until REVIVE_PER_PAGE) {
+                    val idx = start + i
+                    val cell = LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER_HORIZONTAL
+                        layoutParams = LinearLayout.LayoutParams(
+                            (REVIVE_CELL_PITCH * density).toInt(), (112 * density).toInt())
+                    }
+                    if (idx < items.size) {
+                        val pick = RevivePresenter.parsePick(items[idx].id)
+                        val id = pick?.let { (index, side) ->
+                            st.gy.getOrNull(side)?.getOrNull(index)
+                        }
+                        val art = id?.let { miniArt(it) ?: fullArt(it) }
+                        if (art != null) {
+                            cell.addView(ImageView(context).apply {
+                                setImageBitmap(art)
+                                scaleType = ImageView.ScaleType.FIT_CENTER
+                                layoutParams = LinearLayout.LayoutParams(
+                                    (40 * density).toInt(), (58 * density).toInt())
+                            })
+                        }
+                        val card = id?.let { catalogById[it] }
+                        // Row stats use the grave viewer's decoded placement:
+                        // ATK above, level at the middle, DEF below.
+                        cell.addView(TextView(context).apply {
+                            text = if (card != null) "ATK ${card.atk}" else id?.let { "#$it" } ?: ""
+                            setTextColor(0xFFFFE9A8.toInt())
+                            setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
+                            gravity = Gravity.CENTER
+                        })
+                        cell.addView(TextView(context).apply {
+                            text = if (card != null) "N${card.level}" else ""
+                            setTextColor(0xFFFFE9A8.toInt())
+                            setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
+                            gravity = Gravity.CENTER
+                        })
+                        cell.addView(TextView(context).apply {
+                            text = if (card != null) "DEF ${card.def}" else ""
+                            setTextColor(0xFFFFE9A8.toInt())
+                            setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
+                            gravity = Gravity.CENTER
+                        })
+                        cell.addView(TextView(context).apply {
+                            text = card?.name ?: items[idx].label.substringBefore(" (")
+                            setTextColor(0xFFFFE9A8.toInt())
+                            setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
+                            gravity = Gravity.CENTER
+                            isSingleLine = true
+                        })
+                        cell.isClickable = true
+                        cell.setOnClickListener { onPopupAction(items[idx]) }
+                        cell.setOnTouchListener { _, ev ->
+                            if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                                placeCursor(reviveCellX(i), 64f, 44f, 62f)
+                            }
+                            false
+                        }
+                    }
+                    row.addView(cell)
+                }
+                addView(row, frameLayout(62f, 64f, 320f, 112f))
+                if (items.size > REVIVE_PER_PAGE) {
+                    graveScrollBar?.let { bar ->
+                        addView(ImageView(context).apply {
+                            setImageBitmap(bar)
+                            scaleType = ImageView.ScaleType.FIT_XY
+                        }, frameLayout(20f, 148f, 328f, 16f))
+                    }
+                    val boxX = 20f + 312f * (start.toFloat() / maxScroll)
+                    if (graveScrollBox != null) {
+                        addView(ImageView(context).apply {
+                            setImageBitmap(graveScrollBox)
+                            scaleType = ImageView.ScaleType.FIT_XY
+                        }, frameLayout(boxX, 148f, 16f, 16f))
+                    } else {
+                        addView(View(context).apply { setBackgroundColor(0xFFD4AF37.toInt()) },
+                            frameLayout(boxX, 148f, 16f, 16f))
+                    }
+                }
+                var touchDownX = 0f
+                setOnTouchListener { _, ev ->
+                    when (ev.actionMasked) {
+                        android.view.MotionEvent.ACTION_DOWN -> touchDownX = ev.x
+                        android.view.MotionEvent.ACTION_UP -> {
+                            val dx = ev.x - touchDownX
+                            if (kotlin.math.abs(dx) > 40f && maxScroll > 0) {
+                                reviveScroll = (start + if (dx < 0) 1 else -1).coerceIn(0, maxScroll)
+                                dismissPopup()
+                                showRevivePick(items)
+                                return@setOnTouchListener true
+                            }
+                        }
+                    }
+                    false
                 }
             }
-            row.addView(TextView(this).apply {
-                text = item.label
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, 13f)
-                setPadding(pad, pad / 2, pad, pad / 2)
-                setOnClickListener { onPopupAction(item) }
-            })
-            row.isClickable = true
-            row.setOnClickListener { onPopupAction(item) }
-            panel.addView(row)
+            // Added last so the cursor draws above the cells, like the
+            // original's selection box. A plain View does not steal clicks.
+            addView(cursor)
         }
-        val wrapper = FrameLayout(this).apply {
-            setBackgroundColor(0xEE202838.toInt())
-            addView(panel)
-        }
-        lockAspect(wrapper, register = false)
-        popupHost.addView(wrapper, frameLayout(300f, 120f, 480f, 420f))
-        currentPopup = wrapper
+        lockAspect(panelView, register = false)
+        popupHost.addView(panelView, frameLayout(315f, 215f, 421f, 170f))
+        currentPopup = panelView
     }
 
     private fun dismissPopup() {
@@ -4315,6 +4448,24 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
     companion object {
         const val EXTRA_GAME = "game"
+
+        /**
+         * S2/S13 (REA, Yugi_Pc.exe): the Monster Reborn chooser is the same
+         * generic list viewer as the graveyard (ctor FUN_0042e820, vtable
+         * 0x59b0f8, draw FUN_0042e2c0). Decoded grid: exactly five 40x58
+         * thumbnails at x = 397+i*64, y = 300; frame origin is an INFERENCE
+         * from that center and the 421x170 PNG (315,215) — the exe's exact
+         * +0x2c/+0x30 offset and script params 89/81/141 are UNDECODED.
+         * Side 0 = own / 1 = rival is likewise an inference (revive-pick.ts).
+         * Frame-local cell x = 62+i*64 (the panel is placed at 315,215).
+         */
+        const val REVIVE_PER_PAGE = 5
+        const val REVIVE_CELL_X0 = 62f
+        const val REVIVE_CELL_PITCH = 64f
+        internal fun reviveCellX(i: Int): Float = REVIVE_CELL_X0 + REVIVE_CELL_PITCH * i
+        internal fun reviveMaxScroll(count: Int): Int = maxOf(0, count - REVIVE_PER_PAGE)
+        internal fun revivePageStart(scroll: Int, count: Int): Int =
+            scroll.coerceIn(0, reviveMaxScroll(count))
 
         /**
          * T34 (S13.3): turn-change wordmark. The original ships no asset
