@@ -35,7 +35,7 @@ import { affectIcon, affectAlpha } from './affect-icons.js';
 import { duelStartDim, duelStartAlpha, duelStartScale } from './duel-start.js';
 import { victoryFrame, victoryBubble, VictoryFxTimeline, VictoryPhase } from './victory-fx.js';
 import { ritualPickChoice, ritualPickTotal, type RitualCandidate } from './ritual-pick.js';
-import { reviveCode, type ReviveTarget } from './revive-pick.js';
+import { reviveCode, reviveMaxScroll, revivePageStart, reviveThumbX, REVIVE_LIST, type ReviveTarget } from './revive-pick.js';
 import { offerChoice } from './offer-pick.js';
 import { twoProngedChoice } from './two-pronged.js';
 import { selfTargetChoice } from './self-target.js';
@@ -276,6 +276,7 @@ export interface UI {
     cardId: number;
     targets: ReviveTarget[];
     pending: { index: number; side: number } | null; // null = objetivo, sino posición
+    scroll?: number; // primera fila visible del visor genérico (count-5); 0 por defecto
   } | null;
   /** Selector de monstruos propios a ofrecer (pickOfferedMonsters). */
   offerPick: { cardId: number; need: number; picked: number[] } | null;
@@ -493,8 +494,9 @@ function preloadImages(ui: UI): void {
     }
     // Pantalla de recompensa (duel/get del original).
     for (const rel of ['you_get_s1', 'card_new_s']) loadImage(ui, assetPath(key, `fx/get/${rel}.png`));
-    // Listas del duelo: marco y barra del visor de cementerio.
-    for (const rel of ['list_grave0', 'list_grave1', 'scroll_bar', 'scroll_box']) {
+    // Listas del duelo: marco y barra del visor de cementerio y del selector
+    // genérico (Monster Reborn usa el MISMO visor con list_select0/1).
+    for (const rel of ['list_grave0', 'list_grave1', 'list_select0', 'list_select1', 'scroll_bar', 'scroll_box', 'sele_box']) {
       loadImage(ui, assetPath(key, `fx/list/${rel}.png`));
     }
     // Lettering de fin de duelo (duel/effect/duel_*_s del original).
@@ -3816,13 +3818,53 @@ function openRevivePick(ui: UI, duel: DuelState, human: Game, cardId: number): v
       }
     });
   }
-  ui.revivePick = { cardId, targets, pending: null };
+  ui.revivePick = { cardId, targets, pending: null, scroll: 0 };
 }
 
-/** Rect de la ventana del selector de resurrección. */
-function revivePickBox(rowCount: number): { x: number; y: number; w: number; h: number } {
-  const w = SX(480), h = SY(70 + rowCount * 20);
-  return { x: SX(280), y: SY(230 + (8 - Math.min(rowCount, 8)) * 10), w, h };
+/** Rect del marco del visor genérico. El origen (315,215) es una inferencia
+ *  del centro decodificado (525,300) y del PNG 421x170; el offset exacto del
+ *  exe (+0x2c/+0x30) sigue sin decodificar. La segunda fase reutiliza el
+ *  MISMO marco, por eso rowCount no cambia el rect. */
+function revivePickBox(_rowCount: number): { x: number; y: number; w: number; h: number } {
+  return {
+    x: SX(REVIVE_LIST.frame.x), y: SY(REVIVE_LIST.frame.y),
+    w: SX(REVIVE_LIST.frame.w), h: SY(REVIVE_LIST.frame.h),
+  };
+}
+
+/** Índice de la celda del grid bajo (x,y), o -1 si está fuera. */
+function reviveCellAt(x: number, y: number, rowCount: number): number {
+  const visible = Math.min(REVIVE_LIST.perPage, rowCount);
+  if (visible <= 0) return -1;
+  const cx = SX(REVIVE_LIST.thumb.x0 - REVIVE_LIST.thumb.w / 2);
+  const cw = SS(REVIVE_LIST.thumb.pitch);
+  const cy = SY(REVIVE_LIST.thumb.y - REVIVE_LIST.thumb.h / 2);
+  const ch = SS(REVIVE_LIST.thumb.h + 16);
+  if (!inRect(x, y, cx, cy, cw * visible, ch)) return -1;
+  const i = Math.floor((x - cx) / cw);
+  return i >= 0 && i < visible ? i : -1;
+}
+
+/** Celda resaltada bajo el puntero (el cursor del visor original). */
+function reviveHoveredCell(ui: UI, rowCount: number): number {
+  if (ui.pointerX === null || ui.pointerY === null) return -1;
+  return reviveCellAt(ui.pointerX, ui.pointerY, rowCount);
+}
+
+/** Las dos filas del prompt de posición, dentro del MISMO marco. */
+function revivePositionRow(i: number): { x: number; y: number; w: number; h: number } {
+  return {
+    x: SX(REVIVE_LIST.frame.x + 20), y: SY(REVIVE_LIST.frame.y + 70 + i * 34),
+    w: SX(REVIVE_LIST.frame.w - 40), h: SY(30),
+  };
+}
+
+/** Casilla del scroll del visor genérico (barra + caja). */
+function reviveScrollRect(): { x: number; y: number; w: number; h: number } {
+  return {
+    x: SX(REVIVE_LIST.frame.x + 20), y: SY(REVIVE_LIST.frame.y + 148),
+    w: SX(328), h: SY(16),
+  };
 }
 
 /** Procesa un clic en el selector de resurrección; devuelve true si lo consumió. */
@@ -3840,43 +3882,98 @@ function handleRevivePickClick(ui: UI, x: number, y: number): boolean {
     ui.revivePick = null; // clic fuera = cancelar
     return true;
   }
-  const rh = SS(20);
-  for (let i = 0; i < labels.length; i++) {
-    const ry = box.y + SS(26) + i * rh;
-    if (inRect(x, y, box.x + SS(6), ry, box.w - SS(12), rh - SS(2))) {
-      if (rp.pending) {
+  if (rp.pending) {
+    for (let i = 0; i < 2; i++) {
+      const r = revivePositionRow(i);
+      if (inRect(x, y, r.x, r.y, r.w, r.h)) {
         const choice = reviveCode(rp.pending.index, rp.pending.side, i === 1);
         const duel = ui.duel, human = ui.duelGame, cardId = rp.cardId;
         ui.revivePick = null;
         if (duel && human !== null) activateHandSpell(duel, human, cardId, choice);
-      } else {
-        const t = rp.targets[i];
-        rp.pending = { index: t.index, side: t.side };
+        break;
       }
-      return true;
     }
+    return true;
+  }
+  // La barra del visor desplaza de a una carta, como en el cementerio.
+  const sb = reviveScrollRect();
+  const scroll = rp.scroll ?? 0;
+  const max = reviveMaxScroll(rp.targets.length);
+  if (max > 0 && inRect(x, y, sb.x, sb.y, sb.w, sb.h)) {
+    const boxX = sb.x + (sb.w - SS(16)) * (scroll / max);
+    rp.scroll = Math.max(0, Math.min(max, scroll + (x < boxX ? -1 : 1)));
+    return true;
+  }
+  const start = revivePageStart(scroll, rp.targets.length);
+  const cell = reviveCellAt(x, y, rp.targets.length - start);
+  if (cell >= 0) {
+    const t = rp.targets[start + cell];
+    rp.pending = { index: t.index, side: t.side };
   }
   return true; // dentro del cuadro, fuera de una fila
 }
 
-/** Dibuja el selector de resurrección del original. */
+/** Dibuja el selector de resurrección con el visor genérico del original. */
 function drawRevivePick(ui: UI): void {
   const rp = ui.revivePick;
   if (!rp) return;
   const { ctx } = ui;
+  const game = ui.duelGame ?? Game.Yugi;
   const labels = rp.pending
     ? ['Posición de ataque', 'Posición de defensa']
     : rp.targets.map((t) => `${t.name} (${t.side === 0 ? 'tuyo' : 'rival'})`);
   const box = revivePickBox(labels.length);
-  drawRect(ctx, box.x, box.y, box.w, box.h, 'rgba(20,16,10,0.96)', true);
-  drawRect(ctx, box.x, box.y, box.w, box.h, '#d4af37', false, 3);
+  // INFERENCIA: side 0 -> list_select0, side 1 -> list_select1 (revive-pick.ts).
+  const side = rp.pending ? rp.pending.side : (rp.targets[0]?.side ?? 0);
+  const frame = getImage(ui, game, side === 0 ? 'fx/list/list_select0.png' : 'fx/list/list_select1.png');
+  if (frame && frame.complete && frame.naturalWidth > 0) ctx.drawImage(frame, box.x, box.y, box.w, box.h);
+  else { drawRect(ctx, box.x, box.y, box.w, box.h, 'rgba(20,16,10,0.96)', true); drawRect(ctx, box.x, box.y, box.w, box.h, '#d4af37', false, 3); }
+  // sele_box no viene en todos los packs (falta en yugi): rectángulo de fallback.
+  const sele = getImage(ui, game, 'fx/list/sele_box.png');
+  const highlight = (hx: number, hy: number, hw: number, hh: number): void => {
+    if (sele && sele.complete && sele.naturalWidth > 0) ctx.drawImage(sele, hx, hy, hw, hh);
+    else drawRect(ctx, hx, hy, hw, hh, 'rgba(92,220,232,0.28)', false, 3);
+  };
   centerText(ctx, rp.pending ? DIALOG.position : DIALOG.reviveTarget,
     box.x + box.w / 2, box.y + SS(16), '#ffd700', SS(11), true);
-  const rh = SS(20);
-  for (let i = 0; i < labels.length; i++) {
-    const ry = box.y + SS(24) + i * rh;
-    drawRect(ctx, box.x + SS(6), ry, box.w - SS(12), rh - SS(2), 'rgba(60,48,20,0.8)', true);
-    drawText(ctx, labels[i], box.x + SS(12), ry + rh - SS(6), '#ffe9a8', SS(11));
+  if (rp.pending) {
+    for (let i = 0; i < 2; i++) {
+      const r = revivePositionRow(i);
+      drawRect(ctx, r.x, r.y, r.w, r.h, 'rgba(60,48,20,0.8)', true);
+      drawText(ctx, labels[i], r.x + SS(8), r.y + r.h - SS(7), '#ffe9a8', SS(11));
+      if (ui.pointerX !== null && ui.pointerY !== null && inRect(ui.pointerX, ui.pointerY, r.x, r.y, r.w, r.h)) {
+        highlight(r.x, r.y, r.w, r.h);
+      }
+    }
+    return;
+  }
+  const start = revivePageStart(rp.scroll ?? 0, rp.targets.length);
+  const hovered = reviveHoveredCell(ui, rp.targets.length - start);
+  for (let i = 0; i < REVIVE_LIST.perPage && start + i < rp.targets.length; i++) {
+    const t = rp.targets[start + i];
+    const cx = SX(reviveThumbX(i)), cy = SY(REVIVE_LIST.thumb.y);
+    const img = ensureCardImage(ui, game, t.id);
+    if (img && img.complete && img.naturalWidth > 0) ctx.drawImage(img, cx - SS(20), cy - SS(29), SS(40), SS(58));
+    const stats = lookupCardLocal(t.id);
+    if (stats) {
+      // Mismo reparto que el visor de cementerio (FUN_0042e2c0).
+      drawText(ctx, `ATK ${stats.atk}`, cx, cy - SS(36), '#ffe9a8', SS(9));
+      drawText(ctx, `N${stats.level}`, cx, cy + SS(3), '#ffe9a8', SS(8));
+      drawText(ctx, `DEF ${stats.def}`, cx, cy + SS(42), '#ffe9a8', SS(9));
+    }
+    // Modos 2/3 (Monster Reborn, FUN_00460730): también dibuja el NOMBRE.
+    centerText(ctx, t.name, cx, cy + SS(50), '#ffe9a8', SS(8));
+    if (i === hovered) highlight(cx - SS(22), cy - SS(31), SS(44), SS(62));
+  }
+  if (rp.targets.length > REVIVE_LIST.perPage) {
+    const sb = reviveScrollRect();
+    const bar = getImage(ui, game, 'fx/list/scroll_bar.png');
+    const box = getImage(ui, game, 'fx/list/scroll_box.png');
+    if (bar && bar.complete && bar.naturalWidth > 0) ctx.drawImage(bar, sb.x, sb.y, sb.w, sb.h);
+    const max = reviveMaxScroll(rp.targets.length);
+    const px = sb.x + (sb.w - SS(16)) * (start / max);
+    if (box && box.complete && box.naturalWidth > 0) ctx.drawImage(box, px, sb.y, SS(16), sb.h);
+    else drawRect(ctx, px, sb.y, SS(16), sb.h, '#d4af37', true);
   }
 }
 
@@ -4105,10 +4202,19 @@ function drawGraveViewer(ui: UI): void {
   }
 }
 
-/** Rueda sobre el visor: el original desplaza de a una carta y para en count-5. */
+/** Rueda sobre los visores de lista (cementerio y selector genérico): el
+ *  original desplaza de a una carta y para en count-5. */
 export function graveWheel(ui: UI, x: number, y: number, delta: number): boolean {
   const gv = ui.graveViewer;
-  if (!gv) return false;
+  if (!gv) {
+    const rp = ui.revivePick;
+    if (!rp || rp.pending) return false;
+    const b = revivePickBox(0);
+    if (!inRect(x, y, b.x, b.y, b.w, b.h)) return false;
+    const max = reviveMaxScroll(rp.targets.length);
+    rp.scroll = Math.max(0, Math.min(max, (rp.scroll ?? 0) + (delta > 0 ? 1 : -1)));
+    return true;
+  }
   const px = SX(315), py = SY(207), pw = SX(421), ph = SY(186);
   if (!inRect(x, y, px, py, pw, ph)) return false;
   const max = Math.max(0, gv.cards.length - 5);
