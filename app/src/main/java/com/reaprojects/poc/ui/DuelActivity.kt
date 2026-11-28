@@ -2541,32 +2541,31 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                             })
                         }
                         val card = id?.let { catalogById[it] }
-                        // Row stats use the grave viewer's decoded placement:
-                        // ATK above, level at the middle, DEF below.
+                        // REA FUN_0042e2c0: plain ATK digits above, plain DEF
+                        // digits below; the level is never drawn. The name
+                        // takes the middle row (user's correction).
+                        val rows = listRowText(
+                            card?.name, card?.atk, card?.def,
+                            items[idx].label.substringBefore(" ("),
+                        )
                         cell.addView(TextView(context).apply {
-                            text = if (card != null) "ATK ${card.atk}" else id?.let { "#$it" } ?: ""
+                            text = rows[0]
                             setTextColor(0xFFFFE9A8.toInt())
                             setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
                             gravity = Gravity.CENTER
                         })
                         cell.addView(TextView(context).apply {
-                            text = if (card != null) "N${card.level}" else ""
-                            setTextColor(0xFFFFE9A8.toInt())
-                            setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
-                            gravity = Gravity.CENTER
-                        })
-                        cell.addView(TextView(context).apply {
-                            text = if (card != null) "DEF ${card.def}" else ""
-                            setTextColor(0xFFFFE9A8.toInt())
-                            setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
-                            gravity = Gravity.CENTER
-                        })
-                        cell.addView(TextView(context).apply {
-                            text = card?.name ?: items[idx].label.substringBefore(" (")
+                            text = rows[1]
                             setTextColor(0xFFFFE9A8.toInt())
                             setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
                             gravity = Gravity.CENTER
                             isSingleLine = true
+                        })
+                        cell.addView(TextView(context).apply {
+                            text = rows[2]
+                            setTextColor(0xFFFFE9A8.toInt())
+                            setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
+                            gravity = Gravity.CENTER
                         })
                         cell.isClickable = true
                         cell.setOnClickListener { onPopupAction(items[idx]) }
@@ -2753,22 +2752,24 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                         })
                     }
                     val card = catalogById[id]
-                    // Original layout (duel.cpp 0x42e2c0): ATK above the
-                    // thumbnail, level at its middle, DEF below it.
+                    // REA 0x42e2c0: plain ATK/DEF digits, no level value and
+                    // no prefixes; the card name occupies the middle row.
+                    val rows = listRowText(card?.name, card?.atk, card?.def, "#$id")
                     cell.addView(TextView(context).apply {
-                        text = if (card != null) "ATK ${card.atk}" else "#$id"
+                        text = rows[0]
                         setTextColor(0xFFFFE9B0.toInt())
                         setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
                         gravity = android.view.Gravity.CENTER
                     })
                     cell.addView(TextView(context).apply {
-                        text = if (card != null) "N${card.level}" else ""
+                        text = rows[1]
                         setTextColor(0xFFFFE9B0.toInt())
                         setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
                         gravity = android.view.Gravity.CENTER
+                        isSingleLine = true
                     })
                     cell.addView(TextView(context).apply {
-                        text = if (card != null) "DEF ${card.def}" else ""
+                        text = rows[2]
                         setTextColor(0xFFFFE9B0.toInt())
                         setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
                         gravity = android.view.Gravity.CENTER
@@ -4466,6 +4467,16 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         internal fun reviveMaxScroll(count: Int): Int = maxOf(0, count - REVIVE_PER_PAGE)
         internal fun revivePageStart(scroll: Int, count: Int): Int =
             scroll.coerceIn(0, reviveMaxScroll(count))
+
+        /**
+         * Text rows of the generic list viewer (REA FUN_0042e2c0): ATK and DEF
+         * are plain digits with NO prefixes, and the level value is never
+         * drawn (it only gates/decodes the two numbers; the middle symbol is a
+         * fixed glyph from an undecoded font script). The port puts the card
+         * NAME on that middle row per the user's correction.
+         */
+        internal fun listRowText(name: String?, atk: Int?, def: Int?, fallback: String = ""): List<String> =
+            listOf(atk?.toString() ?: "", name ?: fallback, def?.toString() ?: "")
 
         /**
          * T34 (S13.3): turn-change wordmark. The original ships no asset
