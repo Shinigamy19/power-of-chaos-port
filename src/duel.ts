@@ -1031,6 +1031,8 @@ export interface EffectRun {
   sourceId?: number;
   /** Índice de la carta fuente en el campo del controller (ops de campo). */
   sourceIndex?: number;
+  /** D12/Spear Cretin: jugador que respondió la ventana (elige su propio GY). */
+  pickPlayer?: Game;
   /**choice del flip usa bit de lado (core choose_flip_target): <5 propio, >=5 rival. */
   flipChoice?: boolean;
 }
@@ -1716,20 +1718,32 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         break;
       }
       case OpKind.ReviveBothGraveyards: {
-        // El jugador del turno primero y luego el otro; cada uno toma el
-        // monstruo más fuerte de su cementerio con zona libre.
+        // El jugador del turno primero y luego el otro.
+        // D12: INFERRED SIMPLIFICATION — in this PC port the answering player
+        // is the human, so their pick (own GY index + position) applies to
+        // THAT side only; the other side is automated like the original's CPU
+        // (strongest monster in Attack), as before.
+        const pickGame = run.pickPlayer ?? owner;
+        const chosenSide = choice !== 0;
         for (const g of [state.turnPlayer, otherGame(state, state.turnPlayer)]) {
           const p = playerOf(state, g)!;
+          const chosen = chosenSide && g === pickGame;
           let best = -1;
           let bestAtk = -1;
-          for (let i = 0; i < p.grave.length; i++) {
-            if (!isMonsterId(p.grave[i])) continue;
-            const atk = lookupCard(p.grave[i])?.atk ?? 0;
-            if (best < 0 || atk > bestAtk) { bestAtk = atk; best = i; }
+          if (chosen) {
+            const i = choiceCode >> 2;
+            if (i >= 0 && i < p.grave.length && isMonsterId(p.grave[i])) best = i;
+          } else {
+            for (let i = 0; i < p.grave.length; i++) {
+              if (!isMonsterId(p.grave[i])) continue;
+              const atk = lookupCard(p.grave[i])?.atk ?? 0;
+              if (best < 0 || atk > bestAtk) { bestAtk = atk; best = i; }
+            }
           }
           if (best < 0 || freeZone(p) < 0) continue;
           const id = p.grave.splice(best, 1)[0];
-          p.field.push({ id, owner: g, zone: 'field', position: 'attack', faceUp: true, summoningSick: false, attacked: false, specialSummoned: true, summonedThisTurn: true });
+          const position = chosen && (choiceCode & 1) !== 0 ? 'defense' : 'attack';
+          p.field.push({ id, owner: g, zone: 'field', position, faceUp: true, summoningSick: false, attacked: false, specialSummoned: true, summonedThisTurn: true });
           state.log.push(`${gameName(g)} Special Summons ${getCardName(id)} from the Graveyard.`);
         }
         break;
@@ -3400,7 +3414,22 @@ export function activateSelfTrigger(state: DuelState, game: Game, choice = 0): b
   // ChangeRivalPosition, el objetivo debe estar BOCARRIA. Inválida → se
   // rechaza con la ventana AÚN ABIERTA. Otros ops fuerzan choice = 0.
   const firstKind = fx.ops.length > 0 ? fx.ops[0].kind : OpKind.GainLife;
-  if (choice !== 0 && (firstKind === OpKind.LockOpponentMonster || firstKind === OpKind.ChangeRivalPosition)) {
+  if (choice !== 0 && firstKind === OpKind.ReviveBothGraveyards) {
+    // Spear Cretin 1116: the original asks BOTH players (turn player first)
+    // for a Graveyard monster and its position. INFERRED SIMPLIFICATION of
+    // this PC port: the answering player is the human, so only their pick is
+    // carried; the other side keeps the original's automatic CPU revival.
+    // Reuses Monster Reborn's encoding with the own-side bit forced to 0.
+    const code = choice - 1;
+    const index = code >> 2;
+    const me = playerOf(state, trigger.player);
+    const grave = me?.grave ?? [];
+    if ((code & 2) !== 0 || !me || freeZone(me) < 0 ||
+        index < 0 || index >= grave.length || !isMonsterId(grave[index])) {
+      return false; // InvalidTarget: la ventana queda abierta
+    }
+  } else if (choice !== 0 &&
+             (firstKind === OpKind.LockOpponentMonster || firstKind === OpKind.ChangeRivalPosition)) {
     const zone = choice - 1;
     const target = opponentOf(state, trigger.player)?.field[zone];
     if (zone < 0 || zone >= MAX_FIELD || !target ||
@@ -3412,7 +3441,7 @@ export function activateSelfTrigger(state: DuelState, game: Game, choice = 0): b
   }
   state.log.push(`${gameName(game)} activates ${getCardName(trigger.cardId)}'s effect.`);
   replayRecord(state, actionLine('activate_self', 0, choice));
-  resolveEffect(state, trigger.player, fx, choice, { sourceId: trigger.cardId });
+  resolveEffect(state, trigger.player, fx, choice, { sourceId: trigger.cardId, pickPlayer: game });
   state.selfTriggers.shift();
   state.window = undefined;
   // Varias destrucciones en una acción: reabre para el siguiente (FIFO).

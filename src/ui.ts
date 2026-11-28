@@ -69,6 +69,7 @@ const SURFACE_HEIGHT = 720;
 const SC_X = 1.6;
 const SC_Y = 1.2;
 const kMonsterRebornId = 1008; // RevivePresenter.MONSTER_REBORN_ID
+const kSpearCretinId = 1116; // D12: OnDestroyedSelf -> ReviveBothGraveyards
 // PickPresenter.BOOST_IDS: Reinforcements / Castle Walls (choice = 1 + zona propia).
 const BOOST_TRAP_IDS = new Set([1015, 1016]);
 const TWO_PRONGED_ID = 1005; // PickPresenter.TWO_PRONGED_ID
@@ -281,6 +282,10 @@ export interface UI {
     targets: ReviveTarget[];
     pending: { index: number; side: number } | null; // null = objetivo, sino posición
     scroll?: number; // primera fila visible del visor genérico (count-5); 0 por defecto
+    // D12: 'selfTrigger' = Spear Cretin's own graveyard chooser; its answer
+    // goes through activateSelfTrigger while the self window stays open.
+    // Monster Reborn keeps the default 'spell' flow unchanged.
+    mode?: 'spell' | 'selfTrigger';
   } | null;
   /** Selector de monstruos propios a ofrecer (pickOfferedMonsters). */
   offerPick: { cardId: number; need: number; picked: number[] } | null;
@@ -3293,7 +3298,17 @@ function applyWindowDecision(ui: UI, decision: WindowDecision): void {
   if (!duel || human === null) return;
   if (decision === 'ignore') return; // ventana de la IA: no tocar, la responde su tick
   if (decision === 'decline') { resolveTriggerWindow(duel); return; }
-  if (decision === 'activateSelf') { activateSelfTrigger(duel, human); return; }
+  if (decision === 'activateSelf') {
+    const trigger = duel.selfTriggers[0];
+    // D12: Spear Cretin opens the two-step graveyard/position chooser for the
+    // answering player; the self window stays open until the final answer.
+    if (trigger?.cardId === kSpearCretinId) {
+      openRevivePick(ui, duel, human, trigger.cardId, 'selfTrigger');
+      return;
+    }
+    activateSelfTrigger(duel, human);
+    return;
+  }
   // 'discard:<id>@<zona>': Jammer 1029; choice = 1+zona del no-hechizo a descartar.
   if (decision.startsWith('discard:')) {
     const zone = Number(decision.slice(decision.indexOf('@') + 1));
@@ -3806,12 +3821,17 @@ function confirmRitualPick(ui: UI): void {
 }
 
 /** Abre el selector de resurrección de Monster Reborn (RevivePresenter). */
-function openRevivePick(ui: UI, duel: DuelState, human: Game, cardId: number): void {
+function openRevivePick(
+  ui: UI, duel: DuelState, human: Game, cardId: number,
+  mode: 'spell' | 'selfTrigger' = 'spell',
+): void {
   const p = duel.players.get(human);
   const opp = otherPlayer(duel, human);
   if (!p || !opp) return;
   const targets: ReviveTarget[] = [];
+  // Spear Cretin only offers the answering player's OWN Graveyard (side bit 0).
   for (const side of [0, 1]) {
+    if (mode === 'selfTrigger' && side !== 0) continue;
     const src = side === 0 ? p : opp;
     src.grave.forEach((id, index) => {
       const def = lookupCard(id);
@@ -3820,7 +3840,7 @@ function openRevivePick(ui: UI, duel: DuelState, human: Game, cardId: number): v
       }
     });
   }
-  ui.revivePick = { cardId, targets, pending: null, scroll: 0 };
+  ui.revivePick = { cardId, targets, pending: null, scroll: 0, mode };
 }
 
 /** Rect del marco del visor genérico. El origen se deriva del centro
@@ -3900,7 +3920,10 @@ function handleRevivePickClick(ui: UI, x: number, y: number): boolean {
         const choice = reviveCode(rp.pending.index, rp.pending.side, i === 1);
         const duel = ui.duel, human = ui.duelGame, cardId = rp.cardId;
         ui.revivePick = null;
-        if (duel && human !== null) activateHandSpell(duel, human, cardId, choice);
+        if (duel && human !== null) {
+          if (rp.mode === 'selfTrigger') activateSelfTrigger(duel, human, choice);
+          else activateHandSpell(duel, human, cardId, choice);
+        }
         break;
       }
     }
@@ -4902,7 +4925,8 @@ function renderDuel(ui: UI, duel: DuelState): void {
   if (ui.ritualPick && !duel.window && duelResult(duel) === 'ongoing') {
     drawRitualPick(ui);
   }
-  if (ui.revivePick && !duel.window && duelResult(duel) === 'ongoing') {
+  if (ui.revivePick && (ui.revivePick.mode === 'selfTrigger' || !duel.window)
+      && duelResult(duel) === 'ongoing') {
     drawRevivePick(ui);
   }
   if (ui.offerPick && !duel.window && duelResult(duel) === 'ongoing') {
@@ -5445,6 +5469,9 @@ export function handleClick(ui: UI, x: number, y: number): void {
   if (ui.tributeConfirm && handleTributeConfirmClick(ui, x, y)) return;
   if (ui.tributePick && handleTributePickClick(ui, x, y)) return;
   if (ui.fusionPick && handleFusionPickClick(ui, x, y)) return;
+  // D12: el selector de Spear Cretin vive CON la ventana abierta; va antes
+  // del prompt T30 para que un clic en una fila no decline la ventana.
+  if (ui.revivePick?.mode === 'selfTrigger' && handleRevivePickClick(ui, x, y)) return;
   // Visor de cementerio: clic en la pila propia o del rival abre el panel.
   if (ui.graveViewer) { ui.graveViewer = null; return; }
   const gyOwn = { x: SX(PILE_MY_GY.x), y: SY(PILE_MY_GY.y), w: SX(PILE_CHASSIS_W), h: SY(PILE_CHASSIS_H) };
@@ -5929,6 +5956,7 @@ export function handleKey(ui: UI, key: string): void {
   if (ui.screen === 'duel') {
     // El selector de boost vive con la ventana abierta: Escape lo cierra sin
     // declinar la ventana (T30 no debe ver esta tecla).
+    if (ui.revivePick?.mode === 'selfTrigger' && key === 'Escape') { ui.revivePick = null; return; }
     if (ui.boostPick && key === 'Escape') { ui.boostPick = null; return; }
     if (ui.twoProngedPick && key === 'Escape') { ui.twoProngedPick = null; return; }
     if (ui.selfTargetPick && key === 'Escape') { ui.selfTargetPick = null; return; }
