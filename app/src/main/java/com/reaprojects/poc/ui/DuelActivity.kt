@@ -1609,6 +1609,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 activateTrapFromWindow(item.id.substringAfterLast(':').toInt())
             } else if (item.id.startsWith("${PopupPresenter.ACTION_ACTIVATE_RESPONSE}:")) {
                 activateResponseFromWindow(item.id.substringAfterLast(':').toInt())
+            } else if (item.id.startsWith(RIGRAS_HAND_PICK_PREFIX)) {
+                // D12: the picked OTHER-hand card rides the existing flip action.
+                controller.chooseFlipTarget(rigrasHandChoice(item.id.substringAfter(RIGRAS_HAND_PICK_PREFIX).toInt()))
             } else if (RevivePresenter.parsePick(item.id) != null) {
                 // Monster Reborn, step 2: the position of the picked monster.
                 val (index, side) = RevivePresenter.parsePick(item.id)!!
@@ -2705,6 +2708,20 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         if (state.window.kind == DuelController.KIND_FLIP_WINDOW) {
             if (flipPrompt) return  // already asking: states republish while it is open
             flipPrompt = true
+            if (state.window.card == RIGRAS_LEEVER_ID) {
+                // D12: a face-down row per card of the OTHER hand — no ids or
+                // names are shown. The other chooser keeps its random pick.
+                val victimHand = state.hand.getOrElse(1) { emptyList() }
+                val rows = if (victimHand.isEmpty()) {
+                    listOf(PopupItem(PopupPresenter.ACTION_RESOLVE_WINDOW, "Omitir", true))
+                } else {
+                    victimHand.indices.map { index ->
+                        PopupItem("$RIGRAS_HAND_PICK_PREFIX$index", "Carta boca abajo", true)
+                    }
+                }
+                showPopup(FrameRect(300f, 240f, 480f, 360f), rows)
+                return
+            }
             // Hane-Hane / Man-Eater Bug: the owner points at ANY monster on the
             // field; Armed Ninja points at a spell / trap card instead.
             val targets = when (state.window.card) {
@@ -4535,6 +4552,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         const val REVIVE_PER_PAGE = 5
         // D12: Spear Cretin's OnDestroyedSelf window (handler 0x55d7a0).
         private const val SPEAR_CRETIN_ID = 1116
+        // D12: Rigras Leever's OnFlipSelf window (handler 0x560880): the
+        // answering player picks a card of the OTHER hand, shown face-down.
+        private const val RIGRAS_LEEVER_ID = 1256
+        internal const val RIGRAS_HAND_PICK_PREFIX = "rigras_hand:"
+        /** Same shape as the Jammer hand-discard choice: 1 + hand index. */
+        internal fun rigrasHandChoice(index: Int): Int = index + 1
         const val REVIVE_CELL_X0 = 62f
         const val REVIVE_CELL_PITCH = 64f
         internal fun reviveCellX(i: Int): Float = REVIVE_CELL_X0 + REVIVE_CELL_PITCH * i

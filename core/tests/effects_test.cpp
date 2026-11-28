@@ -4596,6 +4596,85 @@ TEST(rigras_leever_flip_makes_each_player_discard_a_card_from_the_other_hand) {
     CHECK_EQ(duel.player(1).graveyard.size(), their_graveyard + 1);
 }
 
+namespace {
+// D12: Rigras flipped by its controller (P0, the answering player) with the
+// chooser option on. P1's hand holds five distinguishable spells so the chosen
+// index is observable; P0's hand is non-empty so BOTH discards happen.
+Duel rigras_flip_choice_duel() {
+    std::vector<CardInstance> d0 = {monster_with(1256, Attribute::Earth, 3, 2, 1600, 100),
+                                    spell(9100), spell(9101), spell(9102), spell(9103)};
+    d0.insert(d0.end(), 40 - d0.size(), spell(9990));
+    std::vector<CardInstance> d1 = {spell(9200), spell(9201), spell(9202), spell(9203), spell(9204)};
+    d1.insert(d1.end(), 40 - d1.size(), spell(9991));
+    DuelConfig config;
+    config.shuffle_decks = false;
+    config.first_player_skips_draw = true;
+    config.choose_flip_targets = true;
+    Duel duel(std::move(d0), std::move(d1), config, 1234, &test_table());
+    duel.start();
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 1256), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::None);  // flip: opens the window
+    return duel;
+}
+}  // namespace
+
+TEST(rigras_leever_flip_lets_the_answering_player_pick_from_the_other_hand) {
+    Duel duel = rigras_flip_choice_duel();
+    CHECK(duel.trigger_window_open());
+    const auto info = duel.trigger_window();
+    CHECK(info.has_value());
+    if (info.has_value()) {
+        CHECK_EQ(info->owner, 0);
+        CHECK_EQ(info->flip_card_id, 1256);
+    }
+    const std::size_t p0_hand = duel.player(0).hand.size();
+    const std::size_t p1_hand = duel.player(1).hand.size();
+    // choice = 1 + index 2 in the OTHER hand (P1): spell 9202.
+    CHECK_EQ(duel.choose_flip_target(1 + 2), ActionError::None);
+    CHECK(!duel.trigger_window_open());
+    CHECK_EQ(hand_index(duel, 1, 9202), static_cast<std::size_t>(-1));
+    bool got_9202 = false;
+    for (const CardInstance &card : duel.player(1).graveyard) {
+        if (card.id == 9202) got_9202 = true;
+    }
+    CHECK(got_9202);
+    CHECK_EQ(duel.player(1).hand.size(), p1_hand - 1);
+    // The other chooser (P1) still discards a RANDOM card from P0's hand.
+    CHECK_EQ(duel.player(0).hand.size(), p0_hand - 1);
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
+}
+
+TEST(rigras_leever_flip_refuses_an_out_of_range_hand_pick_without_consuming_the_window) {
+    Duel duel = rigras_flip_choice_duel();
+    const std::size_t p0_hand = duel.player(0).hand.size();
+    const std::size_t p1_hand = duel.player(1).hand.size();
+    // An index equal to (or past) the OTHER hand size is refused.
+    CHECK_EQ(duel.choose_flip_target(1 + static_cast<int>(p1_hand)), ActionError::InvalidTarget);
+    CHECK_EQ(duel.choose_flip_target(1 + 99), ActionError::InvalidTarget);
+    CHECK(duel.trigger_window_open());
+    CHECK_EQ(duel.player(0).hand.size(), p0_hand);
+    CHECK_EQ(duel.player(1).hand.size(), p1_hand);
+    CHECK(duel.player(0).graveyard.empty());
+    CHECK(duel.player(1).graveyard.empty());
+    // A valid pick still resolves the same window.
+    CHECK_EQ(duel.choose_flip_target(1 + 0), ActionError::None);
+    CHECK(!duel.trigger_window_open());
+    CHECK_EQ(duel.player(1).hand.size(), p1_hand - 1);
+}
+
+TEST(rigras_leever_flip_default_choice_keeps_both_discards_automatic) {
+    Duel duel = rigras_flip_choice_duel();
+    CHECK(duel.trigger_window_open());
+    const std::size_t p0_hand = duel.player(0).hand.size();
+    const std::size_t p1_hand = duel.player(1).hand.size();
+    CHECK_EQ(duel.choose_flip_target(0), ActionError::None);
+    CHECK(!duel.trigger_window_open());
+    CHECK_EQ(duel.player(0).hand.size(), p0_hand - 1);
+    CHECK_EQ(duel.player(1).hand.size(), p1_hand - 1);
+}
+
 TEST(a_search_that_takes_a_card_from_the_deck_logs_the_shuffle_animation) {
     // Sangan-style searches end with the Deck shuffled in the original; the engine keeps the
     // same cards, reorders only when the config shuffles decks, and always logs the animation.

@@ -1992,13 +1992,26 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 break;
             }
             case OpKind::DiscardEachOtherHand: {
+                // D12: the answering player (choice_player_) names the card of
+                // the OTHER hand with `choice = 1 + victimHandIndex`; the other
+                // chooser keeps the original's automatic/random pick. This is
+                // the same shape as the Jammer hand-discard choice.
+                const std::size_t picked = effect_choice_ > 0
+                                               ? static_cast<std::size_t>(effect_choice_ - 1)
+                                               : 0;
                 for (int turn = 0; turn < 2; ++turn) {
                     const int chooser = turn == 0 ? owner : 1 - owner;
                     const int victim = 1 - chooser;
                     PlayerState &target = players_[victim];
                     if (players_[chooser].hand.empty() || target.hand.empty()) continue;
-                    std::uniform_int_distribution<std::size_t> pick(0, target.hand.size() - 1);
-                    const std::size_t index = pick(rng_);
+                    std::size_t index;
+                    if (effect_choice_ != 0 && chooser == choice_player_ &&
+                        picked < target.hand.size()) {
+                        index = picked;
+                    } else {
+                        std::uniform_int_distribution<std::size_t> pick(0, target.hand.size() - 1);
+                        index = pick(rng_);
+                    }
                     target.graveyard.push_back(target.hand[index]);
                     target.hand.erase(target.hand.begin() + static_cast<long>(index));
                     thorn_discard(victim, 1);
@@ -3622,9 +3635,17 @@ ActionError Duel::choose_flip_target(int choice) {
         return ActionError::NoEffect;
     }
     const bool spell_pick = effect->ops.front().kind == OpKind::DestroyFirstOpponentSpell;
+    // D12: Rigras Leever names a card of the OTHER hand; choice = 1 + index
+    // (the Jammer hand-discard shape), NOT a monster/zone code.
+    const bool hand_pick = effect->ops.front().kind == OpKind::DiscardEachOtherHand;
     int side = 1 - owner;
     int zone = -1;
-    if (choice != 0) {
+    if (choice != 0 && hand_pick) {
+        const std::size_t index = static_cast<std::size_t>(choice - 1);
+        // The answering player is the flip window owner; the victim is the
+        // other hand. An invalid pick leaves the window open.
+        if (index >= players_[1 - owner].hand.size()) return ActionError::InvalidTarget;
+    } else if (choice != 0) {
         const int code = choice - 1;
         side = code >= 5 ? 1 - owner : owner;
         zone = code % 5;
@@ -3660,6 +3681,12 @@ ActionError Duel::choose_flip_target(int choice) {
     window_ = TriggerWindow{};
     if (choice == 0) {
         resolve_effect(owner, *effect);
+    } else if (hand_pick) {
+        effect_choice_ = choice;
+        choice_player_ = owner;  // answered by this side; the other stays random
+        resolve_effect(owner, *effect);
+        effect_choice_ = 0;
+        choice_player_ = -1;
     } else if (spell_pick) {
         effect_choice_ = choice;
         resolve_effect(owner, *effect);
@@ -3798,6 +3825,13 @@ bool Duel::flip_needs_choice(const CardEffect &effect, int owner) const {
             }
         }
         return false;
+    }
+    if (kind == OpKind::DiscardEachOtherHand) {
+        // D12: Rigras Leever (handler 0x560880) asks the answering player to
+        // pick from the OTHER hand. Open the window only when BOTH hands hold
+        // a card (the op's own gate), so a valid pick always discards one.
+        if (owner < 0) return true;
+        return !players_[owner].hand.empty() && !players_[1 - owner].hand.empty();
     }
     return kind == OpKind::DestroyStrongestOpponentMonster ||
            kind == OpKind::ReturnStrongestOpponentToHand ||

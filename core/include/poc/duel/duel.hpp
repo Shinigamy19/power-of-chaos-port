@@ -136,6 +136,8 @@ struct DuelConfig {
     // this on, such a flip opens an OnFlipSelf window and waits for
     // choose_flip_target; off (default) keeps the immediate auto-pick of the
     // rival's strongest monster, which the AI and the older tests rely on.
+    // D12: Rigras Leever 1256 also opens that window — the answering player
+    // picks a card from the OTHER hand (choice = 1 + victim hand index).
     bool choose_flip_targets{false};
 };
 
@@ -498,6 +500,9 @@ public:
     // the engine default (the rival's strongest). An empty or out-of-range
     // pick is refused with InvalidTarget and the window stays open. After
     // resolving, a battle that was waiting on the flip finishes.
+    // D12: Rigras Leever 1256 uses a DIFFERENT encoding — `choice =
+    // 1 + victimHandIndex` names a card of the OTHER hand, answered by the
+    // window owner (choice_player_); the other side keeps its random pick.
     ActionError choose_flip_target(int choice);
 
     // --- T5: read-only view of the open trigger window (AI + tests) ---
