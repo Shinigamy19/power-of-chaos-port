@@ -445,6 +445,19 @@ enum class OpKind : std::uint8_t {
     // DEF to every monster of the named side until end of turn. Appended to
     // keep existing enum values stable.
     RollDiceBoost,
+    // D11: Magic-Arm Shield 990 (handler 0x559c20, filter 0x550970, shared
+    // attack precondition 0x553710). Takes a FACE-UP monster of the opponent
+    // OTHER THAN THE PENDING ATTACKER (the exe's filter rejects the reference
+    // word[card+6] = the attacker) into the controller's FIRST EMPTY monster
+    // zone (0x543360), as a temporary control change (0x54d570). It never
+    // calls 0x54c860: NO bind-kind-5 / equip / stat copy. The taken card keeps
+    // original_owner and is returned by return_borrowed_monsters at the end
+    // of the controller's turn. SIMPLIFICATION: the original lets the player
+    // choose the monster; the port auto-picks the highest-ATK eligible one,
+    // ties to the LOWEST zone, and does nothing when no target or free zone
+    // exists. Change of Heart keeps TakeControlOfStrongestOpponentMonster
+    // (which CAN take the attacker) unchanged. Appended to keep enum values.
+    TakeControlOtherOpponentMonster,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;

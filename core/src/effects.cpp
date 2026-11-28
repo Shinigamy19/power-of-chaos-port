@@ -251,6 +251,21 @@ EffectTable EffectTable::builtin() {
     // pending attack.
     table.define(960, {EffectTiming::OnAttackDeclared,  // Negate Attack
                        {{OpKind::CancelPendingAttack, 0, EffectTarget::Self}}});
+    // Magic-Arm Shield 990: the same attack precondition as Negate Attack
+    // (0x553710). Its filter 0x550970 rejects the attacking monster, so the
+    // target is a face-up rival monster OTHER than the attacker (the port
+    // auto-picks the strongest; the original's chooser is a later slice).
+    // The handler 0x559c20 moves it into the first free own zone via 0x54d570
+    // and never calls 0x54c860, so there is no bind/equip/stat copy; the
+    // existing end-of-turn borrowed-monster return applies. The exe requires
+    // a free own monster zone (0x543330); the port's EffectRequirement{1}
+    // mirrors the neighbouring Reinforcements entry (an own monster must
+    // exist to be attacked) and the op itself refuses when no zone is free.
+    // Deliberately NOT added to the AI trap whitelist (heuristic gap).
+    table.define(990, {EffectTiming::OnAttackDeclared,  // Magic-Arm Shield
+                       {{OpKind::TakeControlOtherOpponentMonster, 0,
+                         EffectTarget::Opponent}},
+                       EffectRequirement{1}});
     // T4b-2 era staples (real master-catalog ids; substitutions: none —
     // all seven cards exist in the 1115-card catalog, see effects.hpp).
     // Effect monsters: self-destruction triggers (answered through

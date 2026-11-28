@@ -5477,3 +5477,179 @@ TEST(destiny_board_collapses_when_one_message_leaves_the_field) {
     CHECK(found_board);
     CHECK(found_message);
 }
+
+// -------------------------------------------- D11: Magic-Arm Shield 990
+// REA (odd/analysis/duel-effects-re.md:507-513, L77/L78): handler 0x559c20
+// shares Negate Attack's attack precondition 0x553710, takes a face-up rival
+// monster CHOSEN BY THE PLAYER (the filter 0x550970 rejects the pending
+// attacker) and moves it to the controller's FIRST EMPTY monster zone via
+// 0x54d570. It never calls 0x54c860, so no bind/equip/stat copy is made; the
+// stolen monster is returned at the end of the controller's turn. The port
+// auto-picks the strongest non-attacker (no chooser slice yet).
+constexpr std::uint16_t kMagicArmShield = 990;
+
+static bool mas_graveyard_has(const Duel &duel, int player, std::uint16_t id) {
+    for (const auto &card : duel.player(player).graveyard) {
+        if (card.id == id) return true;
+    }
+    return false;
+}
+
+// P0 sets 990 and a face-down monster in zone 0 (the legal attack target).
+// P1 summons a 3500 attacker in zone 0, a 3000 face-up monster in zone 1 and
+// sets a 5000 monster in zone 2, then declares the attack on turn 8.
+// `extra_own` uses the test hook to fill that many P0 monster zones (zones 1..)
+// before the attack; `other_face_down` sets the 3000 monster instead.
+static Duel magic_arm_shield_duel(int extra_own = 0,
+                                  bool other_face_down = false) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 34, 1000, 1000),
+                  {trap(kMagicArmShield), vanilla(9100, 1000, 3000)}),
+        deck_with(uniform_deck(2, 34, 1000, 1000),
+                  {vanilla(9250, 3500, 2000), vanilla(9251, 3000, 2000),
+                   vanilla(9252, 5000, 2000)}),
+        &test_table());
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kMagicArmShield)),
+             ActionError::None);
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 9100), {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9250), Position::Attack, {}),
+             ActionError::None);                   // zone 0
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0
+    if (extra_own > 0) {
+        CardEffect tokens;
+        tokens.timing = EffectTiming::Ignition;
+        for (int n = 0; n < extra_own; ++n) {
+            tokens.ops.push_back({OpKind::SpecialSummonToken, 0, EffectTarget::Self});
+        }
+        duel.apply_effect_for_test(0, tokens);
+    }
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 P1
+    if (other_face_down) {
+        CHECK_EQ(duel.set_monster(hand_index(duel, 1, 9251), {}),
+                 ActionError::None);               // zone 1, face-down
+    } else {
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9251), Position::Attack, {}),
+                 ActionError::None);               // zone 1
+    }
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T5 P0
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T6 P1
+    CHECK_EQ(duel.set_monster(hand_index(duel, 1, 9252), {}),
+             ActionError::None);                   // zone 2, face-down
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T7 P0
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T8 P1
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK(duel.trigger_window_open());
+    return duel;
+}
+
+TEST(magic_arm_shield_is_an_attack_window_trap_that_can_be_activated) {
+    const CardEffect *effect = test_table().find(kMagicArmShield);
+    CHECK(effect != nullptr);
+    if (effect != nullptr) {
+        CHECK_EQ(effect->timing, EffectTiming::OnAttackDeclared);
+        CHECK(!effect->ops.empty());
+    }
+    Duel duel = magic_arm_shield_duel();
+    bool offered = false;
+    for (int zone : duel.pending_triggers()) {
+        if (zone == 0) offered = true;
+    }
+    CHECK(offered);
+    CHECK_EQ(duel.activate_set_trap(0), ActionError::None);
+    CHECK(!duel.trigger_window_open());
+    CHECK(mas_graveyard_has(duel, 0, kMagicArmShield));
+    CHECK(!duel.player(0).spell_trap_zones[0].has_value());
+    // The attack itself still resolves: an intact attacker spent its attack.
+    CHECK(duel.monster_slot(1, 0).has_value());
+    if (duel.monster_slot(1, 0).has_value()) {
+        CHECK(duel.monster_slot(1, 0)->attacked_this_turn);
+    }
+}
+
+TEST(magic_arm_shield_takes_the_strongest_face_up_rival_except_the_attacker) {
+    Duel duel = magic_arm_shield_duel();
+    CHECK_EQ(duel.activate_set_trap(0), ActionError::None);
+    CHECK_EQ(duel.control_changes().size(), 1u);
+    if (!duel.control_changes().empty()) {
+        CHECK_EQ(duel.control_changes().back().card_id, 9251);
+        CHECK_EQ(duel.control_changes().back().from, 1);
+        CHECK_EQ(duel.control_changes().back().to, 0);
+    }
+    CHECK(!duel.monster_slot(1, 1).has_value());
+    CHECK(duel.monster_slot(1, 0).has_value());
+    if (duel.monster_slot(1, 0).has_value()) {
+        CHECK_EQ(duel.monster_slot(1, 0)->id, 9250);  // the attacker stays home
+        CHECK_EQ(duel.monster_slot(1, 0)->original_owner, -1);
+    }
+    CHECK(duel.monster_slot(1, 2).has_value());
+    if (duel.monster_slot(1, 2).has_value()) {
+        CHECK_EQ(duel.monster_slot(1, 2)->id, 9252);  // face-down rival untouched
+        CHECK(duel.monster_slot(1, 2)->face_down);
+    }
+    CHECK(duel.monster_slot(0, 1).has_value());
+    if (duel.monster_slot(0, 1).has_value()) {
+        CHECK_EQ(duel.monster_slot(0, 1)->id, 9251);
+        CHECK_EQ(duel.monster_slot(0, 1)->original_owner, 1);
+        CHECK(!duel.monster_slot(0, 1)->attacked_this_turn);
+        CHECK(!duel.monster_slot(0, 1)->summoned_this_turn);
+        CHECK(!duel.monster_slot(0, 1)->position_changed_this_turn);
+    }
+}
+
+TEST(magic_arm_shield_uses_the_first_free_own_monster_zone) {
+    Duel duel = magic_arm_shield_duel(1);  // P0 zones 0 and 1 are occupied
+    CHECK(duel.monster_slot(0, 1).has_value());
+    CHECK_EQ(duel.monster_slot(0, 1)->id, 1922);  // Sheep Token test fixture
+    CHECK(!duel.monster_slot(0, 2).has_value());
+    CHECK_EQ(duel.activate_set_trap(0), ActionError::None);
+    CHECK(duel.monster_slot(0, 2).has_value());
+    if (duel.monster_slot(0, 2).has_value()) {
+        CHECK_EQ(duel.monster_slot(0, 2)->id, 9251);
+    }
+    CHECK(!duel.monster_slot(0, 3).has_value());
+}
+
+TEST(magic_arm_shield_returns_the_borrowed_monster_at_end_of_turn) {
+    Duel duel = magic_arm_shield_duel();
+    CHECK_EQ(duel.activate_set_trap(0), ActionError::None);
+    // The trap controller is the DEFENDER (P0); return_borrowed_monsters runs
+    // for the player whose turn ends, so the stolen card comes home at the end
+    // of P0's following turn (documented port simplification).
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // attacker's turn (P1)
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // controller's turn (P0)
+    CHECK_EQ(duel.control_changes().size(), 2u);
+    CHECK(!duel.monster_slot(0, 1).has_value());
+    CHECK(duel.monster_slot(1, 1).has_value());
+    if (duel.monster_slot(1, 1).has_value()) {
+        CHECK_EQ(duel.monster_slot(1, 1)->id, 9251);
+        CHECK_EQ(duel.monster_slot(1, 1)->original_owner, -1);
+    }
+}
+
+TEST(magic_arm_shield_does_nothing_without_a_free_own_monster_zone) {
+    Duel duel = magic_arm_shield_duel(4);  // P0 zones 0..4 all occupied
+    for (int z = 0; z < 5; ++z) CHECK(duel.monster_slot(0, z).has_value());
+    CHECK_EQ(duel.activate_set_trap(0), ActionError::None);
+    CHECK(duel.control_changes().empty());
+    CHECK(duel.monster_slot(1, 0).has_value());
+    CHECK(duel.monster_slot(1, 1).has_value());
+    if (duel.monster_slot(1, 1).has_value()) {
+        CHECK_EQ(duel.monster_slot(1, 1)->id, 9251);
+        CHECK_EQ(duel.monster_slot(1, 1)->original_owner, -1);
+    }
+}
+
+TEST(magic_arm_shield_does_nothing_when_only_the_attacker_is_face_up) {
+    Duel duel = magic_arm_shield_duel(0, true);  // the other rivals are set
+    CHECK_EQ(duel.activate_set_trap(0), ActionError::None);
+    CHECK(duel.control_changes().empty());
+    CHECK(!duel.monster_slot(0, 1).has_value());
+    CHECK(duel.monster_slot(1, 1).has_value());
+    if (duel.monster_slot(1, 1).has_value()) {
+        CHECK_EQ(duel.monster_slot(1, 1)->id, 9251);
+        CHECK(duel.monster_slot(1, 1)->face_down);
+    }
+}

@@ -1379,6 +1379,22 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
     };
     const auto before0 = destiny_ids(players_[0]);
     const auto before1 = destiny_ids(players_[1]);
+    // Shared control-change move (Change of Heart 1027 and Magic-Arm Shield
+    // 990): the card keeps its original owner and has its per-turn flags
+    // cleared, so it can attack at once. The end-of-turn return belongs to
+    // return_borrowed_monsters and is unchanged. No bind/stat copy is made.
+    auto take_control_of_monster = [this](int controller, int source_side,
+                                          int zone, int free_zone) {
+        CardInstance taken = *players_[source_side].monster_zones[zone];
+        taken.original_owner = source_side;
+        taken.summoned_this_turn = false;
+        taken.attacked_this_turn = false;
+        taken.position_changed_this_turn = false;
+        players_[source_side].monster_zones[zone].reset();
+        players_[controller].monster_zones[free_zone] = taken;
+        rebind_equips(source_side, zone, controller, free_zone);
+        log_control_change(source_side, controller, taken.id);
+    };
     for (const Operation &op : effect.ops) {
         if (over_) break;  // deck-out or LP loss mid-effect ends resolution
         switch (op.kind) {
@@ -1811,15 +1827,42 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                     }
                 }
                 if (best < 0 || free_zone < 0) break;
-                CardInstance taken = *players_[side].monster_zones[best];
-                taken.original_owner = side;
-                taken.summoned_this_turn = false;
-                taken.attacked_this_turn = false;
-                taken.position_changed_this_turn = false;
-                players_[side].monster_zones[best].reset();
-                players_[owner].monster_zones[free_zone] = taken;
-                rebind_equips(side, best, owner, free_zone);
-                log_control_change(side, owner, taken.id);
+                take_control_of_monster(owner, side, best, free_zone);
+                break;
+            }
+            case OpKind::TakeControlOtherOpponentMonster: {
+                // D11: Magic-Arm Shield 990. The pending attacker (the zone
+                // carried by the OnAttackDeclared window) is ineligible, as
+                // are face-down monsters; the strongest remaining rival goes
+                // to the controller's first empty zone. The original lets the
+                // player choose; this port auto-picks, ties to lowest zone.
+                const int side = 1 - owner;
+                int skip_zone = -1;
+                if (window_.open &&
+                    window_.timing == EffectTiming::OnAttackDeclared &&
+                    window_.attack_player == side) {
+                    skip_zone = window_.attack_zone;
+                }
+                int best = -1;
+                int best_atk = -1;
+                for (int z = 0; z < 5; ++z) {
+                    const auto &slot = players_[side].monster_zones[z];
+                    if (!slot.has_value() || slot->face_down || z == skip_zone) continue;
+                    const int atk = slot->props.atk();
+                    if (atk > best_atk) {
+                        best_atk = atk;
+                        best = z;
+                    }
+                }
+                int free_zone = -1;
+                for (int z = 0; z < 5; ++z) {
+                    if (!players_[owner].monster_zones[z].has_value()) {
+                        free_zone = z;
+                        break;
+                    }
+                }
+                if (best < 0 || free_zone < 0) break;
+                take_control_of_monster(owner, side, best, free_zone);
                 break;
             }
             case OpKind::DestroyOwnWeakestMonsters: {
