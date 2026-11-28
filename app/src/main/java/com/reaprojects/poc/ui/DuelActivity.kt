@@ -1371,20 +1371,25 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             chromeArt.load("duel/field/$name")?.let { id to it }
         }.toMap()
         fieldArt = fieldArtMap
-        // S6/T5: original grave viewer frames and scroll art.
+        // S6/T5 + T11: the duel/list scripts name the frames differently per
+        // game: Yugi/Joey use list_grave*/list_select*, Kaiba uses
+        // waku_boti_jibu/aite and waku_sentaku_b/r; scroll art is
+        // scroll_bar/box, Joey's grave_bar_*/grave_box_* or Kaiba's line_bar.
+        fun firstArt(vararg paths: String): Bitmap? =
+            paths.firstNotNullOfOrNull { chromeArt.load(it) }
         graveFrames = listOf(
-            chromeArt.load("duel/list/list_grave0"),
-            chromeArt.load("duel/list/list_grave1"),
+            firstArt("duel/list/list_grave0", "duel/list/waku_boti_jibu"),
+            firstArt("duel/list/list_grave1", "duel/list/waku_boti_aite"),
         )
-        graveScrollBar = chromeArt.load("duel/list/scroll_bar")
-        graveScrollBox = chromeArt.load("duel/list/scroll_box")
-        // S2/S13: the chooser's generic viewer frames; sele_box is absent in
-        // some packs (yugi), so the row highlight falls back to a drawn rect.
+        graveScrollBar = firstArt("duel/list/scroll_bar", "duel/list/grave_bar_jibu", "duel/list/line_bar")
+        graveScrollBox = firstArt("duel/list/scroll_box", "duel/list/grave_box_jibu")
+        // sele_box is absent in the yugi pack; its list_scroll.txt names the
+        // plain scroll_box instead, so use that as the chooser highlight.
         reviveFrames = listOf(
-            chromeArt.load("duel/list/list_select0"),
-            chromeArt.load("duel/list/list_select1"),
+            firstArt("duel/list/list_select0", "duel/list/waku_sentaku_b"),
+            firstArt("duel/list/list_select1", "duel/list/waku_sentaku_r"),
         )
-        reviveSelectBox = chromeArt.load("duel/list/sele_box")
+        reviveSelectBox = firstArt("duel/list/sele_box", "duel/list/scroll_box")
         val field = fieldArtMap[0]
         val crystal = chromeArt.load("duel/life/lp_crystal")
         val digits = chromeArt.loadRedKeyed("duel/life/lp_123")
@@ -2479,6 +2484,17 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             reviveFrameSide = RevivePresenter.parsePick(items.first().id)?.second ?: 0
         }
         val frame = reviveFrames.getOrElse(reviveFrameSide) { null }
+        // Native frame size differs per game; the decoded center (525,300)
+        // and the 397+64i / 300 thumbnail grid stay fixed.
+        val fw = frame?.width?.toFloat() ?: 421f
+        val fh = frame?.height?.toFloat() ?: 170f
+        val left = 525f - fw / 2f
+        val top = 300f - fh / 2f
+        val rowTop = 271f - top
+        val barW = graveScrollBar?.width?.toFloat() ?: 328f
+        val barH = graveScrollBar?.height?.toFloat() ?: 16f
+        val barY = fh - 22f
+        val boxW = graveScrollBox?.width?.toFloat() ?: 16f
         val panelView = FrameLayout(this).apply {
             if (frame != null) background = BitmapDrawable(resources, frame)
             else setBackgroundColor(0xEE202838.toInt())
@@ -2578,23 +2594,23 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                     }
                     row.addView(cell)
                 }
-                addView(row, frameLayout(62f, 64f, 320f, 112f))
+                addView(row, frameLayout(62f, rowTop, 320f, 112f))
                 if (items.size > REVIVE_PER_PAGE) {
                     graveScrollBar?.let { bar ->
                         addView(ImageView(context).apply {
                             setImageBitmap(bar)
                             scaleType = ImageView.ScaleType.FIT_XY
-                        }, frameLayout(20f, 148f, 328f, 16f))
+                        }, frameLayout(20f, barY, barW, barH))
                     }
-                    val boxX = 20f + 312f * (start.toFloat() / maxScroll)
+                    val boxX = 20f + (barW - boxW) * (start.toFloat() / maxScroll)
                     if (graveScrollBox != null) {
                         addView(ImageView(context).apply {
                             setImageBitmap(graveScrollBox)
                             scaleType = ImageView.ScaleType.FIT_XY
-                        }, frameLayout(boxX, 148f, 16f, 16f))
+                        }, frameLayout(boxX, barY, boxW, barH))
                     } else {
                         addView(View(context).apply { setBackgroundColor(0xFFD4AF37.toInt()) },
-                            frameLayout(boxX, 148f, 16f, 16f))
+                            frameLayout(boxX, barY, boxW, barH))
                     }
                 }
                 var touchDownX = 0f
@@ -2619,7 +2635,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             addView(cursor)
         }
         lockAspect(panelView, register = false)
-        popupHost.addView(panelView, frameLayout(315f, 215f, 421f, 170f))
+        popupHost.addView(panelView, frameLayout(left, top, fw, fh))
         currentPopup = panelView
     }
 
@@ -2727,12 +2743,22 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val maxScroll = maxOf(0, ids.size - 5)
         graveScroll = graveScroll.coerceIn(0, maxScroll)
         val density = resources.displayMetrics.density
+        val frame = graveFrames.getOrElse(player) { null }
+        // Each game's frame has its own native size (duel/list scripts);
+        // the decoded center (525,300) and the 397+64i / 300 thumbnail
+        // grid stay fixed, so the frame-local offsets are derived.
+        val fw = frame?.width?.toFloat() ?: 421f
+        val fh = frame?.height?.toFloat() ?: 186f
+        val left = 525f - fw / 2f
+        val top = 300f - fh / 2f
+        val rowTop = 271f - top
+        val barW = graveScrollBar?.width?.toFloat() ?: 328f
+        val barH = graveScrollBar?.height?.toFloat() ?: 16f
+        val barY = fh - 26f
+        val boxW = graveScrollBox?.width?.toFloat() ?: 16f
         val panelView = FrameLayout(this).apply {
-            val frame = graveFrames.getOrElse(player) { null }
             if (frame != null) background = BitmapDrawable(resources, frame)
             else setBackgroundColor(0xEE202838.toInt())
-            // Frame is 421x186 at (315,207); thumbnails are centered at
-            // (397+i*64, 300) in frame px, i.e. (62+i*64, 93) inside it.
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             for (i in 0 until 5) {
                 val index = graveScroll + i
@@ -2777,20 +2803,20 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 }
                 row.addView(cell)
             }
-            addView(row, frameLayout(62f, 64f, 320f, 112f))
+            addView(row, frameLayout(62f, rowTop, 320f, 112f))
             if (ids.size > 5) {
                 graveScrollBar?.let { bar ->
                     addView(ImageView(context).apply { setImageBitmap(bar); scaleType = ImageView.ScaleType.FIT_XY },
-                        frameLayout(20f, 160f, 328f, 16f))
+                        frameLayout(20f, barY, barW, barH))
                 }
                 val box = graveScrollBox
-                val boxX = 20f + 312f * (graveScroll.toFloat() / maxScroll)
+                val boxX = 20f + (barW - boxW) * (graveScroll.toFloat() / maxScroll)
                 if (box != null) {
                     addView(ImageView(context).apply { setImageBitmap(box); scaleType = ImageView.ScaleType.FIT_XY },
-                        frameLayout(boxX, 160f, 16f, 16f))
+                        frameLayout(boxX, barY, boxW, barH))
                 } else {
                     addView(View(context).apply { setBackgroundColor(0xFFD4AF37.toInt()) },
-                        frameLayout(boxX, 160f, 16f, 16f))
+                        frameLayout(boxX, barY, boxW, barH))
                 }
             }
             var touchDownX = 0f
@@ -2808,7 +2834,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             }
         }
         lockAspect(panelView, register = false)
-        popupHost.addView(panelView, frameLayout(315f, 207f, 421f, 186f))
+        popupHost.addView(panelView, frameLayout(left, top, fw, fh))
         currentPopup = panelView
     }
 
