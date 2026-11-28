@@ -17,10 +17,12 @@ export function graveTitle(own: boolean): string {
  * "ATK"/"DEF" prefix — and the level bits only gate/decode those values; the
  * level itself is never drawn (the middle symbol is a fixed glyph whose
  * identity lives in `duel/font/number.txt`, so it is UNDECODED). Per the
- * user's correction the port puts the card NAME on that middle row.
+ * user's correction the port puts the card NAME on the TOP row, with the
+ * plain ATK and DEF digits on the two rows below it.
  */
 export function listRowText(name: string, atk: number, def: number): [string, string, string] {
-  return [String(atk), name, String(def)];
+  // Display order per the user: name on top, ATK then DEF below it.
+  return [name, String(atk), String(def)];
 }
 
 export interface GravePanel {

@@ -3957,10 +3957,10 @@ function drawRevivePick(ui: UI): void {
     const stats = lookupCardLocal(t.id);
     if (stats) {
       // Mismo reparto que el visor de cementerio (FUN_0042e2c0): ATK y DEF
-      // son dígitos sin prefijo; el nombre ocupa la fila central.
-      const [atkText, nameText, defText] = listRowText(t.name, stats.atk, stats.def);
-      centerText(ctx, atkText, cx, cy - SS(36), '#ffe9a8', SS(9));
-      centerText(ctx, nameText, cx, cy + SS(37), '#ffe9a8', SS(8));
+      // son dígitos sin prefijo; el nombre va arriba y ATK/DEF abajo.
+      const [nameText, atkText, defText] = listRowText(t.name, stats.atk, stats.def);
+      centerText(ctx, nameText, cx, cy - SS(36), '#ffe9a8', SS(8));
+      centerText(ctx, atkText, cx, cy + SS(37), '#ffe9a8', SS(9));
       centerText(ctx, defText, cx, cy + SS(48), '#ffe9a8', SS(9));
     } else {
       centerText(ctx, t.name, cx, cy + SS(37), '#ffe9a8', SS(8));
@@ -4185,11 +4185,11 @@ function drawGraveViewer(ui: UI): void {
     const stats = lookupCardLocal(id);
     if (stats) {
       // REA 0x42e2c0: plain ATK digits above, plain DEF digits below; the
-      // level is never drawn. The card name goes on the middle row by the
+      // level is never drawn. The card name goes on the top row by the
       // user's correction (the original's fixed glyph is UNDECODED).
-      const [atkText, nameText, defText] = listRowText(gv.rows[start + i], stats.atk, stats.def);
-      centerText(ctx, atkText, cx, cy - SS(36), '#ffe9a8', SS(9));
-      centerText(ctx, nameText, cx, cy + SS(37), '#ffe9a8', SS(8));
+      const [nameText, atkText, defText] = listRowText(gv.rows[start + i], stats.atk, stats.def);
+      centerText(ctx, nameText, cx, cy - SS(36), '#ffe9a8', SS(8));
+      centerText(ctx, atkText, cx, cy + SS(37), '#ffe9a8', SS(9));
       centerText(ctx, defText, cx, cy + SS(48), '#ffe9a8', SS(9));
     }
   }
