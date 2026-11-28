@@ -100,6 +100,8 @@ export const OpKind = {
   DoubleOwnAtk: 'DoubleOwnAtk',
   ReviveBothGraveyards: 'ReviveBothGraveyards',
   DiscardEachOtherHand: 'DiscardEachOtherHand',
+  /** D11: Magic-Arm Shield 990 — control temporal del rival NO atacante, sin bind/equip. */
+  TakeControlOtherOpponentMonster: 'TakeControlOtherOpponentMonster',
 } as const;
 export type OpKind = (typeof OpKind)[keyof typeof OpKind];
 
@@ -363,6 +365,17 @@ export class EffectTable {
     // Negate Attack (handler 0x5595f0, core effects.cpp:252-253): only cancels
     // the pending attack, no other state change.
     table.define(960, { timing: EffectTiming.OnAttackDeclared, ops: [op(OpKind.CancelPendingAttack, 0, EffectTarget.Self)] }); // Negate Attack
+    // Magic-Arm Shield 990 (REA 0x559c20 / filtro 0x550970 / pre 0x553710):
+    // misma ventana de ataque que Negate Attack. Roba un monstruo BOCARRIBA
+    // del rival DISTINTO del atacante a la primera zona propia libre (0x543360),
+    // sin bind kind 5 ni copia de stats (nunca llama a 0x54c860); la devolución
+    // la hace returnBorrowedMonsters al terminar el turno. El original deja
+    // elegir; el port toma el más fuerte. NO se agrega a la whitelist de IA.
+    table.define(990, {
+      timing: EffectTiming.OnAttackDeclared,
+      ops: [op(OpKind.TakeControlOtherOpponentMonster, 0, EffectTarget.Opponent)],
+      requirement: { ownMonsters: 1 },
+    });
     // Main-phase normal traps (core duel.cpp:731-740, 810-829): activated
     // manually in the owner's Main Phase, resolve once and leave the field.
     table.define(1095, {

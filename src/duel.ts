@@ -879,6 +879,37 @@ function freeZone(p: Player): number {
 }
 
 /**
+ * Cambio de control compartido (Change of Heart 1027 / Magic-Arm Shield 990):
+ * la carta conserva su dueño original y se le limpian los flags de turno para
+ * que pueda atacar de inmediato. La devolución la hace returnBorrowedMonsters.
+ * Sin bind/equip ni copia de stats (el original 990 nunca llama a 0x54c860).
+ */
+function takeControlOfMonster(state: DuelState, controller: Game, source: Game, zone: number): void {
+  const oppP = playerOf(state, source)!;
+  const ownP = playerOf(state, controller)!;
+  const card = oppP.field.splice(zone, 1)[0];
+  card.originalOwner = source;
+  card.owner = controller;
+  card.summoningSick = false;
+  card.summonedThisTurn = false; // duel.cpp:1527
+  card.attacked = false;
+  ownP.field.push(card);
+  // Los equips atados siguen al objeto (rebind_equips duel.cpp:412
+  // implícito: la referencia no depende de índice ni de lado). En cambio
+  // held_ en Android está keyed por (lado, zona): mover la FUENTE invalida
+  // su sostenido en el próximo sweep, así que se entierra al cambiar control.
+  for (let i = state.held.length - 1; i >= 0; i--) {
+    if (state.held[i].source !== card) continue;
+    const held = state.held.splice(i, 1)[0];
+    held.card.zone = 'grave';
+    const gp = playerOf(state, held.owner);
+    if (gp) gp.grave.push(held.card.id);
+    state.log.push(`The held ${getCardName(held.card.id)} is sent to the Graveyard.`);
+  }
+  state.log.push(`${gameName(controller)} takes control of ${getCardName(card.id)}.`);
+}
+
+/**
  * rescue_candidates (duel.cpp:310-321): los ids destruidos EN BATALLA este
  * turno por `game` que aún están en SU cementerio (cada ocurrencia consume
  * una copia; rescatados → ya no son candidato).
@@ -1348,27 +1379,33 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         }
         const zone = freeZone(ownP);
         if (best < 0 || zone < 0) break;
-        const card = oppP.field.splice(best, 1)[0];
-        card.originalOwner = oppGame;
-        card.owner = owner;
-        card.summoningSick = false;
-        card.summonedThisTurn = false; // duel.cpp:1527
-        card.attacked = false;
-        ownP.field.push(card);
-        // Los equips atados siguen al objeto (rebind_equips duel.cpp:412
-        // implícito: la referencia no depende de índice ni de lado). En
-        // cambio held_ en Android está keyed por (lado, zona): mover la FUENTE
-        // invalida su sostenido en el próximo sweep (duel.cpp:208-217), así
-        // que acá se entierra de inmediato al cambiar de control.
-        for (let i = state.held.length - 1; i >= 0; i--) {
-          if (state.held[i].source !== card) continue;
-          const held = state.held.splice(i, 1)[0];
-          held.card.zone = 'grave';
-          const gp = playerOf(state, held.owner);
-          if (gp) gp.grave.push(held.card.id);
-          state.log.push(`The held ${getCardName(held.card.id)} is sent to the Graveyard.`);
+        takeControlOfMonster(state, owner, oppGame, best);
+        break;
+      }
+      case OpKind.TakeControlOtherOpponentMonster: {
+        // D11: Magic-Arm Shield 990. La ventana de ataque guarda al atacante
+        // como `w.cardId` de `w.player` (no hay índice de zona en el web): esa
+        // carta NO puede elegirse, igual que los boca abajo. El más fuerte de
+        // los demás pasa a la primera zona libre propia; empate = zona más
+        // baja. Sin zona libre o sin candidato no hace nada.
+        const oppP = playerOf(state, oppGame)!;
+        const ownP = playerOf(state, owner)!;
+        const w = state.window;
+        let skipZone = -1;
+        if (w && w.kind === 'attack' && w.player === oppGame) {
+          skipZone = playerOf(state, w.player)?.field.findIndex(
+            (c) => c.id === w.cardId && c.faceUp && c.position === 'attack') ?? -1;
         }
-        state.log.push(`${gameName(owner)} takes control of ${getCardName(card.id)}.`);
+        let best = -1;
+        let bestAtk = -1;
+        for (let z = 0; z < oppP.field.length; z++) {
+          const card = oppP.field[z];
+          if (!card.faceUp || z === skipZone) continue;
+          const atk = atkOf(card);
+          if (atk > bestAtk) { bestAtk = atk; best = z; }
+        }
+        if (best < 0 || freeZone(ownP) < 0) break;
+        takeControlOfMonster(state, owner, oppGame, best);
         break;
       }
       case OpKind.DestroyOwnWeakestMonsters: {
