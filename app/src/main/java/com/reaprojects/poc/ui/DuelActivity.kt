@@ -2620,8 +2620,22 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                         })
                     }
                     val card = catalogById[id]
+                    // Original layout (duel.cpp 0x42e2c0): ATK above the
+                    // thumbnail, level at its middle, DEF below it.
                     cell.addView(TextView(context).apply {
-                        text = if (card != null) "N${card.level} A${card.atk} D${card.def}" else "#$id"
+                        text = if (card != null) "ATK ${card.atk}" else "#$id"
+                        setTextColor(0xFFFFE9B0.toInt())
+                        setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
+                        gravity = android.view.Gravity.CENTER
+                    })
+                    cell.addView(TextView(context).apply {
+                        text = if (card != null) "N${card.level}" else ""
+                        setTextColor(0xFFFFE9B0.toInt())
+                        setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
+                        gravity = android.view.Gravity.CENTER
+                    })
+                    cell.addView(TextView(context).apply {
+                        text = if (card != null) "DEF ${card.def}" else ""
                         setTextColor(0xFFFFE9B0.toInt())
                         setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
                         gravity = android.view.Gravity.CENTER
