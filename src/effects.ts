@@ -102,6 +102,17 @@ export const OpKind = {
   DiscardEachOtherHand: 'DiscardEachOtherHand',
   /** D11: Magic-Arm Shield 990 — control temporal del rival NO atacante, sin bind/equip. */
   TakeControlOtherOpponentMonster: 'TakeControlOtherOpponentMonster',
+  /** D11 (L81): Beast of Gilfer 1242 — APROXIMACIÓN DOCUMENTADA. La fila
+   *  0x5ac6a0 -> máquina de estados 0x560150 mueve LA CARTA MISMA desde el
+   *  Cementerio de su controlador a una zona S/T libre como equip de un
+   *  monstruo boca arriba de CUALQUIER lado (filtro 0x54fc80, bind 0x54e730).
+   *  Copia de stats, reflejo de daño y redirección de destrucción están SIN
+   *  decodificar; el elegidor (0x57a060/0x579890) sólo está parcial. El texto
+   *  de la carta NO es evidencia. Los ports no pueden activar desde el Cementerio:
+   *  se activa desde la MANO por activateHandSpell. La carta se guarda en
+   *  `held` (almacenamiento estilo Relinquished) sin NINGUNA de esas tres
+   *  mecánicas; una zona S/T libre es sólo precondición, no se ocupa. */
+  EquipSelfAsHeldMonster: 'EquipSelfAsHeldMonster',
 } as const;
 export type OpKind = (typeof OpKind)[keyof typeof OpKind];
 
@@ -142,6 +153,10 @@ export interface EffectRequirement {
   anySpells?: number;
   faceUpTraps?: number;
   battleDeadOwn?: number;
+  /** D11 (L81): monstruos BOCARRIBA en cualquier campo (filtro 0x54fc80 de 1242). */
+  anyFaceUpMonsters?: number;
+  /** D11 (L81): zonas Mágica/Trampa libres propias (1242; sólo se comprueba). */
+  ownFreeSpellTrapZones?: number;
 }
 
 export interface CardEffect {
@@ -314,6 +329,15 @@ export class EffectTable {
       ops: [op(OpKind.EquipRivalMonster, 0, EffectTarget.Opponent)],
       requirement: { oppMonsters: 1 },
     }); // Thousand-Eyes Restrict
+    // D11 (L81): Beast of Gilfer 1242 — APROXIMACIÓN DOCUMENTADA. El original
+    // activa la carta desde el Cementerio; los ports no tienen esa primitiva,
+    // así que se activa desde la MANO (Ignition) por activateHandSpell. Sin
+    // copia de stats, reflejo ni redirección (todo sin decodificar); ver el op.
+    table.define(1242, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.EquipSelfAsHeldMonster, 0, EffectTarget.Both)],
+      requirement: { anyFaceUpMonsters: 1, ownFreeSpellTrapZones: 1 },
+    }); // Beast of Gilfer
     // Standby Phase de los dos espíritus (su invocación está en spirits).
     table.define(1517, { timing: EffectTiming.OnOpponentStandby, ops: [op(OpKind.ChangeRivalPosition, 0, EffectTarget.Opponent)] }); // Aqua Spirit
     table.define(1519, { timing: EffectTiming.OnOpponentStandby, ops: [op(OpKind.ChangeRivalPosition, 0, EffectTarget.Opponent)] }); // Garuda the Wind Spirit

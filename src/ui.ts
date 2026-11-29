@@ -3555,6 +3555,13 @@ function handActivatableNow(duel: DuelState, human: Game, cardId: number, p: Pla
       return d !== null && !d.isSpell && !d.isTrap && d.attribute === spiritAttr;
     });
   }
+  // D11 (L82): Beast of Gilfer 1242 is a MONSTER with an Ignition effect
+  // activated from the hand (approximation — the original activates it from
+  // the Graveyard, which the ports do not model).
+  if (cardId === 1242) {
+    const fx = effectTable.find(cardId);
+    return fx?.timing === EffectTiming.Ignition && requirementMet(duel, human, fx.requirement);
+  }
   if (!def.isSpell) return false; // los monstruos no se activan desde mano (excepto espíritus)
   if (isFieldSpell(cardId)) return true;
   if (findEquip(cardId) !== null) {
@@ -3603,6 +3610,11 @@ export function cardActions(duel: DuelState | null, human: Game | null, ctx: Car
       return rows;
     }
     if (!def.isSpell) {
+      // D11 (L82): Beast of Gilfer also offers "Activar" when its Ignition
+      // precondition holds (PopupPresenter's 1242 branch on Android).
+      if (ctx.cardId === 1242 && handActivatableNow(duel, human, ctx.cardId, p)) {
+        rows.push({ label: 'Activar', action: { type: 'activate', cardId: ctx.cardId } });
+      }
       // PopupPresenter.kt:54-57: monstruo → Invocar + Set (ambos caen con el
       // flag de una invocación por turno, T36).
       if (normalSummonAllowedNow(duel, p, ctx.cardId)) {

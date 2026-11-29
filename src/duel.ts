@@ -133,6 +133,10 @@ export interface HeldMonster {
   source: CardInstance; // el monstruo sostenedor en el campo
   owner: Game;          // dueño original del monstruo tomado (held_.owner)
   card: CardInstance;   // el monstruo tomado (fuera del campo)
+  /** true (defecto) = Relinquished/TER: copia stats, guarda destrucción y
+   *  refleja daño. D11/1242 usa el MISMO almacenamiento pero NINGUNA de esas
+   *  tres mecánicas (sin decodificar), por eso lleva false. */
+  relinquishedStyle?: boolean;
 }
 
 /** Ventana de respuesta abierta (T23).`trap` = contra-ventana anidada (Seven Tools). */
@@ -953,6 +957,11 @@ export function requirementMet(state: DuelState, owner: Game, req?: EffectRequir
     if (onField(own) || onField(opp)) return false;
   }
   if ((req.oppFaceUpMonsters ?? 0) > opp.field.filter((c) => c.faceUp).length) return false;
+  // D11 (L81), carta 1242: filtro 0x54fc80 = monstruo boca arriba en CUALQUIER
+  // campo, y zona S/T libre propia (sólo se comprueba, no se ocupa).
+  if ((req.anyFaceUpMonsters ?? 0) >
+      own.field.filter((c) => c.faceUp).length + opp.field.filter((c) => c.faceUp).length) return false;
+  if ((req.ownFreeSpellTrapZones ?? 0) > MAX_ST - own.st.length) return false;
   if ((req.anySpells ?? 0) > own.st.filter((c) => isSpellId(c.id)).length + opp.st.filter((c) => isSpellId(c.id)).length) return false;
   if ((req.faceUpTraps ?? 0) > own.st.filter((c) => c.faceUp && isTrapId(c.id)).length + opp.st.filter((c) => c.faceUp && isTrapId(c.id)).length) return false;
   // battle_dead_own (duel.cpp:2582-2585): al menos N candidatos reales.
@@ -1066,6 +1075,9 @@ export interface EffectRun {
   pickPlayer?: Game;
   /**choice del flip usa bit de lado (core choose_flip_target): <5 propio, >=5 rival. */
   flipChoice?: boolean;
+  /** D11 (L81): la carta de la mano que OpKind.EquipSelfAsHeldMonster guarda
+   *  en `held` (no hay lookup de catálogo para reconstruir su instancia). */
+  heldCard?: CardInstance;
 }
 
 /**
@@ -1608,6 +1620,39 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         sweepEquips(state);
         break;
       }
+      case OpKind.EquipSelfAsHeldMonster: {
+        // D11 (L81) APROXIMACIÓN: la carta activada se guarda en `held` sobre
+        // el monstruo BOCARRIBA más fuerte de AMBOS campos (propio primero; el
+        // de menor zona gana los empates). El original deja elegir al jugador;
+        // los internos del elegidor 0x57a060/0x579890 están sólo parcialmente
+        // decodificados. SIN copia de stats, SIN reflejo y SIN redirección
+        // (todo sin decodificar): relinquishedStyle = false. La zona S/T libre
+        // es sólo precondición, no se ocupa.
+        const card = run.heldCard;
+        if (!card) break;
+        let host: CardInstance | undefined;
+        let best = -1;
+        for (const side of [owner, oppGame]) {
+          const pl = playerOf(state, side);
+          if (!pl) continue;
+          for (const c of pl.field) {
+            if (!c.faceUp) continue;
+            const atk = atkOf(c);
+            if (best < 0 || atk > best) { best = atk; host = c; }
+          }
+        }
+        if (!host) break; // la precondición normalmente lo impide
+        card.zone = 'removed'; // fuera del campo: sólo vive en state.held
+        card.faceUp = true;
+        card.originalOwner = undefined; // held.owner guarda al activador
+        state.held.push({ source: host, owner, card, relinquishedStyle: false });
+        state.log.push(
+          `${gameName(owner)}'s ${getCardName(card.id)} is held as an equip on ${getCardName(host.id)} (approximation: no stat copy).`,
+        );
+        // Reutiliza el barrido compartido de held/equips (sweep_circles).
+        sweepEquips(state);
+        break;
+      }
       case OpKind.BoostSelfOnFlip: {
         // Slate Warrior: +500 ATK/DEF mientras esté boca arriba (bonus
         // temporal; se limpia al fin del turno como los demás).
@@ -2140,6 +2185,9 @@ function recomputeEquips(state: DuelState): void {
   // Relinquished/TER copian el stat IMPRESO del sostenido; 0 si está boca
   // abajo; la fuente debe estar boca arriba en el campo (duel.cpp:337-348).
   for (const held of state.held) {
+    // D11 (L81): 1242 usa `held` sólo como almacenamiento; su copia de stats
+    // está SIN decodificar, así que NO da bonus (Relinquished/TER sí).
+    if (held.relinquishedStyle === false) continue;
     const source = held.source;
     if (source.zone !== 'field' || !source.faceUp) continue;
     const bonusAtk = held.card.faceUp ? getCardProps(held.card.id).atk : 0;
@@ -2348,7 +2396,8 @@ export function heldMonster(state: DuelState, source: CardInstance): CardInstanc
  */
 function relinquishedGuard(state: DuelState, holder: CardInstance): boolean {
   if (!holder.faceUp || holder.id !== 730) return false;
-  const idx = state.held.findIndex((e) => e.source === holder);
+  // D11 (L81): un hold de 1242 no redirige la destrucción (sin decodificar).
+  const idx = state.held.findIndex((e) => e.source === holder && e.relinquishedStyle !== false);
   if (idx < 0) return false;
   const held = state.held.splice(idx, 1)[0];
   held.card.zone = 'grave';
@@ -2844,6 +2893,28 @@ export function activateHandSpell(state: DuelState, game: Game, cardId: number, 
     replayRecord(state, actionLine('activate_spell', cardId, choice));
     maybeOpenSummonWindow(state, game, card); // duel.cpp:2317
     openNextSelfTrigger(state); // duel.cpp:2318
+    return true;
+  }
+  // D11 (L81): Beast of Gilfer 1242 es un MONSTRUO con efecto Ignition que se
+  // activa desde la MANO (los ports no pueden activar desde el Cementerio, que
+  // es lo que hace el original). Reutiliza la acción "Activar" existente: no
+  // añade una acción de UI nueva. Precondición y coste se comprueban ANTES de
+  // gastar la mano, igual que las magias Ignition.
+  const handFx = effectTable.find(cardId);
+  if (handFx && handFx.timing === EffectTiming.Ignition &&
+      handFx.ops[0]?.kind === OpKind.EquipSelfAsHeldMonster) {
+    if (!requirementMet(state, game, handFx.requirement)) return false;
+    if (!payHandPlayCost(state, game)) return false; // Chain Energy
+    const card = p.hand.splice(idx, 1)[0];
+    state.log.push(`${gameName(game)} activates ${getCardName(cardId)}.`);
+    replayRecord(state, actionLine('activate_spell', cardId, choice));
+    resolveEffect(state, game, handFx, 0, { heldCard: card });
+    if (card.zone !== 'removed') {
+      // Defensivo: sin huésped legal, la carta se malgasta como una magia.
+      card.zone = 'grave';
+      p.grave.push(card.id);
+    }
+    openNextSelfTrigger(state);
     return true;
   }
   if (!def || !def.isSpell) return false;
@@ -3775,7 +3846,8 @@ function resolveAttackDamage(
         // Relinquished con sostenido: reflejo = el controller del ATACANTE
         // también paga la diferencia (duel.cpp:3199-3210). Se calcula ANTES
         // del guard, que entierra al sostenido.
-        const reflects = target.id === 730 && heldMonster(state, target) !== null;
+        const reflects = target.id === 730 &&
+          state.held.some((e) => e.source === target && e.relinquishedStyle !== false);
         const slayed = isSlateFamily(target.id); // duel.cpp:3339
         const guarded = relinquishedGuard(state, target); // el sostenido muere en su lugar
         if (!guarded) {
