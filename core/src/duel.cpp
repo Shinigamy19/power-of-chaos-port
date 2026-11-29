@@ -4023,8 +4023,12 @@ void Duel::battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
                 apply_zombyra_debuff(attacker, my_zone);
             }
         } else if (attacker_atk < target_def && !attacker_gone) {
-            // Nobody is destroyed: the ATTACKER's controller pays the gap
-            // (user rule: 1500 ATK into 2000 DEF costs 500 life points).
+            // Nobody is destroyed: the ATTACKER's controller pays the gap.
+            // DECODED from Yugi_Pc.exe FUN_0057e440 (0x57e4f8-0x57e4fc):
+            // DEF>ATK in Defence -> subtract DEF-ATK from the attacker's
+            // side, with no 0x808 damage-to-defender flag. This matches
+            // the 1500-into-2000 = 500 rule; the earlier label as a
+            // "user rule" is now binary-backed.
             lose_battle_life(attacker, target_def - attacker_atk);
             check_life_points(attacker);
         }
