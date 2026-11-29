@@ -140,6 +140,19 @@ describe('T31 — políticas de cola', () => {
     expect(z2.every((o) => o.cardId === 2)).toBe(true);
   });
 
+  it('CutIn con voz: la duración sale del WAV real (EXE voiceMs/33, piso 32 ticks)', () => {
+    const fx = new FxSystem();
+    // yugi_48.wav = 1353.9ms -> 41 ticks -> 1353ms (no 1500 ni 1400).
+    fx.enqueue({ kind: 'CutIn', side: 1, art: 'A.png', amount: 800, voice: 'yugi_48' });
+    expect(fx.advance(0).some((o) => o.asset === 'A.png')).toBe(true);
+
+    fx.enqueue({ kind: 'CutIn', side: 1, art: 'B.png', amount: 800, voice: 'yugi_48' });
+    // Aún dentro de la ventana de 1353ms: B queda pendiente.
+    expect(fx.advance(1352).some((o) => o.asset === 'B.png')).toBe(false);
+    // Al cruzar 1353ms se descarga B.
+    expect(fx.advance(2).some((o) => o.asset === 'B.png')).toBe(true);
+  });
+
   it('CutIn: un bust cada 1200 ms, el pending conserva el ÚLTIMO', () => {
     const fx = new FxSystem();
     fx.enqueue({ kind: 'CutIn', side: 1, art: 'A.png', amount: 100 });

@@ -3,6 +3,7 @@
 // SIN canvas/DOM: enqueue(events) → advance(dtMs) emite FxDraw data-only;
 // ui.ts decide cómo rasterizarlos y cómo hacer fallback si falta el arte.
 import { cutInScene, cutInLayerAt } from './cut-in-scenes.js';
+import { cutInDurationMs } from './cut-in-durations.js';
 import {
   ExodiaTimeline as ExodiaT, popped, reveal, cardsAlpha, artAlpha,
   armsOpen, ballScale, whiteAlpha, whiteBand,
@@ -311,7 +312,12 @@ function durationOf(kind: FxKind, ev: FxEvent): number {
     case 'Victory': return FX.VICTORY_LETTERING_MS + FX.VICTORY_BURST_MS + FX.VICTORY_PRIZE_MS
       + FX.VICTORY_WIPE_MS + FX.VICTORY_VICTORY_MS + FX.VICTORY_VANISH_MS;
     case 'Exodia': return ExodiaT.TOTAL_MS;
-    case 'CutIn': return ev.voiceOnly === true ? 0 : FX.CUTIN_SUMMON_MS;
+    // D4: el exe dimensiona el cut-in según la duración de su voz
+    // (FUN_0040d680: voiceMs/33 ticks, +8/tick a 30Hz, piso 32 ticks).
+    // Los eventos de reacción traen `voice`; los de invocación no y usan
+    // el valor medido del port.
+    case 'CutIn': return ev.voiceOnly === true ? 0
+      : (cutInDurationMs(ev.voice ?? undefined) ?? FX.CUTIN_SUMMON_MS);
     case 'Grave': return 0;
   }
 }
