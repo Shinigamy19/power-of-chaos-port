@@ -26,8 +26,11 @@ VERBS = {
     0x53: "Battle", 0x54: "Main2", 0x55: "End", 0x6f: "Summon",
     0xc4: "SetMonster", 0x33: "AttackDeclare", 0x34: "AttackDeclare2",
     0x31: "BattleResult", 0x42: "LPChange", 0x43: "LPChange2",
-    0x91: "PositionChange", 0xe6: "CutIn", 0x92: "?92", 0xa8: "?a8",
-    0x14: "?14", 0x0a: "?0a", 0x3d: "?3d",
+    0x91: "PositionChange", 0xe6: "CutIn", 0x92: "StatusSet", 0xa8: "StatusSet",
+    # 0x14 = duelstart.txt opening presentation (FUN_00405190)
+    # 0x0a = chain.txt chain animation (FUN_004030b0 -> FUN_004156f0)
+    # 0x3d = UNDECODED (absent from FUN_0053aca0's 203-case switch)
+    0x14: "DuelStartFx", 0x0a: "Chain", 0x3d: "?3d",
 }
 
 
