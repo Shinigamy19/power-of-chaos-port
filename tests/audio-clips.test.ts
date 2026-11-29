@@ -36,6 +36,8 @@ describe('audio clip selection (pure, no playback)', () => {
     // on SpecialSummoned while fusionInFlight (Yugi_Pc.exe 0x43e817 area).
     expect(selectClip('Fusion')).toBe('fusion1');
     expect(selectClip('SpecialSummon')).toBe('fusion2');
+    // REA 0x43e690 sound row 14: any special summon by effect sounds reborn.wav.
+    expect(selectClip('Reborn')).toBe('reborn');
   });
 
   it('returns null only for truly silent kinds', () => {

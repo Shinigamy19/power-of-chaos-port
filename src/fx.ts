@@ -22,11 +22,14 @@ export type FxKind =
   // Audio-only: el inicio de la fusión suena fusion1 (DuelActivity.startFusionFx).
   | 'Fusion'
   | 'FusionFx'
+  // Audio-only: REA 0x43e690 sound row 14 — cualquier invocación especial por
+  // efecto suena reborn.wav (Android StateDiffDetector -> SpecialSummoned).
+  | 'Reborn'
   | 'SpecialSummon' | 'Summon' | 'Victory' | 'CardFlip' | 'PhaseBanner'
   | 'TurnBanner' | 'LpRoll' | 'Grave' | 'Exodia';
 
 export const FX_KINDS: readonly FxKind[] = [
-  'Activate', 'CutIn', 'Battle', 'Destroy', 'Flip', 'Set', 'Shuffle', 'Tribute', 'Dice', 'Vija', 'Fusion', 'FusionFx',
+  'Activate', 'CutIn', 'Battle', 'Destroy', 'Flip', 'Set', 'Shuffle', 'Tribute', 'Dice', 'Vija', 'Fusion', 'FusionFx', 'Reborn',
   'SpecialSummon', 'Summon', 'Victory', 'CardFlip', 'PhaseBanner',
   'TurnBanner', 'LpRoll', 'Grave', 'Exodia',
 ] as const;
@@ -76,7 +79,7 @@ export type FxPolicy = 'single' | 'perZone' | 'cutIn' | 'victory' | 'noop';
 /** Política de cola por clase, portada de la semántica de los presenters. */
 export const FX_POLICY: Readonly<Record<FxKind, FxPolicy>> = {
   Activate: 'single', Set: 'single', Shuffle: 'single', Tribute: 'single', Dice: 'single', Vija: 'single', SpecialSummon: 'single',
-  Fusion: 'single', FusionFx: 'single',
+  Fusion: 'single', FusionFx: 'single', Reborn: 'single',
   Summon: 'single', Battle: 'single', Flip: 'single',
   PhaseBanner: 'single', TurnBanner: 'single', LpRoll: 'single',
   Destroy: 'perZone', CardFlip: 'perZone',
@@ -278,6 +281,7 @@ function heightAt(frames: number): number {
 function durationOf(kind: FxKind, ev: FxEvent): number {
   switch (kind) {
     case 'Fusion': return 0; // audio-only; el motor lo drena igual que los demás
+    case 'Reborn': return 0; // audio-only; mismo drenaje que Fusion
     case 'FusionFx': return FusionFxTimeline.TOTAL_MS;
     case 'Activate': return FX.ACTIVATE_TICKS * FX.TICK_MS;
     case 'Set': return FX.SET_TICKS * FX.TICK_MS;
@@ -318,6 +322,7 @@ function emit(tl: Timeline, age: number): FxDraw[] {
   const p = Math.max(0, age);
   switch (kind) {
     case 'Fusion': return []; // audio-only, sin dibujo
+    case 'Reborn': return []; // audio-only, sin sprite (el arte lo dibuja SpecialSummon)
     case 'FusionFx': {
       const ops: FxDraw[] = [];
       const f = fusionFrame(age, 400, 300, (ev.materials ?? []).map((id) => ({

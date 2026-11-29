@@ -29,6 +29,7 @@ const SAMPLE: Record<FxKind, FxEvent> = {
   SpecialSummon: { kind: 'SpecialSummon', side: 0, zone: 1, cardId: 4 },
   Fusion: { kind: 'Fusion', side: 0, cardId: 4 },
   FusionFx: { kind: 'FusionFx', side: 0, cardId: 4, materials: [556, 560] },
+  Reborn: { kind: 'Reborn', side: 0, zone: 1, cardId: 4 },
   Exodia: { kind: 'Exodia', side: 0 },
   Summon: { kind: 'Summon', side: 1, zone: 1, cardId: 5 },
   Victory: { kind: 'Victory', winner: 0 },
@@ -76,7 +77,7 @@ describe('T31 — FxSystem: contrato y cobertura de los 18 FX', () => {
   });
 
   it('FX_KINDS y FX_POLICY están en lockstep (20 clases)', () => {
-    expect(FX_KINDS.length).toBe(21);
+    expect(FX_KINDS.length).toBe(22);
     expect(Object.keys(FX_POLICY).sort()).toEqual([...FX_KINDS].sort());
   });
 
@@ -94,8 +95,8 @@ describe('T31 — FxSystem: contrato y cobertura de los 18 FX', () => {
       const fx = new FxSystem();
       fx.enqueue(SAMPLE[kind]);
       const ops = fx.advance(0);
-      if (kind === 'Grave' || kind === 'Fusion') {
-        // Grave no se encola; Fusion es audio-only con duración 0.
+      if (kind === 'Grave' || kind === 'Fusion' || kind === 'Reborn') {
+        // Grave no se encola; Fusion/Reborn son audio-only con duración 0.
         expect(ops.length, kind).toBe(0);
         expect(fx.active, kind).toBe(false);
       } else if (kind === 'PhaseBanner' || kind === 'TurnBanner' || kind === 'Flip' || kind === 'Victory') {

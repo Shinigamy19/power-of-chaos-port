@@ -1087,6 +1087,11 @@ export interface EffectRun {
 export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect, choice = 0, run: EffectRun = {}): number {
   const oppGame = otherGame(state, owner);
   let revivedZone = -1;
+  // Un solo cue `Reborn` por resolución que invoca por efecto (Scapegoat
+  // invoca 4 tokens en 4 ops: una sola señal, no cuatro). Se arma cuando una
+  // carta llega al campo y se emite al final, sin tocar revivedZone (que es el
+  // valor de retorno del motor y decide ventanas de invocación).
+  let summonCue: { game: Game; zone: number; cardId: number } | null = null;
   let lastOfferedAtk = 0;
   // FUN_0054e250: si una carta de Destiny sale del campo con la Junta activa,
   // las demás también van al cementerio. Se compara antes/después de los ops
@@ -1151,6 +1156,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
           summoningSick: false, attacked: false, specialSummoned: true,
           summonedThisTurn: true,
         });
+        if (summonCue === null) summonCue = { game: owner, zone, cardId: 1922 };
         break;
       }
       case OpKind.SpecialSummonFromGraveyard: {
@@ -1179,6 +1185,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         };
         p.field.push(card);
         revivedZone = zone;
+        if (summonCue === null) summonCue = { game: owner, zone, cardId: id };
         state.log.push(`${gameName(owner)} Special Summons ${getCardName(id)} from the Graveyard.`);
         // Card of Safe Return (duel.cpp:1377): la resurrección desde el
         // cementerio roba 1 carta al controller de la carta continua.
@@ -1475,6 +1482,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
             summonedThisTurn: true, // duel.cpp:1623
           });
           if (!faceDown) revivedZone = zone;
+          if (summonCue === null) summonCue = { game: owner, zone, cardId: id };
           state.log.push(`${gameName(owner)} Special Summons ${getCardName(id)}${faceDown ? ' face-down' : ''}.`);
           return true;
         };
@@ -1825,7 +1833,9 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
           if (best < 0 || freeZone(p) < 0) continue;
           const id = p.grave.splice(best, 1)[0];
           const position = chosen && (choiceCode & 1) !== 0 ? 'defense' : 'attack';
+          const zone = p.field.length;
           p.field.push({ id, owner: g, zone: 'field', position, faceUp: true, summoningSick: false, attacked: false, specialSummoned: true, summonedThisTurn: true });
+          if (summonCue === null) summonCue = { game: g, zone, cardId: id };
           state.log.push(`${gameName(g)} Special Summons ${getCardName(id)} from the Graveyard.`);
         }
         break;
@@ -2072,6 +2082,9 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
       pl.grave.push(card.id);
     }
     state.log.push(`${gameName(g)}'s Destiny Board collapses — all Spirit Messages are sent to the Graveyard.`);
+  }
+  if (summonCue !== null) {
+    fxPush(state, { kind: 'Reborn', side: fxSide(state, summonCue.game), zone: summonCue.zone, cardId: summonCue.cardId });
   }
   return revivedZone;
 }
@@ -2889,6 +2902,7 @@ export function activateHandSpell(state: DuelState, game: Game, cardId: number, 
     card.summonedThisTurn = true;
     card.specialSummoned = true; // el brillo de una invocación por efecto
     p.field.push(card);
+    fxPush(state, { kind: 'Reborn', side: fxSide(state, game), zone: p.field.length - 1, cardId });
     state.log.push(`${gameName(game)} Special Summons ${getCardName(cardId)} by removing a monster from play.`);
     replayRecord(state, actionLine('activate_spell', cardId, choice));
     maybeOpenSummonWindow(state, game, card); // duel.cpp:2317
@@ -3018,6 +3032,7 @@ export function activateHandSpell(state: DuelState, game: Game, cardId: number, 
     summoned.specialSummoned = true; // el brillo de una invocación por efecto
     const insertAt = plan.fieldZones.length > 0 ? Math.min(...plan.fieldZones) : p.field.length;
     p.field.splice(insertAt, 0, summoned);
+    fxPush(state, { kind: 'Reborn', side: fxSide(state, game), zone: insertAt, cardId: summoned.id });
     state.log.push(`${gameName(game)} Special Summons ${getCardName(ritual.monster)} by Ritual Summon.`);
     replayRecord(state, actionLine('activate_spell', cardId, choice));
     maybeOpenSummonWindow(state, game, summoned); // duel.cpp:2397

@@ -66,6 +66,7 @@ export function holdAfterFx(kind: FxKind, opts: PacingOpts = {}): number {
     case 'Activate':
     case 'Fusion':
     case 'FusionFx':
+    case 'Reborn':
     case 'CutIn':
       return p.ACTIVATE_MS + p.COMMAND_OVERHEAD_MS + (opts.lpChanged ? p.LP_CHANGE_MS : 0);
     case 'Flip':

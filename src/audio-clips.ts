@@ -26,6 +26,9 @@ export const AUDIO_CLIPS: Readonly<Record<FxKind, string | null>> = {
   // iniciar la fusión; AudioDirector suena fusion2 cuando aparece el resultado.
   Fusion: 'fusion1',
   FusionFx: null, // la animación visual suena fusion1/fusion2 vía Fusion/SpecialSummon
+  // SoundBank.kt:158-161 / REA 0x43e690 sound row 14: invocación especial por
+  // efecto (Monster Reborn, Scapegoat, ritual, retirar del juego) -> reborn.wav.
+  Reborn: 'reborn',
   SpecialSummon: 'fusion2',
   // SoundBank.kt:139 — MonsterSummoned -> card_normal_brake.wav (REA
   // duel-effects-re.md:234). El nombre 'summon' no tiene WAV en ningún bundle.
