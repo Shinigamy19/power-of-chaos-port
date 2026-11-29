@@ -539,6 +539,52 @@ TEST(ai_respond_window_mirror_force_ignores_weak_attacker) {
     CHECK_EQ(duel.player(1).life_points, 8000 - 800);
 }
 
+// D13: 0x57f090 case 0x3ed. Two own monsters and a rival body are required by
+// the engine; the AI gate compares the rival's face-up ATK against our best
+// ATK/DEF (not just ATK, which is what max_field_atk would give).
+static Duel two_pronged_attack_window(int attacker_atk, int own_atk) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1000, 1000), {vanilla(9800, attacker_atk, 1000)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000),
+                  {vanilla(9801, own_atk, own_atk), vanilla(9802, own_atk, own_atk), trap(1005)}));
+    CHECK_EQ(duel.end_turn(), ActionError::None);                      // T1 P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9801), Position::Attack, {}),
+             ActionError::None);                                        // T2 P1
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, 1005)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);                      // T3 P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9802), Position::Attack, {}),
+             ActionError::None);                                        // T4 P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9800), Position::Attack, {}),
+             ActionError::None);                                        // T5 P0
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);  // ataca un monstruo, no directo
+    CHECK(duel.trigger_window_open());
+    return duel;
+}
+
+TEST(ai_two_pronged_fires_when_a_face_up_rival_beats_our_best_atk_or_def) {
+    Duel duel = two_pronged_attack_window(2400, 1200);
+    DuelAI ai(1, AIConfig{5, 42});
+    CHECK_EQ(ai.respond_window(duel), 1);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(!duel.trigger_window_open());
+    CHECK(graveyard_has(duel, 1, 1005));
+    CHECK(!field_has(duel, 1, 9801));
+    CHECK(!field_has(duel, 1, 9802));
+}
+
+TEST(ai_two_pronged_declines_when_no_rival_monster_beats_our_best_stat) {
+    Duel duel = two_pronged_attack_window(900, 1200);
+    DuelAI ai(1, AIConfig{5, 42});
+    CHECK_EQ(ai.respond_window(duel), 1);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(!duel.trigger_window_open());
+    CHECK(!graveyard_has(duel, 1, 1005));   // trampa no gastada
+    CHECK(field_has(duel, 1, 9801));
+}
+
 // ------------------------------------------------------- battle policy (e)
 
 TEST(ai_battle_level9_declines_unfavorable_attack_level3_makes) {

@@ -399,8 +399,12 @@ int DuelAI::activate_spells(Duel &duel) {
                     // Level gate (Swords needs >= 4) + only worth locking
                     // when outgunned: the opponent has monsters AND we
                     // control none, or our strongest is weaker.
+                    // Web parity (facets:62): do not re-activate while the
+                    // rival's Swords still locks attacks
+                    // (FUN_00542f30(0,0x15b)==0 in the exe).
                     activate = config_.level >= kMinLevelSwords &&
                                bodies_opp >= 1 &&
+                               duel.attack_locked_turns(1 - seat_) == 0 &&
                                (bodies_mine == 0 ||
                                 max_field_atk(duel, seat_) <
                                     max_field_atk(duel, 1 - seat_));
@@ -880,7 +884,24 @@ int DuelAI::respond_window(Duel &duel) {
                            (our_strongest <= kRingWeakOwnAtk ||
                             attacker_atk > our_strongest);
                 } else if (slot->id == kTwoProngedAttack) {
-                    gate = false;  // costs own monsters: the AI never fires it
+                    // D13: original 0x57f090 case 0x3ed. Own best = max of
+                    // ATK/DEF over our five zones; fire when a face-up rival
+                    // monster has ATK strictly above it. The engine's
+                    // requirement already checks the two-own/one-rival bodies.
+                    int own_best = 0;
+                    for (const auto &mine : duel.player(seat_).monster_zones) {
+                        if (!mine.has_value()) continue;
+                        own_best = std::max(own_best, mine->props.atk());
+                        own_best = std::max(own_best, mine->props.def());
+                    }
+                    gate = false;
+                    for (const auto &rival : duel.player(1 - seat_).monster_zones) {
+                        if (rival.has_value() && !rival->face_down &&
+                            rival->props.atk() > own_best) {
+                            gate = true;
+                            break;
+                        }
+                    }
                 } else if (slot->id == kReinforcements || slot->id == kCastleWalls) {
                     // Original 0x57f090: only when the attacked monster is ours
                     // and the +500 flips the battle (the attacker leads by less
