@@ -4959,8 +4959,17 @@ function aiSpellPolicy(state: DuelState, game: Game, cardId: number, level: numb
       return { activate: true, choice: 0 }; // siempre (ai.cpp:335)
     case kRaigeki:
       return { activate: opp.field.length >= 1, choice: 0 };
-    case kDarkHole:
-      return { activate: opp.field.length >= 1 && opp.field.length >= p.field.length, choice: 0 };
+    case kDarkHole: {
+      // D13: 0x580940 case 100. No Exodia piece in hand (FUN_0057dad0()==0)
+      // and Sangan 47 or Witch 573 on our field (FUN_005430d0(1,id)>=1).
+      const exodiaInHand = p.hand.some((c) => c.id >= 16 && c.id <= 20);
+      const selfDestroyer = p.field.some((c) => c.id === 47 || c.id === 573);
+      return {
+        activate: opp.field.length >= 1 && opp.field.length >= p.field.length &&
+          !exodiaInHand && selfDestroyer,
+        choice: 0,
+      };
+    }
     case kMonsterReborn:
       return { activate: p.grave.some(isMonsterId) && p.field.length < MAX_FIELD, choice: 0 };
     case kSwordsOfRevealingLight:

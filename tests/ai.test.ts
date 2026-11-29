@@ -643,6 +643,28 @@ describe('IA completa T28', () => {
     expect(d.window).toBeUndefined();
   });
 
+  it('gates Dark Hole on no Exodia piece in hand and Sangan/Witch on field (0x580940 case 100)', () => {
+    setAiLevelProvider(() => 5);
+    const { d, p1, p2 } = main1Duel();
+    p2.field.push(fieldCard(61, Game.Kaiba)); // rival >= own (ambos 1)
+    p1.hand = [handCard(335, Game.Yugi)];
+    p1.field = [fieldCard(47, Game.Yugi)]; // Sangan propio
+    applyAIAction(d, Game.Yugi);
+    expect(p1.grave).toContain(335); // se activó
+    expect(p2.field.length).toBe(0);
+  });
+
+  it('does not play Dark Hole while holding an Exodia piece (0x580940 case 100)', () => {
+    setAiLevelProvider(() => 5);
+    const { d, p1, p2 } = main1Duel();
+    p2.field.push(fieldCard(61, Game.Kaiba));
+    p1.hand = [handCard(335, Game.Yugi), handCard(16, Game.Yugi)];
+    p1.field = [fieldCard(47, Game.Yugi)];
+    applyAIAction(d, Game.Yugi);
+    expect(p1.hand.some((c) => c.id === 335)).toBe(true); // sigue en mano
+    expect(p2.field.length).toBe(1);
+  });
+
   it('activates spells in the original priority order, not hand order (REA FUN_00580940)', () => {
     setAiLevelProvider(() => 5);
     const { d, p1, p2 } = main1Duel();
