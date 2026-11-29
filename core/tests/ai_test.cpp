@@ -528,15 +528,18 @@ TEST(ai_respond_window_mirror_force_vs_strong_attacker) {
     CHECK_EQ(duel.player(1).life_points, 8000);
 }
 
-TEST(ai_respond_window_mirror_force_ignores_weak_attacker) {
-    // Attacker atk 800 < 1000 -> resolve; the direct attack lands.
+TEST(ai_respond_window_mirror_force_fires_by_sum_comparison_vs_weak_attacker) {
+    // D13 case 0x420: the old 1000-ATK heuristic is gone. The attacker side's
+    // ATK sum (800) is < 8000 but >= the defender side's (0), so the decoded
+    // inner OR still fires — even though the attacker's ATK is only 800.
     Duel duel = duel_with_open_attack_window(vanilla(9310, 800, 600));
     DuelAI ai(1, AIConfig{5, 42});
     CHECK_EQ(ai.respond_window(duel), 1);
     CHECK_EQ(ai.errors(), 0);
     CHECK(!duel.trigger_window_open());
-    CHECK(field_has(duel, 0, 9310));  // attacker survived
-    CHECK_EQ(duel.player(1).life_points, 8000 - 800);
+    CHECK(!field_has(duel, 0, 9310));                 // attacker destroyed
+    CHECK(graveyard_has(duel, 1, kMirrorForce));
+    CHECK_EQ(duel.player(1).life_points, 8000);       // no battle damage
 }
 
 // D13: 0x57f090 case 0x15c. On a direct attack the attacker is by definition

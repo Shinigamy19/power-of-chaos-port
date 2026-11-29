@@ -64,6 +64,8 @@ constexpr std::uint16_t kForcefulSentry = 1077;
 // T4b-5 batch 3 (real ids).
 constexpr std::uint16_t kMagicCylinder = 1214;          // window policy
 constexpr std::uint16_t kSpellbindingCircle = 348;      // D13 attack-window gate
+constexpr std::uint16_t kMirrorForce = 1056;            // D13 case 0x420
+constexpr int kInitialLpGate = 8000;                    // DAT_00a12698
 constexpr std::uint16_t kHarpiesFeatherDuster = 671;    // gated spell
 
 // Documented policy thresholds (see the ai.hpp class docstring).
@@ -975,18 +977,32 @@ int DuelAI::respond_window(Duel &duel) {
                         }
                     }
                     gate = config_.level >= kMinLevelCylinder && threatening;
-                } else {
-                    // Mirror Force heuristic (T4b, unchanged).
+                } else if (slot->id == kMirrorForce) {
+                    // D13: 0x57f090 case 0x420 (shared with Waboku 0x41f).
+                    // The decoded inner OR uses only the ATTACKING side's
+                    // zone stat, monster counts and ATK sums against 8000.
+                    // The outer attacker-vs-defender stat compare cannot be
+                    // mapped faithfully (the exe's S4/Z9 fields are not
+                    // identified), so it is approximated by the attacker's
+                    // own stat >= 0 (always true). Do NOT use 0x5db/1499:
+                    // that belongs to cases 0x3c0/0x3ab, not 0x420.
+                    const int atk_side = info->attack_player;
+                    const auto &striker = duel.monster_slot(atk_side, info->attack_zone);
+                    const int striker_atk = striker.has_value() ? striker->props.atk() : 0;
+                    int sum_self = 0, sum_opp = 0, cnt_self = 0, cnt_opp = 0;
                     for (int z2 = 0; z2 < 5; ++z2) {
-                        const auto &slot2 =
-                            duel.monster_slot(info->attack_player, z2);
-                        if (!slot2.has_value() || slot2->face_down) continue;
-                        if (slot2->position != Position::Attack) continue;
-                        if (slot2->props.atk() >= kMirrorForceMinAtk) {
-                            gate = true;
-                            break;
-                        }
+                        const auto &mine = duel.monster_slot(atk_side, z2);
+                        const auto &theirs = duel.monster_slot(1 - atk_side, z2);
+                        if (mine.has_value()) { ++cnt_self; sum_self += mine->props.atk(); }
+                        if (theirs.has_value()) { ++cnt_opp; sum_opp += theirs->props.atk(); }
                     }
+                    gate = striker_atk >= kInitialLpGate ||
+                           (cnt_opp == 0 && cnt_self > 1) ||
+                           sum_self >= kInitialLpGate ||
+                           (sum_self < kInitialLpGate && sum_opp <= sum_self);
+                    (void)kMirrorForceMinAtk;  // legacy heuristic retired here
+                } else {
+                    gate = false;
                 }
             }
             // Ignition effects never sit in a window (gate stays false).
