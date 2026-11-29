@@ -25,6 +25,14 @@ import org.junit.Test
  */
 class CutInPresenterTest {
 
+    @Test
+    fun `cut-in lifetime comes from the shipped voice WAV (EXE voiceMs 33)`() {
+        // yugi_48.wav = 1353.9ms -> 41 ticks -> 1353ms (not 1500).
+        assertEquals(1353L, CutInDurations.forVoice("yugi_48"))
+        assertEquals(1056L, CutInDurations.forVoice("yugi_33")) // 32-tick floor
+        assertNull(CutInDurations.forVoice("unknown_voice"))
+    }
+
     private var now = 0L
 
     /**

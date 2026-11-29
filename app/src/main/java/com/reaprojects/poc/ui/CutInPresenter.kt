@@ -348,7 +348,13 @@ class CutInPresenter(
             artPath = scene?.primaryPath ?: CutInArt.reaction(game, event.side),
             scene = scene,
             text = "${event.amount}",
-            durationMs = REACTION_MS,
+            // D4: el exe dimensiona el cut-in por la duración de su voz
+            // (FUN_0040d680: voiceMs/33 ticks, piso 32). Tabla generada de
+            // los WAV reales; fallback al valor medido del port.
+            durationMs = run {
+                val v = if (rule != null) damageVoice(rule, event.amount, cycle) else null
+                CutInDurations.forVoice(v) ?: REACTION_MS
+            },
             detailCardId = null,
             summon = false,
             voice = if (rule != null) damageVoice(rule, event.amount, cycle) else null,
@@ -362,7 +368,10 @@ class CutInPresenter(
             artPath = scene?.primaryPath,
             scene = scene,
             text = null,
-            durationMs = REACTION_MS,
+            durationMs = run {
+                val v = if (game == "yugi") opponentVoice(poolIndex, cycle) else null
+                CutInDurations.forVoice(v) ?: REACTION_MS
+            },
             detailCardId = null,
             summon = false,
             voice = if (game == "yugi") opponentVoice(poolIndex, cycle) else null,
