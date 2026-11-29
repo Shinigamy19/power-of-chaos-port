@@ -497,12 +497,12 @@ TEST(ai_respond_window_level1_always_resolves) {
 
 // T1 P0 passes; T2 P1 sets Mirror Force; T3/T4 pass; T5 P0 summons `summon`
 // and attacks directly, opening P1's OnAttackDeclared window.
-Duel duel_with_open_attack_window(CardInstance summon) {
+Duel duel_with_open_attack_window(CardInstance summon, std::uint16_t window_trap = kMirrorForce) {
     Duel duel = make_duel(
         deck_with(uniform_deck(1, 37, 1400, 1000), {std::move(summon)}),
-        deck_with(uniform_deck(2, 39, 1000, 1000), {trap(kMirrorForce)}));
+        deck_with(uniform_deck(2, 39, 1000, 1000), {trap(window_trap)}));
     CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0
-    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kMirrorForce)),
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, window_trap)),
              ActionError::None);
     CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1
     CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0
@@ -537,6 +537,21 @@ TEST(ai_respond_window_mirror_force_ignores_weak_attacker) {
     CHECK(!duel.trigger_window_open());
     CHECK(field_has(duel, 0, 9310));  // attacker survived
     CHECK_EQ(duel.player(1).life_points, 8000 - 800);
+}
+
+// D13: 0x57f090 case 0x15c. On a direct attack the attacker is by definition
+// the rival's strongest, so the decoded equality gate must fire.
+TEST(ai_respond_window_spellbinding_circle_vs_strongest_attacker) {
+    Duel duel = duel_with_open_attack_window(vanilla(9300, 2400, 2000), 348);
+    DuelAI ai(1, AIConfig{5, 42});
+    CHECK_EQ(ai.respond_window(duel), 1);
+    CHECK_EQ(ai.errors(), 0);
+    CHECK(!duel.trigger_window_open());
+    // Spellbinding Circle stays FACE-UP and locks the attacker (it does not
+    // go to the Graveyard like the one-shot traps).
+    const auto &locked = duel.monster_slot(0, 0);
+    CHECK(locked.has_value());
+    CHECK(locked->circle_locked);
 }
 
 // D13: 0x57f090 case 0x3ed. Two own monsters and a rival body are required by

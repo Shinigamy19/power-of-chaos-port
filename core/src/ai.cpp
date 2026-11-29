@@ -63,6 +63,7 @@ constexpr std::uint16_t kMysticalSpaceTyphoon = 1079;
 constexpr std::uint16_t kForcefulSentry = 1077;
 // T4b-5 batch 3 (real ids).
 constexpr std::uint16_t kMagicCylinder = 1214;          // window policy
+constexpr std::uint16_t kSpellbindingCircle = 348;      // D13 attack-window gate
 constexpr std::uint16_t kHarpiesFeatherDuster = 671;    // gated spell
 
 // Documented policy thresholds (see the ai.hpp class docstring).
@@ -902,6 +903,29 @@ int DuelAI::respond_window(Duel &duel) {
                             break;
                         }
                     }
+                } else if (slot->id == kSpellbindingCircle) {
+                    // D13: 0x57f090 case 0x15c (attack event, global
+                    // DAT_00a133f2&1 == 0). Fire when the attacker's ATK
+                    // equals the rival side's strongest ATK
+                    // (FUN_0057d6f0(0,-1,1,0)) OR we already control an
+                    // active Spellbinding Circle (FUN_00542f30(1,0x15c)).
+                    const auto &attacker = duel.monster_slot(
+                        info->attack_player, info->attack_zone);
+                    const int attacker_atk =
+                        attacker.has_value() ? attacker->props.atk() : 0;
+                    int rival_best = 0;
+                    for (const auto &rival : duel.player(1 - seat_).monster_zones) {
+                        if (rival.has_value()) {
+                            rival_best = std::max(rival_best, rival->props.atk());
+                        }
+                    }
+                    bool own_active = false;
+                    for (const auto &mine : duel.player(seat_).spell_trap_zones) {
+                        if (mine.has_value() && mine->id == kSpellbindingCircle) {
+                            own_active = true;
+                        }
+                    }
+                    gate = (attacker_atk > 0 && attacker_atk == rival_best) || own_active;
                 } else if (slot->id == kReinforcements || slot->id == kCastleWalls) {
                     // Original 0x57f090: only when the attacked monster is ours
                     // and the +500 flips the battle (the attacker leads by less
