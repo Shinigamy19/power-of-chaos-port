@@ -19,7 +19,9 @@ export const AUDIO_CLIPS: Readonly<Record<FxKind, string | null>> = {
   Dice: 'dice',
   // vija.txt no lista audio; la victoria suena por el evento Victory.
   Vija: null,
-  Shuffle: 'card_move',
+  // El shuffle NO se dispara aquí: el original suena card_move 4 veces en
+  // ticks propios (shuffleCueOffsets), programadas desde main.ts como Exodia.
+  Shuffle: null,
   // DuelActivity.startFusionFx (audio-only FX 'Fusion') suena fusion1 al
   // iniciar la fusión; AudioDirector suena fusion2 cuando aparece el resultado.
   Fusion: 'fusion1',
@@ -50,6 +52,18 @@ export const AUDIO_CLIPS: Readonly<Record<FxKind, string | null>> = {
 /** SoundBank.kt:142 — la ventana de respuesta suena `chain` al ABRIRSE. */
 export function windowOpened(wasOpen: boolean, isOpen: boolean): boolean {
   return isOpen && !wasOpen;
+}
+
+/**
+ * Shuffle: `card_move` suena 4 veces, no una. REA `0x43a5c0`
+ * (animations.md:339-345): counter 0x40..0x100, +8/tick a 30Hz, dispara
+ * cuando `c % 64 == 0` -> ticks 8/16/24/32 -> 264/528/792/1056 ms. El
+ * shuffle dura 40 ticks * 33ms = 1320ms, así que los 4 cues caen dentro.
+ * Android ya lo hace en ShuffleFxPresenter.soundDue(); el web lo programa
+ * desde main.ts igual que los 5 cues de Exodia.
+ */
+export function shuffleCueOffsets(): number[] {
+  return [264, 528, 792, 1056];
 }
 
 /** Selecciona el clip a reproducir para un evento, o null si es silencioso. */

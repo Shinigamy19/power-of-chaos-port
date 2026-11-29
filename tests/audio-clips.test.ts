@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { selectClip, clipDurationMs, AUDIO_CLIPS, windowOpened, rewardClip, type FxKind } from '../src/audio-clips';
+import { selectClip, clipDurationMs, AUDIO_CLIPS, windowOpened, rewardClip, shuffleCueOffsets, type FxKind } from '../src/audio-clips';
 import { FX_KINDS } from '../src/fx';
 
 describe('audio clip selection (pure, no playback)', () => {
@@ -17,9 +17,17 @@ describe('audio clip selection (pure, no playback)', () => {
     expect(selectClip('Flip')).toBe('card_open');
     // Flip (audio) y CardFlip (visual) se emiten juntos: card_open suena una vez.
     expect(selectClip('CardFlip')).toBeNull();
-    expect(selectClip('Shuffle')).toBe('card_move');
+    // El shuffle suena 4 veces por ticks propios (ver test de offsets abajo),
+    // no por el play() genérico de un solo cue.
+    expect(selectClip('Shuffle')).toBeNull();
     expect(selectClip('Battle')).toBe('attack');
     expect(selectClip('LpRoll')).toBe('damage');
+  });
+
+  it('schedules the four REA shuffle card_move cues (animations.md:339-345)', () => {
+    // Rest counter 64..256, +8/tick at 30Hz -> ticks 8/16/24/32 ->
+    // 264/528/792/1056ms; the shuffle lasts 40*33 = 1320ms.
+    expect(shuffleCueOffsets()).toEqual([264, 528, 792, 1056]);
   });
 
   it('uses chain clip for chained activations and the two fusion cues in order', () => {

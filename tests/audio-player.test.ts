@@ -54,7 +54,7 @@ describe('AudioPlayer (DOM-free with injected context)', () => {
     player.unlock();
     player.play('Set', 'yugi');
     await new Promise((r) => setTimeout(r, 0));
-    player.play('Shuffle', 'yugi'); // mismo clip card_move
+    player.play('Set', 'yugi'); // mismo clip card_move (Shuffle ya no suena aquí: 4 cues en main.ts)
     await new Promise((r) => setTimeout(r, 0));
     expect(player.playedCount).toBe(2);
     expect(ctx.buffers).toBe(1);

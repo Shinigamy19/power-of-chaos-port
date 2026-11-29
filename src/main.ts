@@ -5,7 +5,7 @@ import { createUI, render, handleClick, handleHover, handleKey, maybeAwardReward
 import { duelResult, applyAIAction, setAiLevelProvider, setAiHumanSeat } from './duel.js';
 import { loadOptions, gameKey } from './content.js';
 import { holdAfterFx, RIVAL_TURN_OPEN_MS, RIVAL_TURN_END_MS } from './rival-pacing.js';
-import { windowOpened } from './audio-clips.js';
+import { windowOpened, shuffleCueOffsets } from './audio-clips.js';
 
 export const SURFACE_WIDTH = 1280;
 export const SURFACE_HEIGHT = 720;
@@ -75,6 +75,12 @@ if (typeof document !== 'undefined') {
             for (const at of [0, 3160, 5080, 5720, 8360]) {
               const name = `exodia_${'abcde'[[0, 3160, 5080, 5720, 8360].indexOf(at)]}`;
               setTimeout(() => ui.audio.playClip(name, key), at);
+            }
+          } else if (ev.kind === 'Shuffle') {
+            // ShuffleFxPresenter (Android) suena card_move 4 veces (REA
+            // 0x43a5c0, animations.md:339-345); el web antes sonarba una.
+            for (const at of shuffleCueOffsets()) {
+              setTimeout(() => ui.audio.playClip('card_move', key), at);
             }
           } else if (ev.kind === 'CutIn' && ev.voice) ui.audio.playClip(ev.voice, key);
           else if (ev.silent !== true) ui.audio.play(ev.kind, key);
