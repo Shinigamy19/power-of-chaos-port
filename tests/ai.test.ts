@@ -464,6 +464,45 @@ describe('IA completa T28', () => {
     expect(d.log.some((l) => l.includes('activates'))).toBe(true);
   });
 
+  it('activates Spellbinding Circle when the attacker is the rival strongest (0x57f090 case 0x15c)', () => {
+    setAiLevelProvider(() => 5);
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Battle';
+    d.openingTurn = false;
+    d.turnPlayer = Game.Kaiba;
+    const p1 = d.players.get(Game.Yugi)!;
+    const p2 = d.players.get(Game.Kaiba)!;
+    p1.hand = [];
+    p1.field = [fieldCard(61, Game.Yugi)];
+    p1.st = [stSetCard(348, Game.Yugi)];
+    p2.hand = [];
+    p2.field = [fieldCard(77, Game.Kaiba)]; // atacante = el más fuerte rival
+    expect(attack(d, 77, 61)).toBe(true);
+    expect(d.window).toBeDefined();
+    applyAIAction(d, Game.Kaiba);
+    expect(d.window).toBeUndefined();
+    expect(p1.st.some((c) => c.id === 348 && c.faceUp)).toBe(true); // queda boca arriba
+  });
+
+  it('declines Spellbinding Circle when the attacker is not the rival strongest', () => {
+    setAiLevelProvider(() => 5);
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Battle';
+    d.openingTurn = false;
+    d.turnPlayer = Game.Kaiba;
+    const p1 = d.players.get(Game.Yugi)!;
+    const p2 = d.players.get(Game.Kaiba)!;
+    p1.hand = [];
+    p1.field = [fieldCard(61, Game.Yugi)];
+    p1.st = [stSetCard(348, Game.Yugi)];
+    p2.hand = [];
+    p2.field = [fieldCard(47, Game.Kaiba), fieldCard(77, Game.Kaiba)];
+    expect(attack(d, 47, 61)).toBe(true); // 1000 < rivalBest 1700
+    expect(d.window).toBeDefined();
+    applyAIAction(d, Game.Kaiba);
+    expect(p1.st.some((c) => c.id === 348)).toBe(true);
+  });
+
   it('activates Two-Pronged when the rival beats my best ATK/DEF (0x57f090 case 0x3ed)', () => {
     setAiLevelProvider(() => 5);
     const d = newDuel(Game.Yugi, Game.Kaiba);

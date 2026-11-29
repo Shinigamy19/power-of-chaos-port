@@ -4723,6 +4723,7 @@ const kGoblinsRemedy = 339;
 const kDianKeto = 341;
 const kChangeOfHeart = 1027;
 const kRingOfDestruction = 939;
+const kSpellbindingCircle = 348; // D13 attack-window gate (0x57f090 case 0x15c)
 const kMysticalSpaceTyphoon = 1079;
 const kForcefulSentry = 1077;
 const kMagicCylinder = 1214;
@@ -5349,6 +5350,16 @@ function aiRespondWindow(state: DuelState, owner: Game): void {
         const rival = opponentOf(state, owner);
         gate = rival !== undefined && rival.field.some(
           (c: CardInstance) => c.faceUp && atkOf(c) > ownBest);
+      } else if (id === kSpellbindingCircle) {
+        // D13: 0x57f090 case 0x15c. Fire when the attacker's ATK equals the
+        // rival side's strongest ATK (FUN_0057d6f0(0,-1,1,0)) or the AI
+        // already controls an active Spellbinding Circle (FUN_00542f30).
+        const rivalSide = opponentOf(state, owner);
+        const rivalBest = rivalSide?.field.reduce(
+          (best: number, c: CardInstance) => Math.max(best, atkOf(c)), 0) ?? 0;
+        const ownActive = p.st.some(
+          (c: CardInstance) => c.id === kSpellbindingCircle && c.faceUp);
+        gate = (attackerAtk > 0 && attackerAtk === rivalBest) || ownActive;
       } else if (id === kReinforcements || id === kCastleWalls) {
         // Solo si el objetivo ES nuestro y el +500 voltea la batalla
         // (lead en [0, 500)), ai.cpp:793-812.
