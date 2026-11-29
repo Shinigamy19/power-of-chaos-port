@@ -3842,7 +3842,10 @@ function resolveAttackDamage(
             : `${gameName(attackerPlayer)}'s ${attackerId} destroys ${targetId} (Defense).${targetWasFaceDown ? ' (flipped)' : ''}`,
         );
       } else if (aAtk < dDef && !attackerGone) {
-        // core duel.cpp:3716: sin daño si el flip ya sacó al atacante.
+        // DECODED from Yugi_Pc.exe FUN_0057e440 (0x57e4f8-0x57e4fc):
+        // DEF>ATK in Defence -> attacker pays DEF-ATK, no 0x808
+        // damage-to-defender flag. core duel.cpp:3716: no damage when the
+        // flip already removed the attacker.
         const damage = dDef - aAtk;
         loseBattleLife(state, p.game, damage);
         checkLifePoints(state, p.game); // duel.cpp:3342-3343
