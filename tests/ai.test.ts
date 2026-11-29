@@ -464,6 +464,47 @@ describe('IA completa T28', () => {
     expect(d.log.some((l) => l.includes('activates'))).toBe(true);
   });
 
+  it('activates Two-Pronged when the rival beats my best ATK/DEF (0x57f090 case 0x3ed)', () => {
+    setAiLevelProvider(() => 5);
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Battle';
+    d.openingTurn = false;
+    d.turnPlayer = Game.Kaiba;
+    const p1 = d.players.get(Game.Yugi)!;
+    const p2 = d.players.get(Game.Kaiba)!;
+    p1.hand = [];
+    p1.field = [fieldCard(61, Game.Yugi), fieldCard(63, Game.Yugi)];
+    p1.st = [stSetCard(1005, Game.Yugi)];
+    p2.hand = [];
+    p2.field = [fieldCard(77, Game.Kaiba)]; // 1700 > best own stat
+    expect(attack(d, 77, 61)).toBe(true);
+    expect(d.window).toBeDefined();
+    applyAIAction(d, Game.Kaiba);
+    expect(d.window).toBeUndefined();
+    expect(p1.grave).toContain(1005);
+    expect(p1.field.length).toBe(0); // dos propios sacrificados
+  });
+
+  it('declines Two-Pronged when no face-up rival monster beats my best stat', () => {
+    setAiLevelProvider(() => 5);
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Battle';
+    d.openingTurn = false;
+    d.turnPlayer = Game.Kaiba;
+    const p1 = d.players.get(Game.Yugi)!;
+    const p2 = d.players.get(Game.Kaiba)!;
+    p1.hand = [];
+    p1.field = [fieldCard(61, Game.Yugi), fieldCard(63, Game.Yugi)];
+    p1.st = [stSetCard(1005, Game.Yugi)];
+    p2.hand = [];
+    p2.field = [fieldCard(47, Game.Kaiba)]; // 1000 <= best own stat
+    expect(attack(d, 47, 61)).toBe(true);
+    expect(d.window).toBeDefined();
+    applyAIAction(d, Game.Kaiba);
+    expect(p1.st.some((c) => c.id === 1005)).toBe(true); // no activada
+    expect(p1.field.length).toBe(2);
+  });
+
   it('activates Reinforcements when +500 flips the battle, with choice = 1 + zone (ai.cpp:793-812)', () => {
     setAiLevelProvider(() => 5);
     const d = newDuel(Game.Yugi, Game.Kaiba);

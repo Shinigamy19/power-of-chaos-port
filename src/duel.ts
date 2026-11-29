@@ -5340,7 +5340,15 @@ function aiRespondWindow(state: DuelState, owner: Game): void {
         const ourStrongest = aiMaxFieldAtk(p);
         gate = ourStrongest > 0 && (ourStrongest <= kRingWeakOwnAtk || attackerAtk > ourStrongest);
       } else if (id === kTwoProngedAttack) {
-        gate = false; // cuesta monstruos propios: jamás (ai.cpp:791-792)
+        // D13 (0x57f090 case 0x3ed): own best is the max of ATK/DEF over
+        // our five monster zones; fire when a FACE-UP rival monster has
+        // ATK strictly above it. The engine requirement already demands
+        // two own monsters and one rival body.
+        const ownBest = p.field.reduce(
+          (best, c) => Math.max(best, atkOf(c), defOf(c)), 0);
+        const rival = opponentOf(state, owner);
+        gate = rival !== undefined && rival.field.some(
+          (c: CardInstance) => c.faceUp && atkOf(c) > ownBest);
       } else if (id === kReinforcements || id === kCastleWalls) {
         // Solo si el objetivo ES nuestro y el +500 voltea la batalla
         // (lead en [0, 500)), ai.cpp:793-812.
