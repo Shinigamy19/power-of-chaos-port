@@ -5653,3 +5653,138 @@ TEST(magic_arm_shield_does_nothing_when_only_the_attacker_is_face_up) {
         CHECK(duel.monster_slot(1, 1)->face_down);
     }
 }
+
+// ---------------------------------------------------------------------------
+// D11 / L81: Beast of Gilfer 1242 — DOCUMENTED APPROXIMATION. The original's
+// row 0x5ac6a0 / handler 0x560150 activates the card from its controller's
+// Graveyard and turns it into an equip on a face-up monster of either side.
+// The ports have no Graveyard-activation primitive, so the approximation
+// activates it from the HAND through activate_hand_spell and stores it in the
+// held_ list (Relinquished-style storage) with NO stat copy, NO damage
+// reflection and NO destruction redirection (all UNDECODED). A free S/T zone
+// is only a precondition: the port does not place the card in that zone. Card
+// text was NOT used as evidence.
+// ---------------------------------------------------------------------------
+constexpr std::uint16_t kBeastOfGilfer = 1242;
+
+static Duel gilfer_duel(std::vector<CardInstance> own, std::vector<CardInstance> rival) {
+    own.insert(own.end(), 40 - own.size(), spell(9990));
+    rival.insert(rival.end(), 40 - rival.size(), spell(9991));
+    return make_duel(std::move(own), std::move(rival), &test_table());
+}
+
+static bool gilfer_in_gy(const Duel &duel, int player) {
+    for (const auto &card : duel.player(player).graveyard) {
+        if (card.id == kBeastOfGilfer) return true;
+    }
+    return false;
+}
+
+TEST(gilfer_1242_is_an_ignition_hand_effect_that_becomes_a_held_equip) {
+    const CardEffect *effect = test_table().find(kBeastOfGilfer);
+    CHECK(effect != nullptr);
+    if (effect != nullptr) {
+        CHECK(effect->timing == EffectTiming::Ignition);
+        CHECK(!effect->ops.empty());
+        if (!effect->ops.empty()) {
+            CHECK(effect->ops.front().kind == OpKind::EquipSelfAsHeldMonster);
+        }
+    }
+    Duel duel = gilfer_duel({monster_with(kBeastOfGilfer, Attribute::Dark, 6, 3, 2200, 2500),
+                             vanilla(9900, 1500, 800)},
+                            {vanilla(9901, 2000, 900)});
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9901), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK(duel.can_activate_effect(0, kBeastOfGilfer));
+    const int rival_atk = duel.monster_slot(1, 0)->props.atk();
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kBeastOfGilfer)), ActionError::None);
+    CHECK(hand_index(duel, 0, kBeastOfGilfer) == static_cast<std::size_t>(-1));
+    CHECK(duel.held_monster(1, 0) != nullptr);  // strongest face-up (rival 2000) auto-picked
+    if (duel.held_monster(1, 0) != nullptr) {
+        CHECK_EQ(duel.held_monster(1, 0)->id, kBeastOfGilfer);
+    }
+    CHECK(duel.held_monster(0, 0) == nullptr);
+    CHECK(duel.monster_slot(1, 0).has_value());                     // the host is untouched
+    CHECK_EQ(duel.monster_slot(1, 0)->props.atk(), rival_atk);      // NO stat copy
+    CHECK(!gilfer_in_gy(duel, 0));                                  // held, not in the graveyard
+    for (int z = 0; z < 5; ++z) CHECK(!duel.player(0).spell_trap_zones[z].has_value());
+}
+
+TEST(gilfer_1242_needs_a_face_up_monster_and_a_free_spell_trap_zone) {
+    Duel none = gilfer_duel({monster_with(kBeastOfGilfer, Attribute::Dark, 6, 3, 2200, 2500)}, {});
+    CHECK_EQ(none.activate_hand_spell(hand_index(none, 0, kBeastOfGilfer)), ActionError::NoEffect);
+    CHECK(hand_index(none, 0, kBeastOfGilfer) != static_cast<std::size_t>(-1));
+    CHECK(none.player(0).graveyard.empty());
+
+    Duel down = gilfer_duel({monster_with(kBeastOfGilfer, Attribute::Dark, 6, 3, 2200, 2500)},
+                            {vanilla(9901, 2000, 900)});
+    CHECK_EQ(down.end_turn(), ActionError::None);
+    CHECK_EQ(down.set_monster(hand_index(down, 1, 9901), {}), ActionError::None);
+    CHECK_EQ(down.end_turn(), ActionError::None);
+    CHECK_EQ(down.activate_hand_spell(hand_index(down, 0, kBeastOfGilfer)), ActionError::NoEffect);
+    CHECK(hand_index(down, 0, kBeastOfGilfer) != static_cast<std::size_t>(-1));
+
+    Duel full = gilfer_duel({monster_with(kBeastOfGilfer, Attribute::Dark, 6, 3, 2200, 2500)},
+                            {vanilla(9901, 2000, 900)});
+    CHECK_EQ(full.end_turn(), ActionError::None);
+    CHECK_EQ(full.normal_summon(hand_index(full, 1, 9901), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(full.end_turn(), ActionError::None);
+    for (int z = 0; z < 5; ++z) full.set_spell_trap_face_up(0, z, spell(9990));
+    const std::size_t hand_before = full.player(0).hand.size();
+    CHECK_EQ(full.activate_hand_spell(hand_index(full, 0, kBeastOfGilfer)), ActionError::NoEffect);
+    CHECK_EQ(full.player(0).hand.size(), hand_before);  // nothing was spent
+    CHECK(full.player(0).graveyard.empty());
+}
+
+TEST(gilfer_1242_picks_its_own_monster_and_goes_to_the_activators_graveyard_when_the_host_leaves) {
+    Duel duel = gilfer_duel({monster_with(kBeastOfGilfer, Attribute::Dark, 6, 3, 2200, 2500),
+                             vanilla(9900, 2500, 800), spell(kDarkHole)},
+                            {vanilla(9901, 2000, 900)});
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9901), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kBeastOfGilfer)), ActionError::None);
+    CHECK(duel.held_monster(0, 0) != nullptr);  // own 2500 > rival 2000
+    CHECK(duel.held_monster(1, 0) == nullptr);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kDarkHole)), ActionError::None);
+    CHECK(duel.held_monster(0, 0) == nullptr);
+    CHECK(gilfer_in_gy(duel, 0));  // the activator's graveyard
+}
+
+TEST(gilfer_1242_holds_do_not_get_relinquisheds_guard_or_damage_reflection) {
+    Duel duel = gilfer_duel({monster_with(kBeastOfGilfer, Attribute::Dark, 6, 3, 2200, 2500),
+                             vanilla(9907, 3000, 1000)},
+                            {monster_with(730, Attribute::Dark, 1, 5, 0, 0)});
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // P1's turn: summon Relinquished
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 730), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // P0's turn 3
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kBeastOfGilfer)), ActionError::None);
+    CHECK(duel.held_monster(1, 0) != nullptr);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9907), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);  // 3000 into the copied-0 Relinquished
+    CHECK(!duel.monster_slot(1, 0).has_value());     // the HOST died, not the held card
+    CHECK(duel.monster_slot(0, 0).has_value());      // the attacker survives
+    CHECK_EQ(duel.player(0).life_points, 8000);      // NO reflection
+    CHECK_EQ(duel.player(1).life_points, 8000 - 3000);
+    CHECK(gilfer_in_gy(duel, 0));                    // the held card left with its host
+}
+
+// PRESERVE: the two shared paths touched by this slice (plain hand activation
+// and the held_ storage) keep their old behavior for the existing cards.
+TEST(gilfer_slice_preserves_the_hand_spell_and_relinquished_paths) {
+    Duel plain = gilfer_duel({spell(1010)}, {});
+    const std::size_t deck_before = plain.player(0).deck.size();
+    CHECK_EQ(plain.activate_hand_spell(hand_index(plain, 0, 1010)), ActionError::None);
+    CHECK_EQ(plain.player(0).deck.size(), deck_before - 2);
+
+    Duel rel = relinquished_duel({monster_with(730, Attribute::Dark, 1, 5, 0, 0)},
+                                 {vanilla(9901, 1800, 1000)});
+    equip_setup(rel);
+    CHECK_EQ(rel.activate_monster_effect(0, 1 + 0), ActionError::None);
+    CHECK_EQ(rel.monster_slot(0, 0)->props.atk(), 1800);  // still copies the held monster
+    CHECK(rel.held_monster(0, 0) != nullptr);
+}

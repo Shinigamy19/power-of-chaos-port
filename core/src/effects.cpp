@@ -146,6 +146,19 @@ EffectTable EffectTable::builtin() {
                             {{OpKind::EquipRivalMonster, 0, EffectTarget::Opponent}},
                             rival_monster});
     }
+    // D11 (L81): Beast of Gilfer 1242 — DOCUMENTED APPROXIMATION. The original
+    // activates the card from its controller's Graveyard; the ports have no
+    // Graveyard-activation primitive, so it activates from the HAND (Ignition)
+    // through the existing activate_hand_spell path. No stat copy, damage
+    // reflection or destruction redirection (all undecoded); see the op.
+    {
+        EffectRequirement gilfer_requirement;
+        gilfer_requirement.any_face_up_monsters = 1;
+        gilfer_requirement.own_free_spell_trap_zones = 1;
+        table.define(1242, {EffectTiming::Ignition,            // Beast of Gilfer
+                            {{OpKind::EquipSelfAsHeldMonster, 0, EffectTarget::Both}},
+                            gilfer_requirement});
+    }
     // The Standby Phase effect of the two spirits (their summon is in spirits.hpp).
     table.define(1517, {EffectTiming::OnOpponentStandby,       // Aqua Spirit
                         {{OpKind::ChangeRivalPosition, 0, EffectTarget::Opponent}}});

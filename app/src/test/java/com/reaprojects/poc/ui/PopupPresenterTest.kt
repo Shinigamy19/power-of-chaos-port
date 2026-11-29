@@ -19,6 +19,12 @@ import org.junit.Test
  */
 class PopupPresenterTest {
 
+    @Test
+    fun `hand monster 1242 offers Activar when the engine allows its ignition`() {
+        val items = PopupPresenter.forHandCard(gilfer, canAct(activateSpell = true))
+        assertTrue(items.any { it.id == PopupPresenter.ACTION_ACTIVATE && it.enabled })
+    }
+
     private val monster = CatalogCard(
         id = 42, name = "Summoned Skull", attribute = "Light", level = 6,
         typeCode = "Monster", subType = "Effect", atk = 2450, def = 2000,
@@ -30,6 +36,10 @@ class PopupPresenterTest {
     private val trap = CatalogCard(
         id = 11, name = "Hole Trap", attribute = "Trap", level = 0,
         typeCode = "Trap", subType = "Trap", atk = 0, def = 0,
+    )
+    private val gilfer = CatalogCard(
+        id = 1242, name = "Beast of Gilfer", attribute = "Dark", level = 6,
+        typeCode = "Monster", subType = "Effect", atk = 2200, def = 1500,
     )
 
     private fun canAct(

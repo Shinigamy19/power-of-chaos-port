@@ -298,7 +298,7 @@ bool Duel::relinquished_guard(int side, int zone) {
     const auto &source = players_[side].monster_zones[zone];
     if (!source.has_value() || source->face_down || source->id != 730) return false;
     for (auto it = held_.begin(); it != held_.end(); ++it) {
-        if (it->side != side || it->zone != zone) continue;
+        if (it->side != side || it->zone != zone || !it->relinquished_style) continue;
         players_[it->owner].graveyard.push_back(it->card);  // the equipped monster dies instead
         held_.erase(it);
         recompute_terrain();  // Relinquished is 0/0 again
@@ -366,6 +366,10 @@ void Duel::recompute_equips() {
     // Relinquished / Thousand-Eyes Restrict take the ATK/DEF of the monster they hold (0 when
     // it is face-down); their own printed 0/0 plus that bonus is exactly the copy.
     for (const HeldMonster &held : held_) {
+        // D11 (L81): card 1242 uses held_ only as storage; its stat copy is
+        // UNDECODED, so it must NOT give its host any ATK/DEF (Relinquished
+        // and Thousand-Eyes Restrict still do, relinquished_style = true).
+        if (!held.relinquished_style) continue;
         auto &source = players_[held.side].monster_zones[held.zone];
         if (!source.has_value() || source->face_down) continue;
         const int atk = held.card.face_down ? 0 : held.card.props.atk();
@@ -2145,6 +2149,43 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 sweep_circles();  // equips of the taken monster leave; stats are recomputed
                 break;
             }
+            case OpKind::EquipSelfAsHeldMonster: {
+                // D11 (L81) APPROXIMATION: the activated card itself is taken
+                // from the hand and stored on the strongest FACE-UP monster of
+                // EITHER field (own side first; strictly greater ATK wins, so
+                // the lowest zone breaks ties). The original lets the player
+                // choose; chooser internals 0x57a060/0x579890 are only partial.
+                // NO stat copy, NO damage reflection, NO destruction
+                // redirection (all undecoded): relinquished_style = false.
+                if (pending_held_card_.id == 0) break;  // defensive
+                int host_side = -1;
+                int host_zone = -1;
+                int best_atk = -1;
+                for (int side : {owner, 1 - owner}) {
+                    for (int z = 0; z < 5; ++z) {
+                        const auto &slot = players_[side].monster_zones[z];
+                        if (!slot.has_value() || slot->face_down) continue;
+                        const int atk = slot->props.atk();
+                        if (best_atk < 0 || atk > best_atk) {
+                            best_atk = atk;
+                            host_side = side;
+                            host_zone = z;
+                        }
+                    }
+                }
+                if (host_side < 0) break;  // the requirement normally prevents this
+                CardInstance held = pending_held_card_;
+                pending_held_card_ = CardInstance{};
+                clear_field_marks(held);
+                held.face_down = false;
+                held.original_owner = -1;
+                // The free S/T zone is a precondition only; the card lives in
+                // held_ and does not occupy a zone in this approximation.
+                held_.push_back({host_side, host_zone,
+                                 players_[host_side].monster_zones[host_zone]->id,
+                                 owner, held, false});
+                break;
+            }
             case OpKind::CoinEffect: {
                 auto &source = players_[owner].monster_zones[effect_zone_ < 0 ? 0 : effect_zone_];
                 if (effect_zone_ < 0 || !source.has_value() || source->effect_used_this_turn) break;
@@ -2651,6 +2692,34 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
         open_next_self_trigger();
         return ActionError::None;
     }
+    // D11 (L81): Beast of Gilfer 1242 is a MONSTER whose Ignition effect is
+    // activated from the HAND — the ports have no Graveyard-activation
+    // primitive (the original activates it from its controller's Graveyard).
+    // This reuses the existing hand "activate" action and its cost/requirement
+    // gates; it does NOT add a new UI action. The exact hand instance is saved
+    // because the engine has no runtime catalog lookup to rebuild its props.
+    const CardEffect *hand_effect = effects_ != nullptr ? effects_->find(card.id) : nullptr;
+    if (hand_effect != nullptr && hand_effect->timing == EffectTiming::Ignition &&
+        !hand_effect->ops.empty() &&
+        hand_effect->ops.front().kind == OpKind::EquipSelfAsHeldMonster) {
+        if (!requirement_met(current_, hand_effect->requirement)) return ActionError::NoEffect;
+        if (!pay_hand_play_cost(current_)) return ActionError::NoEffect;  // Chain Energy
+        pending_held_card_ = card;
+        state.hand.erase(state.hand.begin() + static_cast<long>(hand_index));
+        log_activation(current_, card.id, ActivationKind::Spell, -1);
+        effect_choice_ = 0;
+        effect_zone_ = -1;
+        choice_player_ = -1;
+        resolve_effect(current_, *hand_effect);
+        if (pending_held_card_.id != 0) {
+            // Defensive: no legal host survived the requirement check; the
+            // card is wasted exactly like a spell whose effect finds no target.
+            state.graveyard.push_back(pending_held_card_);
+            pending_held_card_ = CardInstance{};
+        }
+        open_next_self_trigger();
+        return ActionError::None;
+    }
     if (!card.props.is_spell()) return ActionError::InvalidCardType;
     // S23.1 (L188): the NON-activator may counter this SPELL activation with
     // Magic Jammer (1029) before it resolves. The port resolves synchronously
@@ -2972,6 +3041,25 @@ bool Duel::requirement_met(int player, const EffectRequirement &req) const {
             if (slot.has_value() && !slot->face_down) ++up;
         }
         if (up < req.opp_face_up_monsters) return false;
+    }
+    // D11 (L81), card 1242: filter 0x54fc80 needs a face-up monster on EITHER
+    // field and the handler needs a free own Spell/Trap zone (checked only —
+    // the approximation does not place the card in that zone).
+    if (req.any_face_up_monsters > 0) {
+        int up = 0;
+        for (int side = 0; side < 2; ++side) {
+            for (const auto &slot : players_[side].monster_zones) {
+                if (slot.has_value() && !slot->face_down) ++up;
+            }
+        }
+        if (up < req.any_face_up_monsters) return false;
+    }
+    if (req.own_free_spell_trap_zones > 0) {
+        int free = 0;
+        for (const auto &slot : players_[player].spell_trap_zones) {
+            if (!slot.has_value()) ++free;
+        }
+        if (free < req.own_free_spell_trap_zones) return false;
     }
     if (req.own_lp_min > 0 && players_[player].life_points < req.own_lp_min) return false;
     if (req.opp_face_down_cards > 0) {
@@ -3946,7 +4034,10 @@ void Duel::battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
         if (attacker_atk > target_atk) {
             // Relinquished holding a monster: that monster dies instead and the damage is also
             // inflicted on the attacker's controller (text; the exe routine was not read).
-            const bool reflects = held_of(target_player, opponent_zone) != nullptr &&
+            const HeldMonster *held = held_of(target_player, opponent_zone);
+            // D11 (L81): only a Relinquished-style hold reflects; a card 1242
+            // hold is storage only (its reflection clause is undecoded).
+            const bool reflects = held != nullptr && held->relinquished_style &&
                                   target_slot->id == 730;
             const bool slayed = is_slate_family(target_slot->id);
             if (!relinquished_guard(target_player, opponent_zone)) {

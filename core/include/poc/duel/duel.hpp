@@ -662,9 +662,19 @@ private:
         std::uint16_t source_id;  // the source card (a different card in the zone drops the hold)
         int owner;                // whose graveyard the held monster belongs to
         CardInstance card;
+        // True for Relinquished / Thousand-Eyes Restrict: stats are copied,
+        // destruction is redirected and damage is reflected. D11 card 1242
+        // uses the SAME held_ storage but NONE of those three undecoded
+        // mechanics, so its entry carries false (default keeps old callers).
+        bool relinquished_style{true};
     };
     std::vector<HeldMonster> held_;
     const HeldMonster *held_of(int side, int zone) const;
+    // D11 (L81): the hand card carried into resolve_effect by
+    // OpKind::EquipSelfAsHeldMonster. The engine has no runtime catalog lookup
+    // to rebuild its props, so the exact instance is saved before the hand
+    // slot is erased and consumed (id reset to 0) by the op.
+    CardInstance pending_held_card_{};
     // Relinquished: a battle that would destroy it destroys the equipped monster instead.
     bool relinquished_guard(int side, int zone);
     // A card leaving the field forgets its field-only marks.

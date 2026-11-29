@@ -54,6 +54,13 @@ object PopupPresenter {
                 PopupItem(ACTION_SUMMON, "Invocar", false),
                 PopupItem(ACTION_SET_MONSTER, "Set", false),
             )
+            // D11 (L82): Beast of Gilfer 1242 has an Ignition hand effect
+            // (approximation of the original's Graveyard activation).
+            isMonster(card) && card.id == 1242 -> listOf(
+                PopupItem(ACTION_ACTIVATE, "Activar", canAct.activateSpell),
+                PopupItem(ACTION_SUMMON, "Invocar", canAct.summon),
+                PopupItem(ACTION_SET_MONSTER, "Set", canAct.setMonster),
+            )
             isMonster(card) -> listOf(
                 PopupItem(ACTION_SUMMON, "Invocar", canAct.summon),
                 PopupItem(ACTION_SET_MONSTER, "Set", canAct.setMonster),

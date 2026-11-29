@@ -458,6 +458,22 @@ enum class OpKind : std::uint8_t {
     // exists. Change of Heart keeps TakeControlOfStrongestOpponentMonster
     // (which CAN take the attacker) unchanged. Appended to keep enum values.
     TakeControlOtherOpponentMonster,
+    // D11 (L81) — Beast of Gilfer 1242, an explicitly DOCUMENTED APPROXIMATION.
+    // The original's row 0x5ac6a0 -> handler state machine 0x560150 moves the
+    // CARD ITSELF from its controller's Graveyard into a free Spell/Trap zone
+    // as an equip on a face-up monster of EITHER side (filter 0x54fc80,
+    // actions 0x08/0xd3/0x77/0x84, bind via 0x54e730). Stat copy, damage
+    // reflection and destruction redirection are UNDECODED; the chooser
+    // internals (0x57a060/0x579890) are only partial. Card text is NOT used
+    // as evidence. The ports have no Graveyard-activation primitive, so this
+    // op activates from the HAND through activate_hand_spell. It stores the
+    // card in Duel::held_ (Relinquished-style storage) on the strongest face-up
+    // monster of either field (auto-pick, low zone wins ties; the original
+    // lets the player choose) with relinquished_style = false, so it does NO
+    // stat copy, NO damage reflection and NO destruction redirection. A free
+    // own S/T zone is a precondition only — the port does not occupy it.
+    // Appended to keep every existing enum value stable.
+    EquipSelfAsHeldMonster,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;
@@ -500,6 +516,12 @@ struct EffectRequirement {
     // 5 Spell/Trap, 1 Field) - non-zero zone id AND (flags & 2) == 0, i.e. not face-up.
     int own_lp_min{0};
     int opp_face_down_cards{0};
+    // D11 (L81), appended so every positional aggregate above stays valid.
+    // 1242's filter 0x54fc80 needs a face-up monster on EITHER field; the
+    // handler also needs a free own Spell/Trap zone (the port checks it but
+    // does not place the card there — see OpKind::EquipSelfAsHeldMonster).
+    int any_face_up_monsters{0};
+    int own_free_spell_trap_zones{0};
 };
 
 struct CardEffect {
