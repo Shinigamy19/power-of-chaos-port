@@ -4724,6 +4724,7 @@ const kDianKeto = 341;
 const kChangeOfHeart = 1027;
 const kRingOfDestruction = 939;
 const kSpellbindingCircle = 348; // D13 attack-window gate (0x57f090 case 0x15c)
+const kInitialLpGate = 8000; // D13 DAT_00a12698
 const kMysticalSpaceTyphoon = 1079;
 const kForcefulSentry = 1077;
 const kMagicCylinder = 1214;
@@ -5391,11 +5392,28 @@ function aiRespondWindow(state: DuelState, owner: Game): void {
           }
         }
       } else {
-        // Mirror Force (heurística por defecto, ai.cpp:842-854): algún
-        // atacante cara arriba en ATK con >= 1000.
-        gate = (attackerP?.field ?? []).some(
-          (c) => c.faceUp && c.position === 'attack' && atkOf(c) >= kMirrorForceMinAtk,
-        );
+        // D13: 0x57f090 case 0x420 (Mirror Force 1056 / Waboku 1055).
+        // Decoded inner OR over the ATTACKING side: its zone stat >= 8000,
+        // OR the other side has no monsters while this side has >= 2,
+        // OR this side's ATK sum >= 8000, OR (sum < 8000 and the rival's
+        // sum is not greater). No 1499 threshold — that is case 0x3c0.
+        if (w.player === undefined || attackerP === undefined) {
+          gate = false;
+        } else {
+          const side = w.player;
+          const other = opponentOf(state, side);
+          const striker = attackerP.field.find((c) => c.id === w.cardId);
+          const strikerAtk = striker ? atkOf(striker) : 0;
+          const selfSum = attackerP.field.reduce((s, c) => s + atkOf(c), 0);
+          const oppSum = other ? other.field.reduce((s, c) => s + atkOf(c), 0) : 0;
+          const selfCount = attackerP.field.length;
+          const oppCount = other?.field.length ?? 0;
+          gate = strikerAtk >= kInitialLpGate ||
+                 (oppCount === 0 && selfCount > 1) ||
+                 selfSum >= kInitialLpGate ||
+                 (selfSum < kInitialLpGate && oppSum <= selfSum);
+        }
+        void kMirrorForceMinAtk; // legacy heuristic retired here
       }
     }
     if (gate) {

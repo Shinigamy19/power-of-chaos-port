@@ -464,6 +464,47 @@ describe('IA completa T28', () => {
     expect(d.log.some((l) => l.includes('activates'))).toBe(true);
   });
 
+  it('activates Mirror Force when the attacker side has no monsters left after its own attack (0x57f090 case 0x420)', () => {
+    setAiLevelProvider(() => 5);
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Battle';
+    d.openingTurn = false;
+    d.turnPlayer = Game.Kaiba;
+    const p1 = d.players.get(Game.Yugi)!;
+    const p2 = d.players.get(Game.Kaiba)!;
+    p1.hand = [];
+    p1.field = [fieldCard(61, Game.Yugi)];
+    p1.st = [stSetCard(1056, Game.Yugi)];
+    p2.hand = [];
+    p2.field = [fieldCard(77, Game.Kaiba)];
+    expect(attack(d, 77, 61)).toBe(true);
+    expect(d.window).toBeDefined();
+    applyAIAction(d, Game.Kaiba);
+    expect(d.window).toBeUndefined();
+    expect(p1.grave).toContain(1056);
+  });
+
+  it('fires Mirror Force by the sum comparison even with two rival bodies', () => {
+    setAiLevelProvider(() => 5);
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Battle';
+    d.openingTurn = false;
+    d.turnPlayer = Game.Kaiba;
+    const p1 = d.players.get(Game.Yugi)!;
+    const p2 = d.players.get(Game.Kaiba)!;
+    p1.hand = [];
+    p1.field = [fieldCard(61, Game.Yugi)];
+    p1.st = [stSetCard(1056, Game.Yugi)];
+    p2.hand = [];
+    p2.field = [fieldCard(77, Game.Kaiba), fieldCard(47, Game.Kaiba)];
+    expect(attack(d, 77, 61)).toBe(true);
+    expect(d.window).toBeDefined();
+    applyAIAction(d, Game.Kaiba);
+    // sum_self (attacker side) 2700 < 8000, sum_opp 1300 <= sum_self →
+    // the decoded inner OR fires (0x57f090.c:206-209).
+    expect(p1.grave).toContain(1056);
+  });
+
   it('activates Spellbinding Circle when the attacker is the rival strongest (0x57f090 case 0x15c)', () => {
     setAiLevelProvider(() => 5);
     const d = newDuel(Game.Yugi, Game.Kaiba);
