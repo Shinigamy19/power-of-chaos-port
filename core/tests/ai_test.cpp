@@ -229,6 +229,43 @@ TEST(ai_activates_spells_in_original_priority_order) {
     CHECK(first_is_pot);
 }
 
+TEST(ai_dark_hole_state100_requires_no_exodia_piece_and_own_sangan_or_witch) {
+    // D13: 0x580940 case 100 — Dark Hole only when the AI holds no Exodia
+    // piece (ids 16..20) AND controls Sangan 47 or Witch 573 on its field.
+    // Positive: own Sangan, rival monster, no Exodia -> Dark Hole played.
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 39, 1400, 1000),
+                      {spell(kDarkHole), vanilla(47, 1200, 1000)}),  // Sangan en mano de P0
+            deck_with(uniform_deck(2, 40, 1000, 1000), {vanilla(9402, 1500, 1000)}));
+        DuelAI ai(0, AIConfig{5, 42});
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 47), Position::Attack, {}), ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);                 // P0 -> P1
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9402), Position::Attack, {}), ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);                 // P1 -> P0
+        CHECK_EQ(duel.current_player(), 0);
+        ai.run_turn(duel);
+        CHECK(graveyard_has(duel, 0, kDarkHole));
+        CHECK(!field_has(duel, 1, 9402));
+    }
+    // Negative: an Exodia piece in hand blocks Dark Hole.
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 39, 1400, 1000),
+                      {spell(kDarkHole), vanilla(47, 1200, 1000), vanilla(16, 900, 900)}),  // pieza Exodia
+            deck_with(uniform_deck(2, 40, 1000, 1000), {vanilla(9402, 1500, 1000)}));
+        DuelAI ai(0, AIConfig{5, 42});
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 47), Position::Attack, {}), ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9402), Position::Attack, {}), ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);
+        CHECK_EQ(duel.current_player(), 0);
+        ai.run_turn(duel);
+        CHECK(!graveyard_has(duel, 0, kDarkHole));  // sigue en mano
+        CHECK(field_has(duel, 1, 9402));
+    }
+}
+
 TEST(ai_level_gates_trap_setting) {
     // (b) level 2 sets Trap Hole; level 1 keeps it in hand.
     {

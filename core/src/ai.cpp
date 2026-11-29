@@ -382,9 +382,25 @@ int DuelAI::activate_spells(Duel &duel) {
                 case kRaigeki:
                     activate = bodies_opp >= 1;
                     break;
-                case kDarkHole:
-                    activate = bodies_opp >= 1 && bodies_opp >= bodies_mine;
+                case kDarkHole: {
+                    // D13: 0x580940 case 100. Dark Hole is played only when
+                    // the AI holds NO Exodia piece (FUN_0057dad0()==0, ids
+                    // 16..20 in hand) AND it controls Sangan 47 or Witch
+                    // 573 on the field (FUN_005430d0(1,id)>=1).
+                    bool exodia_in_hand = false;
+                    for (const auto &card : duel.player(seat_).hand) {
+                        if (card.id >= 16 && card.id <= 20) exodia_in_hand = true;
+                    }
+                    bool self_destroyer = false;
+                    for (int z = 0; z < 5; ++z) {
+                        const auto &slot = duel.monster_slot(seat_, z);
+                        if (slot.has_value() &&
+                            (slot->id == 47 || slot->id == 573)) self_destroyer = true;
+                    }
+                    activate = bodies_opp >= 1 && bodies_opp >= bodies_mine &&
+                               !exodia_in_hand && self_destroyer;
                     break;
+                }
                 case kMonsterReborn:
                     activate = graveyard_has_monster(duel, seat_) &&
                                has_free_monster_zone(duel, seat_);
