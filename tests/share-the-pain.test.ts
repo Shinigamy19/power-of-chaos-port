@@ -56,6 +56,21 @@ describe('card 1059 Comparta el dolor (both sides tribute one)', () => {
     expect(p2.field[0].id).toBe(9903);
   });
 
+  it('queues the OnDestroyedSelf search when the tributed monster is Witch 573 (tutorial 6 combo)', () => {
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Main1';
+    const p1 = d.players.get(Game.Yugi)!;
+    const p2 = d.players.get(Game.Kaiba)!;
+    p1.field.push(fieldCard(573, Game.Yugi)); // Witch of the Black Forest
+    p2.field.push(fieldCard(9902, Game.Kaiba));
+    p1.hand.push(handCard(1059, Game.Yugi));
+
+    expect(activateHandSpell(d, Game.Yugi, 1059, 2)).toBe(true);
+    expect(p1.grave).toContain(573);
+    // The witch's OnDestroyedSelf search is queued as a self-trigger window.
+    expect(d.selfTriggers?.some((t) => t.cardId === 573)).toBe(true);
+  });
+
   it('refuses when either side has no monster and spends nothing', () => {
     // Opponent empty.
     const noOpp = newDuel(Game.Yugi, Game.Kaiba);
