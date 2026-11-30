@@ -1,8 +1,11 @@
 """Decode the original's player-saved .ydr replays into a readable action timeline.
 
 Format (REA 2026-11-29, Yugi_Pc.exe):
-  0x00 magic 'YGR\0'; 0x04 version byte 1; 0x08 CRC (algorithm undecoded);
-  0x0c count 100; 0x10 per-file field; 0x18 deck1 (u16 count + 40 u16 ids);
+  0x00 magic 'YGR\0'; 0x04 version byte 1; 0x06 u16 class marker (0x1a or 0);
+  0x08 u32 marker: 0x3e87c6c6 in 10 saved replays, 0x6ad99eac in the 3
+       Conjuro/Exodia duels. NOT a content CRC - the value is identical across
+       files with different decks/lengths; its meaning is UNDECODED.
+  0x0c count (100 or 200); 0x10 per-file field; 0x18 deck1 (u16 count + 40 u16 ids);
   0x70 deck2 (u16 count + 40 u16 ids); then 8-byte records:
   (u16 action_code, u16 card_ref_or_0, u16 param, u16 extra).
 
