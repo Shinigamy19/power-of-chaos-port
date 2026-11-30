@@ -3647,7 +3647,10 @@ export function cardActions(duel: DuelState | null, human: Game | null, ctx: Car
     // en Batalla manda la selección de atacante de siempre).
     if (changePosAllowedNow(card)) {
       // Monstruo boca abajo con Flip effect y targets elegibles (filtros +8):
-      // una fila por target, para que el jugador elija al voltear.
+      // una fila por target, para que el jugador elija al voltear. Card 170
+      // "Ojo grande" (L52) reutiliza ESTA misma ruta: targetChoices devuelve
+      // 1..min(5, mazo) con etiquetas anónimas y `changePosAt` llega a
+      // changeBattlePosition(..., choice). Sin UI nueva.
       const flipTargets = !card.faceUp ? targetChoices(duel, human, card.id) : [];
       if (flipTargets.length > 0) {
         for (const t of flipTargets) {

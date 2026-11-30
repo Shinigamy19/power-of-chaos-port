@@ -8,6 +8,10 @@ export const DIALOG = {
   secondOwn: 'Designa al segundo de tus monstruos.',
   rivalToDestroy: 'Designa al monstruo del adversario que deseas destruir.',
   designateTarget: 'Designa la carta que deseas como objetivo.',
+  // Verbatim del exe dlg_textspa id 0x8a (RE 2026-11-30, mensaje encolado por
+  // FUN_0055c080 -> FUN_0054e850 con OR EAX,0x8a). `%s` se sustituye por el
+  // nombre de la carta de equipo, igual que en el original.
+  equipMoveTarget: "Designa a un monstruo para cambiar lugares como objetivo para '%s'.",
   designateToDestroy: 'Designa al monstruo que deseas destruir.',
   // Verbatim de 12-44-46, incluye el typo "realizado" del original.
   summonTrapPrompt: '¡Tu adversario realizado una Llamada a un monstruo con éxito! ¿Deseas activar una carta de Juego Rápido, Mágica o de Trampa?',

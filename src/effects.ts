@@ -129,6 +129,13 @@ export const OpKind = {
    *  EffectTarget::Both sólo nombra el pool de lados; el op lee el huésped
    *  elegido del `choice` de activateHandSpell. */
   MoveEquipToMonster: 'MoveEquipToMonster',
+  /** Carta 170 "Ojo grande" (tutorial 2 de Kaiba, log L52). Handler 0x555d30:
+   *  muestra las <=5 cartas superiores del mazo y coloca la elegida ARRIBA.
+   *  `choice` = 1 + índice entre esas 5 (en el mazo web la cima es el FINAL,
+   *  ver drawCards); 0 = no-op (la primera ya está arriba). Fuera de rango =
+   *  no-op. El disparo del flip no se localizó (incertidumbre documentada).
+   */
+  PutDeckCardOnTop: 'PutDeckCardOnTop',
 } as const;
 export type OpKind = (typeof OpKind)[keyof typeof OpKind];
 
@@ -550,6 +557,14 @@ export class EffectTable {
       ops: [op(OpKind.MoveEquipToMonster, 0, EffectTarget.Both)],
       requirement: { ownEquipWithAltHost: 1 },
     }); // Sastre del inconstante
+    // Carta 170 "Ojo grande" (tutorial 2 de Kaiba, log L52). Fila 0x5aab88 ->
+    // handler 0x555d30: máquina de estados de FLIP que muestra las <=5 cartas
+    // superiores del mazo y pone la elegida arriba. Sin precondición: un mazo
+    // corto sólo ofrece menos opciones y el op valida el índice.
+    table.define(170, {
+      timing: EffectTiming.OnFlipSelf,
+      ops: [op(OpKind.PutDeckCardOnTop, 0, EffectTarget.Self)],
+    }); // Ojo grande
     return table;
   }
 }

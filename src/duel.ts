@@ -11,6 +11,7 @@ import { actionLine, fusionLine } from './replay.js';
 import { setFxStarRadius } from './set-fx.js';
 import { DESTINY_BOARD_ID, hasDestinyWin, isDestinyId, nextSpiritMessage } from './destiny-board.js';
 import { revealMessage } from './reveal.js';
+import { DIALOG } from './dialog-text.js';
 
 // T37: las tablas de terreno se portan desde terrain.cpp en su propio
 // archivo, pero el test las importa desde acá (el contrato público del motor).
@@ -1023,13 +1024,17 @@ export function targetChoices(state: DuelState, owner: Game, cardId: number): Ta
       // Carta 1074: el elegidor es el MISMO hand-targets que los equips;
       // equipTargets(state, owner, 1074) ya excluye el huésped actual.
       case OpKind.MoveEquipToMonster: {
+        // D13 (L54): verbatim EXE dlg_textspa id 0x8a, message enqueued by
+        // FUN_0055c080 -> FUN_0054e850 (OR EAX,0x8a). `%s` is the equip name.
+        const move = findEquipToMove(state, owner);
+        const equipName = move ? getCardName(move.card.id) : getCardName(1074);
         for (const code of equipTargets(state, owner, cardId)) {
-          const rel = Math.floor((code - 1) / 5);
           const zone = (code - 1) % 5;
-          const side = rel === 0 ? owner : otherGame(state, owner);
-          const p = playerOf(state, side);
-          const name = p?.field[zone] ? getCardName(p.field[zone].id) : `#${code}`;
-          out.push({ choice: code, label: `Mover a ${rel === 0 ? 'Propia' : 'Rival'}: ${name} (zona ${zone + 1})` });
+          out.push({
+            choice: code,
+            label: DIALOG.equipMoveTarget.replace('%s', equipName)
+              + ` [${zone + 1}]`,
+          });
         }
         break;
       }
@@ -1040,6 +1045,16 @@ export function targetChoices(state: DuelState, owner: Game, cardId: number): Ta
         const p = playerOf(state, owner)!;
         for (let z = 0; z < p.field.length; z++) {
           out.push({ choice: 1 + (1 << z), label: `Propia: ${getCardName(p.field[z].id)} (zona ${z + 1})` });
+        }
+        break;
+      }
+      case OpKind.PutDeckCardOnTop: {
+        // Card 170 (L52): reuse the small anonymous chooser. The deck cards are
+        // face-down to the player, so labels name POSITIONS from the top, never
+        // card ids/names. choice = 1 + index (0 = top = web deck's last slot).
+        const p = playerOf(state, owner)!;
+        for (let i = 0; i < Math.min(5, p.deck.length); i++) {
+          out.push({ choice: 1 + i, label: `Carta superior ${i + 1}` });
         }
         break;
       }
@@ -1580,6 +1595,23 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
           if (a > bestAtk) { bestAtk = a; oppZone = z; }
         }
         if (oppP.field.length > 0) destroyMonster(state, oppGame, oppZone);
+        break;
+      }
+      case OpKind.PutDeckCardOnTop: {
+        // Card 170 (L52): move one of the controller's top <=5 deck cards to
+        // the TOP. Web deck top = END of the array (drawCards uses pop), so
+        // choice = 1 + index counts from p.deck[length-1]. Choice 0 is a no-op
+        // (the first card is already on top); an out-of-range index is a no-op.
+        // Nothing else changes and the draw order of the rest is preserved.
+        if (choice !== 0) {
+          const p = playerOf(state, owner)!;
+          const index = choiceCode;
+          const limit = Math.min(5, p.deck.length);
+          if (index >= 0 && index < limit) {
+            const id = p.deck.splice(p.deck.length - 1 - index, 1)[0];
+            p.deck.push(id); // cima = final del array web
+          }
+        }
         break;
       }
       case OpKind.DealDamageHalfOfferedAtk: {
@@ -3955,6 +3987,11 @@ function resolveAttackDamage(
           // hand; open only when both hands hold a card (core's op gate).
           const victim = playerOf(state, otherGame(state, opp.game));
           needsChoice = !!opp && opp.hand.length > 0 && !!victim && victim.hand.length > 0;
+        } else if (op?.kind === OpKind.PutDeckCardOnTop) {
+          // Card 170 (L52): pick one of the flipped controller's top <=5 deck
+          // cards (choice = 1 + index). Open the window only with a non-empty
+          // deck, mirroring the core's flip_needs_choice gate.
+          needsChoice = opp.deck.length > 0;
         } else if (op) {
           needsChoice = op.kind === OpKind.DestroyStrongestOpponentMonster ||
             op.kind === OpKind.ReturnStrongestOpponentToHand ||
@@ -4154,11 +4191,17 @@ export function chooseFlipTarget(state: DuelState, choice: number): boolean {
   if (!fx || fx.timing !== EffectTiming.OnFlipSelf) return false;
   const code = choice === 0 ? -1 : choice - 1;
   const handPick = fx.ops.length === 1 && fx.ops[0].kind === OpKind.DiscardEachOtherHand;
+  const deckPick = fx.ops.length === 1 && fx.ops[0].kind === OpKind.PutDeckCardOnTop;
   if (choice !== 0 && handPick) {
     // El dueño del flip elige de la mano contraria; un índice fuera de rango
     // NO consume la ventana (igual que el core).
     const victim = playerOf(state, otherGame(state, owner));
     if (!victim || code < 0 || code >= victim.hand.length) return false;
+  } else if (choice !== 0 && deckPick) {
+    // Card 170 (L52): choice = 1 + index among the top <=5 deck cards, not a
+    // monster-zone code. An out-of-range pick keeps the window open (core).
+    const p = playerOf(state, owner);
+    if (!p || code < 0 || code >= Math.min(5, p.deck.length)) return false;
   } else if (choice !== 0) {
     const side = code >= 5 ? otherGame(state, owner) : owner;
     const zone = code % 5;
