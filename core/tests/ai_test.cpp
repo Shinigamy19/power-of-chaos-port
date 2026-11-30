@@ -2349,7 +2349,10 @@ TEST(ai_without_a_beat_sink_plays_the_same_turn) {
 TEST(ai_respond_window_counters_a_spell_with_magic_jammer) {
     Duel duel = make_duel(
         deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kPotOfGreed)}),
-        deck_with(uniform_deck(2, 39, 1000, 1000), {spell(kMagicJammer)}));
+        deck_with(uniform_deck(2, 39, 1000, 1000), {trap(kMagicJammer)}));
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 -> P1
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kMagicJammer)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 -> P0
     CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kPotOfGreed)),
              ActionError::None);
     CHECK(duel.trigger_window_open());
@@ -2360,14 +2363,14 @@ TEST(ai_respond_window_counters_a_spell_with_magic_jammer) {
     CHECK(!duel.trigger_window_open());  // answered in one call
     // The Pot was negated: to the graveyard with NO draws (deck untouched).
     CHECK(graveyard_has(duel, 0, kPotOfGreed));
-    CHECK_EQ(duel.player(0).deck.size(), 35u);
+    CHECK_EQ(duel.player(0).deck.size(), 34u);  // 35 - 1 (T3 draw), Pot negated
     // The AI paid Jammer's cost: the counter left its hand and ONE card was
     // discarded. The discard pick is random (S23.4), so it may legally BE
     // the Jammer itself - pin the observable effect: every card left the
     // hand, the counter is in the graveyard, and exactly one discard cost
     // was paid (hand + GY still account for the whole opening hand).
     CHECK(graveyard_has(duel, 1, kMagicJammer));
-    CHECK_EQ(duel.player(1).hand.size() + duel.player(1).graveyard.size(), 5u);
+    CHECK_EQ(duel.player(1).hand.size() + duel.player(1).graveyard.size(), 6u);  // 4 + 2 (Jammer + discard)
     CHECK(duel.player(1).hand.size() == 3u || duel.player(1).hand.size() == 4u);
 }
 

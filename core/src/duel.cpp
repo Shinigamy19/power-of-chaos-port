@@ -3518,13 +3518,12 @@ bool Duel::open_response_window(ResponsePending::Source source, int activator,
     const int responder = 1 - activator;  // the original: the responder is
                                           // ALWAYS the non-activator
     const PlayerState &other = players_[responder];
-    // S23.1: the counter must sit in the responder's HAND ("sostiene en la
-    // mano") and carry its builtin ResponseWindow row - a vanilla duel with
-    // no table never opens a window.
+    // REA 2026-11-30 (L64): counter scanned in SET S/T zones.
     const std::uint16_t wanted = pending_is_spell ? kMagicJammer : kSevenTools;
     bool holds = false;
-    for (const CardInstance &card : other.hand) {
-        if (card.id == wanted) {
+    for (const auto &slot : other.spell_trap_zones) {
+        if (slot.has_value() && slot->id == wanted && slot->face_down &&
+            !slot->set_this_turn) {
             holds = true;
             break;
         }
@@ -3574,8 +3573,12 @@ std::vector<int> Duel::pending_response_cards() const {
     const std::uint16_t wanted =
         response_pending_.pending_is_spell ? kMagicJammer : kSevenTools;
     const PlayerState &state = players_[window_.owner];
-    for (std::size_t i = 0; i < state.hand.size(); ++i) {
-        if (state.hand[i].id == wanted) out.push_back(static_cast<int>(i));
+    for (std::size_t i = 0; i < state.spell_trap_zones.size(); ++i) {
+        const auto &slot = state.spell_trap_zones[i];
+        if (slot.has_value() && slot->id == wanted && slot->face_down &&
+            !slot->set_this_turn) {
+            out.push_back(static_cast<int>(i));
+        }
     }
     return out;
 }
@@ -3610,14 +3613,16 @@ ActionError Duel::activate_response(std::size_t counter_index, int discard_index
     if (!response_pending_.active) return ActionError::NoEffect;  // defensive
     const int responder = window_.owner;
     PlayerState &other = players_[responder];
-    if (counter_index >= other.hand.size()) return ActionError::HandIndexOutOfRange;
-    const std::uint16_t counter_id = other.hand[counter_index].id;
+    if (counter_index >= other.spell_trap_zones.size()) return ActionError::InvalidTarget;
+    auto &counter_slot = other.spell_trap_zones[counter_index];
+    if (!counter_slot.has_value()) return ActionError::InvalidTarget;
+    const std::uint16_t counter_id = counter_slot->id;
     const bool vs_spell = response_pending_.pending_is_spell;
     const std::uint16_t wanted = vs_spell ? kMagicJammer : kSevenTools;
     const CardEffect *effect = effects_ != nullptr ? effects_->find(counter_id) : nullptr;
-    if (counter_id != wanted || effect == nullptr ||
-        effect->timing != EffectTiming::ResponseWindow) {
-        return ActionError::NoEffect;  // that card cannot answer this pending
+    if (counter_id != wanted || !counter_slot->face_down || counter_slot->set_this_turn ||
+        effect == nullptr || effect->timing != EffectTiming::ResponseWindow) {
+        return ActionError::NoEffect;  // that set card cannot answer this pending
     }
     // Re-check the opening preconditions (every mutating action was refused
     // while the window waited, so the state is frozen - defensive only).
@@ -3649,32 +3654,19 @@ ActionError Duel::activate_response(std::size_t counter_index, int discard_index
             std::uniform_int_distribution<std::size_t> pick(0, other.hand.size() - 1);
             discard = pick(rng_);
         }
-        if (discard == counter_index) {
-            // The Jammer pays with itself: one move satisfies cost + activation.
-            other.graveyard.push_back(other.hand[discard]);
-            other.hand.erase(other.hand.begin() + static_cast<long>(discard));
-        } else {
-            // The cost card reaches the graveyard first (0xf0a1 precedes the
-            // negation effects 0xb0/0xb1); erase the LATER index first so the
-            // earlier one stays valid.
-            other.graveyard.push_back(other.hand[discard]);
-            other.graveyard.push_back(other.hand[counter_index]);
-            if (discard > counter_index) {
-                other.hand.erase(other.hand.begin() + static_cast<long>(discard));
-                other.hand.erase(other.hand.begin() + static_cast<long>(counter_index));
-            } else {
-                other.hand.erase(other.hand.begin() + static_cast<long>(counter_index));
-                other.hand.erase(other.hand.begin() + static_cast<long>(discard));
-            }
-        }
+        // The cost card reaches the graveyard first (0xf0a1 precedes the
+        // negation effects 0xb0/0xb1). The counter itself is on the FIELD.
+        other.graveyard.push_back(other.hand[discard]);
+        other.hand.erase(other.hand.begin() + static_cast<long>(discard));
         thorn_discard(responder, 1);  // a discard costs the same as every other one
     } else {
         // Seven Tools pays 1000 LP through the table's PayLife op (effect
         // 0x43); the LP precondition proved the responder can pay.
         resolve_effect(responder, *effect);
-        other.graveyard.push_back(other.hand[counter_index]);
-        other.hand.erase(other.hand.begin() + static_cast<long>(counter_index));
     }
+    // The counter is spent from its SET zone (L64).
+    other.graveyard.push_back(*counter_slot);
+    counter_slot.reset();
     // --- S23.2: the pending activation is NEGATED - its effect never
     // resolves and its card ends in the graveyard (spell sent / trap
     // destroyed). The pending activation IS logged: it happened (the

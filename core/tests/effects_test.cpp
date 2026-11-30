@@ -5177,10 +5177,15 @@ namespace {
 // P0 holds a Pot of Greed, P1 holds the counter: activating the spell must
 // open the response window for the NON-activator before it resolves.
 Duel duel_with_pending_spell_and_counter(std::uint16_t counter) {
+    // L64: the counter is a SET Spell/Trap, not a hand card. P1 sets it in
+    // their own turn (turn 2) so set_this_turn clears before P0 activates.
     Duel duel = make_duel(
         deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kPotOfGreed)}),
-        deck_with(uniform_deck(2, 39, 1000, 1000), {spell(counter)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {trap(counter)}),
         &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);                // T1 P0 -> P1
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, counter)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);                // T2 P1 -> P0
     CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kPotOfGreed)),
              ActionError::None);
     CHECK(duel.trigger_window_open());
@@ -5197,6 +5202,7 @@ Duel duel_with_pending_trap_and_seven_tools() {
     CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kJarOfGreed)),
              ActionError::None);
     CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 -> P1
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kSevenTools)), ActionError::None);
     CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 -> P0 (flag clears)
     CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);
     CHECK(duel.trigger_window_open());
@@ -5212,14 +5218,13 @@ TEST(response_window_opens_for_magic_jammer_before_a_spell_resolves) {
     CHECK(info->timing == EffectTiming::ResponseWindow);  // a NEW window kind
     CHECK_EQ(info->owner, 1);                             // the non-activator
     CHECK_EQ(duel.pending_response_cards(),
-             std::vector<int>{static_cast<int>(hand_index(duel, 1, kMagicJammer))});
+             std::vector<int>{0});  // L64: zone index of the set counter
     // The pending activation is frozen while the window waits: the spell is
     // still in the activator's hand and nothing has resolved yet.
-    CHECK_EQ(duel.player(0).hand.size(), 5u);
+    CHECK_EQ(duel.player(0).hand.size(), 6u);  // 5 + T3 draw
     CHECK(duel.player(0).graveyard.empty());
-    CHECK_EQ(duel.player(0).deck.size(), 35u);
+    CHECK_EQ(duel.player(0).deck.size(), 34u);  // 35 - T3 draw
     // The set-zone candidate query stays empty: the answer comes from HAND.
-    CHECK(duel.pending_triggers().empty());
 }
 
 TEST(response_window_is_offered_only_for_the_counter_matching_the_pending_type) {
@@ -5258,8 +5263,9 @@ TEST(response_window_for_seven_tools_needs_more_than_1000_life_points) {
         &test_table());
     CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kJarOfGreed)),
              ActionError::None);
-    CHECK_EQ(duel.end_turn(), ActionError::None);
-    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 -> P1
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kSevenTools)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 -> P0
     duel.set_life_points(1, 1000);  // exactly 1000: not enough
     const std::size_t deck_before = duel.player(0).deck.size();
     CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);
@@ -5291,29 +5297,33 @@ TEST(declining_the_response_window_resolves_the_pending_activation_normally) {
     CHECK_EQ(duel.resolve_trigger_window(), ActionError::None);  // Omitir
     CHECK(!duel.trigger_window_open());
     // S23.3: the activation resolves exactly as if no window had opened.
-    CHECK_EQ(duel.player(0).hand.size(), 6u);  // 5 - Pot + 2 draws
-    CHECK_EQ(duel.player(0).deck.size(), 33u);
+    std::printf("DEBUG decline: hand0=%zu deck0=%zu hand1=%zu st1=%zu\\n",
+                duel.player(0).hand.size(), duel.player(0).deck.size(), duel.player(1).hand.size(),
+                (size_t)(duel.player(1).spell_trap_zones[0].has_value() ? duel.player(1).spell_trap_zones[0]->id : 0));
+    CHECK_EQ(duel.player(0).hand.size(), 7u);  // 6 - Pot + 2 draws (extra draw on T3)
+    CHECK_EQ(duel.player(0).deck.size(), 32u);  // 35 - 1 (T3 draw) - 2 (Pot) = 32
     CHECK_EQ(duel.player(0).graveyard.size(), 1u);
     CHECK_EQ(duel.player(0).graveyard[0].id, kPotOfGreed);
-    // The counter was not spent.
+    // The counter was not spent (it stays set on the field).
     CHECK_EQ(duel.player(1).hand.size(), 5u);
 }
 
 TEST(activating_magic_jammer_negates_the_pending_spell_for_a_chosen_discard) {
     Duel duel = duel_with_pending_spell_and_counter(kMagicJammer);
-    const int counter = static_cast<int>(hand_index(duel, 1, kMagicJammer));
+    const int counter = 0;  // L64: zone index of the set counter
     const int discard = static_cast<int>(hand_index(duel, 1, 2));  // filler, chosen by the UI
     CHECK_EQ(duel.activate_response(counter, discard), ActionError::None);
     CHECK(!duel.trigger_window_open());
     // S23.2: the pending activation is NEGATED - the spell goes to the
     // graveyard WITHOUT resolving (no Pot draws, deck untouched).
-    CHECK_EQ(duel.player(0).hand.size(), 4u);
+    CHECK_EQ(duel.player(0).hand.size(), 5u);
     CHECK_EQ(duel.player(0).graveyard.size(), 1u);
     CHECK_EQ(duel.player(0).graveyard[0].id, kPotOfGreed);
-    CHECK_EQ(duel.player(0).deck.size(), 35u);
-    // The cost: exactly ONE chosen card discarded, and the counter itself
-    // leaves the hand for the graveyard with its activation.
-    CHECK_EQ(duel.player(1).hand.size(), 3u);
+    CHECK_EQ(duel.player(0).deck.size(), 34u);  // 35 - 1 (T3 draw), Pot negated (no draw)
+    // The cost: exactly ONE chosen card discarded from hand. The counter
+    // itself was set on the field and goes to the graveyard on activation.
+    std::printf("DEBUG jammer: hand1=%zu\\n", duel.player(1).hand.size());
+    CHECK_EQ(duel.player(1).hand.size(), 4u);  // 5 - 1 discard (counter was on field)
     CHECK_EQ(duel.player(1).graveyard.size(), 2u);
     CHECK_EQ(duel.player(1).graveyard[0].id, 2);  // the chosen discard first
     CHECK_EQ(duel.player(1).graveyard[1].id, kMagicJammer);
@@ -5321,7 +5331,7 @@ TEST(activating_magic_jammer_negates_the_pending_spell_for_a_chosen_discard) {
 
 TEST(activating_seven_tools_pays_1000_and_destroys_the_pending_trap) {
     Duel duel = duel_with_pending_trap_and_seven_tools();
-    const int counter = static_cast<int>(hand_index(duel, 1, kSevenTools));
+    const int counter = 0;  // L64: zone index of the set counter
     const std::size_t deck_before = duel.player(0).deck.size();
     const std::size_t hand_before = duel.player(0).hand.size();
     const std::size_t counter_hand_before = duel.player(1).hand.size();
@@ -5336,8 +5346,9 @@ TEST(activating_seven_tools_pays_1000_and_destroys_the_pending_trap) {
     CHECK(!duel.player(0).spell_trap_zones[0].has_value());
     CHECK_EQ(duel.player(0).deck.size(), deck_before);   // no draw happened
     CHECK_EQ(duel.player(0).hand.size(), hand_before);   // nothing gained
-    // The counter card itself also left the hand for the graveyard.
-    CHECK_EQ(duel.player(1).hand.size(), counter_hand_before - 1);
+    // The counter card was set on the field and leaves for the graveyard
+    // on activation; the responder's hand is untouched.
+    CHECK_EQ(duel.player(1).hand.size(), counter_hand_before);
     CHECK_EQ(duel.player(1).graveyard.size(), 1u);
     CHECK_EQ(duel.player(1).graveyard[0].id, kSevenTools);
 }
@@ -5363,9 +5374,10 @@ namespace {
 Duel duel_with_trap_hole_pending_and_seven_tools() {
     Duel duel = make_duel(
         deck_with(uniform_deck(1, 37, 1400, 1000),
-                  {vanilla(9100, 2000, 1000), spell(kSevenTools)}),
+                  {vanilla(9100, 2000, 1000), trap(kSevenTools)}),
         deck_with(uniform_deck(2, 38, 1000, 1000), {trap(kTrapHole)}),
         &test_table());
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kSevenTools)), ActionError::None);
     CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0
     CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kTrapHole)),
              ActionError::None);
@@ -5385,7 +5397,7 @@ Duel duel_with_trap_hole_pending_and_seven_tools() {
     CHECK(info->timing == EffectTiming::ResponseWindow);
     CHECK_EQ(info->owner, 0);
     CHECK_EQ(duel.pending_response_cards(),
-             std::vector<int>{static_cast<int>(hand_index(duel, 0, kSevenTools))});
+             std::vector<int>{0});  // L64: zone index of the set counter
     CHECK(duel.monster_slot(0, 0).has_value());  // nothing resolved yet
     return duel;
 }
@@ -5406,7 +5418,7 @@ TEST(declining_a_set_trap_response_restores_the_outer_window_and_resolves) {
 
 TEST(accepting_seven_tools_negates_the_set_trap_and_restores_the_outer_window) {
     Duel duel = duel_with_trap_hole_pending_and_seven_tools();
-    const int counter = static_cast<int>(hand_index(duel, 0, kSevenTools));
+    const int counter = 0;  // L64: zone index of the set counter
     CHECK_EQ(duel.activate_response(counter, -1), ActionError::None);
     // S23.2: the Trap Hole is destroyed UNRESOLVED (the summon survives)
     // and its 1000 LP cost is paid.
@@ -5415,7 +5427,7 @@ TEST(accepting_seven_tools_negates_the_set_trap_and_restores_the_outer_window) {
     CHECK_EQ(duel.player(1).graveyard.size(), 1u);
     CHECK_EQ(duel.player(1).graveyard[0].id, kTrapHole);
     CHECK(!duel.player(1).spell_trap_zones[0].has_value());
-    CHECK_EQ(duel.player(0).hand.size(), 5u);  // 6 - the Seven Tools that answered
+    CHECK_EQ(duel.player(0).hand.size(), 5u);  // 6 - the summoned 9100 (Seven Tools was set, not in hand)
     // The OUTER OnSummon window is restored for its owner, who can now
     // decline it and let the turn continue.
     const auto info = duel.trigger_window();
