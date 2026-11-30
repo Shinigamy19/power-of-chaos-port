@@ -17,6 +17,8 @@ export const DIALOG = {
   // Verbatim EXE dlg_textspa ids 0x9 / 0x1d: optional LP-payment prompts.
   payLpLookAtHand: '¿Deseas pagar @3500LP@ para ver la mano de tu adversario?',
   payLpGeneric: '¿Deseas pagar @32000LP@0?',
+  // Verbatim EXE dlg_textspa id 0x18: revive-from-graveyard cost prompt.
+  reviveFromGraveLp: '@2%s@0 ha sido enviado al Cementerio. ¿Deseas pagar @2500LP@0 para regresarlo a tu Baraja?',
   rivalToDestroy: 'Designa al monstruo del adversario que deseas destruir.',
   designateTarget: 'Designa la carta que deseas como objetivo.',
   // Verbatim del exe dlg_textspa id 0x8a (RE 2026-11-30, mensaje encolado por
