@@ -93,6 +93,27 @@ describe('parity duel (duel_test.cpp)', () => {
     expect(p1.lp).toBe(8000);
   });
 
+  // Yugi tutorial 2 (dlg_textspa id 0x108d, odd/tasks/battle-phase-parity.md
+  // L43) and EXE FUN_0057e440 (L37): ATK 1550 into a face-up DEF 2000 monster
+  // deals DEF-ATK = 450 to the ATTACKER's LP and destroys neither monster.
+  it('DEF greater than ATK damages the attacker and destroys nobody (tutorial 0x108d)', () => {
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    const p1 = d.players.get(Game.Yugi)!;
+    const p2 = d.players.get(Game.Kaiba)!;
+    pastOpeningTurn(d); // the opener may not enter Battle on turn 1
+    p2.field.push(fieldCard(795, Game.Kaiba, { position: 'defense', faceUp: true })); // 2400 DEF synthetic
+    // Attacker with printed ATK 1550 (Barón del adicto espada 1051, tutorial).
+    p1.field.push(fieldCard(1051, Game.Yugi));
+    expect(enterBattle(d)).toBe(true);
+    expect(attack(d, 1051, 795)).toBe(true);
+    // Garnecia DEF 2000 - Baron ATK 1550 = 450 damage to the attacker
+    // (matches the tutorial's 0x108d exactly: 2000-1550 = 450).
+    expect(p1.lp).toBe(8000 - 450);
+    expect(p2.lp).toBe(8000);
+    expect(p1.field[0].id).toBe(1051); // attacker survives
+    expect(p2.field[0].id).toBe(795);  // defender survives
+  });
+
   it('winning attacker survives with a second monster present [duel_test.cpp:190]', () => {
     const d = newDuel(Game.Yugi, Game.Kaiba);
     const p1 = d.players.get(Game.Yugi)!;
