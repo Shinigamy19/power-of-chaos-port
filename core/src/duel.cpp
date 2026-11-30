@@ -477,6 +477,11 @@ void Duel::recompute_equips() {
     // monsters and YOUR zones. Megamorph cannot share this pass - it REPLACES
     // the ATK instead of adding to it - so it runs after every fixed equip.
     std::vector<std::array<int, 3>> megamorphs;  // equip side, host side, host zone
+    // D11 (L53): Maha Vailo 492 gains +500 ATK per Equip Card attached,
+    // counting the equip itself. FUN_00546470 case 0x1ec: ATK += equipCount*500
+    // (x86 0x547258 IMUL EAX,EAX,0x1f4); the Kaiba tutorial confirms
+    // 1550 + Axe 1000 + own 500 = 3050. Count accepted equips per host below.
+    int equip_count[2][5] = {};
     for (int equip_side = 0; equip_side < 2; ++equip_side) {
         for (const auto &slot : players_[equip_side].spell_trap_zones) {
             if (!slot.has_value() || slot->bind_kind != 2 || slot->bound_zone < 0) continue;
@@ -488,6 +493,7 @@ void Duel::recompute_equips() {
                 megamorphs.push_back({equip_side, slot->bound_side, slot->bound_zone});
                 continue;
             }
+            ++equip_count[slot->bound_side][slot->bound_zone];
             int atk = rule->atk;
             int def = rule->def;
             if (rule->bonus == EquipBonus::PerFaceUpMonster) {
@@ -515,6 +521,18 @@ void Duel::recompute_equips() {
             host->props.def_stored = static_cast<std::uint16_t>(def_after);
             host->equip_atk += (atk_after - atk_before) * 10;
             host->equip_def += (def_after - def_before) * 10;
+        }
+    }
+    // Maha Vailo's own +500-per-equip, applied to the host after all its equips
+    // have been added (FUN_00546470 case 0x1ec). ATK only, never DEF.
+    for (int side = 0; side < 2; ++side) {
+        for (int z = 0; z < 5; ++z) {
+            auto &host = players_[side].monster_zones[z];
+            if (!host.has_value() || host->face_down || host->id != 492) continue;
+            const int extra_tenths = 50 * equip_count[side][z];  // 500 points = 50 tenths
+            host->props.atk_stored = static_cast<std::uint16_t>(
+                std::max(0, static_cast<int>(host->props.atk_stored) + extra_tenths));
+            host->equip_atk += extra_tenths * 10;
         }
     }
     // Megamorph (FUN_00546bf1): the ATK is REPLACED, never increased - double

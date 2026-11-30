@@ -5916,6 +5916,19 @@ Duel sastre_duel() {
 
 }  // namespace
 
+TEST(maha_vailo_492_gains_500_atk_per_equip_including_the_axe) {
+    // Kaiba tutorial 4 / FUN_00546470 case 0x1ec: 1550 + Axe 1000 + own 500 = 3050.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 36, 1000, 800),
+                  {vanilla(492, 1550, 1400), spell(kAxeOfDespair)}),
+        uniform_deck(2, 40, 1000, 800), &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 492), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1550);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kAxeOfDespair), 1), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 3050);  // Axe +1000, Maha own +500
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1400);  // DEF unaffected
+}
+
 TEST(card_1074_moves_one_equip_bonus_to_a_different_host) {
     Duel duel = sastre_duel();
     CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
