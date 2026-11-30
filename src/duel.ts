@@ -2346,6 +2346,9 @@ function recomputeEquips(state: DuelState): void {
   }
   // Equips atados en las filas S/T (duel.cpp:373-389): portador presente y
   // boca arriba, y calificado por tipo/atributo.
+  // D11 (L53): cuenta los equips aceptados por host para el efecto propio de
+  // Maha Vailo 492 (+500 ATK por equipo, FUN_00546470 case 0x1ec).
+  const equipCount = new Map<CardInstance, number>();
   for (const p of state.players.values()) {
     for (const card of p.st) {
       const host = card.boundHost;
@@ -2355,6 +2358,12 @@ function recomputeEquips(state: DuelState): void {
       if (!equipAccepts(rule, host)) continue;
       host.equipAtk = (host.equipAtk ?? 0) + rule.atk;
       host.equipDef = (host.equipDef ?? 0) + rule.def;
+      equipCount.set(host, (equipCount.get(host) ?? 0) + 1);
+    }
+  }
+  for (const [host, count] of equipCount) {
+    if (host.id === 492 && host.faceUp) {
+      host.equipAtk = (host.equipAtk ?? 0) + 500 * count; // ATK only, never DEF
     }
   }
   // apply_slayer_debuff (duel.cpp:370-393): el −500 ATK/DEF por cada

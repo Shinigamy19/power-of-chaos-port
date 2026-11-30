@@ -52,6 +52,19 @@ describe('equip cards T24', () => {
     expect(findEquip(99999)).toBeNull();
   });
 
+  it('Maha Vailo 492 gains +500 ATK per equip (tutorial: 1550 + Axe 1000 + 500 = 3050)', () => {
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Main1';
+    const p1 = d.players.get(Game.Yugi)!;
+    p1.field.push(fieldCard(492, Game.Yugi)); // Maha Vailo, printed ATK 1550
+    p1.hand.push(handCard(303, Game.Yugi));   // Axe of Despair: +1000, any host
+    expect(atkOf(p1.field[0])).toBe(1550);
+    expect(activateHandSpell(d, Game.Yugi, 303)).toBe(true);
+    // Axe +1000 plus Maha's OWN +500 per equip (FUN_00546470 case 0x1ec).
+    expect(atkOf(p1.field[0])).toBe(3050);
+    expect(defOf(p1.field[0])).toBe(1400); // DEF unaffected by Maha's own bonus
+  });
+
   it('equip spell activates from hand on a matching own monster and the holder gains the stats', () => {
     const d = newDuel(Game.Yugi, Game.Kaiba);
     d.phase = 'Main1';
