@@ -1,10 +1,15 @@
 """Decode the original's player-saved .ydr replays into a readable action timeline.
 
 Format (REA 2026-11-29, Yugi_Pc.exe):
-  0x00 magic 'YGR\\0'; 0x04 version byte 1; 0x08 CRC (algorithm undecoded);
+  0x00 magic 'YGR\0'; 0x04 version byte 1; 0x08 CRC (algorithm undecoded);
   0x0c count 100; 0x10 per-file field; 0x18 deck1 (u16 count + 40 u16 ids);
   0x70 deck2 (u16 count + 40 u16 ids); then 8-byte records:
-  (u16 action_code, u16 card_ref_or_0, u16 param, u16 0).
+  (u16 action_code, u16 card_ref_or_0, u16 param, u16 extra).
+
+The old note called the last field `u16 0`, but 187 records across the 13
+saved replays carry a NON-ZERO `extra` (e.g. 0x31 BattleResult -> 0x100/0x104,
+0x33 AttackDeclare -> 0x2, 0x43 LPChange -> 0x1). It is preserved as the 7th
+timeline field; its per-verb meaning is still UNDECODED.
 
 The replay consumer FUN_0053db50 feeds FUN_0053ac40 (queue stride 8) and
 FUN_0053aca0 dispatches on (action_code & 0xfff). Bit 0x8000 is the SIDE flag:
@@ -46,11 +51,11 @@ def decode(path):
     count = (len(data) - start) // 8
     timeline = []
     for i in range(count):
-        code, ref, param, zero = struct.unpack_from("<4H", data, start + i * 8)
+        code, ref, param, extra = struct.unpack_from("<4H", data, start + i * 8)
         side = 1 if code & 0x8000 else 0
         verb = code & 0xfff
         name = VERBS.get(verb, f"?{verb:04x}")
-        timeline.append((i, side, name, ref, param, code))
+        timeline.append((i, side, name, ref, param, code, extra))
     return d1, d2, timeline
 
 
@@ -61,21 +66,22 @@ def summary(path):
     print(f"deck2 ({len(d2)}): {d2[:12]}...")
     print(f"records: {len(tl)}")
     from collections import Counter
-    c = Counter(v for _, _, v, _, _, _ in tl)
+    c = Counter(v for _, _, v, _, _, _, _ in tl)
     print("verbs:", ", ".join(f"{k}={n}" for k, n in c.most_common()))
     # First 40 records with side
     print("first 40 actions:")
-    for i, side, name, ref, param, code in tl[:40]:
-        print(f"  {i:4d} p{side} {name:14s} ref={ref:#06x} param={param:#06x} code={code:#06x}")
+    for i, side, name, ref, param, code, extra in tl[:40]:
+        ex = f" extra={extra:#06x}" if extra else ""
+        print(f"  {i:4d} p{side} {name:14s} ref={ref:#06x} param={param:#06x} code={code:#06x}{ex}")
     # Acceptance probes
     finds = {
-        "rival draw after deal": [(i, s) for i, s, v, _, _, _ in tl if v == "Draw" and s == 1],
-        "attack declare": [(i, s) for i, s, v, _, _, _ in tl if v.startswith("Attack")],
-        "set monster": [(i, s) for i, s, v, _, _, _ in tl if v == "SetMonster"],
-        "normal summon": [(i, s) for i, s, v, _, _, _ in tl if v == "Summon"],
-        "position change": [(i, s) for i, s, v, _, _, _ in tl if v == "PositionChange"],
-        "LP change": [(i, s) for i, s, v, _, _, _ in tl if v.startswith("LPChange")],
-        "cut-in": [(i, s) for i, s, v, _, _, _ in tl if v == "CutIn"],
+        "rival draw after deal": [(i, s) for i, s, v, _, _, _, _ in tl if v == "Draw" and s == 1],
+        "attack declare": [(i, s) for i, s, v, _, _, _, _ in tl if v.startswith("Attack")],
+        "set monster": [(i, s) for i, s, v, _, _, _, _ in tl if v == "SetMonster"],
+        "normal summon": [(i, s) for i, s, v, _, _, _, _ in tl if v == "Summon"],
+        "position change": [(i, s) for i, s, v, _, _, _, _ in tl if v == "PositionChange"],
+        "LP change": [(i, s) for i, s, v, _, _, _, _ in tl if v.startswith("LPChange")],
+        "cut-in": [(i, s) for i, s, v, _, _, _, _ in tl if v == "CutIn"],
     }
     print("probes:")
     for k, hits in finds.items():
