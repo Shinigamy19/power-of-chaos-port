@@ -37,9 +37,18 @@ def load_table(game):
 
 
 def text_at(offs, txt, i):
-    if i < 0 or i + 1 >= len(offs):
+    if i < 0 or i >= len(offs):
         return None
-    o, e = offs[i], offs[i + 1]
+    o = offs[i]
+    # The last row (Kaiba 0x10da) has no successor entry at all.
+    e = offs[i + 1] if i + 1 < len(offs) else 0
+    # Some rows have a ZERO sentinel as the next offset (e.g. Yugi 0x106f,
+    # Kaiba 0x10bf). The string is still NUL-terminated at `o`, so scan there
+    # instead of returning an empty line.
+    if e <= o:
+        e = txt.find(b"\x00", o)
+        if e < 0:
+            e = len(txt)
     return txt[o:e].split(b"\x00")[0].decode("cp1252", "replace").replace("<HR>", " | ").replace("<BR>", " ")
 
 
