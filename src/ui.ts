@@ -4557,7 +4557,10 @@ function applyCardAction(ui: UI, action: CardAction): void {
       if (action.cardId === kMonsterRebornId) { openRevivePick(ui, duel, human, action.cardId); ok = true; break; }
       ok = activateHandSpell(duel, human, action.cardId, 0); break; // choice 0 = equip primero
     }
-    case 'activateAt': ok = activateHandSpell(duel, human, action.cardId, action.choice); break; // target elegido (filtros +8)
+    // target elegido (filtros +8). Card 1059 reuses this exact path: cardActions
+    // lists one `activateAt` row per own zone via targetChoices (the same
+    // OfferOwnMonsters shape, choice = 1 + own-zone bit); no new UI framework.
+    case 'activateAt': ok = activateHandSpell(duel, human, action.cardId, action.choice); break;
     case 'setST': ok = setSpellTrap(duel, human, action.cardId); break;
     case 'effect': {
       // El original deja designar qué monstruos propios se ofrecen

@@ -1033,6 +1033,16 @@ export function targetChoices(state: DuelState, owner: Game, cardId: number): Ta
         }
         break;
       }
+      case OpKind.OfferBothSidesOneMonster: {
+        // Card 1059: the human picks ONE own monster with the SAME shape as
+        // OfferOwnMonsters (choice = 1 + own-zone bit). The opponent's monster
+        // is auto-picked by resolveEffect, so it is not offered here.
+        const p = playerOf(state, owner)!;
+        for (let z = 0; z < p.field.length; z++) {
+          out.push({ choice: 1 + (1 << z), label: `Propia: ${getCardName(p.field[z].id)} (zona ${z + 1})` });
+        }
+        break;
+      }
       case OpKind.EquipRivalMonster:
       case OpKind.DestroyStrongestOpponentMonster:
       case OpKind.ReturnStrongestOpponentToHand:
@@ -1545,6 +1555,31 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
           lastOfferedAtk += atkOf(p.field[z]);
           destroyMonster(state, owner, z);
         }
+        break;
+      }
+      case OpKind.OfferBothSidesOneMonster: {
+        // Card 1059 (L47): both sides tribute one monster. The port's human is
+        // always the activator and picks one own zone with the existing
+        // OfferOwnMonsters mask (choice = 1 + own-zone bit; 0 = first legal).
+        // The opponent's monster is auto-picked (strongest, first zone on ties)
+        // — a documented simplification of the EXE's kind-0xf0 chooser.
+        // destroyMonster is the existing path: field -> GY + selfTriggers.
+        const ownP = playerOf(state, owner)!;
+        const oppP = playerOf(state, oppGame)!;
+        let ownZone = 0;
+        if (choice !== 0) {
+          for (let z = 0; z < ownP.field.length; z++) {
+            if ((choiceCode & (1 << z)) !== 0) { ownZone = z; break; }
+          }
+        }
+        if (ownZone < ownP.field.length) destroyMonster(state, owner, ownZone);
+        let oppZone = 0;
+        let bestAtk = -1;
+        for (let z = 0; z < oppP.field.length; z++) {
+          const a = atkOf(oppP.field[z]);
+          if (a > bestAtk) { bestAtk = a; oppZone = z; }
+        }
+        if (oppP.field.length > 0) destroyMonster(state, oppGame, oppZone);
         break;
       }
       case OpKind.DealDamageHalfOfferedAtk: {
@@ -3167,6 +3202,20 @@ export function activateHandSpell(state: DuelState, game: Game, cardId: number, 
   const firstKind = effect.ops.length > 0 ? effect.ops[0].kind : OpKind.Draw;
   if (firstKind === OpKind.MoveEquipToMonster && choice !== 0 &&
       !equipTargets(state, game, cardId).includes(choice)) return false;
+  // Card 1059 (L47): the human names ONE own tribute zone with the existing
+  // OfferOwnMonsters-style mask (choice = 1 + a single own-zone bit). Refuse an
+  // empty zone, two bits or stray bits BEFORE paying or leaving the hand.
+  if (firstKind === OpKind.OfferBothSidesOneMonster && choice !== 0) {
+    const mask = choice - 1;
+    let bits = 0;
+    let present = 0;
+    for (let z = 0; z < MAX_FIELD; z++) {
+      if ((mask & (1 << z)) === 0) continue;
+      bits++;
+      if (z < p.field.length) present++;
+    }
+    if ((mask & ~0x1f) !== 0 || bits !== 1 || present !== 1) return false;
+  }
   // Chain Energy (duel.cpp:2475): la magia normal también paga al activarse,
   // ANTES de la ventana de contra-magia (el coste ya está pagado igual se niegue).
   if (!payHandPlayCost(state, game)) return false;

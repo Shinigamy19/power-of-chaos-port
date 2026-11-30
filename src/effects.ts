@@ -88,6 +88,10 @@ export const OpKind = {
   SpecialSummonSameNameFromDeck: 'SpecialSummonSameNameFromDeck',
   SearchDeckByKind: 'SearchDeckByKind',
   OfferOwnMonsters: 'OfferOwnMonsters',
+  /** Card 1059 "Comparta el dolor" (Share the Pain): one monster per side is
+   *  tributed. The human's pick reuses the OfferOwnMonsters-style own-zone mask;
+   *  the opponent's monster is auto-picked by the engine. */
+  OfferBothSidesOneMonster: 'OfferBothSidesOneMonster',
   DealDamageHalfOfferedAtk: 'DealDamageHalfOfferedAtk',
   LockOpponentMonster: 'LockOpponentMonster',
   RescueBattleDead: 'RescueBattleDead',
@@ -310,6 +314,15 @@ export class EffectTable {
       ops: [op(OpKind.OfferOwnMonsters, 2), op(OpKind.GainLife, 1000)],
       requirement: { ownMonsters: 2 },
     }); // Hysteric Fairy
+    // Card 1059 "Comparta el dolor" (Kaiba tutorial 6): handler 0x55bac0,
+    // precondition 0x5538e0 needs a monster on BOTH fields. Normal Spell from
+    // the hand; the human picks one own zone (1 + own-zone mask), the opponent's
+    // tribute is auto-picked. No new requirement field was needed.
+    table.define(1059, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.OfferBothSidesOneMonster, 1)],
+      requirement: { ownMonsters: 1, oppMonsters: 1 },
+    }); // Share the Pain
     // Monstruos que impiden atacar a un monstruo designado mientras estén
     // boca arriba (el flip elige; la invocación toma el más fuerte).
     table.define(729, { timing: EffectTiming.OnFlipSelf, ops: [op(OpKind.LockOpponentMonster, 0, EffectTarget.Opponent)] }); // Dark-Eyes Illusionist
