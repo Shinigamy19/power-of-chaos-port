@@ -14,6 +14,9 @@ export const DIALOG = {
   // continuous effect (e.g. Messenger of Peace / Fairy Box maintenance).
   upkeepLp: 'Para mantener a @2%s@0en el Campo se requieren @3%d LP@0. ¿Deseas pagar esta cantidad?',
   handPick: 'Selecciona una carta desde la mano de tu adversario.', // id 0xf4
+  // Verbatim EXE dlg_textspa ids 0x9 / 0x1d: optional LP-payment prompts.
+  payLpLookAtHand: '¿Deseas pagar @3500LP@ para ver la mano de tu adversario?',
+  payLpGeneric: '¿Deseas pagar @32000LP@0?',
   rivalToDestroy: 'Designa al monstruo del adversario que deseas destruir.',
   designateTarget: 'Designa la carta que deseas como objetivo.',
   // Verbatim del exe dlg_textspa id 0x8a (RE 2026-11-30, mensaje encolado por
