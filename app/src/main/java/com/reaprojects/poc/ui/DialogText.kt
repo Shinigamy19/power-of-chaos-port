@@ -25,7 +25,8 @@ object DialogText {
      * Walls, Remove Trap, Change of Heart).
      */
     const val DESIGNATE_TARGET = "Designa la carta que deseas como objetivo."
-    /** Verbatim EXE dlg_textspa id 0x8a (card 1074, L54). %s = equipped card name. */
+    /** Verbatim dlg_textspa row 0x8a. L58: attribution to card 1074 is UNPROVEN
+     *  (the exe's 0x8a is a replay event id, not a dialog id). %s = card name. */
     const val EQUIP_MOVE_TARGET = "Designa a un monstruo para cambiar lugares como objetivo para '%s'."
     const val DESIGNATE_TO_DESTROY = "Designa al monstruo que deseas destruir."
     const val DESIGNATE_FIRST_OWN = "Designa al primero de tus monstruos."
