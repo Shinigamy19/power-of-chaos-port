@@ -30,6 +30,10 @@ object DialogText {
     const val DESIGNATE_TO_DESTROY = "Designa al monstruo que deseas destruir."
     const val DESIGNATE_FIRST_OWN = "Designa al primero de tus monstruos."
     const val DESIGNATE_SECOND_OWN = "Designa al segundo de tus monstruos."
+    /** Verbatim EXE dlg_textspa ids 0x3/0x4/0x5 (tributary choosers). */
+    const val FIRST_TRIBUTE = "Selecciona el primer monstruo como Tributo."
+    const val SECOND_TRIBUTE = "Selecciona el segundo monstruo como Tributo."
+    const val ONE_TRIBUTE = "Selecciona un monstruo como Tributo."
     const val DESIGNATE_RIVAL_TO_DESTROY = "Designa al monstruo del adversario que deseas destruir."
     const val POSITION = "Selecciona la posici\u00f3n de visualizaci\u00f3n de la carta."
 
