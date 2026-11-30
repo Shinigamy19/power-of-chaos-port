@@ -54,6 +54,13 @@ object DialogText {
     const val GRAVE_REMOVE_PROMPT = "Selecciona en la lista la carta que deseas retirar del Cementerio." // 0x56
     const val FUSION_MATERIAL_PROMPT = "Selecciona en la lista el monstruo que deseas agregar a tu mano como monstruo material de Fusión." // 0x58
     const val REMOVED_TO_GRAVE_PROMPT = "Selecciona en la lista la carta fuera de juego que deseas devolver al Cementerio." // 0x5a
+    /** Verbatim phase-button / chain labels from the exe table. */
+    const val STANDBY_COMPLETE = "¿Completar la @2Standby Phase@0?" // 0xe7
+    const val ENTER_BATTLE = "Entrar en @3Battle Phase@0" // 0x136
+    const val CONTINUE_BATTLE = "Continuar Battle Phase" // 0x138
+    const val CONTINUE_MAIN = "Continuar Main Phase" // 0x139
+    const val ADVANCE_MAIN2 = "Avanzar a la Main Phase 2" // 0x13a
+    const val CHAIN_RESOLVING = "Cadena: Resolviendo" // 0x3f3
     const val DESIGNATE_RIVAL_TO_DESTROY = "Designa al monstruo del adversario que deseas destruir."
     const val POSITION = "Selecciona la posici\u00f3n de visualizaci\u00f3n de la carta."
 
