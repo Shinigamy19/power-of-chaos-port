@@ -4,6 +4,17 @@ Extracted from each game's Data.dat (bin#\\dlg_textspa.bin + dlg_indxspa.bin)
 into C:\\Users\\erosd\\AppData\\Local\\Temp\\<game>_dlg_*_spa.bin. The replay
 dispatcher FUN_0053aca0 case 0xed shows a string-table element by id (ref),
 so each tutorial's `0xed` records identify which lines it teaches.
+
+REFERENCE (odd/tasks/battle-phase-parity.md L43): Yugi tutorial2 ids
+0x108b-0x108e are the damage-rule examples (ATK 1550 vs ATK 1200 -> 350 to
+rival; vs face-up DEF 1500 -> destroy, no damage; vs DEF 2000 -> 450 to
+SELF; vs ATK 1600 -> 50 to self + own monster destroyed). Kaiba tutorial1
+0x10b8-0x10bb = Tribute-to-the-Doomed + Monster Reborn combo;
+tutorial2 0x10bd-0x10be = Big Eye 170 + Pot of Greed deck-top;
+tutorial3 0x10c2-0x10c4 = Axe of Despair 303 direct attack;
+tutorial4 0x10c7-0x10cf = equip-move 1074 + Maha Vailo 492 (ATK 3050);
+tutorial5 0x10d1-0x10d5 = Robbin' Goblin 1045 discard combo;
+tutorial6 0x10d6-0x10da = Share the Pain 1059 + Witch 573.
 """
 import struct
 import sys
