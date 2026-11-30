@@ -19,6 +19,18 @@ export const DIALOG = {
   payLpGeneric: '¿Deseas pagar @32000LP@0?',
   // Verbatim EXE dlg_textspa id 0x18: revive-from-graveyard cost prompt.
   reviveFromGraveLp: '@2%s@0 ha sido enviado al Cementerio. ¿Deseas pagar @2500LP@0 para regresarlo a tu Baraja?',
+  // Verbatim search/list prompts from the EXE dlg_textspa table, ids in comments.
+  deckSearchMonster: 'Selecciona en la lista un monstruo para agregarlo a tu mano desde tu Baraja.', // 0x16
+  specialFromDeckOrHand: 'Selecciona en la lista el monstruo al que quieres hacer Llamada Especial desde tu Baraja o tu mano.', // 0x19
+  specialFromFusionDeck: 'Selecciona en la lista el monstruo al que quieres hacer Llamada Especial desde tu Baraja de Fusión.', // 0x1a
+  toGraveFromFusionDeck: 'Selecciona en la lista al monstruo que deseas enviar al Cementerio desde tu Baraja de Fusión.', // 0x1b
+  specialFromDeckToField: 'Selecciona en la lista el monstruo al cual deseas hacer la Llamada Especial desde tu Baraja y colocarlo en el Campo.', // 0x30
+  deckSearchCard: 'Selecciona en la lista la carta que deseas agregar de tu Baraja a tu mano.', // 0x33
+  deckSearchSpell: 'Selecciona en la lista la carta Mágica que deseas agregar a tu mano desde la Baraja.', // 0x3c
+  equipHostPrompt: 'Selecciona al monstruo que deseas equipar con %s.', // 0x43
+  graveRemovePrompt: 'Selecciona en la lista la carta que deseas retirar del Cementerio.', // 0x56
+  fusionMaterialPrompt: 'Selecciona en la lista el monstruo que deseas agregar a tu mano como monstruo material de Fusión.', // 0x58
+  removedToGravePrompt: 'Selecciona en la lista la carta fuera de juego que deseas devolver al Cementerio.', // 0x5a
   rivalToDestroy: 'Designa al monstruo del adversario que deseas destruir.',
   designateTarget: 'Designa la carta que deseas como objetivo.',
   // Verbatim del exe dlg_textspa id 0x8a (RE 2026-11-30, mensaje encolado por
