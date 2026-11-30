@@ -113,6 +113,18 @@ export const OpKind = {
    *  `held` (almacenamiento estilo Relinquished) sin NINGUNA de esas tres
    *  mecánicas; una zona S/T libre es sólo precondición, no se ocupa. */
   EquipSelfAsHeldMonster: 'EquipSelfAsHeldMonster',
+  /** Carta 1074 "Sastre del inconstante" (tutorial 4 de Kaiba). Fila 0x5abed8 ->
+   *  handler FUN_0055c080 (0x55c080-0x55c17e), filtro FUN_00550b10: un equip
+   *  propio con huésped actual boca arriba y un huésped DIFERENTE válido en
+   *  cualquier campo; las acciones 0x8a/0x84 reatan ESE equip y los stats se
+   *  recalculan por el pipeline normal. La ventana de respuesta exacta del
+   *  EXE (flags +4 & 4 == 0, +0xa & 7 == 2) está SIN decodificar: el port la
+   *  aproxima como Ignition desde la mano con el elegidor compartido
+   *  1 + lado*5 + zona, y auto-elige el PRIMER equip propio con huésped
+   *  diferente válido (el EXE enumera equips con su propio elegidor).
+   *  EffectTarget::Both sólo nombra el pool de lados; el op lee el huésped
+   *  elegido del `choice` de activateHandSpell. */
+  MoveEquipToMonster: 'MoveEquipToMonster',
 } as const;
 export type OpKind = (typeof OpKind)[keyof typeof OpKind];
 
@@ -157,6 +169,10 @@ export interface EffectRequirement {
   anyFaceUpMonsters?: number;
   /** D11 (L81): zonas Mágica/Trampa libres propias (1242; sólo se comprueba). */
   ownFreeSpellTrapZones?: number;
+  /** Carta 1074 (FUN_0055c080): al menos un equip propio atado a un huésped
+   *  boca arriba con otro huésped válido en cualquier campo. Lo enumera
+   *  equipTargets(state, owner, 1074), el mismo código que ve el elegidor. */
+  ownEquipWithAltHost?: number;
 }
 
 export interface CardEffect {
@@ -512,6 +528,15 @@ export class EffectTable {
       ops: [op(OpKind.TakeControlOfStrongestOpponentMonster, 0, EffectTarget.Opponent)],
       requirement: { oppMonsters: 1, ownFreeMonsterZones: 1 },
     }); // Change of Heart
+    // Carta 1074 "Sastre del inconstante" (tutorial 4 de Kaiba, L44). Fila
+    // 0x5abed8 -> FUN_0055c080 (0x55c080-0x55c17e), filtro 0x550b10. La
+    // ventana de respuesta del EXE está sin decodificar: se activa desde la
+    // MANO (Ignition) y reutiliza el elegidor `handTargets`/`targetChoices`.
+    table.define(1074, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.MoveEquipToMonster, 0, EffectTarget.Both)],
+      requirement: { ownEquipWithAltHost: 1 },
+    }); // Sastre del inconstante
     return table;
   }
 }

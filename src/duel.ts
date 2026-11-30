@@ -966,6 +966,9 @@ export function requirementMet(state: DuelState, owner: Game, req?: EffectRequir
   if ((req.faceUpTraps ?? 0) > own.st.filter((c) => c.faceUp && isTrapId(c.id)).length + opp.st.filter((c) => c.faceUp && isTrapId(c.id)).length) return false;
   // battle_dead_own (duel.cpp:2582-2585): al menos N candidatos reales.
   if ((req.battleDeadOwn ?? 0) > rescueCandidates(state, owner).length) return false;
+  // Carta 1074: la MISMA enumeración que ve el elegidor, así que "Activar"
+  // no se ofrece cuando ningún equip tiene un huésped diferente (FUN_0055c080).
+  if ((req.ownEquipWithAltHost ?? 0) > 0 && equipTargets(state, owner, 1074).length === 0) return false;
   return true;
 }
 
@@ -1017,6 +1020,19 @@ export function targetChoices(state: DuelState, owner: Game, cardId: number): Ta
   const out: TargetChoice[] = [];
   for (const o of effect.ops) {
     switch (o.kind) {
+      // Carta 1074: el elegidor es el MISMO hand-targets que los equips;
+      // equipTargets(state, owner, 1074) ya excluye el huésped actual.
+      case OpKind.MoveEquipToMonster: {
+        for (const code of equipTargets(state, owner, cardId)) {
+          const rel = Math.floor((code - 1) / 5);
+          const zone = (code - 1) % 5;
+          const side = rel === 0 ? owner : otherGame(state, owner);
+          const p = playerOf(state, side);
+          const name = p?.field[zone] ? getCardName(p.field[zone].id) : `#${code}`;
+          out.push({ choice: code, label: `Mover a ${rel === 0 ? 'Propia' : 'Rival'}: ${name} (zona ${zone + 1})` });
+        }
+        break;
+      }
       case OpKind.EquipRivalMonster:
       case OpKind.DestroyStrongestOpponentMonster:
       case OpKind.ReturnStrongestOpponentToHand:
@@ -1661,6 +1677,28 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         sweepEquips(state);
         break;
       }
+      case OpKind.MoveEquipToMonster: {
+        // FUN_0055c080: reata boundHost del equip auto-elegido al huésped
+        // DIFERENTE que nombra `choice`, y recalcula equipAtk/equipDef. Sólo
+        // se mueve ESE equip: no se usa un rebind masivo de todos los equips
+        // del huésped anterior. choice = 1 + lado*5 + zona (lado 0 = propio).
+        const move = findEquipToMove(state, owner);
+        if (!move) break;
+        const codes = equipTargets(state, owner, 1074);
+        const code = choice === 0 ? codes[0] : choice;
+        if (code === undefined || !codes.includes(code)) break;
+        const rel = Math.floor((code - 1) / 5);
+        const side = rel === 0 ? owner : otherGame(state, owner);
+        const zone = (code - 1) % 5;
+        const host = playerOf(state, side)?.field[zone];
+        if (!host || host === move.oldHost) break;
+        move.card.boundHost = host;
+        recomputeEquips(state);
+        state.log.push(
+          `${gameName(owner)} moves ${getCardName(move.card.id)} to ${getCardName(host.id)}.`,
+        );
+        break;
+      }
       case OpKind.BoostSelfOnFlip: {
         // Slate Warrior: +500 ATK/DEF mientras esté boca arriba (bonus
         // temporal; se limpia al fin del turno como los demás).
@@ -2120,6 +2158,10 @@ export const EQUIP_RULES: readonly EquipRule[] = [
   { id: 300, race: 15, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Legendary Sword
   { id: 301, race: 0, attribute: 2, atk: 400, def: -200, leave: 'None' },     // Sword of Dark Destruction
   { id: 302, race: 3, attribute: -1, atk: 300, def: 300, leave: 'None' },     // Dark Energy
+  // D11 (L44): Axe of Despair 303, unconditional +1000 ATK. The core already
+  // has it (equips.cpp:18, FUN_00546111); the old web exclusion left 1074's
+  // tutorial combo (Sastre del inconstante) unable to move this equip.
+  { id: 303, race: 0, attribute: -1, atk: 1000, def: 0, leave: 'None' },      // Axe of Despair
   { id: 304, race: 10, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Laser Cannon Armor
   { id: 306, race: 0, attribute: 1, atk: 400, def: -200, leave: 'None' },     // Elf's Light
   { id: 307, race: 11, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Beast Fangs
@@ -2159,13 +2201,72 @@ function equipAccepts(rule: EquipRule, host: CardInstance): boolean {
   return true;
 }
 
+// Carta 1074 "Sastre del inconstante" (tutorial 4 de Kaiba, L44). Fila
+// 0x5abed8 -> handler FUN_0055c080 (0x55c080-0x55c17e), filtro FUN_00550b10:
+// un equip en la fila S/T propia con huésped actual BOCARRIBA y un huésped
+// DIFERENTE válido en cualquier campo; las acciones 0x8a/0x84 reatan ESE
+// equip y los stats se recalculan por recomputeEquips. La ventana de respuesta
+// exacta del EXE (+4 & 4 == 0, +0xa & 7 == 2) está SIN decodificar: el port la
+// aproxima como Ignition desde la mano. El EXE enumera equips con su propio
+// elegidor; acá se auto-elige el PRIMER equip propio con huésped diferente
+// válido. boundHost es la referencia directa al monstruo (bind_kind 2), así
+// que el huésped "actual" se compara por identidad de objeto.
+interface EquipMove {
+  card: CardInstance;
+  rule: EquipRule;
+  oldHost: CardInstance;
+}
+
+function findEquipToMove(state: DuelState, game: Game): EquipMove | null {
+  const p = playerOf(state, game);
+  if (!p) return null;
+  for (const card of p.st) {
+    const host = card.boundHost;
+    if (!host || host.zone !== 'field' || !host.faceUp) continue;
+    const rule = findEquip(card.id);
+    if (!rule || !equipAccepts(rule, host)) continue;
+    let different = false;
+    for (const side of [game, otherGame(state, game)]) {
+      const owner = playerOf(state, side);
+      if (!owner || different) continue;
+      for (const slot of owner.field) {
+        if (slot === host) continue;
+        if (slot.faceUp && equipAccepts(rule, slot)) { different = true; break; }
+      }
+    }
+    if (!different) continue;
+    return { card, rule, oldHost: host };
+  }
+  return null;
+}
+
 /**
- * equip_targets (duel.cpp:2679-2693): códigos 1 + lado*5 + zona del ARRAY
+ * equipTargets (duel.cpp:2679-2693): códigos 1 + lado*5 + zona del ARRAY
  * COMPACTO del web (lado 0 = campo propio, 1 = rival; Android usa zonas
  * fijas con huecos). Solo monstruos boca arriba que califican, propios
  * primero: choice 0 en la activación toma targets[0] (duel.cpp:2296-2297).
  */
 export function equipTargets(state: DuelState, game: Game, cardId: number): number[] {
+  // La carta 1074 NO es un equip: sus "targets" son los huéspedes DIFERENTES
+  // del equip auto-elegido (el elegidor de FUN_0055c080). Reutilizar esta
+  // entrada da a la precondición y al hand-targets de Android los MISMOS
+  // códigos (propios primero, 1 + lado*5 + zona).
+  if (cardId === 1074) {
+    const move = findEquipToMove(state, game);
+    if (!move) return [];
+    const codes: number[] = [];
+    for (let rel = 0; rel < 2; rel++) {
+      const side = rel === 0 ? game : otherGame(state, game);
+      const p = playerOf(state, side);
+      if (!p) continue;
+      for (let z = 0; z < p.field.length; z++) {
+        const slot = p.field[z];
+        if (slot === move.oldHost) continue;
+        if (slot.faceUp && equipAccepts(move.rule, slot)) codes.push(1 + rel * 5 + z);
+      }
+    }
+    return codes;
+  }
   const rule = findEquip(cardId);
   if (!rule) return [];
   const codes: number[] = [];
@@ -3061,6 +3162,11 @@ export function activateHandSpell(state: DuelState, game: Game, cardId: number, 
   const effect = effectTable.find(cardId);
   if (!effect || effect.timing !== EffectTiming.Ignition) return false;
   if (!requirementMet(state, game, effect.requirement)) return false;
+  // Carta 1074: valida el huésped elegido ANTES de pagar/sacar de la mano,
+  // igual que el core (duel.cpp:activate_hand_spell). choice 0 toma el primero.
+  const firstKind = effect.ops.length > 0 ? effect.ops[0].kind : OpKind.Draw;
+  if (firstKind === OpKind.MoveEquipToMonster && choice !== 0 &&
+      !equipTargets(state, game, cardId).includes(choice)) return false;
   // Chain Energy (duel.cpp:2475): la magia normal también paga al activarse,
   // ANTES de la ventana de contra-magia (el coste ya está pagado igual se niegue).
   if (!payHandPlayCost(state, game)) return false;

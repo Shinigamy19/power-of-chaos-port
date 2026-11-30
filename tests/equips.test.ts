@@ -21,6 +21,7 @@ describe('equip cards T24', () => {
       { id: 300, race: 15, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Legendary Sword
       { id: 301, race: 0, attribute: 2, atk: 400, def: -200, leave: 'None' },     // Sword of Dark Destruction
       { id: 302, race: 3, attribute: -1, atk: 300, def: 300, leave: 'None' },     // Dark Energy
+      { id: 303, race: 0, attribute: -1, atk: 1000, def: 0, leave: 'None' },      // Axe of Despair
       { id: 304, race: 10, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Laser Cannon Armor
       { id: 306, race: 0, attribute: 1, atk: 400, def: -200, leave: 'None' },     // Elf's Light
       { id: 307, race: 11, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Beast Fangs
@@ -43,10 +44,11 @@ describe('equip cards T24', () => {
       { id: 313, race: 0, attribute: -1, atk: 700, def: 700, leave: 'DeckTop' },  // Horn of the Unicorn
       { id: 1042, race: 0, attribute: -1, atk: 500, def: 500, leave: 'DeckTop' }, // Sword of Deep-Seated
     ];
-    expect(EQUIP_RULES.length).toBe(24);
+    expect(EQUIP_RULES.length).toBe(25);
     expect([...EQUIP_RULES]).toEqual(expected);
-    // Equip NO portados quedan fuera (equips.hpp:15-22): Axe of Despair 303.
-    expect(findEquip(303)).toBeNull();
+    // D11 (L44): Axe of Despair 303 ported (+1000 ATK, FUN_00546111),
+    // needed by 1074's tutorial combo. Unknown ids still excluded.
+    expect(findEquip(303)).not.toBeNull();
     expect(findEquip(99999)).toBeNull();
   });
 
