@@ -44,9 +44,11 @@ export const DIALOG = {
   transferControlLp: '¿Deseas pagar @3500LP@0 y transferir a tu adversario el control de %s?', // 0xe4
   rivalToDestroy: 'Designa al monstruo del adversario que deseas destruir.',
   designateTarget: 'Designa la carta que deseas como objetivo.',
-  // Verbatim del exe dlg_textspa id 0x8a (RE 2026-11-30, mensaje encolado por
-  // FUN_0055c080 -> FUN_0054e850 con OR EAX,0x8a). `%s` se sustituye por el
-  // nombre de la carta de equipo, igual que en el original.
+  // String verbatim de la tabla dlg_textspa del exe (fila 0x8a). ATENCION (L58):
+  // el 0x8a que encola FUN_0054e850 es un ID DE EVENTO de replay, NO un id de
+  // dlg_textspa; la atribucion de este texto a la carta 1074 NO esta probada.
+  // Se usa porque es texto del juego y sustituye un placeholder inventado,
+  // pero no se presenta como confirmado por el binario.
   equipMoveTarget: "Designa a un monstruo para cambiar lugares como objetivo para '%s'.",
   designateToDestroy: 'Designa al monstruo que deseas destruir.',
   // Verbatim de 12-44-46, incluye el typo "realizado" del original.

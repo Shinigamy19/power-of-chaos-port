@@ -1024,8 +1024,9 @@ export function targetChoices(state: DuelState, owner: Game, cardId: number): Ta
       // Carta 1074: el elegidor es el MISMO hand-targets que los equips;
       // equipTargets(state, owner, 1074) ya excluye el huésped actual.
       case OpKind.MoveEquipToMonster: {
-        // D13 (L54): verbatim EXE dlg_textspa id 0x8a, message enqueued by
-        // FUN_0055c080 -> FUN_0054e850 (OR EAX,0x8a). `%s` is the equip name.
+        // Verbatim dlg_textspa row 0x8a. CAVEAT (L58): the 0x8a enqueued by
+        // FUN_0054e850 is a replay EVENT id, not a dialog id, so this card's
+        // exact prompt is UNPROVEN; this replaces an invented placeholder.
         const move = findEquipToMove(state, owner);
         const equipName = move ? getCardName(move.card.id) : getCardName(1074);
         for (const code of equipTargets(state, owner, cardId)) {
