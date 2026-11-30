@@ -42,6 +42,18 @@ object DialogText {
     const val PAY_LP_GENERIC = "¿Deseas pagar @32000LP@0?"
     /** Verbatim EXE dlg_textspa id 0x18: revive-from-graveyard cost prompt. */
     const val REVIVE_FROM_GRAVE_LP = "@2%s@0 ha sido enviado al Cementerio. ¿Deseas pagar @2500LP@0 para regresarlo a tu Baraja?"
+    /** Verbatim search/list prompts from the EXE dlg_textspa table. */
+    const val DECK_SEARCH_MONSTER = "Selecciona en la lista un monstruo para agregarlo a tu mano desde tu Baraja." // 0x16
+    const val SPECIAL_FROM_DECK_OR_HAND = "Selecciona en la lista el monstruo al que quieres hacer Llamada Especial desde tu Baraja o tu mano." // 0x19
+    const val SPECIAL_FROM_FUSION_DECK = "Selecciona en la lista el monstruo al que quieres hacer Llamada Especial desde tu Baraja de Fusión." // 0x1a
+    const val TO_GRAVE_FROM_FUSION_DECK = "Selecciona en la lista al monstruo que deseas enviar al Cementerio desde tu Baraja de Fusión." // 0x1b
+    const val SPECIAL_FROM_DECK_TO_FIELD = "Selecciona en la lista el monstruo al cual deseas hacer la Llamada Especial desde tu Baraja y colocarlo en el Campo." // 0x30
+    const val DECK_SEARCH_CARD = "Selecciona en la lista la carta que deseas agregar de tu Baraja a tu mano." // 0x33
+    const val DECK_SEARCH_SPELL = "Selecciona en la lista la carta Mágica que deseas agregar a tu mano desde la Baraja." // 0x3c
+    const val EQUIP_HOST_PROMPT = "Selecciona al monstruo que deseas equipar con %s." // 0x43
+    const val GRAVE_REMOVE_PROMPT = "Selecciona en la lista la carta que deseas retirar del Cementerio." // 0x56
+    const val FUSION_MATERIAL_PROMPT = "Selecciona en la lista el monstruo que deseas agregar a tu mano como monstruo material de Fusión." // 0x58
+    const val REMOVED_TO_GRAVE_PROMPT = "Selecciona en la lista la carta fuera de juego que deseas devolver al Cementerio." // 0x5a
     const val DESIGNATE_RIVAL_TO_DESTROY = "Designa al monstruo del adversario que deseas destruir."
     const val POSITION = "Selecciona la posici\u00f3n de visualizaci\u00f3n de la carta."
 
