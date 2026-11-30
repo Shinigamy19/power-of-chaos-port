@@ -26,15 +26,16 @@ const FACE: Record<string, number> = {
   decide1: 1, decide2: 2, decide3: 3, decide4: 4, decide5: 5, decide6: 6,
 };
 
-function expected(raw: Array<{ sprite?: string; op: string; args: number[]; frame_block: number[] }>): DieOp[] {
-  return raw.filter((o) => o.sprite).map((o) => ({
+type RawDieOp = { sprite?: string; op: string; args?: number[]; frame_block?: number[] };
+function expected(raw: RawDieOp[]): DieOp[] {
+  return raw.filter((o) => o.sprite && o.args && o.frame_block).map((o) => ({
     sprite: NAME[o.sprite!],
-    x: o.args[1],
-    y: o.args[2],
+    x: o.args![1],
+    y: o.args![2],
     w: WIDTH[o.sprite!],
     h: HEIGHT[o.sprite!],
-    frame: FACE[o.sprite!] ?? o.frame_block[0] / WIDTH[o.sprite!],
-    alpha: (o.op === 'b48' ? o.args[3] : 256) / 256,
+    frame: FACE[o.sprite!] ?? o.frame_block![0] / WIDTH[o.sprite!],
+    alpha: (o.op === 'b48' ? o.args![3] : 256) / 256,
   }));
 }
 

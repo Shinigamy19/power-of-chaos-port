@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { selectClip, clipDurationMs, AUDIO_CLIPS, windowOpened, rewardClip, shuffleCueOffsets, type FxKind } from '../src/audio-clips';
+import { selectClip, clipDurationMs, AUDIO_CLIPS, windowOpened, rewardClip, shuffleCueOffsets} from '../src/audio-clips';
+import type { FxKind } from '../src/fx';
 import { FX_KINDS } from '../src/fx';
 
 describe('audio clip selection (pure, no playback)', () => {

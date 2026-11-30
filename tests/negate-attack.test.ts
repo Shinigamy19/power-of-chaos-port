@@ -7,7 +7,7 @@ function field(id: number, game: Game): CardInstance {
   return { id, owner: game, zone: 'field', position: 'attack', faceUp: true, summoningSick: false, attacked: false };
 }
 function setST(id: number, game: Game): CardInstance {
-  return { id, owner: game, zone: 'field', position: 'defense', faceUp: false, summoningSick: false, setThisTurn: false };
+  return { id, owner: game, zone: 'field', position: 'defense', faceUp: false, summoningSick: false, attacked: false, setThisTurn: false };
 }
 
 // Android core effects.cpp:252-253 (handler 0x5595f0): only animations,

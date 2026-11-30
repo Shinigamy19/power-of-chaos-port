@@ -4,7 +4,7 @@ import { effectTable, EffectTiming, OpKind } from '../src/effects';
 import { Game } from '../src/catalog';
 
 function setST(id: number, game: Game): CardInstance {
-  return { id, owner: game, zone: 'field', position: 'defense', faceUp: false, summoningSick: false, setThisTurn: false };
+  return { id, owner: game, zone: 'field', position: 'defense', faceUp: false, summoningSick: false, attacked: false, setThisTurn: false };
 }
 function field(id: number, game: Game): CardInstance {
   return { id, owner: game, zone: 'field', position: 'attack', faceUp: true, summoningSick: false, attacked: false };

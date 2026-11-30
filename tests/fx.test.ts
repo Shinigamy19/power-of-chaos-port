@@ -32,7 +32,7 @@ const SAMPLE: Record<FxKind, FxEvent> = {
   Reborn: { kind: 'Reborn', side: 0, zone: 1, cardId: 4 },
   Exodia: { kind: 'Exodia', side: 0 },
   Summon: { kind: 'Summon', side: 1, zone: 1, cardId: 5 },
-  Victory: { kind: 'Victory', winner: 0 },
+  Victory: { kind: 'Victory', side: 0 },
   CardFlip: { kind: 'CardFlip', side: 1, zone: 2 },
   PhaseBanner: { kind: 'PhaseBanner', phase: 2, prevPhase: 1, text: 'Main 1' },
   TurnBanner: { kind: 'TurnBanner', side: 0, text: 'Yugi' },
@@ -177,7 +177,7 @@ describe('T31 — políticas de cola', () => {
 
   it('Victory: bloqueante con arte nativo dibujado por ui.ts, reset lo limpia', () => {
     const fx = new FxSystem();
-    fx.enqueue({ kind: 'Victory', winner: 0 });
+    fx.enqueue({ kind: 'Victory', side: 0 });
     expect(fx.blocking).toBe(true);
     // El timeline de fases vive en victory-fx.ts; el FX no emite texto.
     expect(fx.advance(0)).toEqual([]);
@@ -332,6 +332,12 @@ describe('T31 — sink aditivo en duel.ts', () => {
   it('normalSummon agrega un evento Summon SIN romper el log', () => {
     const d = newDuel(Game.Yugi, Game.Kaiba);
     d.phase = 'Main1';
+    // The shuffled starting hand is not guaranteed to contain a level<=4
+    // monster; pin Armaill (171, level 3) so this test is deterministic.
+    d.players.get(Game.Yugi)!.hand.push({
+      id: 171, owner: Game.Yugi, zone: 'hand',
+      position: 'attack', faceUp: true, summoningSick: true, attacked: false,
+    });
     const id = levelLe4MonsterId(d, Game.Yugi);
     const logBefore = d.log.length;
     const evBefore = d.fxEvents?.length ?? 0;

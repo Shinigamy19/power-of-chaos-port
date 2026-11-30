@@ -9,7 +9,7 @@ function monster(id: number, owner: Game): CardInstance {
   return { id, owner, zone: 'field', position: 'attack', faceUp: true, summoningSick: false, attacked: false };
 }
 function st(id: number, owner: Game): CardInstance {
-  return { id, owner, zone: 'st', position: 'attack', faceUp: true, summoningSick: false, attacked: false };
+  return { id, owner, zone: 'field', position: 'attack', faceUp: true, summoningSick: false, attacked: false };
 }
 
 describe('targetChoices (player target selection for the UI)', () => {

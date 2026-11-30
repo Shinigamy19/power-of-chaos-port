@@ -38,7 +38,7 @@ function inHand(id: number, game: Game): CardInstance {
   return { id, owner: game, zone: 'hand', position: 'attack', faceUp: true, summoningSick: false, attacked: false };
 }
 function inSt(id: number, game: Game): CardInstance {
-  return { id, owner: game, zone: 'field', position: 'defense', faceUp: false, summoningSick: false };
+  return { id, owner: game, zone: 'field', position: 'defense', faceUp: false, summoningSick: false, attacked: false };
 }
 
 function scenario() {

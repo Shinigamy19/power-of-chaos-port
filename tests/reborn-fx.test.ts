@@ -49,7 +49,7 @@ describe('Reborn FX — special summons by effect', () => {
 
   it('fusion result keeps SpecialSummon and does NOT push Reborn', () => {
     const { d, p1 } = mainDuel();
-    p1.hand = [handCard(1003), handCard(556), handCard(560)]; // Poly, Steel Ogre, Lesser Dragon
+    p1.hand = [handCard(1003, Game.Yugi), handCard(556, Game.Yugi), handCard(560, Game.Yugi)]; // Poly, Steel Ogre, Lesser Dragon
     p1.fusionDeck = [408]; // Metal Dragon
     expect(fusionSummon(d, Game.Yugi, 408, [
       { fromField: false, index: 1 },
@@ -72,7 +72,7 @@ describe('Reborn FX — special summons by effect', () => {
 
   it('ritual summon (675 -> 700) pushes one Reborn cue', () => {
     const { d, p1 } = mainDuel();
-    p1.hand = [handCard(675), handCard(700), handCard(0)]; // Dance, Sword, Blue-Eyes
+    p1.hand = [handCard(675, Game.Yugi), handCard(700, Game.Yugi), handCard(0, Game.Yugi)]; // Dance, Sword, Blue-Eyes
     expect(activateHandSpell(d, Game.Yugi, 675)).toBe(true);
     expect(p1.field[0].id).toBe(700);
     const reborn = cues(d).filter((e) => e.kind === 'Reborn');
@@ -85,7 +85,7 @@ describe('Reborn FX — special summons by effect', () => {
     const { d, p1 } = mainDuel();
     p1.hand = [handCard(1517, Game.Yugi)]; // Aqua Spirit
     p1.grave.push(1517); // WATER material removed from play
-    p1.st.push({ ...fieldCard(1078, Game.Yugi), zone: 'st', faceUp: true }); // Chain Energy
+    p1.st.push({ ...fieldCard(1078, Game.Yugi), zone: 'field', faceUp: true }); // Chain Energy
     expect(activateHandSpell(d, Game.Yugi, 1517)).toBe(true);
     expect(p1.field.some((c) => c.id === 1517)).toBe(true);
     const reborn = cues(d).filter((e) => e.kind === 'Reborn');
