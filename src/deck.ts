@@ -159,9 +159,11 @@ function illegalSorted(ids: number[], masks: Map<number, number>, gameBit: numbe
   }).sort((a, b) => a - b);
 }
 
+import { maxCopies } from './card-limits.js';
+
 export const MIN_CARDS = 40;
 export const MAX_CARDS = 60;
-export const MAX_COPIES = 3;
+export const MAX_COPIES = 3; // general cap; per-card limits come from the EXE table (card-limits.ts)
 export const MAX_SIDE_CARDS = 15;
 export const FUSION_SUB_TYPE = 'Fusion';
 
@@ -178,7 +180,8 @@ export class DeckValidator {
     const counts = countById(cards);
     for (const id of sortedKeys(counts)) {
       const copies = counts.get(id)!;
-      if (copies > MAX_COPIES) errors.push(`La carta #${id} tiene ${copies} copias (máximo ${MAX_COPIES}).`);
+      const limit = maxCopies(id, MAX_COPIES);
+      if (copies > limit) errors.push(`La carta #${id} tiene ${copies} copias (máximo ${limit}).`);
     }
     const illegal = illegalSorted(cards, poolMaskById, gameBit);
     if (illegal.length > 0) {
@@ -193,7 +196,8 @@ export class DeckValidator {
     const counts = countById(fusion);
     for (const id of sortedKeys(counts)) {
       const copies = counts.get(id)!;
-      if (copies > MAX_COPIES) errors.push(`La carta de fusión #${id} tiene ${copies} copias (máximo ${MAX_COPIES}).`);
+      const limit = maxCopies(id, MAX_COPIES);
+      if (copies > limit) errors.push(`La carta de fusión #${id} tiene ${copies} copias (máximo ${limit}).`);
     }
     const notFusion = [...new Set(fusion)].filter((id) => subTypeById.get(id) !== FUSION_SUB_TYPE).sort((a, b) => a - b);
     if (notFusion.length > 0) {
@@ -213,7 +217,8 @@ export class DeckValidator {
     const counts = countById(side);
     for (const id of sortedKeys(counts)) {
       const copies = counts.get(id)!;
-      if (copies > MAX_COPIES) errors.push(`La carta #${id} tiene ${copies} copias en el mazo lateral (máximo ${MAX_COPIES}).`);
+      const limit = maxCopies(id, MAX_COPIES);
+      if (copies > limit) errors.push(`La carta #${id} tiene ${copies} copias en el mazo lateral (máximo ${limit}).`);
     }
     const illegal = illegalSorted(side, poolMaskById, gameBit);
     if (illegal.length > 0) {
@@ -322,7 +327,8 @@ export class DeckEditorPresenter {
     const current = deckCounts.get(id) ?? 0;
     const ownedCopies = owned.get(id) ?? 0;
     if (ownedCopies === 0) return { kind: 'rejected', message: 'No posees esta carta.' };
-    if (current >= MAX_COPIES) return { kind: 'rejected', message: `Máximo ${MAX_COPIES} copias de cada carta en el mazo.` };
+    const limit = maxCopies(id, MAX_COPIES);
+    if (current >= limit) return { kind: 'rejected', message: `Máximo ${limit} copias de cada carta en el mazo.` };
     if (current >= ownedCopies) return { kind: 'rejected', message: `Solo posees ${ownedCopies} copia(s) de esta carta.` };
     const next = new Map(deckCounts);
     next.set(id, current + 1);

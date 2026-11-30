@@ -33,6 +33,24 @@ describe('validate main (40..60 + max3 + pool)', () => {
     expect(r.ok).toBe(false);
     expect(r.errors.join(' ')).toContain('La carta #1 tiene 4 copias (máximo 3).');
   });
+  it('enforces the original per-card limits from CardLimits (1/2/3)', () => {
+    const m = new Map<number, number>(masks);
+    for (let i = 1000; i < 1200; i++) m.set(i, 0b111);
+    // Monster Reborn 1008 is limited to ONE copy in the exe table.
+    const reborn = [1008, 1008, ...[...Array(38)].map((_, i) => (i % 13) + 1)];
+    const r1 = DeckValidator.validate(reborn, m, yugiBit);
+    expect(r1.ok).toBe(false);
+    expect(r1.errors.join(' ')).toContain('La carta #1008 tiene 2 copias (máximo 1).');
+    // Nobleman of Crossout 1157 is semi-limited to TWO copies.
+    const noble = [1157, 1157, 1157, ...[...Array(37)].map((_, i) => (i % 13) + 1)];
+    const r2 = DeckValidator.validate(noble, m, yugiBit);
+    expect(r2.ok).toBe(false);
+    expect(r2.errors.join(' ')).toContain('La carta #1157 tiene 3 copias (máximo 2).');
+    // An ordinary card still allows 3 (fill with distinct ids 2..39).
+    const ordinary = [1, 1, 1, ...[...Array(37)].map((_, i) => i + 2)];
+    expect(DeckValidator.validate(ordinary, m, yugiBit).ok).toBe(true);
+  });
+
   it('rejects ids outside pool forward-only sorted', () => {
     const m = new Map(masks);
     m.set(99, 0b110); // kaiba|joey only
