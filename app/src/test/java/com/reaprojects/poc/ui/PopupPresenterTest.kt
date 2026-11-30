@@ -25,6 +25,19 @@ class PopupPresenterTest {
         assertTrue(items.any { it.id == PopupPresenter.ACTION_ACTIVATE && it.enabled })
     }
 
+    @Test
+    fun `card 1074 reuses the ordinary hand spell popup and its field-pick target path`() {
+        // The equip-move chooser is NOT a new presenter: Duel::equip_targets(0, 1074)
+        // returns the different-host codes, which can_act.hand_targets exposes
+        // and DuelActivity's existing field pick turns into activateSpell(hand, code).
+        val tailor = spell.copy(id = PopupPresenter.SASTRE_DEL_INCONSTANTE_ID, name = "Sastre del inconstante")
+        assertEquals(1074, tailor.id)
+        val items = itemsById(PopupPresenter.forHandCard(tailor, canAct(activateSpell = true, setSt = true)))
+        assertTrue(items.getValue(PopupPresenter.ACTION_ACTIVATE).enabled)
+        assertTrue(items.getValue(PopupPresenter.ACTION_SET_ST).enabled)
+        assertFalse(items.containsKey(PopupPresenter.ACTION_SUMMON))
+    }
+
     private val monster = CatalogCard(
         id = 42, name = "Summoned Skull", attribute = "Light", level = 6,
         typeCode = "Monster", subType = "Effect", atk = 2450, def = 2000,

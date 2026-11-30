@@ -5788,3 +5788,70 @@ TEST(gilfer_slice_preserves_the_hand_spell_and_relinquished_paths) {
     CHECK_EQ(rel.monster_slot(0, 0)->props.atk(), 1800);  // still copies the held monster
     CHECK(rel.held_monster(0, 0) != nullptr);
 }
+
+// Card 1074 "Sastre del inconstante" (Kaiba tutorial 4, odd/tasks/battle-phase-parity.md
+// L44). EXE row 0x5abed8 -> handler FUN_0055c080 at 0x55c080-0x55c17e, filter
+// FUN_00550b10: requires an equip in the activator's own S/T zones with a
+// face-up host and a DIFFERENT valid host on either field, then rebinds that
+// equip (actions 0x8a/0x84) and recomputes stats. The ports approximate the
+// UNDECODED response window as a hand Ignition; the chooser uses the shared
+// 1 + side * 5 + zone code.
+constexpr std::uint16_t kAxeOfDespair = 303;
+constexpr std::uint16_t kSastreDelInconstante = 1074;
+
+namespace {
+
+Duel sastre_duel() {
+    return make_duel(
+        deck_with(uniform_deck(1, 36, 1000, 800),
+                  {spell(kAxeOfDespair), spell(kSastreDelInconstante),
+                   vanilla(9900, 1000, 800), vanilla(9901, 1200, 900)}),
+        uniform_deck(2, 40, 1000, 800), &test_table());
+}
+
+}  // namespace
+
+TEST(card_1074_moves_one_equip_bonus_to_a_different_host) {
+    Duel duel = sastre_duel();
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kAxeOfDespair), 1), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 2000);  // Axe of Despair +1000
+    // Own zone 1 is a different face-up host; it arrives on the next Main Phase.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9901), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.equip_targets(0, kSastreDelInconstante), (std::vector<int>{2}));  // not zone 0
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kSastreDelInconstante), 2), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1000);  // old host lost the +1000
+    CHECK_EQ(duel.monster_slot(0, 1)->props.atk(), 2200);  // new host gained it
+    const auto &equip = duel.player(0).spell_trap_zones[0];
+    CHECK(equip.has_value());
+    CHECK_EQ(equip->id, kAxeOfDespair);
+    CHECK_EQ(equip->bound_side, 0);
+    CHECK_EQ(equip->bound_zone, 1);
+}
+
+TEST(card_1074_refuses_an_invalid_host_without_spending_anything) {
+    Duel duel = sastre_duel();
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kAxeOfDespair), 1), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9901), Position::Attack, {}), ActionError::None);
+    const std::size_t hand_before = duel.player(0).hand.size();
+    const std::size_t activations_before = duel.activations().size();
+    // 1 = the CURRENT host; 3 = an empty zone; 11 = outside the 1+side*5+zone range.
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kSastreDelInconstante), 1),
+             ActionError::InvalidTarget);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kSastreDelInconstante), 3),
+             ActionError::InvalidTarget);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kSastreDelInconstante), 11),
+             ActionError::InvalidTarget);
+    CHECK_EQ(duel.player(0).hand.size(), hand_before);  // the spell was not spent
+    CHECK_EQ(duel.activations().size(), activations_before);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 2000);
+    CHECK_EQ(duel.monster_slot(0, 1)->props.atk(), 1200);
+    const auto &equip = duel.player(0).spell_trap_zones[0];
+    CHECK_EQ(equip->bound_side, 0);
+    CHECK_EQ(equip->bound_zone, 0);
+}

@@ -35,6 +35,20 @@ object PopupPresenter {
     /** Aqua Spirit and Garuda the Wind Spirit. */
     val SPIRIT_IDS = setOf(1517, 1519)
 
+    /**
+     * Card 1074 "Sastre del inconstante" (Kaiba tutorial 4). EXE row 0x5abed8
+     * -> handler FUN_0055c080 at 0x55c080-0x55c17e, filter FUN_00550b10:
+     * rebind one own equip from its face-up host to a DIFFERENT valid host.
+     * The exact response window is undecoded, so the ports model it as a hand
+     * Ignition. No new presenter is needed: this is an ordinary hand SPELL,
+     * so [forHandCard] offers the standard Activar row, and the engine's
+     * `can_act.hand_targets` (Duel::equip_targets(viewer, 1074)) already feeds
+     * the existing field-pick path, which answers activateSpell(hand, choice)
+     * with the shared 1 + side*5 + zone code. Keeping the id here documents
+     * that reuse and lets the popup test pin it.
+     */
+    const val SASTRE_DEL_INCONSTANTE_ID = 1074
+
     fun isMonster(card: CatalogCard): Boolean =
         card.typeCode != "Spell" && card.typeCode != "Trap"
 

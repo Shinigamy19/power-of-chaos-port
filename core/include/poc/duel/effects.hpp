@@ -474,6 +474,18 @@ enum class OpKind : std::uint8_t {
     // own S/T zone is a precondition only — the port does not occupy it.
     // Appended to keep every existing enum value stable.
     EquipSelfAsHeldMonster,
+    // Card 1074 "Sastre del inconstante" (Kaiba tutorial 4). EXE row 0x5abed8
+    // -> handler FUN_0055c080 at 0x55c080-0x55c17e, filter FUN_00550b10: the
+    // activator's own equip must have a face-up CURRENT host and a DIFFERENT
+    // valid host on either field; actions 0x8a/0x84 rebind that ONE equip and
+    // stats recompute through the normal equip pipeline. The exact EXE response
+    // window (flags +4 & 4 == 0, +0xa & 7 == 2) is UNDECODED: the port models
+    // it as a hand Ignition with the shared 1 + side * 5 + zone chooser, and
+    // auto-picks the FIRST own equip with a valid different host (the EXE
+    // enumerates equips through its own chooser). EffectTarget::Both only
+    // names the side pool; the op reads the picked host from effect_choice_.
+    // Appended to keep every existing enum value stable.
+    MoveEquipToMonster,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;
@@ -522,6 +534,11 @@ struct EffectRequirement {
     // does not place the card there — see OpKind::EquipSelfAsHeldMonster).
     int any_face_up_monsters{0};
     int own_free_spell_trap_zones{0};
+    // Card 1074 (FUN_0055c080): at least one own equip bound to a face-up
+    // host that has a DIFFERENT valid host on either field. Enumerated by
+    // Duel::equip_targets(player, 1074), so it shares ordering and legality
+    // with the UI's hand-targets chooser. Appended to keep every field above.
+    int own_equip_with_alt_host{0};
 };
 
 struct CardEffect {

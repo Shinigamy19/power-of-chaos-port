@@ -49,6 +49,71 @@ bool ceasefire_effect_monster(const CardInstance &card) {
     }
 }
 
+// Card 1074 "Sastre del inconstante" (Kaiba tutorial 4, L44). EXE row
+// 0x5abed8 -> handler FUN_0055c080 at 0x55c080-0x55c17e, filter
+// FUN_00550b10: an equip in the activator's OWN S/T zones whose current host
+// is face-up, plus at least one DIFFERENT valid host on either field. The
+// handler queues actions 0x8a/0x84 to rebind that equip to the chosen monster;
+// stats then recompute via the normal equip pipeline. Its exact response
+// window (flags +4 & 4 == 0, +0xa & 7 == 2) is UNDECODED, so the port
+// approximates it as a hand Ignition. The EXE enumerates equips through its
+// own chooser; this port auto-picks the FIRST own equip that has a valid
+// different host. Only ONE equip is rebound — deliberately NOT the shared
+// rebind_equips() helper, which would move EVERY equip on the old host.
+struct EquipMovePlan {
+    int st_zone{-1};    // own S/T zone holding the equip
+    int old_side{-1};
+    int old_zone{-1};
+    int new_side{-1};
+    int new_zone{-1};
+};
+
+bool equip_move_has_other_host(const Duel &duel, int player, const EquipRule &rule,
+                               int old_side, int old_zone) {
+    for (int rel = 0; rel < 2; ++rel) {
+        const int side = rel == 0 ? player : 1 - player;
+        for (int z = 0; z < 5; ++z) {
+            if (side == old_side && z == old_zone) continue;  // the SAME host is not a move
+            const auto &slot = duel.player(side).monster_zones[z];
+            if (slot.has_value() && !slot->face_down && equip_accepts(rule, slot->props)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool equip_move_source(const Duel &duel, int player, EquipMovePlan &out) {
+    for (int z = 0; z < 5; ++z) {  // zone order = the UI's hand-targets order
+        const auto &slot = duel.player(player).spell_trap_zones[z];
+        if (!slot.has_value() || slot->bind_kind != 2) continue;
+        const int old_side = slot->bound_side;
+        const int old_zone = slot->bound_zone;
+        if (old_side < 0 || old_side > 1 || old_zone < 0 || old_zone > 4) continue;
+        const auto &host = duel.player(old_side).monster_zones[old_zone];
+        if (!host.has_value() || host->face_down) continue;
+        const EquipRule *rule = find_equip(slot->id);
+        if (rule == nullptr || !equip_accepts(*rule, host->props)) continue;
+        if (!equip_move_has_other_host(duel, player, *rule, old_side, old_zone)) continue;
+        out.st_zone = z;
+        out.old_side = old_side;
+        out.old_zone = old_zone;
+        return true;
+    }
+    return false;
+}
+
+bool equip_move_plan(const Duel &duel, int player, int choice, EquipMovePlan &out) {
+    if (!equip_move_source(duel, player, out)) return false;
+    const std::vector<int> codes = duel.equip_targets(player, 1074);
+    const int code = choice == 0 ? (codes.empty() ? -1 : codes.front()) : choice;
+    if (std::find(codes.begin(), codes.end(), code) == codes.end()) return false;
+    const int rel = (code - 1) / 5;
+    out.new_side = rel == 0 ? player : 1 - player;
+    out.new_zone = (code - 1) % 5;
+    return true;
+}
+
 }  // namespace
 
 const char *engine_version() {
@@ -2186,6 +2251,19 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                                  owner, held, false});
                 break;
             }
+            case OpKind::MoveEquipToMonster: {
+                // FUN_0055c080 (0x55c080-0x55c17e): rebind the auto-picked
+                // equip's bound_side/bound_zone to the DIFFERENT host named by
+                // effect_choice_, then recompute. Only that one equip moves:
+                // rebind_equips() would rebind every equip on the old host.
+                EquipMovePlan move;
+                if (!equip_move_plan(*this, owner, effect_choice_, move)) break;
+                auto &equip = players_[owner].spell_trap_zones[move.st_zone];
+                equip->bound_side = move.new_side;
+                equip->bound_zone = move.new_zone;
+                recompute_equips();
+                break;
+            }
             case OpKind::CoinEffect: {
                 auto &source = players_[owner].monster_zones[effect_zone_ < 0 ? 0 : effect_zone_];
                 if (effect_zone_ < 0 || !source.has_value() || source->effect_used_this_turn) break;
@@ -2906,6 +2984,13 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
     // pick the rival monster zone (choice = 1 + zone).
     const bool picks_monster = first_kind == OpKind::DestroyLowestAtkOpponentFaceUp ||
                                first_kind == OpKind::DestroyStrongestOpponentMonster;
+    // Card 1074: validate against the SAME enumerated chooser BEFORE the hand
+    // and cost are spent, so a same-host / empty-zone pick changes nothing.
+    const bool moves_equip = first_kind == OpKind::MoveEquipToMonster;
+    if (moves_equip && choice != 0) {
+        EquipMovePlan move;
+        if (!equip_move_plan(*this, current_, choice, move)) return ActionError::InvalidTarget;
+    }
     if (picks_monster && choice != 0) {
         const int zone = choice - 1;
         if (zone < 0 || zone >= 5 ||
@@ -2950,7 +3035,7 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
     state.hand.erase(state.hand.begin() + static_cast<long>(hand_index));
     log_activation(current_, card.id, ActivationKind::Spell, -1);
     effect_choice_ = (revives || takes_control || boosts || picks_spell || picks_trap ||
-                      two_pronged || picks_monster)
+                      two_pronged || picks_monster || moves_equip)
                          ? choice
                          : 0;
     choice_two_pronged_ = two_pronged;
@@ -3084,6 +3169,9 @@ bool Duel::requirement_met(int player, const EffectRequirement &req) const {
             }
         }
     }
+    // Card 1074: the same enumeration the player's chooser uses, so "Activar"
+    // is not offered when no equip has a different host (FUN_0055c080).
+    if (req.own_equip_with_alt_host > 0 && equip_targets(player, 1074).empty()) return false;
     return true;
 }
 
@@ -3185,6 +3273,28 @@ bool Duel::plan_ritual(int player, const RitualRule &rule, std::size_t spell_ind
 
 std::vector<int> Duel::equip_targets(int player, std::uint16_t card_id) const {
     std::vector<int> codes;
+    // Card 1074 is NOT itself an equip: its "targets" are the DIFFERENT valid
+    // hosts of the auto-picked equip (FUN_0055c080's chooser). Reusing this
+    // entry point gives both the requirement and Android's hand-targets field
+    // pick the exact same codes (own monsters first, 1 + side * 5 + zone).
+    if (card_id == 1074) {
+        EquipMovePlan move;
+        if (!equip_move_source(*this, player, move)) return codes;
+        const auto &equip = players_[player].spell_trap_zones[move.st_zone];
+        const EquipRule *move_rule = find_equip(equip->id);
+        if (move_rule == nullptr) return codes;
+        for (int rel = 0; rel < 2; ++rel) {
+            const int side = rel == 0 ? player : 1 - player;
+            for (int z = 0; z < 5; ++z) {
+                if (side == move.old_side && z == move.old_zone) continue;
+                const auto &slot = players_[side].monster_zones[z];
+                if (slot.has_value() && !slot->face_down && equip_accepts(*move_rule, slot->props)) {
+                    codes.push_back(1 + rel * 5 + z);
+                }
+            }
+        }
+        return codes;
+    }
     const EquipRule *rule = find_equip(card_id);
     if (rule == nullptr) return codes;
     for (int rel = 0; rel < 2; ++rel) {

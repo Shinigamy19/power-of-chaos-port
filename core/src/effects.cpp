@@ -464,6 +464,20 @@ EffectTable EffectTable::builtin() {
                         {{OpKind::RollDiceBoost, 100, EffectTarget::Self}}});
     table.define(1204, {EffectTiming::OnMainPhaseTrap,
                         {{OpKind::RollDiceBoost, 100, EffectTarget::Opponent}}});
+    // Card 1074 "Sastre del inconstante" (Kaiba tutorial 4, L44). EXE row
+    // 0x5abed8 -> FUN_0055c080 (0x55c080-0x55c17e), filter FUN_00550b10:
+    // an equip in the activator's S/T zones with a face-up host and a
+    // DIFFERENT valid host; actions 0x8a/0x84 rebind that equip. The exact
+    // response window is undecoded, so the port activates it from the HAND
+    // (Ignition) with the existing hand-targets chooser; see the op in
+    // effects.hpp and duel.cpp.
+    {
+        EffectRequirement move_equip_requirement;
+        move_equip_requirement.own_equip_with_alt_host = 1;
+        table.define(1074, {EffectTiming::Ignition,
+                            {{OpKind::MoveEquipToMonster, 0, EffectTarget::Both}},
+                            move_equip_requirement});
+    }
     return table;
 }
 
