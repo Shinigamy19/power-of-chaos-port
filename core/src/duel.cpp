@@ -2158,6 +2158,20 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 sweep_circles();
                 break;
             }
+            case OpKind::PutDeckCardOnTop: {
+                // Card 170 (L52): move one of the controller's top <=5 deck
+                // cards to the top (deck.front()). choice = 1 + index among
+                // those cards; 0 is a no-op (the first one is already on top).
+                // An out-of-range index is a no-op and nothing else changes.
+                if (effect_choice_ <= 0) break;
+                PlayerState &state = players_[owner];
+                const std::size_t index = static_cast<std::size_t>(effect_choice_ - 1);
+                if (index >= std::min<std::size_t>(5, state.deck.size())) break;
+                CardInstance chosen = state.deck[index];
+                state.deck.erase(state.deck.begin() + static_cast<long>(index));
+                state.deck.insert(state.deck.begin(), chosen);
+                break;
+            }
             case OpKind::LockOpponentMonster: {
                 const int side = 1 - owner;
                 int best = effect_choice_ != 0 ? effect_choice_ - 1 : -1;
@@ -3963,6 +3977,10 @@ ActionError Duel::choose_flip_target(int choice) {
     // D12: Rigras Leever names a card of the OTHER hand; choice = 1 + index
     // (the Jammer hand-discard shape), NOT a monster/zone code.
     const bool hand_pick = effect->ops.front().kind == OpKind::DiscardEachOtherHand;
+    // Card 170 (L52): choice = 1 + index among the top <=5 deck cards, NOT a
+    // monster-zone code. Validate against the deck so a valid pick never falls
+    // into the zone-based branch below; an invalid pick leaves the window open.
+    const bool deck_pick = effect->ops.front().kind == OpKind::PutDeckCardOnTop;
     int side = 1 - owner;
     int zone = -1;
     if (choice != 0 && hand_pick) {
@@ -3970,6 +3988,11 @@ ActionError Duel::choose_flip_target(int choice) {
         // The answering player is the flip window owner; the victim is the
         // other hand. An invalid pick leaves the window open.
         if (index >= players_[1 - owner].hand.size()) return ActionError::InvalidTarget;
+    } else if (choice != 0 && deck_pick) {
+        const std::size_t index = static_cast<std::size_t>(choice - 1);
+        if (index >= std::min<std::size_t>(5, players_[owner].deck.size())) {
+            return ActionError::InvalidTarget;
+        }
     } else if (choice != 0) {
         const int code = choice - 1;
         side = code >= 5 ? 1 - owner : owner;
@@ -4013,6 +4036,13 @@ ActionError Duel::choose_flip_target(int choice) {
         effect_choice_ = 0;
         choice_player_ = -1;
     } else if (spell_pick) {
+        effect_choice_ = choice;
+        resolve_effect(owner, *effect);
+        effect_choice_ = 0;
+        choice_player_ = -1;
+    } else if (deck_pick) {
+        // Card 170: resolve through the shared op so the deck-top move (and
+        // its own index validation) runs with the picked choice.
         effect_choice_ = choice;
         resolve_effect(owner, *effect);
         effect_choice_ = 0;
@@ -4157,6 +4187,11 @@ bool Duel::flip_needs_choice(const CardEffect &effect, int owner) const {
         // a card (the op's own gate), so a valid pick always discards one.
         if (owner < 0) return true;
         return !players_[owner].hand.empty() && !players_[1 - owner].hand.empty();
+    }
+    if (kind == OpKind::PutDeckCardOnTop) {
+        // Card 170 (L52): open the chooser while the controller has a deck
+        // card to pick; choice 0 (first card already on top) is always legal.
+        return owner < 0 || !players_[owner].deck.empty();
     }
     return kind == OpKind::DestroyStrongestOpponentMonster ||
            kind == OpKind::ReturnStrongestOpponentToHand ||

@@ -5973,3 +5973,78 @@ TEST(card_1074_refuses_an_invalid_host_without_spending_anything) {
     CHECK_EQ(equip->bound_side, 0);
     CHECK_EQ(equip->bound_zone, 0);
 }
+
+// Card 170 "Ojo grande" (Big Eye, Kaiba tutorial 2;
+// odd/tasks/battle-phase-parity.md L52). EXE handler 0x555d30 shows the
+// controller's top <=5 deck cards and puts the chosen one on TOP. The flip
+// trigger itself was not independently located (documented uncertainty), so the
+// port models the human as always the activator: flip-summon 170 and pick with
+// choice = 1 + index among the top five (core deck front = top).
+constexpr std::uint16_t kOjoGrande = 170;
+
+namespace {
+
+Duel ojo_grande_duel() {
+    // Extras lead the 5-card opening hand (170 + 4 filler); the next six deck
+    // ids are distinct markers, so after the single turn-3 draw the top five
+    // are 9001..9005 (9000 was drawn into the hand).
+    std::vector<CardInstance> body;
+    for (int i = 0; i < 6; ++i) {
+        body.push_back(vanilla(static_cast<std::uint16_t>(9000 + i), 1000, 1000));
+    }
+    body.insert(body.end(), 29, vanilla(1, 1000, 1000));
+    std::vector<CardInstance> extras = {vanilla(kOjoGrande, 800, 1000)};
+    for (int i = 0; i < 4; ++i) extras.push_back(vanilla(1, 1000, 1000));
+    return flip_choice_duel(deck_with(std::move(body), std::move(extras)),
+                            uniform_deck(2, 40, 1000, 1000));
+}
+
+void arm_ojo_grande(Duel &duel) {
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, kOjoGrande), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // P1 turn 2
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // P0 turn 3 (draws 9000)
+    CHECK_EQ(duel.change_position(0), ActionError::None);  // flip summon -> window
+    CHECK(duel.trigger_window_open());
+}
+
+}  // namespace
+
+TEST(card_170_puts_the_chosen_top_deck_card_on_top_and_keeps_the_rest_in_order) {
+    Duel duel = ojo_grande_duel();
+    arm_ojo_grande(duel);
+    const auto size_before = duel.player(0).deck.size();
+    // Top five are 9001..9005; index 2 picks 9003.
+    CHECK_EQ(duel.choose_flip_target(1 + 2), ActionError::None);
+    const auto &deck = duel.player(0).deck;
+    CHECK_EQ(deck.size(), size_before);
+    CHECK_EQ(deck[0].id, 9003);
+    CHECK_EQ(deck[1].id, 9001);
+    CHECK_EQ(deck[2].id, 9002);
+    CHECK_EQ(deck[3].id, 9004);
+    CHECK_EQ(deck[4].id, 9005);
+}
+
+TEST(card_170_out_of_range_choice_is_a_no_op_and_the_flip_window_stays_open) {
+    Duel duel = ojo_grande_duel();
+    arm_ojo_grande(duel);
+    const auto &deck = duel.player(0).deck;
+    CHECK_EQ(deck[0].id, 9001);
+    // index 5 >= min(5, deck.size()) -> invalid; the window must stay open.
+    CHECK_EQ(duel.choose_flip_target(1 + 5), ActionError::InvalidTarget);
+    CHECK(duel.trigger_window_open());
+    CHECK_EQ(deck[0].id, 9001);
+    // A valid pick still resolves afterwards; index 0 is already on top.
+    CHECK_EQ(duel.choose_flip_target(1), ActionError::None);
+    CHECK_EQ(deck[0].id, 9001);
+    CHECK_EQ(deck[1].id, 9002);
+}
+
+TEST(card_170_choice_zero_leaves_the_deck_untouched) {
+    Duel duel = ojo_grande_duel();
+    arm_ojo_grande(duel);
+    CHECK_EQ(duel.choose_flip_target(0), ActionError::None);
+    CHECK(!duel.trigger_window_open());
+    const auto &deck = duel.player(0).deck;
+    CHECK_EQ(deck[0].id, 9001);
+    CHECK_EQ(deck[1].id, 9002);
+}

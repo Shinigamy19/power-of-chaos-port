@@ -62,6 +62,20 @@ object PopupPresenter {
      */
     const val SHARE_THE_PAIN_ID = 1059
 
+    /**
+     * Card 170 "Ojo grande" (Big Eye, Kaiba tutorial 2). parity log L52: the
+     * decoded FLIP handler 0x555d30 lists the controller's top <=5 deck cards
+     * and puts the chosen one ON TOP (choice = 1 + index, 0 = already on top).
+     * The flip trigger itself was not independently located (the one documented
+     * uncertainty); the port models the human as always the activator. No new
+     * presenter is needed: a tapped face-down OWN monster already gets the
+     * ordinary Cambiar row from [forOwnMonster], and the existing flip-target
+     * field pick answers `chooseFlipTarget(1 + index)` through the same shared
+     * anonymous 5-card chooser used by every other flip effect. Keeping the id
+     * here documents that reuse and lets the popup test pin it.
+     */
+    const val OJO_GRANDE_ID = 170
+
     fun isMonster(card: CatalogCard): Boolean =
         card.typeCode != "Spell" && card.typeCode != "Trap"
 

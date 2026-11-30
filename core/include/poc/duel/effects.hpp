@@ -498,6 +498,18 @@ enum class OpKind : std::uint8_t {
     // kind-0xf0 / state-0xa15fe4 opponent chooser is secondary and unported.
     // Appended to keep every existing enum value stable.
     OfferBothSidesOneMonster,
+    // Card 170 "Ojo grande" (Big Eye, Kaiba tutorial 2; parity log L52). EXE
+    // handler 0x555d30 is a FLIP state machine that shows the controller's top
+    // <=5 deck cards (FUN_0056ba50 case 0xaa reads the 0xa120f8 deck array)
+    // and, via FUN_00542a20's events 0x8065/0x806a, places the chosen one ON
+    // TOP. `choice` = 1 + index among those top five (core deck front = top);
+    // 0 is a no-op because the first card is already on top. Out-of-range
+    // choices are a no-op; nothing else changes. The flip trigger itself was
+    // not independently located and the replay text-id mapping is unverified
+    // (the one documented uncertainty) - the deck-top reorder is proven. The
+    // human is always the activator (documented simplification). Appended to
+    // keep every existing enum value stable.
+    PutDeckCardOnTop,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;

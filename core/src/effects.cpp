@@ -488,6 +488,13 @@ EffectTable EffectTable::builtin() {
                             {{OpKind::MoveEquipToMonster, 0, EffectTarget::Both}},
                             move_equip_requirement});
     }
+    // Card 170 "Ojo grande" (Kaiba tutorial 2, parity log L52). EXE row
+    // 0x5aab88 -> handler 0x555d30: a FLIP state machine that lists the
+    // controller's top <=5 deck cards and puts the chosen one on top. No
+    // precondition: a short/empty deck just offers fewer choices and the op
+    // validates the index against min(5, deck.size()).
+    table.define(170, {EffectTiming::OnFlipSelf,
+                       {{OpKind::PutDeckCardOnTop, 0, EffectTarget::Self}}});
     return table;
 }
 

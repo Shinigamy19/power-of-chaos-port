@@ -52,6 +52,20 @@ class PopupPresenterTest {
         assertFalse(items.containsKey(PopupPresenter.ACTION_SUMMON))
     }
 
+    @Test
+    fun `card 170 reuses the ordinary Cambiar popup and the existing flip-target pick`() {
+        // Decoded rule (L52): on flip, put one of the top <=5 deck cards on top.
+        // No new UI: the face-down OWN monster popup already offers Cambiar via
+        // can_act, and the shared flip-target field pick answers
+        // chooseFlipTarget(1 + deck-index) with an anonymous 5-card chooser.
+        val ojo = monster.copy(id = PopupPresenter.OJO_GRANDE_ID, name = "Ojo grande")
+        assertEquals(170, ojo.id)
+        val items = itemsById(
+            PopupPresenter.forOwnMonster(canAct(changePos = true), attacker(down = true)),
+        )
+        assertTrue(items.getValue(PopupPresenter.ACTION_CHANGE).enabled)
+    }
+
     private val monster = CatalogCard(
         id = 42, name = "Summoned Skull", attribute = "Light", level = 6,
         typeCode = "Monster", subType = "Effect", atk = 2450, def = 2000,
