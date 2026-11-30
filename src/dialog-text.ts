@@ -6,6 +6,10 @@ export const DIALOG = {
   position: 'Selecciona la posición de visualización de la carta.',
   firstOwn: 'Designa al primero de tus monstruos.',
   secondOwn: 'Designa al segundo de tus monstruos.',
+  // Verbatim EXE dlg_textspa ids 0x3/0x4/0x5 (tributary choosers).
+  firstTribute: 'Selecciona el primer monstruo como Tributo.',
+  secondTribute: 'Selecciona el segundo monstruo como Tributo.',
+  oneTribute: 'Selecciona un monstruo como Tributo.',
   rivalToDestroy: 'Designa al monstruo del adversario que deseas destruir.',
   designateTarget: 'Designa la carta que deseas como objetivo.',
   // Verbatim del exe dlg_textspa id 0x8a (RE 2026-11-30, mensaje encolado por
