@@ -40,6 +40,8 @@ object DialogText {
     /** Verbatim EXE dlg_textspa ids 0x9 and 0x1d. */
     const val PAY_LP_LOOK_AT_HAND = "¿Deseas pagar @3500LP@ para ver la mano de tu adversario?"
     const val PAY_LP_GENERIC = "¿Deseas pagar @32000LP@0?"
+    /** Verbatim EXE dlg_textspa id 0x18: revive-from-graveyard cost prompt. */
+    const val REVIVE_FROM_GRAVE_LP = "@2%s@0 ha sido enviado al Cementerio. ¿Deseas pagar @2500LP@0 para regresarlo a tu Baraja?"
     const val DESIGNATE_RIVAL_TO_DESTROY = "Designa al monstruo del adversario que deseas destruir."
     const val POSITION = "Selecciona la posici\u00f3n de visualizaci\u00f3n de la carta."
 
