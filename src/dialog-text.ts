@@ -42,6 +42,10 @@ export const DIALOG = {
   specialSummonPrompt: '¿Deseas una Llamada Especial @2%s@0 para el Campo?', // 0xd
   specialNextStandbyLp: '¿Deseas pagar @31000LP@0 para la Llamada Especial @2%s@0en tu próxima Standby Phase?', // 0x48
   transferControlLp: '¿Deseas pagar @3500LP@0 y transferir a tu adversario el control de %s?', // 0xe4
+  // Verbatim dlg_textspa row 0xf7, the only chooser dialog id proven so far
+  // (type-6 setter FUN_00540d60 at 0x57b1dd / 0x57bdee). Card attribution is
+  // NOT proven; shown here as a table entry only.
+  displayPositionPrompt: 'Selecciona la posición de visualización de la carta.', // 0xf7
   rivalToDestroy: 'Designa al monstruo del adversario que deseas destruir.',
   designateTarget: 'Designa la carta que deseas como objetivo.',
   // String verbatim de la tabla dlg_textspa del exe (fila 0x8a). ATENCION (L58):
