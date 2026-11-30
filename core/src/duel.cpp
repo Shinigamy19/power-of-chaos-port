@@ -1464,6 +1464,22 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
         rebind_equips(source_side, zone, controller, free_zone);
         log_control_change(source_side, controller, taken.id);
     };
+    // Shared own-tribute move, extracted from the OfferOwnMonsters case below
+    // so card 1059's controller side reuses the EXACT same semantics (strip
+    // temp bonuses / field marks, graveyard of the original owner) and the two
+    // OfferOwnMonsters tests (88/511/1432/1442) keep their previous behavior.
+    // It deliberately does NOT queue a self-trigger — matching the existing
+    // OfferOwnMonsters cost path; the opponent side uses destroy_monster (which
+    // does) per the 0x54ea40 task contract.
+    auto offer_tribute = [this](int side, int zone) {
+        CardInstance offered = *players_[side].monster_zones[zone];
+        strip_temp_bonus(offered);
+        clear_field_marks(offered);
+        const int grave_owner = offered.original_owner >= 0 ? offered.original_owner : side;
+        offered.original_owner = -1;
+        players_[grave_owner].graveyard.push_back(offered);
+        players_[side].monster_zones[zone].reset();
+    };
     for (const Operation &op : effect.ops) {
         if (over_) break;  // deck-out or LP loss mid-effect ends resolution
         switch (op.kind) {
@@ -2077,15 +2093,50 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 }
                 last_offered_atk_ = 0;
                 for (const int z : zones) {
-                    CardInstance offered = *players_[owner].monster_zones[z];
-                    last_offered_atk_ += offered.props.atk();
-                    strip_temp_bonus(offered);
-                    clear_field_marks(offered);
-                    const int grave_owner = offered.original_owner >= 0 ? offered.original_owner : owner;
-                    offered.original_owner = -1;
-                    players_[grave_owner].graveyard.push_back(offered);
-                    players_[owner].monster_zones[z].reset();
+                    last_offered_atk_ += players_[owner].monster_zones[z]->props.atk();
+                    offer_tribute(owner, z);
                 }
+                sweep_circles();
+                break;
+            }
+            case OpKind::OfferBothSidesOneMonster: {
+                // Card 1059 (L47): both sides tribute ONE monster. The port's
+                // human is always the activator and picks one own zone with the
+                // OfferOwnMonsters-style mask; choice 0 takes the first own
+                // monster. The opponent's monster is auto-picked (strongest,
+                // first zone on ties) — a documented simplification of the
+                // EXE's kind-0xf0 opponent chooser. Both go to the graveyard;
+                // the opponent's move reuses destroy_monster so any
+                // OnDestroyedSelf trigger queues through the normal funnel.
+                const int other = 1 - owner;
+                int own_zone = -1;
+                if (effect_choice_ != 0) {
+                    const std::uint32_t mask = static_cast<std::uint32_t>(effect_choice_ - 1);
+                    for (int z = 0; z < 5; ++z) {
+                        if ((mask & (1u << z)) != 0 && players_[owner].monster_zones[z].has_value()) {
+                            own_zone = z;
+                            break;
+                        }
+                    }
+                } else {
+                    for (int z = 0; z < 5; ++z) {
+                        if (players_[owner].monster_zones[z].has_value()) {
+                            own_zone = z;
+                            break;
+                        }
+                    }
+                }
+                if (own_zone >= 0) offer_tribute(owner, own_zone);
+                int opp_zone = -1;
+                int best_atk = -1;
+                for (int z = 0; z < 5; ++z) {
+                    const auto &slot = players_[other].monster_zones[z];
+                    if (slot.has_value() && slot->props.atk() > best_atk) {
+                        best_atk = slot->props.atk();
+                        opp_zone = z;
+                    }
+                }
+                if (opp_zone >= 0) destroy_monster(other, opp_zone);
                 sweep_circles();
                 break;
             }
@@ -2991,6 +3042,21 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
         EquipMovePlan move;
         if (!equip_move_plan(*this, current_, choice, move)) return ActionError::InvalidTarget;
     }
+    // Card 1059 (L47): the human names ONE own tribute zone with the existing
+    // OfferOwnMonsters-style mask (choice = 1 + a single zone bit). Refuse an
+    // empty zone, two bits or stray bits BEFORE the card or cost is spent.
+    const bool tributes_both = first_kind == OpKind::OfferBothSidesOneMonster;
+    if (tributes_both && choice != 0) {
+        const std::uint32_t mask = static_cast<std::uint32_t>(choice - 1);
+        int bits = 0;
+        int present = 0;
+        for (int z = 0; z < 5; ++z) {
+            if ((mask & (1u << z)) == 0) continue;
+            ++bits;
+            if (players_[current_].monster_zones[z].has_value()) ++present;
+        }
+        if ((mask & ~0x1Fu) != 0 || bits != 1 || present != 1) return ActionError::InvalidTarget;
+    }
     if (picks_monster && choice != 0) {
         const int zone = choice - 1;
         if (zone < 0 || zone >= 5 ||
@@ -3035,7 +3101,7 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
     state.hand.erase(state.hand.begin() + static_cast<long>(hand_index));
     log_activation(current_, card.id, ActivationKind::Spell, -1);
     effect_choice_ = (revives || takes_control || boosts || picks_spell || picks_trap ||
-                      two_pronged || picks_monster || moves_equip)
+                      two_pronged || picks_monster || moves_equip || tributes_both)
                          ? choice
                          : 0;
     choice_two_pronged_ = two_pronged;

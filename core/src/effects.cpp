@@ -94,6 +94,16 @@ EffectTable EffectTable::builtin() {
                         {{OpKind::OfferOwnMonsters, 2, EffectTarget::Self},
                          {OpKind::GainLife, 1000, EffectTarget::Self}},
                         EffectRequirement{2}});
+    // Card 1059 "Comparta el dolor" (Share the Pain, Kaiba tutorial 6):
+    // handler 0x55bac0, precondition 0x5538e0 (BOTH sides must control a
+    // tributable monster). A normal Spell activated from the HAND; the human
+    // is always the activator and picks one own zone with the existing
+    // OfferOwnMonsters-style mask, the opponent's tribute is auto-picked.
+    // EffectRequirement{1, 1} = own_monsters >= 1 AND opp_monsters >= 1; every
+    // later field keeps its default (no new requirement field was needed).
+    table.define(1059, {EffectTiming::Ignition,
+                        {{OpKind::OfferBothSidesOneMonster, 1, EffectTarget::Both}},
+                        EffectRequirement{1, 1}});
     // Monsters that stop one designated monster from attacking while they stay
     // face-up (the flip one chooses; the summon one picks the strongest).
     table.define(729, {EffectTiming::OnFlipSelf,               // Dark-Eyes Illusionist

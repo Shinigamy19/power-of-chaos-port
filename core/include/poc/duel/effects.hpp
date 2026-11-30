@@ -486,6 +486,18 @@ enum class OpKind : std::uint8_t {
     // names the side pool; the op reads the picked host from effect_choice_.
     // Appended to keep every existing enum value stable.
     MoveEquipToMonster,
+    // Card 1059 "Comparta el dolor" (Share the Pain, Kaiba tutorial 6). EXE row
+    // 0x5abd70 -> handler 0x55bac0, precondition 0x5538e0 requires BOTH sides
+    // to control a tributable monster; aux1 0x551670 picks the controller's own
+    // tribute (0x54ea40 marks it) and the handler asks for the opponent's via
+    // 0x53e950(1-side) -> 0x53e760(side,7,0,0) -> UI message 0xf0a1. So ONE
+    // monster per side is tributed. DOCUMENTED APPROXIMATION: the ports' human
+    // is always the activator and picks one own monster through the existing
+    // OfferOwnMonsters primitive (`choice` = 1 + own-zone mask); the opponent's
+    // monster is auto-picked (strongest, first zone on ties) because the EXE's
+    // kind-0xf0 / state-0xa15fe4 opponent chooser is secondary and unported.
+    // Appended to keep every existing enum value stable.
+    OfferBothSidesOneMonster,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;

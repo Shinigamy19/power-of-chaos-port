@@ -3288,6 +3288,111 @@ TEST(amazon_archer_and_hysteric_fairy_need_two_monsters) {
     CHECK_EQ(fairy.player(0).life_points, 8000 + 1000);
 }
 
+// Card 1059 "Comparta el dolor" (Kaiba tutorial 6, odd/tasks/battle-phase-parity.md
+// L47): the decoded EXE rule is that BOTH sides tribute one monster. The port's
+// approximation makes the human (player 0) always the activator and lets them
+// pick one own monster with the existing OfferOwnMonsters zone-mask `choice`;
+// the opponent's monster is auto-picked (strongest, first zone on ties).
+static bool gy_has(const Duel &duel, int player, std::uint16_t id) {
+    for (const auto &card : duel.player(player).graveyard) {
+        if (card.id == id) return true;
+    }
+    return false;
+}
+
+static Duel share_the_pain_duel(std::uint16_t own_id, int own_atk,
+                                std::uint16_t opp_id, int opp_atk) {
+    std::vector<CardInstance> d0 = deck_with(uniform_deck(1, 39, 1000, 1000),
+                                             {spell(1059), vanilla(own_id, own_atk, 1000)});
+    std::vector<CardInstance> d1 = deck_with(uniform_deck(2, 39, 1000, 1000),
+                                             {vanilla(opp_id, opp_atk, 1000)});
+    Duel duel = make_duel(std::move(d0), std::move(d1), &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, own_id), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, opp_id), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    return duel;
+}
+
+TEST(share_the_pain_sends_one_monster_from_each_side_to_the_graveyard) {
+    Duel duel = share_the_pain_duel(9901, 1800, 9902, 1400);
+    CHECK(duel.monster_slot(0, 0).has_value());
+    CHECK(duel.monster_slot(1, 0).has_value());
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1059), zone_mask({0})), ActionError::None);
+    CHECK(!duel.monster_slot(0, 0).has_value());          // the controller's pick is gone
+    CHECK(!duel.monster_slot(1, 0).has_value());          // the opponent's auto-pick is gone
+    CHECK(gy_has(duel, 0, 9901));
+    CHECK(gy_has(duel, 1, 9902));
+    CHECK(gy_has(duel, 0, 1059));                         // the spell itself
+    CHECK_EQ(duel.player(0).life_points, 8000);           // no burn: only tributes
+    CHECK_EQ(duel.player(1).life_points, 8000);
+}
+
+TEST(share_the_pain_opponent_auto_picks_the_strongest_monster) {
+    // Two rival monsters (1400 and 900 ATK); the auto-pick must take the 1400.
+    Duel two = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(1059), vanilla(9901, 1800, 1000)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000),
+                  {vanilla(9902, 1400, 1000), vanilla(9903, 900, 1000)}), &test_table());
+    CHECK_EQ(two.normal_summon(hand_index(two, 0, 9901), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(two.end_turn(), ActionError::None);          // P1 turn: summon the stronger
+    CHECK_EQ(two.normal_summon(hand_index(two, 1, 9902), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(two.end_turn(), ActionError::None);          // P0 turn
+    CHECK_EQ(two.end_turn(), ActionError::None);          // P1 turn: summon the weaker
+    CHECK_EQ(two.normal_summon(hand_index(two, 1, 9903), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(two.end_turn(), ActionError::None);          // P0 turn
+    CHECK_EQ(two.activate_hand_spell(hand_index(two, 0, 1059), zone_mask({0})), ActionError::None);
+    CHECK(gy_has(two, 1, 9902));                          // the 1400 ATK one was offered
+    CHECK(!gy_has(two, 1, 9903));                         // the 900 ATK one stayed
+}
+
+TEST(share_the_pain_refuses_when_either_side_has_no_monster) {
+    // Controller has a monster, opponent has none.
+    Duel solo = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(1059), vanilla(9901, 1800, 1000)}),
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(solo.normal_summon(hand_index(solo, 0, 9901), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(solo.activate_hand_spell(hand_index(solo, 0, 1059), zone_mask({0})), ActionError::NoEffect);
+    CHECK(solo.monster_slot(0, 0).has_value());           // nothing was spent
+    CHECK(solo.player(0).graveyard.empty());
+    CHECK(hand_index(solo, 0, 1059) != static_cast<std::size_t>(-1));
+    CHECK(solo.activations().empty());
+
+    // Mirror: controller has no monster, opponent does.
+    Duel empty = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(1059)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {vanilla(9902, 1400, 1000)}), &test_table());
+    CHECK_EQ(empty.end_turn(), ActionError::None);
+    CHECK_EQ(empty.normal_summon(hand_index(empty, 1, 9902), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(empty.end_turn(), ActionError::None);
+    CHECK_EQ(empty.activate_hand_spell(hand_index(empty, 0, 1059), zone_mask({0})), ActionError::NoEffect);
+    CHECK(empty.monster_slot(1, 0).has_value());
+    CHECK(empty.player(0).graveyard.empty());
+    CHECK(hand_index(empty, 0, 1059) != static_cast<std::size_t>(-1));
+    CHECK(empty.activations().empty());
+}
+
+TEST(share_the_pain_rejects_an_invalid_own_zone_mask_without_spending) {
+    Duel duel = share_the_pain_duel(9901, 1800, 9902, 1400);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1059), zone_mask({3})), ActionError::InvalidTarget);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1059), zone_mask({0, 1})), ActionError::InvalidTarget);
+    CHECK(duel.monster_slot(0, 0).has_value());
+    CHECK(duel.monster_slot(1, 0).has_value());
+    CHECK(duel.player(0).graveyard.empty());
+    CHECK(duel.player(1).graveyard.empty());
+    CHECK(hand_index(duel, 0, 1059) != static_cast<std::size_t>(-1));
+    CHECK(duel.activations().empty());
+}
+
+TEST(share_the_pain_opponent_tribute_queues_a_destroyed_self_trigger) {
+    // Sangan 47 has OnDestroyedSelf; the opponent's auto-picked tribute must go
+    // through destroy_monster so its trigger is queued for the opponent.
+    Duel duel = share_the_pain_duel(9901, 1800, 47, 1400);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1059), zone_mask({0})), ActionError::None);
+    CHECK(gy_has(duel, 1, 47));
+    CHECK(duel.trigger_window_open());
+}
+
 TEST(a_field_ignition_effect_needs_a_face_up_monster_in_the_main_phase) {
     Duel duel = field_effect_duel(monster_with(511, Attribute::Dark, 4, 7, 1400, 1300), {});
     CHECK_EQ(duel.set_monster(hand_index(duel, 0, 511), {}), ActionError::None);

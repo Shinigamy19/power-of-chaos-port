@@ -49,6 +49,19 @@ object PopupPresenter {
      */
     const val SASTRE_DEL_INCONSTANTE_ID = 1074
 
+    /**
+     * Card 1059 "Comparta el dolor" (Share the Pain, Kaiba tutorial 6).
+     * odd/tasks/battle-phase-parity.md L47: the decoded EXE rule makes BOTH
+     * sides tribute one monster. As with 1074, no new presenter is needed:
+     * it is an ordinary hand SPELL, so [forHandCard] offers the standard
+     * Activar row (gated by `can_act.activateSpell`, whose core requirement is
+     * "a monster on each field"). The human's own-tribute pick travels through
+     * the engine's existing `can_act.hand_targets` and DuelActivity's field-pick
+     * path as `activateSpell(hand, 1 + own-zone bit)`; the opponent's monster
+     * is auto-picked by the engine. Keeping the id here documents that reuse.
+     */
+    const val SHARE_THE_PAIN_ID = 1059
+
     fun isMonster(card: CatalogCard): Boolean =
         card.typeCode != "Spell" && card.typeCode != "Trap"
 

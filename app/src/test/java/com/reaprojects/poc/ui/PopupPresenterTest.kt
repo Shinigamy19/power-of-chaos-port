@@ -38,6 +38,20 @@ class PopupPresenterTest {
         assertFalse(items.containsKey(PopupPresenter.ACTION_SUMMON))
     }
 
+    @Test
+    fun `card 1059 reuses the ordinary hand spell popup and its field-pick target path`() {
+        // Decoded rule (L47): both sides tribute one monster. The human's own
+        // pick is an ordinary hand-target field pick, not a new UI framework:
+        // can_act.hand_targets feeds DuelActivity's existing picker, which
+        // answers activateSpell(hand, 1 + own-zone bit).
+        val share = spell.copy(id = PopupPresenter.SHARE_THE_PAIN_ID, name = "Comparta el dolor")
+        assertEquals(1059, share.id)
+        val items = itemsById(PopupPresenter.forHandCard(share, canAct(activateSpell = true, setSt = true)))
+        assertTrue(items.getValue(PopupPresenter.ACTION_ACTIVATE).enabled)
+        assertTrue(items.getValue(PopupPresenter.ACTION_SET_ST).enabled)
+        assertFalse(items.containsKey(PopupPresenter.ACTION_SUMMON))
+    }
+
     private val monster = CatalogCard(
         id = 42, name = "Summoned Skull", attribute = "Light", level = 6,
         typeCode = "Monster", subType = "Effect", atk = 2450, def = 2000,
