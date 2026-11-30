@@ -31,6 +31,13 @@ export const DIALOG = {
   graveRemovePrompt: 'Selecciona en la lista la carta que deseas retirar del Cementerio.', // 0x56
   fusionMaterialPrompt: 'Selecciona en la lista el monstruo que deseas agregar a tu mano como monstruo material de Fusión.', // 0x58
   removedToGravePrompt: 'Selecciona en la lista la carta fuera de juego que deseas devolver al Cementerio.', // 0x5a
+  // Verbatim phase-button / chain labels from the exe table.
+  standbyComplete: '¿Completar la @2Standby Phase@0?', // 0xe7
+  enterBattle: 'Entrar en @3Battle Phase@0', // 0x136
+  continueBattle: 'Continuar Battle Phase', // 0x138
+  continueMain: 'Continuar Main Phase', // 0x139
+  advanceMain2: 'Avanzar a la Main Phase 2', // 0x13a
+  chainResolving: 'Cadena: Resolviendo', // 0x3f3
   rivalToDestroy: 'Designa al monstruo del adversario que deseas destruir.',
   designateTarget: 'Designa la carta que deseas como objetivo.',
   // Verbatim del exe dlg_textspa id 0x8a (RE 2026-11-30, mensaje encolado por
