@@ -39,6 +39,16 @@ VERBS = {
     # 0x0a = chain.txt chain animation (FUN_004030b0 -> FUN_004156f0)
     # 0x3d = UNDECODED (absent from FUN_0053aca0's 203-case switch)
     0x14: "DuelStartFx", 0x0a: "Chain", 0x3d: "?3d",
+    # REA 2026-11-30: jump table 0x53b0d8, 203 real cases. Names below are
+    # either proven or partial (handler decompiled) - see odd/tasks/...
+    # battle-phase-parity.md L62. `0xed` is PROVEN: ref indexes the dlg table
+    # via FUN_00401080 and param selects a 9-row presentation table.
+    0xed: "TutorialText", 0x61: "HandRefresh", 0x56: "CloseDialog",
+    0x35: "SetZoneBit", 0x02: "TurnEndCleanup", 0x10: "DuelInit",
+    0xf1: "WaitTicks", 0xf2: "PanelState", 0xf3: "WaitState",
+    0xeb: "BustWait", 0x0b: "ChainAnim",
+    # Proven no-op stubs (body only clears DAT_00a1572c bit 0x10 and returns).
+    0x03: "NoOp", 0x30: "NoOp", 0xfa: "NoOp",
 }
 
 
