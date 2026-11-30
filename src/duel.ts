@@ -11,7 +11,6 @@ import { actionLine, fusionLine } from './replay.js';
 import { setFxStarRadius } from './set-fx.js';
 import { DESTINY_BOARD_ID, hasDestinyWin, isDestinyId, nextSpiritMessage } from './destiny-board.js';
 import { revealMessage } from './reveal.js';
-import { DIALOG } from './dialog-text.js';
 
 // T37: las tablas de terreno se portan desde terrain.cpp en su propio
 // archivo, pero el test las importa desde acá (el contrato público del motor).
@@ -1024,18 +1023,18 @@ export function targetChoices(state: DuelState, owner: Game, cardId: number): Ta
       // Carta 1074: el elegidor es el MISMO hand-targets que los equips;
       // equipTargets(state, owner, 1074) ya excluye el huésped actual.
       case OpKind.MoveEquipToMonster: {
-        // Verbatim dlg_textspa row 0x8a. CAVEAT (L58): the 0x8a enqueued by
-        // FUN_0054e850 is a replay EVENT id, not a dialog id, so this card's
-        // exact prompt is UNPROVEN; this replaces an invented placeholder.
-        const move = findEquipToMove(state, owner);
-        const equipName = move ? getCardName(move.card.id) : getCardName(1074);
+        // The card's exact prompt is UNDECODED (L58/L61): the 0x8a seen in the
+        // handler is a replay EVENT id, not a dlg_textspa id, and the real
+        // chooser dialog is driven by an unrelated UI state machine. Keep a
+        // neutral label identical to Android instead of asserting a string
+        // the binary does not attribute to card 1074.
         for (const code of equipTargets(state, owner, cardId)) {
+          const rel = Math.floor((code - 1) / 5);
           const zone = (code - 1) % 5;
-          out.push({
-            choice: code,
-            label: DIALOG.equipMoveTarget.replace('%s', equipName)
-              + ` [${zone + 1}]`,
-          });
+          const side = rel === 0 ? owner : otherGame(state, owner);
+          const p = playerOf(state, side);
+          const name = p?.field[zone] ? getCardName(p.field[zone].id) : `#${code}`;
+          out.push({ choice: code, label: `Mover a ${rel === 0 ? 'Propia' : 'Rival'}: ${name} (zona ${zone + 1})` });
         }
         break;
       }
