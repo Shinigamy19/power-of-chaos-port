@@ -61,6 +61,10 @@ object DialogText {
     const val CONTINUE_MAIN = "Continuar Main Phase" // 0x139
     const val ADVANCE_MAIN2 = "Avanzar a la Main Phase 2" // 0x13a
     const val CHAIN_RESOLVING = "Cadena: Resolviendo" // 0x3f3
+    /** Verbatim special-summon / control-transfer prompts from the exe table. */
+    const val SPECIAL_SUMMON_PROMPT = "¿Deseas una Llamada Especial @2%s@0 para el Campo?" // 0xd
+    const val SPECIAL_NEXT_STANDBY_LP = "¿Deseas pagar @31000LP@0 para la Llamada Especial @2%s@0en tu próxima Standby Phase?" // 0x48
+    const val TRANSFER_CONTROL_LP = "¿Deseas pagar @3500LP@0 y transferir a tu adversario el control de %s?" // 0xe4
     const val DESIGNATE_RIVAL_TO_DESTROY = "Designa al monstruo del adversario que deseas destruir."
     const val POSITION = "Selecciona la posici\u00f3n de visualizaci\u00f3n de la carta."
 
