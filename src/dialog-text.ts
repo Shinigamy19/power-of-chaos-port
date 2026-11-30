@@ -38,6 +38,10 @@ export const DIALOG = {
   continueMain: 'Continuar Main Phase', // 0x139
   advanceMain2: 'Avanzar a la Main Phase 2', // 0x13a
   chainResolving: 'Cadena: Resolviendo', // 0x3f3
+  // Verbatim special-summon / control-transfer prompts from the exe table.
+  specialSummonPrompt: '¿Deseas una Llamada Especial @2%s@0 para el Campo?', // 0xd
+  specialNextStandbyLp: '¿Deseas pagar @31000LP@0 para la Llamada Especial @2%s@0en tu próxima Standby Phase?', // 0x48
+  transferControlLp: '¿Deseas pagar @3500LP@0 y transferir a tu adversario el control de %s?', // 0xe4
   rivalToDestroy: 'Designa al monstruo del adversario que deseas destruir.',
   designateTarget: 'Designa la carta que deseas como objetivo.',
   // Verbatim del exe dlg_textspa id 0x8a (RE 2026-11-30, mensaje encolado por
