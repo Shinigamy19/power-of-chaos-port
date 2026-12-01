@@ -5942,9 +5942,27 @@ TEST(maha_vailo_492_gains_500_atk_per_equip_including_the_axe) {
     CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1400);  // DEF unaffected
 }
 
-// (Metalmorph/Stim-Pack smoke test deferred: trap-activated equips need an
-//  open window plus an EffectTable timing entry; the implementation in
-//  activate_set_trap is in place but end-to-end coverage is pending.)
+TEST(metalmorph_657_trap_equip_adds_500_per_own_standby) {
+    // L65: Metalmorph is a TRAP that equips and gains +500 (ATK/DEF) per own
+    // Standby Phase. Set it, activate it on a host in response to a summon,
+    // let one Standby pass.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {vanilla(9900, 1000, 1000)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {trap(657)}),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 -> P1
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, 657)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 -> P0 (flag clears)
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK(duel.trigger_window_open());  // P1's OnSummon window
+    CHECK_EQ(duel.activate_set_trap(0), ActionError::None);
+    // Metalmorph stays on field, bound to the host.
+    CHECK(duel.monster_slot(0, 0).has_value());
+    int host_atk = duel.monster_slot(0, 0)->props.atk();
+    // P1's next Standby Phase increments the counter and adds 500.
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0 -> P1
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), host_atk + 500);
+}
 TEST(card_1074_moves_one_equip_bonus_to_a_different_host) {
     Duel duel = sastre_duel();
     CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
