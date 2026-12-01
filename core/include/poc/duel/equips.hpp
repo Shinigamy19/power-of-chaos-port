@@ -25,20 +25,24 @@ enum class EquipBonus : std::uint8_t {
     Megamorph,          // 656: the host's ATK becomes double / half of its
                         // printed ATK by the LIFE POINTS comparison
                         // (FUN_00546bf1: FUN_00445810, FUN_0053fbd0)
+    PerStandbyPhase,    // 657 Metalmorph / 1060 Stim-Pack: a TRAP that equips
+                        // and gains +500 (ATK and DEF) for every own Standby
+                        // Phase that passed while it stayed on the field
+                        // (aux2 0x565580 default path; counter at card+0xa119e2
+                        // bits 2..5). Applied in recompute_equips.
 };
 
 // Not ported (an OPTIONAL clause when the card goes to the graveyard, or
 // special logic): Cocoon of Evolution 71 (its stats are FORCED, not added:
-// FUN_00546eb4 sets 0 / 2000 on the host), Magical Labyrinth 651, Metalmorph
-// 657 (a TRAP that equips: the port only places equips from the hand),
-// Scroll of Bewitchment 1448 (rewrites the host's attribute), 7 Completed 962,
-// Germ Infection 1046, Paralyzing Potion 1047, Stim-Pack 1060 (needs the
-// per-Standby-Phase counter the original keeps at card+0xa119e2), Fairy Meteor
-// Crush 1313 (no stat change: FUN_00546d9a falls through to the default), Mask
-// of the Accursed 1419, Ekibyo Drakmord 1548, Cyclon Laser 1540 (only equips
-// to Gradius 1339 and no deck carries it), Dragonic Attack 1550 (changes the
-// host's RACE). Beast of Gilfer 1242 is a MONSTER that equips itself from the
-// graveyard, so it never reaches this table.
+// FUN_00546eb4 sets 0 / 2000 on the host), Magical Labyrinth 651, Scroll of
+// Bewitchment 1448 (rewrites the host's attribute), 7 Completed 962, Germ
+// Infection 1046, Paralyzing Potion 1047, Fairy Meteor Crush 1313 (no stat
+// change: FUN_00546d9a falls through to the default), Mask of the Accursed
+// 1419, Ekibyo Drakmord 1548, Cyclon Laser 1540 (only equips to Gradius 1339
+// and no deck carries it), Dragonic Attack 1550 (changes the host's RACE).
+// Beast of Gilfer 1242 is a MONSTER that equips itself from the graveyard, so
+// it never reaches this table. Metalmorph 657 / Stim-Pack 1060 ARE ported
+// (trap-activated equip + per-Standby-Phase counter).
 // What the card does when it is sent from the field to the graveyard because
 // the monster it equips left (the cards' own text).
 enum class EquipLeave : std::uint8_t {

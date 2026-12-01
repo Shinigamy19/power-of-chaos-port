@@ -49,6 +49,8 @@ constexpr EquipRule kEquips[] = {
     // FUN_00546bd3 gives these two their own branch instead of FUN_005460a0.
     {1449, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::PerFaceUpMonster},  // United We Stand
     {1450, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::PerSpellTrapZone},  // Mage Power
+{657, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::PerStandbyPhase},    // Metalmorph (trap equip, +500 per own Standby)
+{1060, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::PerStandbyPhase},   // Stim-Pack (trap equip, +500 per own Standby)
 };
 
 }  // namespace

@@ -69,6 +69,10 @@ struct CardInstance {
     // monster (real points). Recomputed with the terrain.
     int equip_atk{0};
     int equip_def{0};
+    // Stim-Pack 1060 / Metalmorph 657: number of own Standby Phases that
+    // passed while this equip stayed on the field (FUN_00546470 default path
+    // accumulates 0x1f4 = 500 per Standby). Incremented in standby_effects.
+    std::uint8_t standby_count{0};
     // Vengeful Bog Spirit: this monster was flip summoned this turn.
     bool flip_summoned_this_turn{false};
     // Field spells: the ATK / DEF the active terrain currently adds to this

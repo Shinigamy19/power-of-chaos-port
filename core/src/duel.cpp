@@ -512,6 +512,8 @@ void Duel::recompute_equips() {
                     if (other.has_value()) ++zones;
                 }
                 atk = def = 500 * zones;
+            } else if (rule->bonus == EquipBonus::PerStandbyPhase) {
+                atk = def = 500 * static_cast<int>(slot->standby_count);
             }
             const int atk_before = static_cast<int>(host->props.atk_stored);
             const int def_before = static_cast<int>(host->props.def_stored);
@@ -699,6 +701,20 @@ void Duel::standby_effects(int player) {
             slot.reset();
         }
     }
+    // Stim-Pack 1060 / Metalmorph 657: +1 to the per-Standby counter of every
+    // PerStandbyPhase equip OWNED by the player whose Standby Phase this is
+    // (aux2 0x565580 default path; the counter lives at card+0xa119e2).
+    for (int s = 0; s < 2; ++s) {
+        if (s != player) continue;  // only the owner's Standby Phase counts
+        for (auto &slot : players_[s].spell_trap_zones) {
+            if (!slot.has_value()) continue;
+            const EquipRule *rule = find_equip(slot->id);
+            if (rule != nullptr && rule->bonus == EquipBonus::PerStandbyPhase) {
+                ++slot->standby_count;
+            }
+        }
+    }
+    recompute_equips();
     life_points_changed();  // Megamorph: the standby costs may cross the rival's LP
 }
 
@@ -3722,6 +3738,46 @@ ActionError Duel::activate_set_trap(int zone, int choice) {
     auto &slot = state.spell_trap_zones[zone];
     if (!slot.has_value()) return ActionError::InvalidTarget;
     if (slot->set_this_turn) return ActionError::TrapJustSet;
+    // L65: trap-activated equips (Metalmorph 657 / Stim-Pack 1060). They
+    // flip face-up, bind to a host monster and stay on the field (no
+    // graveyard, no resolve_effect). Target selection mirrors the hand-spell
+    // equip path (duel.cpp:2913-2949).
+    if (find_equip(slot->id) != nullptr) {
+        const std::vector<int> targets = equip_targets(window_.owner, slot->id);
+        if (targets.empty()) return ActionError::NoEffect;
+        int code = choice;
+        if (code == 0) {
+            code = targets.front();
+        } else if (std::find(targets.begin(), targets.end(), code) == targets.end()) {
+            return ActionError::InvalidTarget;
+        }
+        const int rel = (code - 1) / 5;
+        const int host_side = rel == 0 ? window_.owner : 1 - window_.owner;
+        const int host_zone = (code - 1) % 5;
+        auto &host = players_[host_side].monster_zones[host_zone];
+        if (!host.has_value() || host->face_down) return ActionError::NoEffect;
+        const EquipRule *rule = find_equip(slot->id);
+        if (rule == nullptr || !equip_accepts(*rule, host->props)) return ActionError::NoEffect;
+        slot->face_down = false;
+        slot->set_this_turn = false;
+        slot->bind_kind = 2;
+        slot->bound_side = host_side;
+        slot->bound_zone = host_zone;
+        slot->standby_count = 0;
+        log_activation(window_.owner, slot->id, ActivationKind::Trap, zone);
+        recompute_equips();
+        const bool was_attack_window =
+            window_.open && window_.timing == EffectTiming::OnAttackDeclared;
+        const int attack_player = window_.attack_player;
+        const int attack_zone = window_.attack_zone;
+        const int attack_target = window_.attack_target;
+        window_ = TriggerWindow{};
+        if (was_attack_window) {
+            // keep parity with the normal trap path's attack-window handling
+        }
+        (void)attack_player; (void)attack_zone; (void)attack_target;
+        return ActionError::None;
+    }
     const CardEffect *effect =
         effects_ != nullptr ? effects_->find(slot->id) : nullptr;
     if (effect == nullptr || effect->timing != window_.timing) {

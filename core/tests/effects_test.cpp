@@ -2487,7 +2487,8 @@ TEST(the_equip_table_matches_the_original) {
     CHECK(find_equip(656)->bonus == EquipBonus::Megamorph);          // Megamorph
     CHECK(find_equip(1449)->bonus == EquipBonus::PerFaceUpMonster);  // United We Stand
     CHECK(find_equip(1450)->bonus == EquipBonus::PerSpellTrapZone);  // Mage Power
-    CHECK(find_equip(657) == nullptr);                // Metalmorph: a TRAP that equips
+    CHECK(find_equip(657) != nullptr);                // Metalmorph: now ported (trap equip)
+    CHECK(find_equip(657)->bonus == EquipBonus::PerStandbyPhase);
     CHECK(find_equip(1242) == nullptr);               // Beast of Gilfer: a MONSTER
 }
 
