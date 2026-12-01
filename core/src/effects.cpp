@@ -488,6 +488,10 @@ EffectTable EffectTable::builtin() {
                             {{OpKind::MoveEquipToMonster, 0, EffectTarget::Both}},
                             move_equip_requirement});
     }
+    // L65: Metalmorph 657 / Stim-Pack 1060 (trap-activated equips). OnSummon
+    // timing so the responder gets a window when the rival summons.
+    table.define(657, {EffectTiming::OnSummon, {}});
+    table.define(1060, {EffectTiming::OnSummon, {}});
     // Card 170 "Ojo grande" (Kaiba tutorial 2, parity log L52). EXE row
     // 0x5aab88 -> handler 0x555d30: a FLIP state machine that lists the
     // controller's top <=5 deck cards and puts the chosen one on top. No
