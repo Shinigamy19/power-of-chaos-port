@@ -86,6 +86,11 @@ export interface CardInstance {
    */
   slayerDebuff?: number;
   /**
+   * Stim-Pack 1060 / Metalmorph 657: number of own Standby Phases that passed
+   * while this equip stayed on the field. Incremented in standbyEffects.
+   */
+  standbyCount?: number;
+  /**
    * Solo en cartas de equip en la fila S/T: el monstruo al que está atada
    * (bind_kind == 2, duel.cpp:63-67). Referencia al objeto del portador:
    * sobrevive splice/control (rebind_equips duel.cpp:412 queda implícito) y
@@ -2250,6 +2255,8 @@ export const EQUIP_RULES: readonly EquipRule[] = [
   { id: 310, race: 0, attribute: -1, atk: 500, def: 0, leave: 'Burn500' },    // Black Pendant
   { id: 313, race: 0, attribute: -1, atk: 700, def: 700, leave: 'DeckTop' },  // Horn of the Unicorn
   { id: 1042, race: 0, attribute: -1, atk: 500, def: 500, leave: 'DeckTop' }, // Sword of Deep-Seated
+  { id: 657, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },          // Metalmorph (trap equip, +500 per own Standby)
+  { id: 1060, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },         // Stim-Pack (trap equip, +500 per own Standby)
 ];
 
 /** find_equip (equips.cpp:43-48): la regla del id, o null si no está portada. */
@@ -2396,6 +2403,17 @@ function recomputeEquips(state: DuelState): void {
   for (const [host, count] of equipCount) {
     if (host.id === 492 && host.faceUp) {
       host.equipAtk = (host.equipAtk ?? 0) + 500 * count; // ATK only, never DEF
+    }
+  }
+  // Stim-Pack 1060 / Metalmorph 657: +500 per own Standby Phase that passed.
+  for (const p of state.players.values()) {
+    for (const card of p.st) {
+      const host = card.boundHost;
+      if (!host || host.zone !== 'field' || !host.faceUp) continue;
+      if (card.id !== 657 && card.id !== 1060) continue;
+      const bonus = 500 * (card.standbyCount ?? 0);
+      host.equipAtk = (host.equipAtk ?? 0) + bonus;
+      host.equipDef = (host.equipDef ?? 0) + bonus;
     }
   }
   // apply_slayer_debuff (duel.cpp:370-393): el −500 ATK/DEF por cada
@@ -2776,6 +2794,12 @@ function standbyEffects(state: DuelState, game: Game): void {
       card.zone = 'grave';
       p.grave.push(card.id);
       state.log.push(`Fairy Box is destroyed: ${gameName(game)} cannot pay its cost.`);
+    }
+  }
+  // Stim-Pack 1060 / Metalmorph 657: +1 per own Standby Phase.
+  for (const card of p.st) {
+    if (card.id === 657 || card.id === 1060) {
+      card.standbyCount = (card.standbyCount ?? 0) + 1;
     }
   }
   for (const card of [...p.st]) {
@@ -3536,6 +3560,28 @@ export function activateSetTrap(state: DuelState, game: Game, cardId: number, ch
   if (idx === -1) return false;
   const card = p.st[idx];
   if (card.setThisTurn) return false;   // TrapJustSet (duel.cpp:2754)
+  // Stim-Pack 1060 / Metalmorph 657: trap-activated equip. Flip face-up, bind
+  // to a host, stay on the field (no graveyard, no resolve_effect).
+  const eqRule = findEquip(cardId);
+  if (eqRule && (cardId === 657 || cardId === 1060)) {
+    const targets = equipTargets(state, game, cardId);
+    if (targets.length === 0) return false;
+    let code = choice;
+    if (code === 0) code = targets[0];
+    else if (!targets.includes(code)) return false;
+    const rel = Math.floor((code - 1) / 5);
+    const hostSide = rel === 0 ? game : otherGame(state, game);
+    const hostZone = (code - 1) % 5;
+    const hostOwner = playerOf(state, hostSide);
+    const host = hostOwner?.field[hostZone];
+    if (!host || !host.faceUp || !equipAccepts(eqRule, host)) return false;
+    card.faceUp = true;
+    card.setThisTurn = false;
+    card.boundHost = host;
+    card.standbyCount = 0;
+    recomputeEquips(state);
+    return true;
+  }
   const fx = effectTable.find(cardId);
   // En una ventana spell táctica, la trampa responde aunque su timing normal
   // sea otro (Ceasefire 1150 = OnAttackDeclared, REA 0x15b no-negante).

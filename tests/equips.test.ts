@@ -43,8 +43,10 @@ describe('equip cards T24', () => {
       { id: 310, race: 0, attribute: -1, atk: 500, def: 0, leave: 'Burn500' },    // Black Pendant
       { id: 313, race: 0, attribute: -1, atk: 700, def: 700, leave: 'DeckTop' },  // Horn of the Unicorn
       { id: 1042, race: 0, attribute: -1, atk: 500, def: 500, leave: 'DeckTop' }, // Sword of Deep-Seated
+      { id: 657, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },          // Metalmorph (trap equip)
+      { id: 1060, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },         // Stim-Pack (trap equip)
     ];
-    expect(EQUIP_RULES.length).toBe(25);
+    expect(EQUIP_RULES.length).toBe(27);
     expect([...EQUIP_RULES]).toEqual(expected);
     // D11 (L44): Axe of Despair 303 ported (+1000 ATK, FUN_00546111),
     // needed by 1074's tutorial combo. Unknown ids still excluded.
