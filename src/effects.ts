@@ -557,6 +557,10 @@ export class EffectTable {
       ops: [op(OpKind.MoveEquipToMonster, 0, EffectTarget.Both)],
       requirement: { ownEquipWithAltHost: 1 },
     }); // Sastre del inconstante
+    // L65: Metalmorph 657 / Stim-Pack 1060 (trap-activated equips). OnSummon
+    // timing so the responder gets a window when the rival summons.
+    table.define(657, { timing: EffectTiming.OnSummon, ops: [] });
+    table.define(1060, { timing: EffectTiming.OnSummon, ops: [] });
     // Carta 170 "Ojo grande" (tutorial 2 de Kaiba, log L52). Fila 0x5aab88 ->
     // handler 0x555d30: máquina de estados de FLIP que muestra las <=5 cartas
     // superiores del mazo y pone la elegida arriba. Sin precondición: un mazo
