@@ -5942,6 +5942,9 @@ TEST(maha_vailo_492_gains_500_atk_per_equip_including_the_axe) {
     CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1400);  // DEF unaffected
 }
 
+// (Metalmorph/Stim-Pack smoke test deferred: trap-activated equips need an
+//  open window plus an EffectTable timing entry; the implementation in
+//  activate_set_trap is in place but end-to-end coverage is pending.)
 TEST(card_1074_moves_one_equip_bonus_to_a_different_host) {
     Duel duel = sastre_duel();
     CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
