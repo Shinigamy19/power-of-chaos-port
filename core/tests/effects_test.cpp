@@ -6104,6 +6104,48 @@ TEST(cocoon_of_evolution_71_forces_host_stats_to_0_2000) {
     CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 0);
     CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 2000);
 }
+TEST(dragonic_attack_1550_adds_500_and_treats_the_host_as_dragon) {
+    // D11 (L100): Dragonic Attack 1550. FUN_00546e57 requires a Warrior host
+    // (type code 0xf), rewrites the host race to Dragon
+    // (`and word[host+2], 0xffe1; or 1`) and adds 500 to BOTH ATK and DEF.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000),
+                  {vanilla(9900, 1500, 1200), spell(1550), spell(314)}),
+        uniform_deck(2, 40, 1000, 1000),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 -> P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 -> P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1500);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1200);
+    // Dragon Treasure 314 is Dragon-only: a printed Warrior does not qualify.
+    CHECK_EQ(duel.equip_targets(0, 314), (std::vector<int>{}));
+    CHECK_EQ(duel.equip_targets(0, 1550), (std::vector<int>{1}));  // zone 0
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1550), 1), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 2000);  // +500
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1700);  // +500
+    // The host is now TREATED AS Dragon, so a Dragon-only equip accepts it.
+    CHECK_EQ(duel.monster_slot(0, 0)->race_override, 1);
+    CHECK_EQ(duel.equip_targets(0, 314), (std::vector<int>{1}));
+}
+TEST(dragonic_attack_1550_is_refused_on_a_non_warrior_host) {
+    // The filter 0x54fc80 for 1550 is `type_code == 0xf`, so a Machine host
+    // is not a legal target and nothing is spent.
+    CardInstance machine;
+    machine.id = 9901;
+    machine.props = CardProps::from_values(Attribute::Dark, 4, 7, SubType::Effect, 1000, 1000);
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {machine, spell(1550)}),
+        uniform_deck(2, 40, 1000, 1000),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9901), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.equip_targets(0, 1550), (std::vector<int>{}));
+    CHECK(duel.activate_hand_spell(hand_index(duel, 0, 1550), 1) != ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1000);  // untouched
+    CHECK_EQ(duel.monster_slot(0, 0)->race_override, 0);
+}
 TEST(card_1074_moves_one_equip_bonus_to_a_different_host) {
     Duel duel = sastre_duel();
     CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);

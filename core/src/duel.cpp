@@ -75,7 +75,7 @@ bool equip_move_has_other_host(const Duel &duel, int player, const EquipRule &ru
         for (int z = 0; z < 5; ++z) {
             if (side == old_side && z == old_zone) continue;  // the SAME host is not a move
             const auto &slot = duel.player(side).monster_zones[z];
-            if (slot.has_value() && !slot->face_down && equip_accepts(rule, slot->id, slot->props)) {
+            if (slot.has_value() && !slot->face_down && equip_accepts(rule, slot->id, effective_props(*slot))) {
                 return true;
             }
         }
@@ -93,7 +93,7 @@ bool equip_move_source(const Duel &duel, int player, EquipMovePlan &out) {
         const auto &host = duel.player(old_side).monster_zones[old_zone];
         if (!host.has_value() || host->face_down) continue;
         const EquipRule *rule = find_equip(slot->id);
-        if (rule == nullptr || !equip_accepts(*rule, host->id, host->props)) continue;
+        if (rule == nullptr || !equip_accepts(*rule, host->id, effective_props(*host))) continue;
         if (!equip_move_has_other_host(duel, player, *rule, old_side, old_zone)) continue;
         out.st_zone = z;
         out.old_side = old_side;
@@ -347,6 +347,7 @@ void Duel::clear_field_marks(CardInstance &card) {
     card.effect_used_this_turn = false;
     card.attack_locked = false;
     card.shadow_locked = false;
+    card.race_override = 0;
     card.lock_side = card.lock_zone = -1;
 }
 
@@ -433,6 +434,10 @@ void Duel::recompute_equips() {
     for (auto &side : players_) {
         for (auto &slot : side.monster_zones) {
             if (!slot.has_value()) continue;
+            // Dragonic Attack 1550 rewrites the race in place; the original
+            // restores the printed race before every recompute, so the
+            // override starts from 0 and is re-derived below.
+            slot->race_override = 0;
             if (slot->equip_atk != 0) {
                 slot->props.atk_stored = static_cast<std::uint16_t>(std::max(
                     0, static_cast<int>(slot->props.atk_stored) - slot->equip_atk / 10));
@@ -506,7 +511,7 @@ void Duel::recompute_equips() {
             const EquipRule *rule = find_equip(slot->id);
             auto &host = players_[slot->bound_side].monster_zones[slot->bound_zone];
             if (rule == nullptr || !host.has_value() || host->face_down) continue;
-            if (!equip_accepts(*rule, host->id, host->props)) continue;
+            if (!equip_accepts(*rule, host->id, effective_props(*host))) continue;
             if (rule->bonus == EquipBonus::Megamorph) {
                 megamorphs.push_back({equip_side, slot->bound_side, slot->bound_zone});
                 continue;
@@ -519,6 +524,13 @@ void Duel::recompute_equips() {
                 continue;
             }
             ++equip_count[slot->bound_side][slot->bound_zone];
+            // D11 (L100) Dragonic Attack 1550 (FUN_00546e57): while bound to a
+            // face-up Warrior host the host is TREATED AS Dragon. The original
+            // writes the race into the host record; here it is an override that
+            // every effective_race()/effective_props() reader picks up.
+            if (slot->id == 1550 && host->props.type_code == 15) {
+                host->race_override = 1;
+            }
             int atk = rule->atk;
             int def = rule->def;
             if (rule->bonus == EquipBonus::PerFaceUpMonster) {
@@ -682,12 +694,12 @@ void Duel::sweep_face_up_board(int race, bool require_equip) {
             if (!slot.has_value() || slot->face_down) continue;
             // 0x54f910: a face-up Dragon is not a legal target while a
             // face-up Lord of D. (740) is on the field.
-            if (slot->props.type_code == 1 && lord_of_d) continue;
+            if (effective_race(*slot) == 1 && lord_of_d) continue;
             // 0x54f9f0: The Legendary Fisherman 1326 / Deepsea Warrior 1329
             // are unaffected by Spell cards while Umi (333) is the active
             // field card. Every member of this family is a Normal Spell.
             if (active_field == 333 && (slot->id == 1326 || slot->id == 1329)) continue;
-            if (!require_equip && slot->props.type_code != race) continue;
+            if (!require_equip && effective_race(*slot) != race) continue;
             if (require_equip) {
                 bool equipped = false;
                 for (int q = 0; q < 2 && !equipped; ++q) {
@@ -727,7 +739,7 @@ void Duel::recompute_terrain() {
             // before the terrain step for a face-down card).
             if (active == 0 || slot->face_down) continue;
             const TerrainEffect effect = terrain_effect(
-                active, slot->props.type_code, slot->props.attribute_raw,
+                active, effective_race(*slot), slot->props.attribute_raw,
                 slot->position == Position::Defense);
             if (effect.atk == 0 && effect.def == 0) continue;
             const int atk_before = static_cast<int>(slot->props.atk_stored);
@@ -770,7 +782,7 @@ bool Duel::pay_hand_play_cost(int player) {
 bool Duel::attack_blocked_by_continuous(int player, const CardInstance &attacker) const {
     if (continuous_active(Continuous::GravityBind) && attacker.props.level >= 4) return true;
     if (continuous_active(Continuous::MessengerOfPeace) && attacker.props.atk() >= 1500) return true;
-    if (continuous_active_for(Continuous::InsectBarrier, 1 - player) && attacker.props.type_code == 10) {
+    if (continuous_active_for(Continuous::InsectBarrier, 1 - player) && effective_race(attacker) == 10) {
         return true;
     }
     if (continuous_active(Continuous::VengefulBogSpirit) &&
@@ -2102,7 +2114,7 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                         const auto &slot = players_[side].monster_zones[z];
                         if (!slot.has_value()) continue;
                         // param != 0: only face-up monsters of that type (Bagworm: Machine).
-                        if (op.param != 0 && (slot->face_down || slot->props.type_code != op.param)) continue;
+                        if (op.param != 0 && (slot->face_down || effective_race(*slot) != op.param)) continue;
                         const int atk = slot->props.atk();
                         if (atk > best_atk) {
                             best_atk = atk;
@@ -2385,7 +2397,7 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 for (int z = 0; z < 5; ++z) {
                     const auto &slot = players_[side].monster_zones[z];
                     if (!slot.has_value() || slot->face_down) continue;
-                    const std::uint8_t type = slot->props.type_code;
+                    const std::uint8_t type = effective_race(*slot);
                     if (type >= 0x15 && type <= 0x18) continue;
                     if (slot->props.level != 4) continue;
                     destroy_monster(side, z);
@@ -3617,7 +3629,7 @@ std::vector<int> Duel::equip_targets(int player, std::uint16_t card_id) const {
             for (int z = 0; z < 5; ++z) {
                 if (side == move.old_side && z == move.old_zone) continue;
                 const auto &slot = players_[side].monster_zones[z];
-                if (slot.has_value() && !slot->face_down && equip_accepts(*move_rule, slot->id, slot->props)) {
+                if (slot.has_value() && !slot->face_down && equip_accepts(*move_rule, slot->id, effective_props(*slot))) {
                     codes.push_back(1 + rel * 5 + z);
                 }
             }
@@ -3630,7 +3642,7 @@ std::vector<int> Duel::equip_targets(int player, std::uint16_t card_id) const {
         const int side = rel == 0 ? player : 1 - player;
         for (int z = 0; z < 5; ++z) {
             const auto &slot = players_[side].monster_zones[z];
-            if (slot.has_value() && !slot->face_down && equip_accepts(*rule, slot->id, slot->props)) {
+            if (slot.has_value() && !slot->face_down && equip_accepts(*rule, slot->id, effective_props(*slot))) {
                 codes.push_back(1 + rel * 5 + z);
             }
         }
@@ -3972,7 +3984,7 @@ ActionError Duel::activate_set_trap(int zone, int choice) {
         auto &host = players_[host_side].monster_zones[host_zone];
         if (!host.has_value() || host->face_down) return ActionError::NoEffect;
         const EquipRule *rule = find_equip(slot->id);
-        if (rule == nullptr || !equip_accepts(*rule, host->id, host->props)) return ActionError::NoEffect;
+        if (rule == nullptr || !equip_accepts(*rule, host->id, effective_props(*host))) return ActionError::NoEffect;
         slot->face_down = false;
         slot->set_this_turn = false;
         slot->bind_kind = 2;
@@ -4274,7 +4286,7 @@ ActionError Duel::choose_flip_target(int choice) {
         if (effect->ops.front().kind == OpKind::TakeControlOfStrongestOpponentMonster) {
             const auto &target = players_[side].monster_zones[code >= 0 && code < 10 ? zone : 0];
             if (side == owner || !target.has_value() || target->face_down ||
-                target->props.type_code != effect->ops.front().param) {
+                effective_race(*target) != effect->ops.front().param) {
                 return ActionError::InvalidTarget;
             }
         }
@@ -4438,7 +4450,7 @@ bool Duel::flip_needs_choice(const CardEffect &effect, int owner) const {
         // Electromagnetic Bagworm: the owner picks a face-up Machine of the rival, if any.
         if (owner < 0) return true;
         for (const auto &slot : players_[1 - owner].monster_zones) {
-            if (slot.has_value() && !slot->face_down && slot->props.type_code == effect.ops.front().param) {
+            if (slot.has_value() && !slot->face_down && effective_race(*slot) == effect.ops.front().param) {
                 return true;
             }
         }

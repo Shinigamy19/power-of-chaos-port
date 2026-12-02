@@ -105,7 +105,29 @@ struct CardInstance {
     int zombyra_debuff{0};
     // The monster was flipped face-up (Spear Cretin's trigger needs it).
     bool flipped_up{false};
+    // D11 (L100) Dragonic Attack 1550: while the equip is bound to a
+    // face-up Warrior host the host is TREATED AS Dragon. The original
+    // rewrites the host record's race field (FUN_00546e57:
+    // `and word[host+2], 0xffe1; or 1`), so every race reader sees Dragon.
+    // 0 = no override (use the printed race); otherwise the effective race.
+    // Recomputed from scratch by recompute_equips, exactly like equip_atk.
+    std::uint8_t race_override{0};
 };
+
+// The race a race reader must use: the live override (Dragonic Attack) or the
+// printed race from the card catalog. Mirrors the original's in-place rewrite
+// of the host record without mutating CardProps.
+inline std::uint8_t effective_race(const CardInstance &card) {
+    return card.race_override != 0 ? card.race_override : card.props.type_code;
+}
+
+// Same, for callers that only hold CardProps (equip_accepts). The override is
+// copied into the type_code of the returned value.
+inline CardProps effective_props(const CardInstance &card) {
+    CardProps props = card.props;
+    if (card.race_override != 0) props.type_code = card.race_override;
+    return props;
+}
 
 struct PlayerState {
     int life_points{8000};
