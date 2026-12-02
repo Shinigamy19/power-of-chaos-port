@@ -36,10 +36,12 @@ enum class EquipBonus : std::uint8_t {
 // special logic): Cocoon of Evolution 71 (its stats are FORCED, not added:
 // FUN_00546eb4 sets 0 / 2000 on the host), Magical Labyrinth 651, Scroll of
 // Bewitchment 1448 (rewrites the host's attribute), 7 Completed 962, Germ
-// Infection 1046, Paralyzing Potion 1047, Fairy Meteor Crush 1313 (no stat
-// change: FUN_00546d9a falls through to the default), Mask of the Accursed
-// 1419, Ekibyo Drakmord 1548, Cyclon Laser 1540 (only equips to Gradius 1339
-// and no deck carries it), Dragonic Attack 1550 (changes the host's RACE).
+// Infection 1046, Paralyzing Potion 1047, Mask of the Accursed 1419, Ekibyo
+// Drakmord 1548, Dragonic Attack 1550 (changes the host's RACE). Cyber Shield
+// 316 and Cyclon Laser 1540 ARE ported as specific-monster equips
+// (target_ids), but the PIERCING battle damage that 1540 and Fairy Meteor
+// Crush 1313 (FUN_00546d9a, no stat change) share is NOT yet ported - 1540
+// currently grants only its +300 ATK, which is a documented approximation.
 // Beast of Gilfer 1242 is a MONSTER that equips itself from the graveyard, so
 // it never reaches this table. Metalmorph 657 / Stim-Pack 1060 ARE ported
 // (trap-activated equip + per-Standby-Phase counter).
@@ -59,12 +61,22 @@ struct EquipRule {
     int def;        // points added to DEF (ignored by a dynamic EquipBonus)
     EquipLeave leave{EquipLeave::None};
     EquipBonus bonus{EquipBonus::Static};
+    // Specific monster ids this equip may target (0-terminated, up to 3).
+    // When target_ids[0] == 0 the filter is race/attribute only. Cyber Shield
+    // 316 (FUN_005461d8) and Cyclon Laser 1540 (0x5463b2) read the EQUIPPED
+    // monster's own id (0x401a70) instead of its race or attribute: 316 only
+    // fits Harpie Lady 61 / Harpie Lady Sisters 62 / the 1249 printing, and
+    // 1540 only Gradius 1339. Appended so every positional row above stays
+    // valid.
+    std::uint16_t target_ids[3]{0, 0, 0};
 };
 
 // The rule of an equip card, or nullptr when `card_id` is not a ported equip.
 const EquipRule *find_equip(std::uint16_t card_id);
 
-// True when `props` is a legal target of `rule`.
-bool equip_accepts(const EquipRule &rule, const CardProps &props);
+// True when the monster (`host_id`, `props`) is a legal target of `rule`. The
+// id matters only for the specific-monster equips (target_ids != 0).
+bool equip_accepts(const EquipRule &rule, std::uint16_t host_id,
+                   const CardProps &props);
 
 }  // namespace poc::duel

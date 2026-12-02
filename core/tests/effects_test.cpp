@@ -2570,6 +2570,69 @@ TEST(the_fixed_equip_values_match_the_measured_helper) {
     CHECK_EQ(fiend.monster_slot(0, 0)->props.atk(), 1000);  // untouched
 }
 
+// D11 (L93): the specific-monster equips read the EQUIPPED monster's own id
+// (0x401a70), not its race or attribute. 316 Cyber Shield only fits Harpie
+// Lady 61 / Harpie Lady Sisters 62 / the 1249 printing (+500 ATK,
+// FUN_005461d8); 1540 Cyclon Laser only fits Gradius 1339 (+300 ATK,
+// 0x5463b2). The id is what the filter checks, so the fixtures reuse it.
+TEST(the_specific_monster_equips_only_fit_their_named_host) {
+    CHECK(find_equip(316) != nullptr);
+    CHECK_EQ(find_equip(316)->target_ids[0], 61);
+    CHECK_EQ(find_equip(316)->target_ids[1], 62);
+    CHECK_EQ(find_equip(316)->target_ids[2], 1249);
+    CHECK_EQ(find_equip(316)->atk, 500);
+    CHECK(find_equip(1540) != nullptr);
+    CHECK_EQ(find_equip(1540)->target_ids[0], 1339);
+    CHECK_EQ(find_equip(1540)->target_ids[1], 0);  // 0-terminated
+    CHECK_EQ(find_equip(1540)->atk, 300);
+    // 316 on Harpie Lady (id 61): +500 ATK.
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 36, 1000, 1000),
+                      {spell(316), vanilla(61, 1300, 1400)}),
+            uniform_deck(2, 40, 1000, 1000), &test_table());
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 61), Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.equip_targets(0, 316), std::vector<int>{1});
+        CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 316)), ActionError::None);
+        CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1800);  // 1300 + 500
+    }
+    // 316 on a monster that is NOT a named Harpie: refused.
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 36, 1000, 1000),
+                      {spell(316), vanilla(9900, 1300, 1400)}),
+            uniform_deck(2, 40, 1000, 1000), &test_table());
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}),
+                 ActionError::None);
+        CHECK(duel.equip_targets(0, 316).empty());
+        CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 316)), ActionError::NoEffect);
+        CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1300);  // untouched
+    }
+    // 1540 on Gradius (id 1339): +300 ATK; on anything else: refused.
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 36, 1000, 1000),
+                      {spell(1540), vanilla(1339, 1200, 800)}),
+            uniform_deck(2, 40, 1000, 1000), &test_table());
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 1339), Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.equip_targets(0, 1540), std::vector<int>{1});
+        CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1540)), ActionError::None);
+        CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1500);  // 1200 + 300
+    }
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 36, 1000, 1000),
+                      {spell(1540), vanilla(9900, 1200, 800)}),
+            uniform_deck(2, 40, 1000, 1000), &test_table());
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}),
+                 ActionError::None);
+        CHECK(duel.equip_targets(0, 1540).empty());
+        CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1540)), ActionError::NoEffect);
+    }
+}
+
 // D11 (L92): three more static equips decoded from FUN_005460a0. The values
 // match the cards' own description strings in the exe (305 Insect +700 ATK,
 // 323 EARTH +400/-200, 667 LIGHT +700 ATK).

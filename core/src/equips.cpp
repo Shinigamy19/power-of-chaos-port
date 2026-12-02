@@ -26,6 +26,9 @@ constexpr EquipRule kEquips[] = {
     {312, kAny, kNoAttr, 0, 800},   // Horn of Light: DEF only (FUN_005461a0)
     {314, 1, kNoAttr, 300, 300},    // Dragon Treasure
     {315, 19, kNoAttr, 300, 300},   // Electro-Whip
+    // Cyber Shield: only Harpie Lady 61 / Harpie Lady Sisters 62 / the 1249
+    // printing, +500 ATK (FUN_005461d8 compares the equipped monster's id).
+    {316, kAny, kNoAttr, 500, 0, EquipLeave::None, EquipBonus::Static, {61, 62, 1249}},
     {318, 12, kNoAttr, 300, 300},   // Mystical Moon
     {320, kAny, kNoAttr, 700, 0},   // Malevolent Nuzzler: unconditional (FUN_00546393)
     {321, 2, kNoAttr, 300, 300},    // Violet Crystal
@@ -54,6 +57,9 @@ constexpr EquipRule kEquips[] = {
     {1450, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::PerSpellTrapZone},  // Mage Power
 {657, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::PerStandbyPhase},    // Metalmorph (trap equip, +500 per own Standby)
 {1060, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::PerStandbyPhase},   // Stim-Pack (trap equip, +500 per own Standby)
+// Cyclon Laser: only Gradius 1339, +300 ATK (0x5463b2 compares the equipped
+// monster's id). The PIERCING damage it also grants is NOT yet ported.
+{1540, kAny, kNoAttr, 300, 0, EquipLeave::None, EquipBonus::Static, {1339}},
 };
 
 }  // namespace
@@ -65,8 +71,19 @@ const EquipRule *find_equip(std::uint16_t card_id) {
     return nullptr;
 }
 
-bool equip_accepts(const EquipRule &rule, const CardProps &props) {
+bool equip_accepts(const EquipRule &rule, std::uint16_t host_id,
+                   const CardProps &props) {
     if (!props.is_monster()) return false;
+    if (rule.target_ids[0] != 0) {
+        // Specific-monster equip (Cyber Shield / Cyclon Laser): the original
+        // compares the equipped monster's own id, not its race or attribute.
+        bool match = false;
+        for (std::uint16_t id : rule.target_ids) {
+            if (id == 0) break;
+            if (id == host_id) { match = true; break; }
+        }
+        if (!match) return false;
+    }
     if (rule.race != kAny && props.type_code != rule.race) return false;
     if (rule.attribute != kNoAttr && props.attribute_raw != rule.attribute) return false;
     return true;

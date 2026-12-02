@@ -75,7 +75,7 @@ bool equip_move_has_other_host(const Duel &duel, int player, const EquipRule &ru
         for (int z = 0; z < 5; ++z) {
             if (side == old_side && z == old_zone) continue;  // the SAME host is not a move
             const auto &slot = duel.player(side).monster_zones[z];
-            if (slot.has_value() && !slot->face_down && equip_accepts(rule, slot->props)) {
+            if (slot.has_value() && !slot->face_down && equip_accepts(rule, slot->id, slot->props)) {
                 return true;
             }
         }
@@ -93,7 +93,7 @@ bool equip_move_source(const Duel &duel, int player, EquipMovePlan &out) {
         const auto &host = duel.player(old_side).monster_zones[old_zone];
         if (!host.has_value() || host->face_down) continue;
         const EquipRule *rule = find_equip(slot->id);
-        if (rule == nullptr || !equip_accepts(*rule, host->props)) continue;
+        if (rule == nullptr || !equip_accepts(*rule, host->id, host->props)) continue;
         if (!equip_move_has_other_host(duel, player, *rule, old_side, old_zone)) continue;
         out.st_zone = z;
         out.old_side = old_side;
@@ -488,7 +488,7 @@ void Duel::recompute_equips() {
             const EquipRule *rule = find_equip(slot->id);
             auto &host = players_[slot->bound_side].monster_zones[slot->bound_zone];
             if (rule == nullptr || !host.has_value() || host->face_down) continue;
-            if (!equip_accepts(*rule, host->props)) continue;
+            if (!equip_accepts(*rule, host->id, host->props)) continue;
             if (rule->bonus == EquipBonus::Megamorph) {
                 megamorphs.push_back({equip_side, slot->bound_side, slot->bound_zone});
                 continue;
@@ -3491,7 +3491,7 @@ std::vector<int> Duel::equip_targets(int player, std::uint16_t card_id) const {
             for (int z = 0; z < 5; ++z) {
                 if (side == move.old_side && z == move.old_zone) continue;
                 const auto &slot = players_[side].monster_zones[z];
-                if (slot.has_value() && !slot->face_down && equip_accepts(*move_rule, slot->props)) {
+                if (slot.has_value() && !slot->face_down && equip_accepts(*move_rule, slot->id, slot->props)) {
                     codes.push_back(1 + rel * 5 + z);
                 }
             }
@@ -3504,7 +3504,7 @@ std::vector<int> Duel::equip_targets(int player, std::uint16_t card_id) const {
         const int side = rel == 0 ? player : 1 - player;
         for (int z = 0; z < 5; ++z) {
             const auto &slot = players_[side].monster_zones[z];
-            if (slot.has_value() && !slot->face_down && equip_accepts(*rule, slot->props)) {
+            if (slot.has_value() && !slot->face_down && equip_accepts(*rule, slot->id, slot->props)) {
                 codes.push_back(1 + rel * 5 + z);
             }
         }
@@ -3846,7 +3846,7 @@ ActionError Duel::activate_set_trap(int zone, int choice) {
         auto &host = players_[host_side].monster_zones[host_zone];
         if (!host.has_value() || host->face_down) return ActionError::NoEffect;
         const EquipRule *rule = find_equip(slot->id);
-        if (rule == nullptr || !equip_accepts(*rule, host->props)) return ActionError::NoEffect;
+        if (rule == nullptr || !equip_accepts(*rule, host->id, host->props)) return ActionError::NoEffect;
         slot->face_down = false;
         slot->set_this_turn = false;
         slot->bind_kind = 2;
