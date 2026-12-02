@@ -6082,3 +6082,103 @@ TEST(card_170_choice_zero_leaves_the_deck_untouched) {
     CHECK_EQ(deck[0].id, 9001);
     CHECK_EQ(deck[1].id, 9002);
 }
+
+// --- D11 (L90): handlers 0x5578c0 (Needle Worm 561) / 0x561500 (Ladybug) ---
+TEST(needle_worm_flip_mills_the_opponents_top_five_in_order) {
+    // 0x5578c0: side = byte[arg+2] & 1; 0x54f4c0(1 - side, 5, 1) sends the
+    // rival's top five deck cards to its own graveyard. No draw, no loss.
+    std::vector<CardInstance> d1 = {vanilla(561, 450, 600)};
+    d1.insert(d1.end(), 39, vanilla(1, 1000, 1000));
+    Duel duel = make_duel(std::move(d1), uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 561), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // P0 turn again, Worm set
+    // Snapshot the rival's top five right before the flip.
+    const std::size_t opp_deck_before = duel.player(1).deck.size();
+    std::vector<std::uint16_t> top;
+    for (std::size_t i = 0; i < 5; i++) top.push_back(duel.player(1).deck[i].id);
+    const std::size_t opp_grave_before = duel.player(1).graveyard.size();
+    CHECK_EQ(duel.change_position(0), ActionError::None);  // flip summon
+    CHECK_EQ(duel.player(1).deck.size(), opp_deck_before - 5);
+    const auto &grave = duel.player(1).graveyard;
+    const std::size_t grave_after = grave.size();
+    CHECK_EQ(grave_after, opp_grave_before + 5);
+    // Graveyard order follows the deck order (top first). Guarded so a
+    // regression FAILS the test instead of reading past the vector.
+    for (std::size_t i = 0; i < 5 && opp_grave_before + i < grave_after; i++) {
+        CHECK_EQ(grave[opp_grave_before + i].id, top[i]);
+    }
+    // Flavour of the decoded helper: the mill itself never ends the duel.
+    CHECK_EQ(duel.player(1).life_points, 8000);
+    CHECK(!duel.over());
+}
+
+TEST(needle_worm_mill_on_a_short_deck_moves_what_is_left) {
+    // The op's loop is bounded by the deck, so milling five from a short deck
+    // moves only what exists and never ends the duel by itself.
+    std::vector<CardInstance> d1 = {vanilla(561, 450, 600)};
+    d1.insert(d1.end(), 39, vanilla(1, 1000, 1000));
+    Duel duel = make_duel(std::move(d1), uniform_deck(2, 8, 1000, 1000), &test_table());
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 561), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);   // P1 draws: deck shrinks
+    CHECK_EQ(duel.end_turn(), ActionError::None);   // P0's turn again
+    const auto &opp_deck = duel.player(1).deck;
+    const std::size_t remaining = opp_deck.size();
+    CHECK(remaining < 5);  // the point of this case: fewer than five left
+    std::vector<std::uint16_t> ids;
+    for (const auto &card : opp_deck) ids.push_back(card.id);
+    CHECK_EQ(duel.change_position(0), ActionError::None);
+    CHECK_EQ(duel.player(1).deck.size(), 0u);
+    const auto &grave = duel.player(1).graveyard;
+    CHECK_EQ(grave.size(), remaining);
+    for (std::size_t i = 0; i < remaining && i < grave.size(); i++) {
+        CHECK_EQ(grave[i].id, ids[i]);
+    }
+    CHECK(!duel.over());
+}
+
+TEST(ladybug_of_doom_flip_destroys_only_face_up_level_four_opponent_monsters) {
+    // 0x561500: opponent side only; occupied, face-up, type code outside
+    // 0x15..0x18, level == 4 exactly. Destroy path 0x555570 -> 0x54e250.
+    std::vector<CardInstance> d1 = {vanilla(1338, 1100, 1000)};
+    d1.insert(d1.end(), 39, vanilla(1, 1000, 1000));
+    std::vector<CardInstance> d2 = {vanilla(9200, 1200, 1000, 4),   // dies
+                                    vanilla(9201, 1200, 1000, 3),   // level 3
+                                    vanilla(9202, 1200, 1000, 4)};  // set (down)
+    d2.insert(d2.end(), 37, vanilla(2, 1000, 1000));
+    Duel duel = make_duel(std::move(d1), std::move(d2), &test_table());
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 1338), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9200), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9201), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.set_monster(hand_index(duel, 1, 9202), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    const std::size_t grave_before = duel.player(1).graveyard.size();
+    CHECK_EQ(duel.change_position(0), ActionError::None);  // flip summon
+    // Only the face-up level-4 monster died. Guarded so a regression FAILS
+    // instead of reading past the vector.
+    const auto &grave = duel.player(1).graveyard;
+    CHECK_EQ(grave.size(), grave_before + 1);
+    if (grave_before < grave.size()) CHECK_EQ(grave[grave_before].id, 9200);
+    bool level3_alive = false;
+    bool set_alive = false;
+    for (int z = 0; z < 5; z++) {
+        const auto &slot = duel.monster_slot(1, z);
+        if (!slot.has_value()) continue;
+        if (slot->id == 9201) level3_alive = true;
+        if (slot->id == 9202) set_alive = true;
+    }
+    CHECK(level3_alive);
+    CHECK(set_alive);
+    // The flipped Ladybug itself is level 4 but belongs to the controller.
+    CHECK(duel.monster_slot(0, 0).has_value());
+    if (duel.monster_slot(0, 0).has_value()) {
+        CHECK_EQ(duel.monster_slot(0, 0)->id, 1338);
+    }
+}

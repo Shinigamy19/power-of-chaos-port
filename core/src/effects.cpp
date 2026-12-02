@@ -499,6 +499,15 @@ EffectTable EffectTable::builtin() {
     // validates the index against min(5, deck.size()).
     table.define(170, {EffectTiming::OnFlipSelf,
                        {{OpKind::PutDeckCardOnTop, 0, EffectTarget::Self}}});
+    // D11 (L90): two FLIP monsters decoded from the live exe. Both need no
+    // choice from the engine side, so they resolve inline at the flip.
+    // - 561 Needle Worm (handler 0x5578c0): the OPPONENT mills the top five.
+    // - 1338 4-Starred Ladybug of Doom (handler 0x561500): destroys every
+    //   face-up Level-4 monster on the opponent field.
+    table.define(561, {EffectTiming::OnFlipSelf,
+                       {{OpKind::MillTopDeckCards, 5, EffectTarget::Opponent}}});
+    table.define(1338, {EffectTiming::OnFlipSelf,
+                        {{OpKind::DestroyOpponentLevel4FaceUp, 0, EffectTarget::Opponent}}});
     return table;
 }
 

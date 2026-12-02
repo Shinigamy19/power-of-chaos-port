@@ -510,6 +510,30 @@ enum class OpKind : std::uint8_t {
     // human is always the activator (documented simplification). Appended to
     // keep every existing enum value stable.
     PutDeckCardOnTop,
+    // D11 (L90) — Needle Worm 561. EXE handler 0x5578c0: bail when the trigger
+    // flags byte[arg+4] & 4 is set; `side = byte[arg+2] & 1`; then
+    // 0x54f4c0(1 - side, 5, 1), which sends the OPPONENT's top five deck cards
+    // to its graveyard (0x54f4c0 walks the deck arrays at 0xa120f8 with stride
+    // 0x355*4 and the per-side count at 0xa11947 + side*0xd54, enqueuing event
+    // 0x62). `param` = how many cards, `target` = whose deck. No draw, no
+    // Exodia check and no deck-out loss: milling a short deck moves what is
+    // there, and the usual draw-out loss still comes from the next failed
+    // draw. The EXE's special-case card ids inside 0x54f4c0 (0x412, 0xc6, …)
+    // are NOT modelled — documented approximation. Appended to keep every
+    // existing enum value stable.
+    MillTopDeckCards,
+    // D11 (L90) — 4-Starred Ladybug of Doom 1338. EXE handler 0x561500: bail
+    // when the trigger flags byte[arg+4] & 4 is set; loop the OPPONENT's side
+    // (1 - (word[arg+2] & 1)) over the five zones (stride 0x94): require an
+    // occupied cell (word[+0xa1195c] & 0xfff != 0), face-up
+    // (byte[+0xa11962] & 2), a type code ((raw >> 20) & 0x1f) outside
+    // 0x15..0x18 (spell/trap and the two extra non-monster codes) and LEVEL 4
+    // exactly ((raw >> 25) & 0xf == 4). Each match goes through
+    // 0x555570(side, zone) -> 0x54e250 destroy (special-casing 0x4d9/0x2f/
+    // 0x23d/0x4e9) plus 0x56e3b0, which only plays the animation. The port
+    // reuses destroy_monster so OnDestroyedSelf triggers queue normally.
+    // Appended to keep every existing enum value stable.
+    DestroyOpponentLevel4FaceUp,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;

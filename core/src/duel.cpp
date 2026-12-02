@@ -2188,6 +2188,39 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 state.deck.insert(state.deck.begin(), chosen);
                 break;
             }
+            case OpKind::MillTopDeckCards: {
+                // D11 (L90) Needle Worm 561: 0x54f4c0(side, 5, 1) sends the
+                // top cards of the named deck to that owner's graveyard. Deck
+                // front = top, the same orientation draw_or_lose uses. No
+                // draw-out loss here: the next failed draw handles it.
+                const int side = op.target == EffectTarget::Self ? owner : 1 - owner;
+                PlayerState &state = players_[side];
+                for (std::int16_t i = 0; i < op.param && !state.deck.empty(); ++i) {
+                    CardInstance milled = state.deck.front();
+                    state.deck.erase(state.deck.begin());
+                    strip_temp_bonus(milled);
+                    clear_field_marks(milled);
+                    const int grave_owner = milled.original_owner >= 0 ? milled.original_owner : side;
+                    milled.original_owner = -1;
+                    players_[grave_owner].graveyard.push_back(milled);
+                }
+                break;
+            }
+            case OpKind::DestroyOpponentLevel4FaceUp: {
+                // D11 (L90) 4-Starred Ladybug of Doom 1338: exactly level 4,
+                // face-up, non-spell/trap (0x561500 skips type codes
+                // 0x15..0x18), opponent's side only.
+                const int side = 1 - owner;
+                for (int z = 0; z < 5; ++z) {
+                    const auto &slot = players_[side].monster_zones[z];
+                    if (!slot.has_value() || slot->face_down) continue;
+                    const std::uint8_t type = slot->props.type_code;
+                    if (type >= 0x15 && type <= 0x18) continue;
+                    if (slot->props.level != 4) continue;
+                    destroy_monster(side, z);
+                }
+                break;
+            }
             case OpKind::LockOpponentMonster: {
                 const int side = 1 - owner;
                 int best = effect_choice_ != 0 ? effect_choice_ - 1 : -1;
