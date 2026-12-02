@@ -30,6 +30,9 @@ enum class EquipBonus : std::uint8_t {
                         // Phase that passed while it stayed on the field
                         // (aux2 0x565580 default path; counter at card+0xa119e2
                         // bits 2..5). Applied in recompute_equips.
+    ForcedStats,        // Cocoon of Evolution 71: FORCES the host's stats to
+                        // 0 ATK / 2000 DEF instead of adding (FUN_00546eb4
+                        // sets [esi+4]=0 and [esi+8]=0x7d0 on the host).
 };
 
 // Not ported (an OPTIONAL clause when the card goes to the graveyard, or

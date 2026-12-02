@@ -6086,6 +6086,24 @@ TEST(metalmorph_657_trap_equip_adds_500_per_own_standby) {
     CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0 -> P1
     CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), host_atk + 500);
 }
+TEST(cocoon_of_evolution_71_forces_host_stats_to_0_2000) {
+    // D11 (L98): Cocoon of Evolution 71 FORCES the host's stats to 0 ATK /
+    // 2000 DEF instead of adding (FUN_00546eb4 sets [esi+4]=0 and [esi+8]=0x7d0).
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {vanilla(9900, 1500, 1200), spell(71)}),
+        uniform_deck(2, 40, 1000, 1000),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 -> P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 -> P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1500);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1200);
+    // Equip Cocoon of Evolution to the monster.
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 71), 1), ActionError::None);
+    // Stats are FORCED to 0 ATK / 2000 DEF.
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 0);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 2000);
+}
 TEST(card_1074_moves_one_equip_bonus_to_a_different_host) {
     Duel duel = sastre_duel();
     CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);

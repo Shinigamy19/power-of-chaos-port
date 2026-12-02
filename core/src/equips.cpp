@@ -57,6 +57,8 @@ constexpr EquipRule kEquips[] = {
     {1450, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::PerSpellTrapZone},  // Mage Power
 {657, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::PerStandbyPhase},    // Metalmorph (trap equip, +500 per own Standby)
 {1060, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::PerStandbyPhase},   // Stim-Pack (trap equip, +500 per own Standby)
+// Cocoon of Evolution: FORCES host stats to 0 ATK / 2000 DEF (FUN_00546eb4).
+{71, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::ForcedStats},
 // Cyclon Laser: only Gradius 1339, +300 ATK (0x5463b2 compares the equipped
 // monster's id). The PIERCING damage it also grants is NOT yet ported.
 {1540, kAny, kNoAttr, 300, 0, EquipLeave::None, EquipBonus::Static, {1339}},

@@ -494,6 +494,7 @@ void Duel::recompute_equips() {
     // monsters and YOUR zones. Megamorph cannot share this pass - it REPLACES
     // the ATK instead of adding to it - so it runs after every fixed equip.
     std::vector<std::array<int, 3>> megamorphs;  // equip side, host side, host zone
+    std::vector<std::array<int, 3>> forced_stats;  // Cocoon of Evolution hosts
     // D11 (L53): Maha Vailo 492 gains +500 ATK per Equip Card attached,
     // counting the equip itself. FUN_00546470 case 0x1ec: ATK += equipCount*500
     // (x86 0x547258 IMUL EAX,EAX,0x1f4); the Kaiba tutorial confirms
@@ -508,6 +509,13 @@ void Duel::recompute_equips() {
             if (!equip_accepts(*rule, host->id, host->props)) continue;
             if (rule->bonus == EquipBonus::Megamorph) {
                 megamorphs.push_back({equip_side, slot->bound_side, slot->bound_zone});
+                continue;
+            }
+            if (rule->bonus == EquipBonus::ForcedStats) {
+                // Cocoon of Evolution 71: FORCES host stats to 0 ATK / 2000 DEF
+                // (FUN_00546eb4 sets [esi+4]=0 and [esi+8]=0x7d0 on the host).
+                // Applied after all other equips like Megamorph (it REPLACES).
+                forced_stats.push_back({equip_side, slot->bound_side, slot->bound_zone});
                 continue;
             }
             ++equip_count[slot->bound_side][slot->bound_zone];
@@ -595,6 +603,19 @@ void Duel::recompute_equips() {
         const int atk_after = std::max(0, atk_before + (target - current) / 10);
         host->props.atk_stored = static_cast<std::uint16_t>(atk_after);
         host->equip_atk += (atk_after - atk_before) * 10;
+    }
+    // Cocoon of Evolution 71 (FUN_00546eb4): FORCES the host's stats to
+    // 0 ATK / 2000 DEF instead of adding. Applied after Megamorph because
+    // it REPLACES the stats entirely.
+    for (const auto &fs : forced_stats) {
+        auto &host = players_[fs[1]].monster_zones[fs[2]];
+        if (!host.has_value() || host->face_down) continue;
+        const int atk_before = static_cast<int>(host->props.atk_stored);
+        const int def_before = static_cast<int>(host->props.def_stored);
+        host->props.atk_stored = 0;       // FUN_00546eb4: [esi+4] = 0
+        host->props.def_stored = 200;     // FUN_00546eb4: [esi+8] = 0x7d0 (2000) / 10
+        host->equip_atk += (0 - atk_before) * 10;
+        host->equip_def += (200 - def_before) * 10;
     }
     // Aqua Chorus: monsters that share a name with another face-up monster on
     // the field (either side) get +500 ATK and DEF.
