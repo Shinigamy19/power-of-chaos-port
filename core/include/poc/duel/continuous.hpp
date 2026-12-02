@@ -32,6 +32,11 @@ enum class Continuous : std::uint8_t {
     RobbinGoblin,         // 1045: battle damage makes the opponent discard a random card
     LightOfIntervention,  // 1151: monsters cannot be Set face-down
     FairyBox,             // 1424: each rival attack tosses a coin; a right call makes its ATK 0; 500 LP per own Standby
+    // D11 (L96): 1244 Shadow Spell. A Continuous Trap that BINDS to a face-up
+    // monster on activation (the original's bind helper 0x545620 with 0x4dc):
+    // the bound monster cannot attack (FUN_00544100) and is 700 weaker
+    // (0x546a83). Appended so every existing value keeps its number.
+    ShadowSpell,
 };
 
 Continuous continuous_kind(std::uint16_t card_id);

@@ -6399,3 +6399,74 @@ TEST(eternal_rest_destroys_only_monsters_with_an_equip) {
     }
 }
 
+// D11 (L96): Shadow Spell 1244. A Continuous Trap that BINDS to a face-up
+// rival monster on activation (0x545620(side, zone, 0x4dc)): the bound monster
+// cannot attack (FUN_00544100) and is 700 weaker (0x546a83). The lock uses
+// shadow_locked (not the monster-sourced attack_locked) so the Dark-Eyes sweep
+// never clears it, and it does NOT block position changes like Spellbinding
+// Circle's circle_locked does.
+TEST(shadow_spell_locks_and_weakens_the_bound_monster_until_it_leaves) {
+    constexpr std::uint16_t kShadowSpell = 1244;
+    constexpr std::uint16_t kDarkHole = 335;
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 35, 1000, 1000), {trap(kShadowSpell), spell(kDarkHole)}),
+        deck_with(uniform_deck(2, 37, 1000, 1000), {vanilla(9200, 1500, 1200)}),
+        &test_table());
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kShadowSpell)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9200), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    // P0 activates Shadow Spell in Main Phase: it binds the only rival monster.
+    CHECK_EQ(duel.set_activatable(0), std::vector<int>{0});
+    CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);
+    const auto &bound = duel.monster_slot(1, 0);
+    CHECK(bound.has_value());
+    if (bound.has_value()) {
+        CHECK(bound->shadow_locked);
+        CHECK(!bound->circle_locked);       // Shadow Spell still allows position changes
+        CHECK_EQ(bound->props.atk(), 800);  // 1500 - 700
+        CHECK_EQ(bound->props.def(), 500);  // 1200 - 700
+    }
+    // The trap stays face-up on P0's field, bound to the monster.
+    CHECK(duel.player(0).spell_trap_zones[0].has_value());
+    if (duel.player(0).spell_trap_zones[0].has_value()) {
+        CHECK(!duel.player(0).spell_trap_zones[0]->face_down);
+        CHECK_EQ(duel.player(0).spell_trap_zones[0]->bind_kind, 1);
+        CHECK_EQ(duel.player(0).spell_trap_zones[0]->bound_side, 1);
+        CHECK_EQ(duel.player(0).spell_trap_zones[0]->bound_zone, 0);
+    }
+    // The bound monster cannot attack.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::AttackLocked);
+    // When the bound monster leaves the field, Shadow Spell follows to the
+    // graveyard and the field is clear.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kDarkHole)), ActionError::None);
+    CHECK(!duel.monster_slot(1, 0).has_value());
+    CHECK(!duel.player(0).spell_trap_zones[0].has_value());
+    bool shadow_in_gy = false;
+    for (const auto &c : duel.player(0).graveyard) {
+        if (c.id == kShadowSpell) shadow_in_gy = true;
+    }
+    CHECK(shadow_in_gy);
+}
+
+// With no face-up rival monster there is nothing to bind, so the activation
+// is refused and the trap stays set.
+TEST(shadow_spell_needs_a_face_up_rival_monster) {
+    constexpr std::uint16_t kShadowSpell = 1244;
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1000, 1000), {trap(kShadowSpell)}),
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kShadowSpell)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.activate_continuous_trap(0), ActionError::NoEffect);
+    CHECK(duel.player(0).spell_trap_zones[0].has_value());
+    if (duel.player(0).spell_trap_zones[0].has_value()) {
+        CHECK(duel.player(0).spell_trap_zones[0]->face_down);  // still set
+    }
+}
+

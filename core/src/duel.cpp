@@ -271,6 +271,22 @@ void Duel::sweep_circles() {
                 }
                 continue;
             }
+            if (slot->id == 1244) {
+                // Shadow Spell: bound while the target monster is face-up. It
+                // leaves (and the lock/stat drop) when the target leaves the
+                // field or flips face-down - the same fate as the original's
+                // bound trap. Kept separate from the Spellbinding Circle path
+                // because it locks via shadow_locked, not circle_locked.
+                auto &target = players_[slot->bound_side].monster_zones[slot->bound_zone];
+                if (target.has_value() && !target->face_down) continue;
+                if (target.has_value()) target->shadow_locked = false;
+                CardInstance gone = *slot;
+                gone.bound_side = gone.bound_zone = -1;
+                gone.bind_kind = 0;
+                players_[p].graveyard.push_back(gone);
+                slot.reset();
+                continue;
+            }
             const auto &target = players_[slot->bound_side].monster_zones[slot->bound_zone];
             if (target.has_value() && target->circle_locked) {
                 bound[slot->bound_side][slot->bound_zone] = true;
@@ -330,6 +346,7 @@ void Duel::clear_field_marks(CardInstance &card) {
     card.flipped_up = false;
     card.effect_used_this_turn = false;
     card.attack_locked = false;
+    card.shadow_locked = false;
     card.lock_side = card.lock_zone = -1;
 }
 
@@ -519,6 +536,26 @@ void Duel::recompute_equips() {
             const int def_before = static_cast<int>(host->props.def_stored);
             const int atk_after = std::max(0, atk_before + atk / 10);
             const int def_after = std::max(0, def_before + def / 10);
+            host->props.atk_stored = static_cast<std::uint16_t>(atk_after);
+            host->props.def_stored = static_cast<std::uint16_t>(def_after);
+            host->equip_atk += (atk_after - atk_before) * 10;
+            host->equip_def += (def_after - def_before) * 10;
+        }
+    }
+    // D11 (L96) Shadow Spell 1244: the bound monster is 700 weaker while the
+    // trap stays face-up (the original's stat branch 0x546a83, sub 0x2bc).
+    // Idempotent like the equips: the delta is tracked in equip_atk/def so the
+    // next recompute undoes it first.
+    for (int spell_side = 0; spell_side < 2; ++spell_side) {
+        for (const auto &slot : players_[spell_side].spell_trap_zones) {
+            if (!slot.has_value() || slot->id != 1244 || slot->bind_kind != 1 ||
+                slot->face_down || slot->bound_zone < 0) continue;
+            auto &host = players_[slot->bound_side].monster_zones[slot->bound_zone];
+            if (!host.has_value() || host->face_down) continue;
+            const int atk_before = static_cast<int>(host->props.atk_stored);
+            const int def_before = static_cast<int>(host->props.def_stored);
+            const int atk_after = std::max(0, atk_before - 70);  // 700 = 70 tenths
+            const int def_after = std::max(0, def_before - 70);
             host->props.atk_stored = static_cast<std::uint16_t>(atk_after);
             host->props.def_stored = static_cast<std::uint16_t>(def_after);
             host->equip_atk += (atk_after - atk_before) * 10;
@@ -946,6 +983,39 @@ ActionError Duel::activate_continuous_trap(int zone) {
         players_[current_].graveyard.push_back(*slot);
         slot.reset();
         resolve_gamble(current_);
+        recompute_terrain();
+        open_next_self_trigger();
+        return ActionError::None;
+    }
+    if (slot->id == 1244) {
+        // D11 (L96) Shadow Spell: a Continuous Trap that BINDS to a face-up
+        // rival monster on activation (0x545620(side, zone, 0x4dc)). The bound
+        // monster cannot attack (FUN_00544100) and is 700 weaker (0x546a83).
+        // Target: effect_choice_ = 1 + zone picks one; otherwise the strongest
+        // face-up rival monster (documented approximation of the chooser).
+        const int foe = 1 - current_;
+        int target = effect_choice_ > 0 ? effect_choice_ - 1 : -1;
+        if (target < 0) {
+            int best_atk = -1;
+            for (int z = 0; z < 5; ++z) {
+                const auto &m = players_[foe].monster_zones[z];
+                if (m.has_value() && !m->face_down && m->props.atk() > best_atk) {
+                    best_atk = m->props.atk();
+                    target = z;
+                }
+            }
+        }
+        if (target < 0 || target > 4) return ActionError::NoEffect;
+        auto &m = players_[foe].monster_zones[target];
+        if (!m.has_value() || m->face_down) return ActionError::NoEffect;
+        slot->face_down = false;
+        slot->set_this_turn = false;
+        slot->bind_kind = 1;
+        slot->bound_side = foe;
+        slot->bound_zone = target;
+        m->shadow_locked = true;
+        log_activation(current_, 1244, ActivationKind::Trap, zone);
+        effect_choice_ = 0;
         recompute_terrain();
         open_next_self_trigger();
         return ActionError::None;
@@ -4453,6 +4523,7 @@ ActionError Duel::attack(int my_zone, int opponent_zone) {
     if (!attacker_slot.has_value()) return ActionError::InvalidTarget;
     if (attacker_slot->circle_locked) return ActionError::AttackLocked;  // Spellbinding Circle
     if (attacker_slot->attack_locked) return ActionError::AttackLocked;  // Dark-Eyes Illusionist
+    if (attacker_slot->shadow_locked) return ActionError::AttackLocked;   // Shadow Spell 1244
     if (restrict_blocks(*attacker_slot)) return ActionError::AttackLocked;  // Thousand-Eyes Restrict
     if (attacker_slot->face_down) return ActionError::CannotAttackFaceDown;
     if (attacker_slot->position == Position::Defense) {

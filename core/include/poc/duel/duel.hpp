@@ -85,6 +85,12 @@ struct CardInstance {
     // the face-up source records the monster it binds (side and zone), -1 on
     // every other card. `sweep_circles` drops the lock when the source leaves.
     bool attack_locked{false};
+    // Shadow Spell 1244: the monster it is bound to cannot attack (but may
+    // still change position). A SEPARATE flag from attack_locked so the
+    // monster-sourced Dark-Eyes Illusionist sweep never clears it: Shadow
+    // Spell's source is a face-up Spell/Trap card, swept in sweep_circles.
+    // The original blocks it in FUN_00544100 via 0x545620(side, zone, 0x4dc).
+    bool shadow_locked{false};
     int lock_side{-1};
     int lock_zone{-1};
     // Relinquished / Thousand-Eyes Restrict: the once-per-turn effect was used (the original
