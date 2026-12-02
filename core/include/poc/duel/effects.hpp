@@ -534,6 +534,31 @@ enum class OpKind : std::uint8_t {
     // reuses destroy_monster so OnDestroyedSelf triggers queue normally.
     // Appended to keep every existing enum value stable.
     DestroyOpponentLevel4FaceUp,
+    // D11 (L91) — the shared board-wipe family. EXE handler 0x557f60 sweeps
+    // side 0 then 1, zones 0..4, and destroys every cell its filter 0x550660
+    // accepts through 0x555570 plus the 0x56e3b0 animation. The filter:
+    //   - occupied (word[+0xa1195c] & 0xfff != 0) and FACE-UP
+    //     (byte[+0xa11962] & 2);
+    //   - 0x54f910(side, zone) targetable: a face-up DRAGON (race 1) is not a
+    //     legal target while ANY face-up Lord of D. (740) is on the field
+    //     (0x543010(0, 0x2e4) or 0x543010(1, 0x2e4) > 0);
+    //   - 0x54f9f0(side, zone) not spell-immune: The Legendary Fisherman 1326
+    //     and Deepsea Warrior 1329 are unaffected by SPELL cards while Umi
+    //     (333) is the active field card (0x543fc0() == 0x14d);
+    //   - race (0x545c40) == the constant the card's jump table encodes.
+    // `param` = race code (1 Dragon … 19 Thunder). Both sides are swept, and
+    // the race constants are: 652 Warrior Elimination 15, 659 Stain Storm 7
+    // (Machine), 661 Eradicating Aerosol 10 (Insect), 662 Breath of Light 6
+    // (Rock), 663 Eternal Draught 8 (Fish), 1036 Last Day of Witch 18
+    // (Spellcaster), 1037 Exile of the Wicked 3 (Fiend). No precondition in
+    // the row: the card is playable with nothing to destroy.
+    // Appended to keep every existing enum value stable.
+    DestroyAllFaceUpOfRace,
+    // D11 (L91) — Eternal Rest 655, the one member of the 0x557f60 family that
+    // does NOT compare races: filter branch 0x550760 accepts a monster when
+    // 0x545510(side, zone, 0, 0) > 0, i.e. it has at least one Equip Card
+    // attached. Same both-sides sweep and the same face-up/targetable tests.
+    DestroyAllEquippedMonsters,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;

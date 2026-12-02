@@ -756,6 +756,17 @@ private:
     void recompute_terrain();
     // Points the bound equip spells add to the monsters (called by the above).
     void recompute_equips();
+    // D11 (L91): the shared board wipe at 0x557f60. Sweeps both sides, zones
+    // 0..4, and destroys every FACE-UP monster that `race` matches (or, with
+    // require_equip, every monster carrying at least one Equip Card). Honours
+    // the original filter 0x550660: a face-up Dragon is skipped while any
+    // face-up Lord of D. (740) is on the field (0x54f910), and The Legendary
+    // Fisherman 1326 / Deepsea Warrior 1329 are skipped while Umi (333) is the
+    // active field card (0x54f9f0). `race` is ignored when require_equip is set.
+    void sweep_face_up_board(int race, bool require_equip);
+    // The card id of the active field card (0 = none), the same choice
+    // recompute_terrain makes.
+    std::uint16_t active_field_id() const;
     // What a ritual summon would consume, or why it cannot happen.
     struct RitualPlan {
         std::size_t monster_index{0};            // the ritual monster in the hand

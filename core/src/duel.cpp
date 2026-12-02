@@ -593,17 +593,64 @@ void Duel::rebind_equips(int from_side, int from_zone, int to_side, int to_zone)
     }
 }
 
-void Duel::recompute_terrain() {
+std::uint16_t Duel::active_field_id() const {
     // The active field card: the last one played if it is still on the board,
     // otherwise whichever side still holds one.
-    std::uint16_t active = 0;
     if (active_field_player_ >= 0 && players_[active_field_player_].field_zone.has_value()) {
-        active = players_[active_field_player_].field_zone->id;
-    } else {
-        for (int p = 0; p < 2 && active == 0; ++p) {
-            if (players_[p].field_zone.has_value()) active = players_[p].field_zone->id;
+        return players_[active_field_player_].field_zone->id;
+    }
+    for (int p = 0; p < 2; ++p) {
+        if (players_[p].field_zone.has_value()) return players_[p].field_zone->id;
+    }
+    return 0;
+}
+
+void Duel::sweep_face_up_board(int race, bool require_equip) {
+    // D11 (L91): 0x557f60 (both sides, zones 0..4) + filter 0x550660.
+    const std::uint16_t active_field = active_field_id();
+    bool lord_of_d = false;
+    for (int p = 0; p < 2 && !lord_of_d; ++p) {
+        for (const auto &slot : players_[p].monster_zones) {
+            // 0x543010 counts FACE-UP copies of the id it is given.
+            if (slot.has_value() && !slot->face_down && slot->id == 740) {
+                lord_of_d = true;
+                break;
+            }
         }
     }
+    for (int p = 0; p < 2; ++p) {
+        for (int z = 0; z < 5; ++z) {
+            const auto &slot = players_[p].monster_zones[z];
+            if (!slot.has_value() || slot->face_down) continue;
+            // 0x54f910: a face-up Dragon is not a legal target while a
+            // face-up Lord of D. (740) is on the field.
+            if (slot->props.type_code == 1 && lord_of_d) continue;
+            // 0x54f9f0: The Legendary Fisherman 1326 / Deepsea Warrior 1329
+            // are unaffected by Spell cards while Umi (333) is the active
+            // field card. Every member of this family is a Normal Spell.
+            if (active_field == 333 && (slot->id == 1326 || slot->id == 1329)) continue;
+            if (!require_equip && slot->props.type_code != race) continue;
+            if (require_equip) {
+                bool equipped = false;
+                for (int q = 0; q < 2 && !equipped; ++q) {
+                    for (const auto &row : players_[q].spell_trap_zones) {
+                        if (row.has_value() && row->bind_kind == 2 &&
+                            row->bound_side == p && row->bound_zone == z) {
+                            equipped = true;
+                            break;
+                        }
+                    }
+                }
+                if (!equipped) continue;
+            }
+            destroy_monster(p, z);
+        }
+    }
+}
+
+void Duel::recompute_terrain() {
+    const std::uint16_t active = active_field_id();
+
     for (auto &side : players_) {
         for (auto &slot : side.monster_zones) {
             if (!slot.has_value()) continue;
@@ -2206,8 +2253,7 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 }
                 break;
             }
-            case OpKind::DestroyOpponentLevel4FaceUp: {
-                // D11 (L90) 4-Starred Ladybug of Doom 1338: exactly level 4,
+            case OpKind::DestroyOpponentLevel4FaceUp: {                // D11 (L90) 4-Starred Ladybug of Doom 1338: exactly level 4,
                 // face-up, non-spell/trap (0x561500 skips type codes
                 // 0x15..0x18), opponent's side only.
                 const int side = 1 - owner;
@@ -2221,6 +2267,16 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 }
                 break;
             }
+            case OpKind::DestroyAllFaceUpOfRace:
+                // D11 (L91): the shared 0x557f60 sweep. `param` = race code;
+                // both fields, face-up only, with the 0x550660 filter.
+                sweep_face_up_board(op.param, false);
+                break;
+            case OpKind::DestroyAllEquippedMonsters:
+                // D11 (L91): Eternal Rest 655 — the same sweep but the filter
+                // asks for an attached Equip Card instead of a race.
+                sweep_face_up_board(0, true);
+                break;
             case OpKind::LockOpponentMonster: {
                 const int side = 1 - owner;
                 int best = effect_choice_ != 0 ? effect_choice_ - 1 : -1;

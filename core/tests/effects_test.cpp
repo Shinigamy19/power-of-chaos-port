@@ -6182,3 +6182,97 @@ TEST(ladybug_of_doom_flip_destroys_only_face_up_level_four_opponent_monsters) {
         CHECK_EQ(duel.monster_slot(0, 0)->id, 1338);
     }
 }
+
+// D11 (L91): the shared board-wipe family (main 0x557f60, filter 0x550660).
+// Every member is a Normal Spell that sweeps BOTH fields, destroys face-up
+// monsters only, and skips the ones its filter rejects. 652 Warrior
+// Elimination passes race 15 (Warrior).
+TEST(warrior_elimination_sweeps_both_fields_for_face_up_warriors_only) {
+    constexpr std::uint16_t kWarriorElimination = 652;
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 35, 1000, 1000),
+                  {spell(kWarriorElimination),
+                   monster_of_race(9100, 15, 1200, 1000),   // own Warrior
+                   monster_of_race(9101, 7, 1200, 1000)}),  // own Machine
+        deck_with(uniform_deck(2, 37, 1000, 1000),
+                  {monster_of_race(9200, 15, 1200, 1000)}),  // rival Warrior
+        &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9100), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9200), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9101), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kWarriorElimination)),
+             ActionError::None);
+    bool own_warrior = false, own_machine = false, rival_warrior = false;
+    for (int z = 0; z < 5; ++z) {
+        const auto &s0 = duel.monster_slot(0, z);
+        if (s0.has_value()) {
+            if (s0->id == 9100) own_warrior = true;
+            if (s0->id == 9101) own_machine = true;
+        }
+        const auto &s1 = duel.monster_slot(1, z);
+        if (s1.has_value() && s1->id == 9200) rival_warrior = true;
+    }
+    CHECK(!own_warrior);   // own face-up Warrior destroyed
+    CHECK(own_machine);    // other race on the same side spared
+    CHECK(!rival_warrior); // rival face-up Warrior destroyed
+}
+
+// The row carries NO precondition (the handler-table "+c" slot is 0), so the
+// card is playable even with nothing for it to destroy, and a face-down
+// monster is never a legal target (the filter needs byte[+flags] & 2).
+TEST(a_board_wipe_is_playable_with_no_legal_target_and_spares_face_down) {
+    constexpr std::uint16_t kWarriorElimination = 652;
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1000, 1000),
+                  {spell(kWarriorElimination),
+                   monster_of_race(9100, 15, 1200, 1000)}),
+        uniform_deck(2, 40, 1200, 1000), &test_table());
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 9100), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kWarriorElimination)),
+             ActionError::None);
+    const auto &slot = duel.monster_slot(0, 0);
+    CHECK(slot.has_value());
+    if (slot.has_value()) {
+        CHECK_EQ(slot->id, 9100);
+        CHECK(slot->face_down);  // face-down monsters are not swept
+    }
+}
+
+// Eternal Rest 655 is the one family member that ignores race: the filter
+// branch 0x550760 accepts a monster when 0x545510(side, zone) > 0, i.e. it has
+// at least one Equip Card attached. The sweep is otherwise identical.
+TEST(eternal_rest_destroys_only_monsters_with_an_equip) {
+    constexpr std::uint16_t kEternalRest = 655;
+    constexpr std::uint16_t kLegendarySword = 300;
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 35, 1000, 1000),
+                  {spell(kEternalRest), spell(kLegendarySword),
+                   monster_of_race(9100, 15, 1200, 1000),   // will be equipped
+                   monster_of_race(9101, 9, 1200, 1000)}),  // bare, other race
+        uniform_deck(2, 40, 1200, 1000), &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9100), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kLegendarySword)),
+             ActionError::None);  // auto-targets the only legal host
+    CHECK(duel.player(0).spell_trap_zones[0].has_value());
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9101), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kEternalRest)),
+             ActionError::None);
+    CHECK(!duel.monster_slot(0, 0).has_value());            // equipped monster gone
+    CHECK(!duel.player(0).spell_trap_zones[0].has_value()); // its equip went with it
+    CHECK(duel.monster_slot(0, 1).has_value());             // bare monster spared
+    if (duel.monster_slot(0, 1).has_value()) {
+        CHECK_EQ(duel.monster_slot(0, 1)->id, 9101);
+    }
+}
+

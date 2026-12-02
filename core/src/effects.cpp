@@ -508,6 +508,30 @@ EffectTable EffectTable::builtin() {
                        {{OpKind::MillTopDeckCards, 5, EffectTarget::Opponent}}});
     table.define(1338, {EffectTiming::OnFlipSelf,
                         {{OpKind::DestroyOpponentLevel4FaceUp, 0, EffectTarget::Opponent}}});
+    // D11 (L91): the shared board-wipe family (main 0x557f60, filter
+    // 0x550660). Every member is a Normal Spell that sweeps BOTH fields for
+    // FACE-UP monsters of one race. The row carries no precondition (`+c`
+    // slot is 0), so the card can be played with nothing to destroy.
+    // Race constants come from the handler's jump table at 0x550808 plus the
+    // sub-chain at 0x55081c (see OpKind::DestroyAllFaceUpOfRace).
+    table.define(652, {EffectTiming::Ignition,   // Warrior Elimination
+                       {{OpKind::DestroyAllFaceUpOfRace, 15, EffectTarget::Both}}});
+    table.define(659, {EffectTiming::Ignition,   // Stain Storm (Machine)
+                       {{OpKind::DestroyAllFaceUpOfRace, 7, EffectTarget::Both}}});
+    table.define(661, {EffectTiming::Ignition,   // Eradicating Aerosol (Insect)
+                       {{OpKind::DestroyAllFaceUpOfRace, 10, EffectTarget::Both}}});
+    table.define(662, {EffectTiming::Ignition,   // Breath of Light (Rock)
+                       {{OpKind::DestroyAllFaceUpOfRace, 6, EffectTarget::Both}}});
+    table.define(663, {EffectTiming::Ignition,   // Eternal Draught (Fish/Aqua)
+                       {{OpKind::DestroyAllFaceUpOfRace, 8, EffectTarget::Both}}});
+    table.define(1036, {EffectTiming::Ignition,  // Last Day of Witch (Spellcaster)
+                        {{OpKind::DestroyAllFaceUpOfRace, 18, EffectTarget::Both}}});
+    table.define(1037, {EffectTiming::Ignition,  // Exile of the Wicked (Fiend)
+                        {{OpKind::DestroyAllFaceUpOfRace, 3, EffectTarget::Both}}});
+    // Eternal Rest 655: same sweep, but the filter (0x545510 > 0) accepts a
+    // monster with at least one Equip Card attached instead of a race.
+    table.define(655, {EffectTiming::Ignition,
+                       {{OpKind::DestroyAllEquippedMonsters, 0, EffectTarget::Both}}});
     return table;
 }
 
