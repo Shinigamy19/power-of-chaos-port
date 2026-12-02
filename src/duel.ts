@@ -1602,6 +1602,35 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         if (oppP.field.length > 0) destroyMonster(state, oppGame, oppZone);
         break;
       }
+      case OpKind.MillTopDeckCards: {
+        // D11 (L90) Needle Worm 561: 0x54f4c0(side, 5, 1) manda las cartas
+        // superiores del mazo nombrado a su cementerio. En el mazo web la cima
+        // es el FINAL del array (drawCards usa pop). Sin derrota por deck-out:
+        // el próximo robo fallido la produce.
+        const target = o.target === EffectTarget.Self ? owner : oppGame;
+        const p = playerOf(state, target)!;
+        for (let i = 0; i < o.param && p.deck.length > 0; i++) {
+          const milled = p.deck.pop()!;
+          p.grave.push(milled);
+          state.log.push(`${gameName(target)} sends the top card of the Deck to the Graveyard.`);
+        }
+        break;
+      }
+      case OpKind.DestroyOpponentLevel4FaceUp: {
+        // D11 (L90) 4-Starred Ladybug of Doom 1338: exactamente Nivel 4, boca
+        // arriba, no magia/trampa (0x561500 salta los type codes 0x15..0x18),
+        // sólo el campo rival.
+        const oppP = playerOf(state, oppGame)!;
+        for (let z = oppP.field.length - 1; z >= 0; z--) {
+          const card = oppP.field[z];
+          if (!card.faceUp) continue;
+          const def = lookupCard(card.id);
+          if (def && (def.isSpell || def.isTrap)) continue;
+          if ((def?.level ?? 4) !== 4) continue;
+          destroyMonster(state, oppGame, z);
+        }
+        break;
+      }
       case OpKind.PutDeckCardOnTop: {
         // Card 170 (L52): move one of the controller's top <=5 deck cards to
         // the TOP. Web deck top = END of the array (drawCards uses pop), so

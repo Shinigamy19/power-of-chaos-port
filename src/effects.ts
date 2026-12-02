@@ -136,6 +136,24 @@ export const OpKind = {
    *  no-op. El disparo del flip no se localizó (incertidumbre documentada).
    */
   PutDeckCardOnTop: 'PutDeckCardOnTop',
+  /** D11 (L90) Needle Worm 561. Handler 0x5578c0: `side = byte[arg+2] & 1` y
+   *  0x54f4c0(1 - side, 5, 1) manda las cinco cartas superiores del mazo del
+   *  RIVAL a su cementerio (0x54f4c0 recorre los mazos de 0xa120f8, stride
+   *  0x355*4, conteo en 0xa11947 + side*0xd54). `param` = cuántas, `target` =
+   *  qué mazo. Sin robo, sin Exodia y sin deck-out: moler un mazo corto mueve
+   *  lo que haya y la derrota por falta de robo llega con el próximo robo. Los
+   *  ids especiales de 0x54f4c0 (0x412, 0xc6, …) NO se modelan (aproximación
+   *  documentada). */
+  MillTopDeckCards: 'MillTopDeckCards',
+  /** D11 (L90) 4-Starred Ladybug of Doom 1338. Handler 0x561500: recorre el
+   *  lado RIVAL (1 - (word[arg+2] & 1)) en sus cinco zonas (stride 0x94) y
+   *  exige celda ocupada (word[+0xa1195c] & 0xfff != 0), boca arriba
+   *  (byte[+0xa11962] & 2), type code ((raw >> 20) & 0x1f) fuera de 0x15..0x18
+   *  y NIVEL 4 exacto ((raw >> 25) & 0xf == 4). Cada acierto pasa por
+   *  0x555570(side, zone) -> 0x54e250 (destroy, con los casos 0x4d9/0x2f/0x23d/
+   *  0x4e9) más 0x56e3b0, que sólo anima. El port reutiliza destroyMonster para
+   *  que los disparos OnDestroyedSelf se encolen normalmente. */
+  DestroyOpponentLevel4FaceUp: 'DestroyOpponentLevel4FaceUp',
 } as const;
 export type OpKind = (typeof OpKind)[keyof typeof OpKind];
 
@@ -569,6 +587,19 @@ export class EffectTable {
       timing: EffectTiming.OnFlipSelf,
       ops: [op(OpKind.PutDeckCardOnTop, 0, EffectTarget.Self)],
     }); // Ojo grande
+    // D11 (L90): dos monstruos de VOLTEO decodificados del exe. Ninguno pide
+    // elección, así que resuelven inline en el flip.
+    // - 561 Needle Worm (handler 0x5578c0): el rival muele sus cinco de arriba.
+    // - 1338 4-Starred Ladybug of Doom (handler 0x561500): destruye todo
+    //   monstruo boca arriba de Nivel 4 en el campo rival.
+    table.define(561, {
+      timing: EffectTiming.OnFlipSelf,
+      ops: [op(OpKind.MillTopDeckCards, 5, EffectTarget.Opponent)],
+    }); // Needle Worm
+    table.define(1338, {
+      timing: EffectTiming.OnFlipSelf,
+      ops: [op(OpKind.DestroyOpponentLevel4FaceUp, 0, EffectTarget.Opponent)],
+    }); // 4-Starred Ladybug of Doom
     return table;
   }
 }
