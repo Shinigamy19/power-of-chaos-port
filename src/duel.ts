@@ -2316,6 +2316,7 @@ export const EQUIP_RULES: readonly EquipRule[] = [
   // tutorial combo (Sastre del inconstante) unable to move this equip.
   { id: 303, race: 0, attribute: -1, atk: 1000, def: 0, leave: 'None' },      // Axe of Despair
   { id: 304, race: 10, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Laser Cannon Armor
+  { id: 305, race: 10, attribute: -1, atk: 700, def: 0, leave: 'None' },      // Insect Armor with Laser Cannon: Insect +700 ATK (FUN_0054612d)
   { id: 306, race: 0, attribute: 1, atk: 400, def: -200, leave: 'None' },     // Elf's Light
   { id: 307, race: 11, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Beast Fangs
   { id: 308, race: 0, attribute: 3, atk: 400, def: -200, leave: 'None' },     // Steel Shell
@@ -2326,11 +2327,13 @@ export const EQUIP_RULES: readonly EquipRule[] = [
   { id: 318, race: 12, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Mystical Moon
   { id: 321, race: 2, attribute: -1, atk: 300, def: 300, leave: 'None' },     // Violet Crystal
   { id: 322, race: 18, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Book of Secret Arts
+  { id: 323, race: 0, attribute: 5, atk: 400, def: -200, leave: 'None' },      // Invigoration: EARTH +400/-200 (FUN_00546251)
   { id: 324, race: 7, attribute: -1, atk: 300, def: 300, leave: 'None' },     // Machine Conversion Factory
   { id: 325, race: 9, attribute: -1, atk: 300, def: 300, leave: 'None' },     // Raise Body Heat
   { id: 326, race: 16, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Follow Wind
   { id: 327, race: 14, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Power of Kaishin
   { id: 653, race: 0, attribute: 4, atk: 700, def: 0, leave: 'None' },        // Salamandra
+  { id: 667, race: 0, attribute: 1, atk: 700, def: 0, leave: 'None' },        // Bright Castle: LIGHT +700 ATK (FUN_005462dc)
   { id: 1012, race: 0, attribute: 4, atk: 400, def: -200, leave: 'None' },    // Burning Spear
   { id: 1013, race: 0, attribute: 6, atk: 400, def: -200, leave: 'None' },    // Gust Fan
   { id: 310, race: 0, attribute: -1, atk: 500, def: 0, leave: 'Burn500' },    // Black Pendant

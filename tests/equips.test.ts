@@ -23,6 +23,7 @@ describe('equip cards T24', () => {
       { id: 302, race: 3, attribute: -1, atk: 300, def: 300, leave: 'None' },     // Dark Energy
       { id: 303, race: 0, attribute: -1, atk: 1000, def: 0, leave: 'None' },      // Axe of Despair
       { id: 304, race: 10, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Laser Cannon Armor
+      { id: 305, race: 10, attribute: -1, atk: 700, def: 0, leave: 'None' },      // Insect Armor with Laser Cannon
       { id: 306, race: 0, attribute: 1, atk: 400, def: -200, leave: 'None' },     // Elf's Light
       { id: 307, race: 11, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Beast Fangs
       { id: 308, race: 0, attribute: 3, atk: 400, def: -200, leave: 'None' },     // Steel Shell
@@ -33,11 +34,13 @@ describe('equip cards T24', () => {
       { id: 318, race: 12, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Mystical Moon
       { id: 321, race: 2, attribute: -1, atk: 300, def: 300, leave: 'None' },     // Violet Crystal
       { id: 322, race: 18, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Book of Secret Arts
+      { id: 323, race: 0, attribute: 5, atk: 400, def: -200, leave: 'None' },      // Invigoration (EARTH)
       { id: 324, race: 7, attribute: -1, atk: 300, def: 300, leave: 'None' },     // Machine Conversion Factory
       { id: 325, race: 9, attribute: -1, atk: 300, def: 300, leave: 'None' },     // Raise Body Heat
       { id: 326, race: 16, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Follow Wind
       { id: 327, race: 14, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Power of Kaishin
       { id: 653, race: 0, attribute: 4, atk: 700, def: 0, leave: 'None' },        // Salamandra
+      { id: 667, race: 0, attribute: 1, atk: 700, def: 0, leave: 'None' },        // Bright Castle (LIGHT)
       { id: 1012, race: 0, attribute: 4, atk: 400, def: -200, leave: 'None' },    // Burning Spear
       { id: 1013, race: 0, attribute: 6, atk: 400, def: -200, leave: 'None' },    // Gust Fan
       { id: 310, race: 0, attribute: -1, atk: 500, def: 0, leave: 'Burn500' },    // Black Pendant
@@ -46,12 +49,43 @@ describe('equip cards T24', () => {
       { id: 657, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },          // Metalmorph (trap equip)
       { id: 1060, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },         // Stim-Pack (trap equip)
     ];
-    expect(EQUIP_RULES.length).toBe(27);
+    expect(EQUIP_RULES.length).toBe(30);
     expect([...EQUIP_RULES]).toEqual(expected);
     // D11 (L44): Axe of Despair 303 ported (+1000 ATK, FUN_00546111),
     // needed by 1074's tutorial combo. Unknown ids still excluded.
     expect(findEquip(303)).not.toBeNull();
     expect(findEquip(99999)).toBeNull();
+  });
+
+  it('D11 (L92): the Insect/EARTH/LIGHT equips apply their decoded bonus', () => {
+    const cases = [
+      { equip: 305, host: 500, dAtk: 700, dDef: 0 },   // Insect Armor: Insect +700 ATK
+      { equip: 323, host: 11, dAtk: 400, dDef: -200 }, // Invigoration: EARTH +400/-200
+      { equip: 667, host: 263, dAtk: 700, dDef: 0 },   // Bright Castle: LIGHT +700 ATK
+    ];
+    for (const c of cases) {
+      const d = newDuel(Game.Yugi, Game.Kaiba);
+      d.phase = 'Main1';
+      const p1 = d.players.get(Game.Yugi)!;
+      p1.field.push(fieldCard(c.host, Game.Yugi));
+      p1.hand.push(handCard(c.equip, Game.Yugi));
+      const atk0 = atkOf(p1.field[0]);
+      const def0 = defOf(p1.field[0]);
+      expect(equipTargets(d, Game.Yugi, c.equip)).toEqual([1]); // own zone 0
+      expect(activateHandSpell(d, Game.Yugi, c.equip)).toBe(true);
+      expect(atkOf(p1.field[0])).toBe(atk0 + c.dAtk);
+      expect(defOf(p1.field[0])).toBe(Math.max(0, def0 + c.dDef));
+    }
+  });
+
+  it('D11 (L92): an attribute-gated equip refuses a host of the wrong attribute', () => {
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Main1';
+    const p1 = d.players.get(Game.Yugi)!;
+    p1.field.push(fieldCard(500, Game.Yugi)); // Man-Eater Bug: EARTH, not LIGHT
+    p1.hand.push(handCard(667, Game.Yugi));   // Bright Castle: LIGHT only
+    expect(equipTargets(d, Game.Yugi, 667)).toEqual([]);
+    expect(activateHandSpell(d, Game.Yugi, 667)).toBe(false);
   });
 
   it('Maha Vailo 492 gains +500 ATK per equip (tutorial: 1550 + Axe 1000 + 500 = 3050)', () => {
