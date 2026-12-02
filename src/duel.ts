@@ -848,6 +848,50 @@ function returnMonsterToHand(state: DuelState, game: Game, index: number): boole
   return true;
 }
 
+/** D11 (L91): el barrido compartido 0x557f60. Recorre ambos lados y destruye
+ *  todo monstruo BOCA ARRIBA cuya raza coincide con `race` (o, con
+ *  `requireEquip`, el que lleva al menos un Equip Card). Respeta el filtro
+ *  0x550660: un Lord of D. (740) boca arriba protege a los Dragones, y The
+ *  Legendary Fisherman 1326 / Deepsea Warrior 1329 son inmunes a Hechizos
+ *  mientras Umi (333) es el campo activo. */
+function sweepFaceUpBoard(state: DuelState, race: number, requireEquip: boolean): void {
+  // Campo activo: el último jugado si sigue en juego, si no el que quede.
+  let activeField = 0;
+  const af = state.activeFieldPlayer !== undefined ? playerOf(state, state.activeFieldPlayer) : undefined;
+  if (af && af.fieldZone) {
+    activeField = af.fieldZone.id;
+  } else {
+    for (const p of state.players.values()) {
+      if (p.fieldZone) { activeField = p.fieldZone.id; break; }
+    }
+  }
+  // 0x543010: ¿hay un Lord of D. (740) boca arriba en cualquier campo?
+  let lordOfD = false;
+  for (const p of state.players.values()) {
+    if (p.field.some((c) => c.faceUp && c.id === 740)) { lordOfD = true; break; }
+  }
+  // Hosts con al menos un Equip Card atado (bind_kind == 2 / boundHost).
+  const equipped = new Set<CardInstance>();
+  for (const p of state.players.values()) {
+    for (const c of p.st) if (c.boundHost) equipped.add(c.boundHost);
+  }
+  for (const [game, p] of state.players) {
+    for (let z = p.field.length - 1; z >= 0; z--) {
+      const card = p.field[z];
+      if (!card.faceUp) continue;
+      const def = getCardDef(card.id);
+      const typeCode = def?.typeCode ?? 0;
+      // 0x54f910: un Dragón boca arriba no es objetivo legal con Lord of D.
+      if (typeCode === 1 && lordOfD) continue;
+      // 0x54f9f0: 1326 / 1329 no son afectados por Hechizos con Umi activa.
+      if (activeField === 333 && (card.id === 1326 || card.id === 1329)) continue;
+      if (!requireEquip && typeCode !== race) continue;
+      if (requireEquip && !equipped.has(card)) continue;
+      destroyMonster(state, game, z);
+    }
+  }
+}
+
 /** Índice del monstruo con mayor ATK real (empates → zona más baja). */
 function strongestIndex(p: Player): number {
   let best = -1;
@@ -1631,6 +1675,14 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         }
         break;
       }
+      case OpKind.DestroyAllFaceUpOfRace:
+        // D11 (L91): 0x557f60. `param` = raza; ambos campos, sólo boca arriba.
+        sweepFaceUpBoard(state, o.param, false);
+        break;
+      case OpKind.DestroyAllEquippedMonsters:
+        // D11 (L91): Eternal Rest 655 — mismo barrido pero pide Equip Card.
+        sweepFaceUpBoard(state, 0, true);
+        break;
       case OpKind.PutDeckCardOnTop: {
         // Card 170 (L52): move one of the controller's top <=5 deck cards to
         // the TOP. Web deck top = END of the array (drawCards uses pop), so

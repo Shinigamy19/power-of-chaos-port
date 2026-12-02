@@ -154,6 +154,20 @@ export const OpKind = {
    *  0x4e9) más 0x56e3b0, que sólo anima. El port reutiliza destroyMonster para
    *  que los disparos OnDestroyedSelf se encolen normalmente. */
   DestroyOpponentLevel4FaceUp: 'DestroyOpponentLevel4FaceUp',
+  /** D11 (L91) — la familia de barridos de tablero (main 0x557f60, filtro
+   *  0x550660). El handler recorre lado 0..1 x zona 0..4 y destruye toda celda
+   *  que el filtro acepte (0x555570 + animación 0x56e3b0). El filtro exige
+   *  celda ocupada, BOCA ARRIBA (byte[+0xa11962] & 2), objetivo legal por
+   *  0x54f910 (un Dragón boca arriba se salta si hay un Lord of D. 740 boca
+   *  arriba en juego) y no inmune a hechizos por 0x54f9f0 (The Legendary
+   *  Fisherman 1326 / Deepsea Warrior 1329 con Umi 333 activa), y que la raza
+   *  (0x545c40) sea la constante que codifica su jump table. `param` = raza.
+   *  Ambos lados se barren y la fila no trae precondición. */
+  DestroyAllFaceUpOfRace: 'DestroyAllFaceUpOfRace',
+  /** D11 (L91) Eternal Rest 655: mismo barrido, pero la rama 0x550760 acepta
+   *  cuando 0x545510(side, zone, 0, 0) > 0, es decir tiene al menos un Equip
+   *  Card adosado. Ignora la raza. */
+  DestroyAllEquippedMonsters: 'DestroyAllEquippedMonsters',
 } as const;
 export type OpKind = (typeof OpKind)[keyof typeof OpKind];
 
@@ -600,6 +614,42 @@ export class EffectTable {
       timing: EffectTiming.OnFlipSelf,
       ops: [op(OpKind.DestroyOpponentLevel4FaceUp, 0, EffectTarget.Opponent)],
     }); // 4-Starred Ladybug of Doom
+    // D11 (L91): familia de barridos compartida (main 0x557f60, filtro
+    // 0x550660). Todos son Hechizo Normal sin precondición: se pueden jugar sin
+    // nada que destruir. El jump table 0x550808 más la sub-cadena 0x55081c fija
+    // la raza de cada carta.
+    table.define(652, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.DestroyAllFaceUpOfRace, 15, EffectTarget.Both)],
+    }); // Warrior Elimination
+    table.define(659, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.DestroyAllFaceUpOfRace, 7, EffectTarget.Both)],
+    }); // Stain Storm (Máquina)
+    table.define(661, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.DestroyAllFaceUpOfRace, 10, EffectTarget.Both)],
+    }); // Eradicating Aerosol (Insecto)
+    table.define(662, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.DestroyAllFaceUpOfRace, 6, EffectTarget.Both)],
+    }); // Breath of Light (Roca)
+    table.define(663, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.DestroyAllFaceUpOfRace, 8, EffectTarget.Both)],
+    }); // Eternal Draught (Pez)
+    table.define(1036, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.DestroyAllFaceUpOfRace, 18, EffectTarget.Both)],
+    }); // Last Day of Witch (Lanzador de Conjuros)
+    table.define(1037, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.DestroyAllFaceUpOfRace, 3, EffectTarget.Both)],
+    }); // Exile of the Wicked (Demonio)
+    table.define(655, {
+      timing: EffectTiming.Ignition,
+      ops: [op(OpKind.DestroyAllEquippedMonsters, 0, EffectTarget.Both)],
+    }); // Eternal Rest
     return table;
   }
 }
