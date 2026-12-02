@@ -2980,6 +2980,36 @@ function queueOpponentStandbyTriggers(state: DuelState): void {
 }
 
 /**
+ * D11 (L98): Jinzo 751 or Royal Decree 1033 face-up on either side negates
+ * all Trap Card activations (0x56a950 predicate, bit 0x40 in 0xa133ec).
+ * Both share ONE bit, so the original treats them identically.
+ */
+function trapsNegated(state: DuelState): boolean {
+  const kJinzo = 751;
+  const kRoyalDecree = 1033;
+  for (const p of state.players.values()) {
+    for (const c of p.field) {
+      if (c.faceUp && (c.id === kJinzo || c.id === kRoyalDecree)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * D11 (L98): Imperial Order 1154 face-up on either side negates all Spell
+ * Card activations (0x56a9b0 predicate, bit 0x20 in 0xa133ec).
+ */
+function spellsNegated(state: DuelState): boolean {
+  const kImperialOrder = 1154;
+  for (const p of state.players.values()) {
+    for (const c of p.field) {
+      if (c.faceUp && c.id === kImperialOrder) return true;
+    }
+  }
+  return false;
+}
+
+/**
  * activate_continuous_trap (duel.cpp:638-727): la trampa CONTINUA seteada
  * se voltea cara arriba en la Main Phase del DUEÑO, sin EffectTable — su
  * efecto es la regla que continuous_active lee (duel.cpp:683-687). La rama
@@ -2991,6 +3021,7 @@ export function activateContinuousTrap(state: DuelState, game: Game, cardId: num
   if (state.window) return false; // WindowOpen (duel.cpp:640)
   if (state.phase !== 'Main1' && state.phase !== 'Main2') return false; // WrongPhase (duel.cpp:641)
   if (state.turnPlayer !== game) return false; // players_[current_] (duel.cpp:643)
+  if (trapsNegated(state)) return false; // D11 (L98): Jinzo/Decree negates traps
   const p = playerOf(state, game);
   if (!p) return false;
   const idx = p.st.findIndex((c) => c.id === cardId && !c.faceUp);
@@ -3238,6 +3269,7 @@ export function activateHandSpell(state: DuelState, game: Game, cardId: number, 
   if (state.phase !== 'Main1' && state.phase !== 'Main2') return false;
   if (state.turnPlayer !== game) return false;
   if (state.window) return false; // WindowOpen: una ventana bloquea acciones
+  if (spellsNegated(state)) return false; // D11 (L98): Imperial Order negates spells
   const p = playerOf(state, game);
   if (!p) return false;
   const def = lookupCard(cardId);
