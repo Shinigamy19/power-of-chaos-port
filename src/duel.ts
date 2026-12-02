@@ -2297,6 +2297,10 @@ export interface EquipRule {
   atk: number;       // puntos que aporta al ATK del portador
   def: number;       // puntos que aporta al DEF del portador
   leave: EquipLeave;
+  /** Ids de monstruo específicos que acepta (0/ausente = filtro raza/atributo).
+   *  Cyber Shield 316 (FUN_005461d8) y Cyclon Laser 1540 (0x5463b2) leen el id
+   *  del propio monstruo equipado. */
+  targetIds?: number[];
 }
 
 /**
@@ -2324,6 +2328,9 @@ export const EQUIP_RULES: readonly EquipRule[] = [
   { id: 311, race: 17, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Silver Bow and Arrow
   { id: 314, race: 1, attribute: -1, atk: 300, def: 300, leave: 'None' },     // Dragon Treasure
   { id: 315, race: 19, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Electro-Whip
+  // Cyber Shield: sólo Harpie Lady 61 / Harpie Lady Sisters 62 / la 1249,
+  // +500 ATK (FUN_005461d8 compara el id del monstruo equipado).
+  { id: 316, race: 0, attribute: -1, atk: 500, def: 0, leave: 'None', targetIds: [61, 62, 1249] },
   { id: 318, race: 12, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Mystical Moon
   { id: 321, race: 2, attribute: -1, atk: 300, def: 300, leave: 'None' },     // Violet Crystal
   { id: 322, race: 18, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Book of Secret Arts
@@ -2341,6 +2348,9 @@ export const EQUIP_RULES: readonly EquipRule[] = [
   { id: 1042, race: 0, attribute: -1, atk: 500, def: 500, leave: 'DeckTop' }, // Sword of Deep-Seated
   { id: 657, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },          // Metalmorph (trap equip, +500 per own Standby)
   { id: 1060, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },         // Stim-Pack (trap equip, +500 per own Standby)
+  // Cyclon Laser: sólo Gradius 1339, +300 ATK (0x5463b2). El PIERCING que
+  // también otorga NO está portado todavía (aproximación documentada).
+  { id: 1540, race: 0, attribute: -1, atk: 300, def: 0, leave: 'None', targetIds: [1339] },
 ];
 
 /** find_equip (equips.cpp:43-48): la regla del id, o null si no está portada. */
@@ -2354,6 +2364,9 @@ function equipAccepts(rule: EquipRule, host: CardInstance): boolean {
   const def = getCardDef(host.id);
   if (!def) return false;
   if (def.typeCode === 0x15 || def.typeCode === 0x16) return false; // is_monster()
+  // Specific-monster equip (Cyber Shield / Cyclon Laser): el original compara
+  // el id del propio monstruo (0x401a70), no su raza ni su atributo.
+  if (rule.targetIds && rule.targetIds.length > 0 && !rule.targetIds.includes(host.id)) return false;
   if (rule.race !== 0 && def.typeCode !== rule.race) return false;
   if (rule.attribute !== -1 && def.attribute !== rule.attribute) return false;
   return true;

@@ -31,6 +31,7 @@ describe('equip cards T24', () => {
       { id: 311, race: 17, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Silver Bow and Arrow
       { id: 314, race: 1, attribute: -1, atk: 300, def: 300, leave: 'None' },     // Dragon Treasure
       { id: 315, race: 19, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Electro-Whip
+      { id: 316, race: 0, attribute: -1, atk: 500, def: 0, leave: 'None', targetIds: [61, 62, 1249] }, // Cyber Shield
       { id: 318, race: 12, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Mystical Moon
       { id: 321, race: 2, attribute: -1, atk: 300, def: 300, leave: 'None' },     // Violet Crystal
       { id: 322, race: 18, attribute: -1, atk: 300, def: 300, leave: 'None' },    // Book of Secret Arts
@@ -48,8 +49,9 @@ describe('equip cards T24', () => {
       { id: 1042, race: 0, attribute: -1, atk: 500, def: 500, leave: 'DeckTop' }, // Sword of Deep-Seated
       { id: 657, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },          // Metalmorph (trap equip)
       { id: 1060, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },         // Stim-Pack (trap equip)
+      { id: 1540, race: 0, attribute: -1, atk: 300, def: 0, leave: 'None', targetIds: [1339] }, // Cyclon Laser
     ];
-    expect(EQUIP_RULES.length).toBe(30);
+    expect(EQUIP_RULES.length).toBe(32);
     expect([...EQUIP_RULES]).toEqual(expected);
     // D11 (L44): Axe of Despair 303 ported (+1000 ATK, FUN_00546111),
     // needed by 1074's tutorial combo. Unknown ids still excluded.
@@ -75,6 +77,52 @@ describe('equip cards T24', () => {
       expect(activateHandSpell(d, Game.Yugi, c.equip)).toBe(true);
       expect(atkOf(p1.field[0])).toBe(atk0 + c.dAtk);
       expect(defOf(p1.field[0])).toBe(Math.max(0, def0 + c.dDef));
+    }
+  });
+
+  it('D11 (L93): specific-monster equips only fit their named host', () => {
+    // Cyber Shield on Harpie Lady (61): +500 ATK.
+    {
+      const d = newDuel(Game.Yugi, Game.Kaiba);
+      d.phase = 'Main1';
+      const p1 = d.players.get(Game.Yugi)!;
+      p1.field.push(fieldCard(61, Game.Yugi));
+      p1.hand.push(handCard(316, Game.Yugi));
+      const atk0 = atkOf(p1.field[0]);
+      expect(equipTargets(d, Game.Yugi, 316)).toEqual([1]);
+      expect(activateHandSpell(d, Game.Yugi, 316)).toBe(true);
+      expect(atkOf(p1.field[0])).toBe(atk0 + 500);
+    }
+    // Cyber Shield on a non-Harpie monster: refused.
+    {
+      const d = newDuel(Game.Yugi, Game.Kaiba);
+      d.phase = 'Main1';
+      const p1 = d.players.get(Game.Yugi)!;
+      p1.field.push(fieldCard(11, Game.Yugi)); // Swamp Battleguard, not a Harpie
+      p1.hand.push(handCard(316, Game.Yugi));
+      expect(equipTargets(d, Game.Yugi, 316)).toEqual([]);
+      expect(activateHandSpell(d, Game.Yugi, 316)).toBe(false);
+    }
+    // Cyclon Laser on Gradius (1339): +300 ATK; on another monster: refused.
+    {
+      const d = newDuel(Game.Yugi, Game.Kaiba);
+      d.phase = 'Main1';
+      const p1 = d.players.get(Game.Yugi)!;
+      p1.field.push(fieldCard(1339, Game.Yugi));
+      p1.hand.push(handCard(1540, Game.Yugi));
+      const atk0 = atkOf(p1.field[0]);
+      expect(equipTargets(d, Game.Yugi, 1540)).toEqual([1]);
+      expect(activateHandSpell(d, Game.Yugi, 1540)).toBe(true);
+      expect(atkOf(p1.field[0])).toBe(atk0 + 300);
+    }
+    {
+      const d = newDuel(Game.Yugi, Game.Kaiba);
+      d.phase = 'Main1';
+      const p1 = d.players.get(Game.Yugi)!;
+      p1.field.push(fieldCard(11, Game.Yugi)); // not Gradius
+      p1.hand.push(handCard(1540, Game.Yugi));
+      expect(equipTargets(d, Game.Yugi, 1540)).toEqual([]);
+      expect(activateHandSpell(d, Game.Yugi, 1540)).toBe(false);
     }
   });
 
