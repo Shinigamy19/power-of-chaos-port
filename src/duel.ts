@@ -103,6 +103,15 @@ export interface CardInstance {
    */
   standbyCount?: number;
   /**
+   * D11 (L100) Dragonic Attack 1550: mientras el equip esté atado a un
+   * huésped Warrior cara arriba, el huésped se TRATA COMO Dragon. El original
+   * reescribe el campo de raza del registro del huésped (FUN_00546e57:
+   * `and word[host+2], 0xffe1; or 1`); acá es un override que leen todos los
+   * lectores de raza vía raceOf(). 0/ausente = raza impresa del catálogo.
+   * recomputeEquips lo reinicia y lo vuelve a derivar, igual que equipAtk.
+   */
+  raceOverride?: number;
+  /**
    * Solo en cartas de equip en la fila S/T: el monstruo al que está atada
    * (bind_kind == 2, duel.cpp:63-67). Referencia al objeto del portador:
    * sobrevive splice/control (rebind_equips duel.cpp:412 queda implícito) y
@@ -694,6 +703,16 @@ export function defOf(card: CardInstance): number {
 }
 
 /**
+ * D11 (L100): la raza que debe usar cualquier lector de raza — el override
+ * vivo (Dragonic Attack 1550) o la raza impresa del catálogo. Espejo del
+ * rewrite in-place del original (effective_race, duel.hpp) sin mutar el
+ * catálogo.
+ */
+export function raceOf(card: CardInstance): number {
+  return card.raceOverride ?? (getCardDef(card.id)?.typeCode ?? 0);
+}
+
+/**
  * Stats efectivos para la UI (T34): en el campo suma los bonus vigentes
  * (temp/equip/terreno vía atkOf/defOf); fuera del campo (mano, cementerio,
  * …) solo el stat base del catálogo — ningún modificador aplica off-field.
@@ -852,6 +871,7 @@ function returnMonsterToHand(state: DuelState, game: Game, index: number): boole
   // clear_field_marks (duel.cpp:258-265): fuera del campo no arrastra locks.
   card.attackLocked = false;
   card.shadowLocked = false;
+  card.raceOverride = undefined;
   card.lockTarget = undefined;
   card.circleLocked = false;
   owner.hand.push(card);
@@ -892,8 +912,7 @@ function sweepFaceUpBoard(state: DuelState, race: number, requireEquip: boolean)
     for (let z = p.field.length - 1; z >= 0; z--) {
       const card = p.field[z];
       if (!card.faceUp) continue;
-      const def = getCardDef(card.id);
-      const typeCode = def?.typeCode ?? 0;
+      const typeCode = raceOf(card);
       // 0x54f910: un Dragón boca arriba no es objetivo legal con Lord of D.
       if (typeCode === 1 && lordOfD) continue;
       // 0x54f9f0: 1326 / 1329 no son afectados por Hechizos con Umi activa.
@@ -2367,6 +2386,9 @@ export const EQUIP_RULES: readonly EquipRule[] = [
   // D11 (L98): Cocoon of Evolution 71 FORCES host stats to 0 ATK / 2000 DEF
   // instead of adding (FUN_00546eb4 sets [esi+4]=0 and [esi+8]=0x7d0).
   { id: 71, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },
+  // D11 (L100): Dragonic Attack 1550, Warrior-only, +500/+500 AND the host is
+  // treated as Dragon (FUN_00546e57: `and word[host+2],0xffe1; or 1`).
+  { id: 1550, race: 15, attribute: -1, atk: 500, def: 500, leave: 'None' },
 ];
 
 /** find_equip (equips.cpp:43-48): la regla del id, o null si no está portada. */
@@ -2383,7 +2405,7 @@ function equipAccepts(rule: EquipRule, host: CardInstance): boolean {
   // Specific-monster equip (Cyber Shield / Cyclon Laser): el original compara
   // el id del propio monstruo (0x401a70), no su raza ni su atributo.
   if (rule.targetIds && rule.targetIds.length > 0 && !rule.targetIds.includes(host.id)) return false;
-  if (rule.race !== 0 && def.typeCode !== rule.race) return false;
+  if (rule.race !== 0 && raceOf(host) !== rule.race) return false;
   if (rule.attribute !== -1 && def.attribute !== rule.attribute) return false;
   return true;
 }
@@ -2481,6 +2503,9 @@ function recomputeEquips(state: DuelState): void {
     for (const c of p.field) {
       c.equipAtk = 0;
       c.equipDef = 0;
+      // D11 (L100): Dragonic Attack reescribe la raza en el original; el
+      // rewrite se deriva de nuevo en cada barrido, igual que equipAtk.
+      c.raceOverride = undefined;
     }
   }
   // Relinquished/TER copian el stat IMPRESO del sostenido; 0 si está boca
@@ -2510,6 +2535,11 @@ function recomputeEquips(state: DuelState): void {
       if (!equipAccepts(rule, host)) continue;
       host.equipAtk = (host.equipAtk ?? 0) + rule.atk;
       host.equipDef = (host.equipDef ?? 0) + rule.def;
+      // D11 (L100) Dragonic Attack 1550 (FUN_00546e57): mientras esté atado a
+      // un huésped Warrior cara arriba, el huésped se TRATA COMO Dragon.
+      if (card.id === 1550 && getCardDef(host.id)?.typeCode === 15) {
+        host.raceOverride = 1;
+      }
       equipCount.set(host, (equipCount.get(host) ?? 0) + 1);
     }
   }
@@ -2612,7 +2642,7 @@ function recomputeTerrain(state: DuelState): void {
       if (active === 0 || !c.faceUp) continue;
       const def = getCardDef(c.id);
       if (!def) continue;
-      const effect = terrainEffect(active, def.typeCode, def.attribute, c.position === 'defense');
+      const effect = terrainEffect(active, raceOf(c), def.attribute, c.position === 'defense');
       if (effect.atk === 0 && effect.def === 0) continue;
       c.terrainAtk = effect.atk;
       c.terrainDef = effect.def;
@@ -2919,7 +2949,7 @@ function attackBlockedByContinuous(state: DuelState, game: Game, attacker: CardI
   if (continuousActive(state, Continuous.GravityBind) && props.level >= 4) return true;
   if (continuousActive(state, Continuous.MessengerOfPeace) && atkOf(attacker) >= 1500) return true;
   if (continuousActiveFor(state, Continuous.InsectBarrier, otherGame(state, game)) &&
-      (getCardDef(attacker.id)?.typeCode ?? -1) === 10) {
+      raceOf(attacker) === 10) {
     return true;
   }
   if (continuousActive(state, Continuous.VengefulBogSpirit) &&
@@ -4245,7 +4275,7 @@ function resolveAttackDamage(
           // Electromagnetic Bagworm: only when a face-up Machine of that race
           // exists in the rival's field (core checks type_code == op.param).
           needsChoice = opp.field.some((c) => c.faceUp
-            && (getCardDef(c.id)?.typeCode ?? -1) === op.param);
+            && raceOf(c) === op.param);
         } else if (op?.kind === OpKind.DiscardEachOtherHand) {
           // D12: Rigras Leever — the answering player picks from the OTHER
           // hand; open only when both hands hold a card (core's op gate).
