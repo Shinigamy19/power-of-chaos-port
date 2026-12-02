@@ -411,6 +411,13 @@ public:
     // current player face-up during its own Main Phase. A card set this turn
     // is refused with TrapJustSet.
     ActionError activate_continuous_trap(int zone);
+    // D11 (L98): Jinzo 751 or Royal Decree 1033 face-up on either side negates
+    // all Trap Card activations (0x56a950 predicate, bit 0x40 in 0xa133ec).
+    // Both share ONE bit, so the original treats them identically.
+    bool traps_negated() const;
+    // D11 (L98): Imperial Order 1154 face-up on either side negates all Spell
+    // Card activations (0x56a9b0 predicate, bit 0x20 in 0xa133ec).
+    bool spells_negated() const;
     // Own spell/trap zones holding a set continuous trap that can be
     // activated right now (the UI offers "Activar" on them).
     std::vector<int> set_activatable(int player) const;

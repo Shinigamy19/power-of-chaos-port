@@ -908,11 +908,45 @@ std::vector<std::pair<int, int>> Duel::monster_activatable(int player) const {
     return out;
 }
 
+// D11 (L98): Jinzo 751 or Royal Decree 1033 face-up on either side negates
+// all Trap Card activations (0x56a950 predicate, bit 0x40 in 0xa133ec).
+// Both share ONE bit, so the original treats them identically.
+bool Duel::traps_negated() const {
+    constexpr std::uint16_t kJinzo = 751;
+    constexpr std::uint16_t kRoyalDecree = 1033;
+    for (int side = 0; side < 2; ++side) {
+        const auto &p = players_[side];
+        for (const auto &slot : p.spell_trap_zones) {
+            if (slot.has_value() && !slot->face_down &&
+                (slot->id == kJinzo || slot->id == kRoyalDecree)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// D11 (L98): Imperial Order 1154 face-up on either side negates all Spell
+// Card activations (0x56a9b0 predicate, bit 0x20 in 0xa133ec).
+bool Duel::spells_negated() const {
+    constexpr std::uint16_t kImperialOrder = 1154;
+    for (int side = 0; side < 2; ++side) {
+        const auto &p = players_[side];
+        for (const auto &slot : p.spell_trap_zones) {
+            if (slot.has_value() && !slot->face_down && slot->id == kImperialOrder) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 ActionError Duel::activate_continuous_trap(int zone) {
     if (over_) return ActionError::DuelOver;
     if (window_.open) return ActionError::WindowOpen;
     if (phase_ != Phase::Main1 && phase_ != Phase::Main2) return ActionError::WrongPhase;
     if (zone < 0 || zone >= 5) return ActionError::InvalidTarget;
+    if (traps_negated()) return ActionError::NoEffect; // D11 (L98): Jinzo/Decree
     auto &slot = players_[current_].spell_trap_zones[zone];
     const bool gamble = slot.has_value() && slot->id == 1303;
     const bool ceasefire = slot.has_value() && slot->id == 1150;
@@ -2995,6 +3029,7 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
     if (phase_ != Phase::Main1 && phase_ != Phase::Main2) {
         return ActionError::WrongPhase;
     }
+    if (spells_negated()) return ActionError::NoEffect; // D11 (L98): Imperial Order
     PlayerState &state = players_[current_];
     if (hand_index >= state.hand.size()) return ActionError::HandIndexOutOfRange;
     const CardInstance card = state.hand[hand_index];
