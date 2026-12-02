@@ -10,13 +10,14 @@ constexpr int kNoAttr = -1;
 // Race numbers: 1 Dragon, 2 Zombie, 3 Fiend, 7 Machine, 9 Dinosaur, 10 Insect,
 // 11 Beast, 12 Beast-Warrior, 13 Plant, 14 Aqua, 15 Warrior, 16 Winged Beast,
 // 17 Fairy, 18 Spellcaster, 19 Thunder. Attributes: 1 Light, 2 Dark, 3 Water,
-// 4 Fire, 6 Wind.
+// 4 Fire, 5 Earth, 6 Wind.
 constexpr EquipRule kEquips[] = {
     {300, 15, kNoAttr, 300, 300},   // Legendary Sword
     {301, kAny, 2, 400, -200},      // Sword of Dark Destruction
     {302, 3, kNoAttr, 300, 300},    // Dark Energy
     {303, kAny, kNoAttr, 1000, 0},  // Axe of Despair: unconditional (FUN_00546111)
     {304, 10, kNoAttr, 300, 300},   // Laser Cannon Armor
+    {305, 10, kNoAttr, 700, 0},     // Insect Armor with Laser Cannon: Insect +700 ATK (FUN_0054612d)
     {306, kAny, 1, 400, -200},      // Elf's Light
     {307, 11, kNoAttr, 300, 300},   // Beast Fangs
     {308, kAny, 3, 400, -200},      // Steel Shell
@@ -29,12 +30,14 @@ constexpr EquipRule kEquips[] = {
     {320, kAny, kNoAttr, 700, 0},   // Malevolent Nuzzler: unconditional (FUN_00546393)
     {321, 2, kNoAttr, 300, 300},    // Violet Crystal
     {322, 18, kNoAttr, 300, 300},   // Book of Secret Arts
+    {323, kAny, 5, 400, -200},      // Invigoration: EARTH +400/-200 (FUN_00546251)
     {324, 7, kNoAttr, 300, 300},    // Machine Conversion Factory
     {325, 9, kNoAttr, 300, 300},    // Raise Body Heat
     {326, 16, kNoAttr, 300, 300},   // Follow Wind
     {327, 14, kNoAttr, 300, 300},   // Power of Kaishin
     {650, kAny, kNoAttr, 500, 0},   // Kunai with Chain: unconditional (FUN_0054621c)
     {653, kAny, 4, 700, 0},         // Salamandra
+    {667, kAny, 1, 700, 0},         // Bright Castle: LIGHT +700 ATK (FUN_005462dc)
     // FUN_00546bd3 sends Megamorph to its own branch instead of FUN_005460a0.
     {656, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::Megamorph},  // Megamorph
     {1012, kAny, 4, 400, -200},     // Burning Spear

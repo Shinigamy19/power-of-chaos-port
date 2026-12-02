@@ -2570,6 +2570,66 @@ TEST(the_fixed_equip_values_match_the_measured_helper) {
     CHECK_EQ(fiend.monster_slot(0, 0)->props.atk(), 1000);  // untouched
 }
 
+// D11 (L92): three more static equips decoded from FUN_005460a0. The values
+// match the cards' own description strings in the exe (305 Insect +700 ATK,
+// 323 EARTH +400/-200, 667 LIGHT +700 ATK).
+TEST(the_insect_earth_and_light_equips_gate_and_boost_like_the_original) {
+    // 305 Insect Armor with Laser Cannon: Insect +700 ATK (FUN_0054612d).
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 36, 1000, 1000),
+                      {spell(305), monster_of_race(9900, 10, 1000, 800)}),  // Insect
+            uniform_deck(2, 40, 1000, 1000), &test_table());
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 305)), ActionError::None);
+        CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1700);
+        CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 800);
+    }
+    // 323 Invigoration: EARTH +400 ATK / -200 DEF (FUN_00546251, attribute 5).
+    {
+        CardInstance earth;
+        earth.id = 9901;
+        earth.props = CardProps::from_values(Attribute::Earth, 4, 15,
+                                             SubType::Normal, 1000, 800);
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 36, 1000, 1000), {spell(323), earth}),
+            uniform_deck(2, 40, 1000, 1000), &test_table());
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9901), Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 323)), ActionError::None);
+        CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1400);
+        CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 600);
+    }
+    // 667 Bright Castle: LIGHT +700 ATK (FUN_005462dc, attribute 1).
+    {
+        CardInstance light;
+        light.id = 9902;
+        light.props = CardProps::from_values(Attribute::Light, 4, 15,
+                                             SubType::Normal, 1000, 800);
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 36, 1000, 1000), {spell(667), light}),
+            uniform_deck(2, 40, 1000, 1000), &test_table());
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9902), Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 667)), ActionError::None);
+        CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1700);
+        CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 800);
+    }
+    // An attribute-gated equip refuses a DARK host (FUN_0054fc80 finds none).
+    {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 36, 1000, 1000),
+                      {spell(323), vanilla(9903, 1000, 800)}),  // DARK Warrior
+            uniform_deck(2, 40, 1000, 1000), &test_table());
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9903), Position::Attack, {}),
+                 ActionError::None);
+        CHECK(duel.equip_targets(0, 323).empty());
+        CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 323)), ActionError::NoEffect);
+        CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1000);  // untouched
+    }
+}
+
 // United We Stand (FUN_00546dde with FUN_005431f0(side, 1, 0)): +800 ATK and
 // DEF for every FACE-UP monster of the side OWNING THE EQUIP, recounted
 // whenever the field moves - a face-down monster never counts.
