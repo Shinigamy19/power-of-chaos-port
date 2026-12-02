@@ -2333,6 +2333,10 @@ export interface EquipRule {
    *  Cyber Shield 316 (FUN_005461d8) y Cyclon Laser 1540 (0x5463b2) leen el id
    *  del propio monstruo equipado. */
   targetIds?: number[];
+  /** D11 (L101): una raza que el huésped NO debe tener (Paralyzing Potion
+   *  1047 y Germ Infection 1046 son "non Machine", filtro 0x54fffb:
+   *  `cmp [esp+0x1c], 7; setne`). Ausente = sin exclusión. */
+  excludeRace?: number;
 }
 
 /**
@@ -2389,6 +2393,13 @@ export const EQUIP_RULES: readonly EquipRule[] = [
   // D11 (L100): Dragonic Attack 1550, Warrior-only, +500/+500 AND the host is
   // treated as Dragon (FUN_00546e57: `and word[host+2],0xffe1; or 1`).
   { id: 1550, race: 15, attribute: -1, atk: 500, def: 500, leave: 'None' },
+  // D11 (L101): los tres equips de bloqueo de ataque (equipAttackLocked, desde
+  // FUN_00571810). Ninguno cambia stats; 1047 exige huésped NO Machine
+  // (filtro 0x54fffb), 1419 y 1548 aceptan cualquier huésped (0x54fe6c).
+  // SIN portar aún: el burn de 1419 y la destrucción + devolución de 1548.
+  { id: 1047, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None', excludeRace: 7 },
+  { id: 1419, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },
+  { id: 1548, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },
 ];
 
 /** find_equip (equips.cpp:43-48): la regla del id, o null si no está portada. */
@@ -2406,6 +2417,7 @@ function equipAccepts(rule: EquipRule, host: CardInstance): boolean {
   // el id del propio monstruo (0x401a70), no su raza ni su atributo.
   if (rule.targetIds && rule.targetIds.length > 0 && !rule.targetIds.includes(host.id)) return false;
   if (rule.race !== 0 && raceOf(host) !== rule.race) return false;
+  if (rule.excludeRace !== undefined && raceOf(host) === rule.excludeRace) return false;
   if (rule.attribute !== -1 && def.attribute !== rule.attribute) return false;
   return true;
 }
@@ -2809,6 +2821,28 @@ function restrictBlocks(state: DuelState, card: CardInstance): boolean {
   }
   if (card.faceUp && card.id === 1334) count--;
   return count > 0;
+}
+
+/**
+ * D11 (L101): EQUIP cards that stop their host from attacking. The original
+ * checks them inside FUN_00571810, right next to the Spellbinding Circle and
+ * Shadow Spell binds:
+ *   0x545620(side, zone, 0x58b) -> Mask of the Accursed 1419, any host
+ *   0x545730(side, zone, 0x60c) -> Ekibyo Drakmord 1548, any host
+ *   0x545730(side, zone, 0x417) -> Paralyzing Potion 1047, refused only when
+ *                                   the host race != 7 (Machine)
+ * All three are Equip Spells bound to the host (bind_kind 2 / boundHost).
+ */
+export function equipAttackLocked(state: DuelState, host: CardInstance): boolean {
+  if (host.zone !== 'field') return false;
+  for (const p of state.players.values()) {
+    for (const card of p.st) {
+      if (card.boundHost !== host || !card.faceUp) continue;
+      if (card.id === 1419 || card.id === 1548) return true;
+      if (card.id === 1047 && raceOf(host) !== 7) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -4093,6 +4127,7 @@ export function canAttackNow(state: DuelState, card: CardInstance): boolean {
   if (!attacker || attacker.attacked || attacker.position !== 'attack') return false;
   sweepEquips(state); // mismos helpers y mismo orden que attack()
   if (attacker.circleLocked || attacker.attackLocked || attacker.shadowLocked) return false;
+  if (equipAttackLocked(state, attacker)) return false; // D11 (L101) 1047/1419/1548
   if (restrictBlocks(state, attacker)) return false;
   if (attackBlockedByContinuous(state, state.turnPlayer, attacker)) return false;
   return true;
@@ -4120,6 +4155,7 @@ export function attack(state: DuelState, attackerId: number, targetId?: number):
   // Spellbinding Circle (duel.cpp:3305) y Dark-Eyes Illusionist (duel.cpp:3306):
   // el rechazo no gasta el ataque ni la ventana.
   if (attacker.circleLocked || attacker.attackLocked || attacker.shadowLocked) return false;
+  if (equipAttackLocked(state, attacker)) return false; // D11 (L101) 1047/1419/1548
   if (restrictBlocks(state, attacker)) return false; // Thousand-Eyes Restrict (duel.cpp:3244)
 
   // Validar el objetivo ANTES de abrir ventana: un ataque inválido no

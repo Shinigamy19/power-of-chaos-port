@@ -52,8 +52,11 @@ describe('equip cards T24', () => {
       { id: 1540, race: 0, attribute: -1, atk: 300, def: 0, leave: 'None', targetIds: [1339] }, // Cyclon Laser
       { id: 71, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },          // Cocoon of Evolution (ForcedStats)
       { id: 1550, race: 15, attribute: -1, atk: 500, def: 500, leave: 'None' },  // Dragonic Attack
+      { id: 1047, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None', excludeRace: 7 }, // Paralyzing Potion
+      { id: 1419, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },      // Mask of the Accursed
+      { id: 1548, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },      // Ekibyo Drakmord
     ];
-    expect(EQUIP_RULES.length).toBe(34);
+    expect(EQUIP_RULES.length).toBe(37);
     expect([...EQUIP_RULES]).toEqual(expected);
     // D11 (L44): Axe of Despair 303 ported (+1000 ATK, FUN_00546111),
     // needed by 1074's tutorial combo. Unknown ids still excluded.
