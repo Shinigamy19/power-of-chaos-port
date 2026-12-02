@@ -2364,6 +2364,9 @@ export const EQUIP_RULES: readonly EquipRule[] = [
   // Cyclon Laser: sólo Gradius 1339, +300 ATK (0x5463b2). El PIERCING que
   // también otorga NO está portado todavía (aproximación documentada).
   { id: 1540, race: 0, attribute: -1, atk: 300, def: 0, leave: 'None', targetIds: [1339] },
+  // D11 (L98): Cocoon of Evolution 71 FORCES host stats to 0 ATK / 2000 DEF
+  // instead of adding (FUN_00546eb4 sets [esi+4]=0 and [esi+8]=0x7d0).
+  { id: 71, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },
 ];
 
 /** find_equip (equips.cpp:43-48): la regla del id, o null si no está portada. */
@@ -2547,6 +2550,21 @@ function recomputeEquips(state: DuelState): void {
       if (stacks === 0) continue;
       c.equipAtk = (c.equipAtk ?? 0) - 500 * stacks;
       c.equipDef = (c.equipDef ?? 0) - 500 * stacks;
+    }
+  }
+  // D11 (L98): Cocoon of Evolution 71 FORCES the host's stats to 0 ATK /
+  // 2000 DEF instead of adding (FUN_00546eb4 sets [esi+4]=0 and [esi+8]=0x7d0).
+  // Applied after all other equips because it REPLACES the stats entirely.
+  for (const p of state.players.values()) {
+    for (const card of p.st) {
+      if (card.id !== 71 || !card.faceUp) continue;
+      const host = card.boundHost;
+      if (!host || host.zone !== 'field' || !host.faceUp) continue;
+      // Force stats: the delta is tracked so the next recompute undoes it.
+      const atkBefore = getCardProps(host.id).atk + (host.tempAtk ?? 0) + (host.equipAtk ?? 0) + (host.terrainAtk ?? 0) + (host.atkPenalty ?? 0);
+      const defBefore = getCardProps(host.id).def + (host.tempDef ?? 0) + (host.equipDef ?? 0) + (host.terrainDef ?? 0);
+      host.equipAtk = (host.equipAtk ?? 0) + (0 - atkBefore);
+      host.equipDef = (host.equipDef ?? 0) + (2000 - defBefore);
     }
   }
   // Aqua Chorus (duel.cpp:464-483): monstruos con nombre DUPLICADO (cara
