@@ -6146,6 +6146,68 @@ TEST(dragonic_attack_1550_is_refused_on_a_non_warrior_host) {
     CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1000);  // untouched
     CHECK_EQ(duel.monster_slot(0, 0)->race_override, 0);
 }
+TEST(attack_lock_equips_block_the_host_from_attacking) {
+    // D11 (L101): Paralyzing Potion 1047 / Mask of the Accursed 1419 /
+    // Ekibyo Drakmord 1548 stop their host from attacking. The original
+    // checks them inside FUN_00571810 next to the Circle / Shadow Spell
+    // binds: 0x545620(side, zone, 0x58b) for 1419, 0x545730(...) for
+    // 0x60c (1548) and 0x417 (1047, refused only when race != 7).
+    for (const std::uint16_t equip_id :
+         {std::uint16_t{1047}, std::uint16_t{1419}, std::uint16_t{1548}}) {
+        Duel duel = make_duel(
+            deck_with(uniform_deck(1, 38, 1000, 1000),
+                      {vanilla(9900, 1500, 1200), spell(equip_id)}),
+            uniform_deck(2, 40, 1000, 1000),
+            &test_table());
+        CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 -> P1
+        CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 -> P0
+        CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}),
+                 ActionError::None);
+        CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, equip_id), 1),
+                 ActionError::None);
+        CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0 -> T4 P1
+        CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 P1 -> T5 P0
+        CHECK_EQ(duel.enter_battle(), ActionError::None);
+        CHECK_EQ(duel.attack(0, -1), ActionError::AttackLocked);
+    }
+}
+TEST(attack_lock_equips_leave_an_unarmed_host_alone) {
+    // Control: the same board WITHOUT the equip attacks normally, so the
+    // refusal above really comes from the equip and not from the setup.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {vanilla(9900, 1500, 1200)}),
+        uniform_deck(2, 40, 1000, 1000),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0 -> T4 P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 P1 -> T5 P0
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::None);
+}
+TEST(paralyzing_potion_1047_needs_a_non_machine_host) {
+    // Filter 0x54fffb: `cmp [esp+0x1c], 7; setne` -> a Machine host is not a
+    // legal target, so nothing is spent and the monster keeps attacking.
+    CardInstance machine;
+    machine.id = 9901;
+    machine.props = CardProps::from_values(Attribute::Dark, 4, 7, SubType::Effect, 1000, 1000);
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {machine, spell(1047)}),
+        uniform_deck(2, 40, 1000, 1000),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9901), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.equip_targets(0, 1047), (std::vector<int>{}));
+    CHECK(duel.activate_hand_spell(hand_index(duel, 0, 1047), 1) != ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 P0 -> T4 P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 P1 -> T5 P0
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::None);
+}
 TEST(card_1074_moves_one_equip_bonus_to_a_different_host) {
     Duel duel = sastre_duel();
     CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);

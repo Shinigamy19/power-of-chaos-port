@@ -72,6 +72,10 @@ struct EquipRule {
     // 1540 only Gradius 1339. Appended so every positional row above stays
     // valid.
     std::uint16_t target_ids[3]{0, 0, 0};
+    // D11 (L101): a race the host must NOT have. Paralyzing Potion 1047 and
+    // Germ Infection 1046 are "non Machine" (filter 0x54fffb:
+    // `cmp [esp+0x1c], 7; setne`). -1 = no exclusion.
+    int exclude_race{-1};
 };
 
 // The rule of an equip card, or nullptr when `card_id` is not a ported equip.

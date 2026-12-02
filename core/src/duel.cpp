@@ -401,6 +401,30 @@ bool Duel::restrict_blocks(const CardInstance &card) const {
     return restricts > 0;
 }
 
+// D11 (L101): EQUIP cards that stop their host from attacking. The original
+// checks them inside FUN_00571810, right next to the Spellbinding Circle and
+// Shadow Spell binds:
+//   0x545620(side, zone, 0x58b) -> Mask of the Accursed 1419, any host
+//   0x545730(side, zone, 0x60c) -> Ekibyo Drakmord 1548, any host
+//   0x545730(side, zone, 0x417) -> Paralyzing Potion 1047, refused only when
+//                                   the host race != 7 (Machine)
+// All three are Equip Spells bound to the host with bind_kind == 2.
+bool Duel::equip_attack_locked(int side, int zone) const {
+    const auto &host = players_[side].monster_zones[zone];
+    if (!host.has_value()) return false;
+    for (int q = 0; q < 2; ++q) {
+        for (const auto &row : players_[q].spell_trap_zones) {
+            if (!row.has_value() || row->bind_kind != 2 || row->bound_side != side ||
+                row->bound_zone != zone || row->face_down) {
+                continue;
+            }
+            if (row->id == 1419 || row->id == 1548) return true;
+            if (row->id == 1047 && effective_race(*host) != 7) return true;
+        }
+    }
+    return false;
+}
+
 std::vector<std::uint16_t> Duel::rescue_candidates(int player) const {
     std::vector<std::uint16_t> out;
     std::vector<std::uint16_t> grave;
@@ -4592,6 +4616,7 @@ ActionError Duel::attack(int my_zone, int opponent_zone) {
     if (attacker_slot->circle_locked) return ActionError::AttackLocked;  // Spellbinding Circle
     if (attacker_slot->attack_locked) return ActionError::AttackLocked;  // Dark-Eyes Illusionist
     if (attacker_slot->shadow_locked) return ActionError::AttackLocked;   // Shadow Spell 1244
+    if (equip_attack_locked(current_, my_zone)) return ActionError::AttackLocked;  // D11 (L101) 1047/1419/1548
     if (restrict_blocks(*attacker_slot)) return ActionError::AttackLocked;  // Thousand-Eyes Restrict
     if (attacker_slot->face_down) return ActionError::CannotAttackFaceDown;
     if (attacker_slot->position == Position::Defense) {

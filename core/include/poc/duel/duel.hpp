@@ -723,6 +723,10 @@ private:
     void apply_zombyra_debuff(int side, int zone);
     // Thousand-Eyes Restrict: no OTHER monster can attack or change position.
     bool restrict_blocks(const CardInstance &card) const;
+    // D11 (L101): EQUIP cards that stop their host from attacking
+    // (Paralyzing Potion 1047 / Mask of the Accursed 1419 / Ekibyo Drakmord
+    // 1548). Checked by FUN_00571810 next to the Circle / Shadow Spell binds.
+    bool equip_attack_locked(int side, int zone) const;
     void check_life_points(int player);
     // Megamorph (FUN_00546bf1) compares the two LIFE POINTS every time the
     // stats are rebuilt: any change of LP rebuilds them, because the monster

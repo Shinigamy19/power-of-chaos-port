@@ -62,6 +62,14 @@ constexpr EquipRule kEquips[] = {
 // Dragonic Attack: Warrior-only, +500/+500 AND the host is treated as Dragon
 // (FUN_00546e57 rewrites the host race; see race_override in duel.hpp).
 {1550, 15, kNoAttr, 500, 500},
+// D11 (L101): the three attack-lock equips (checked by equip_attack_locked
+// from FUN_00571810). None of them changes stats; 1047 needs a NON-Machine
+// host (filter 0x54fffb), 1419 and 1548 fit any host (filter 0x54fe6c).
+// NOT yet ported: 1419's 500 LP burn on the controller's Standby Phase and
+// 1548's destroy-at-end-of-the-2nd-turn + return to the owner's hand.
+{1047, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::Static, {0, 0, 0}, 7},
+{1419, kAny, kNoAttr, 0, 0},
+{1548, kAny, kNoAttr, 0, 0},
 // Cyclon Laser: only Gradius 1339, +300 ATK (0x5463b2 compares the equipped
 // monster's id). The PIERCING damage it also grants is NOT yet ported.
 {1540, kAny, kNoAttr, 300, 0, EquipLeave::None, EquipBonus::Static, {1339}},
@@ -90,6 +98,7 @@ bool equip_accepts(const EquipRule &rule, std::uint16_t host_id,
         if (!match) return false;
     }
     if (rule.race != kAny && props.type_code != rule.race) return false;
+    if (rule.exclude_race >= 0 && props.type_code == rule.exclude_race) return false;
     if (rule.attribute != kNoAttr && props.attribute_raw != rule.attribute) return false;
     return true;
 }
