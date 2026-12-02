@@ -57,6 +57,12 @@ export interface CardInstance {
    */
   attackLocked?: boolean;
   /**
+   * D11 (L96) Shadow Spell 1244: el monstruo atado no puede atacar (pero SÍ
+   * cambiar de posición). Flag SEPARADO de attackLocked para que el sweep de
+   * Dark-Eyes no lo limpie: su fuente es una trampa en la fila S/T.
+   */
+  shadowLocked?: boolean;
+  /**
    * Fuente del attack-lock (lock_side/lock_zone, duel.cpp:323-337): el
    * monstruo que impide atacar a `lockTarget` mientras esté boca arriba.
    */
@@ -72,6 +78,12 @@ export interface CardInstance {
    * envía al cementerio), objeto = monstruo bloqueado que la mantiene viva.
    */
   circleBound?: CardInstance | null;
+  /**
+   * D11 (L96) Shadow Spell 1244: el monstruo al que está atada (bind_kind 1,
+   * 0x545620 con 0x4dc). Referencia al objeto, como circleBound; el sweep la
+   * envía al cementerio cuando el objetivo sale del campo o se voltea.
+   */
+  shadowBound?: CardInstance;
   /**
    * Delta de terreno activo (terrain_atk/terrain_def, recompute_terrain
    * duel.cpp:513-537): lo aplica recomputeTerrain a los monstruos BOCARRIA
@@ -839,6 +851,7 @@ function returnMonsterToHand(state: DuelState, game: Game, index: number): boole
   card.originalOwner = undefined;
   // clear_field_marks (duel.cpp:258-265): fuera del campo no arrastra locks.
   card.attackLocked = false;
+  card.shadowLocked = false;
   card.lockTarget = undefined;
   card.circleLocked = false;
   owner.hand.push(card);
@@ -2513,6 +2526,17 @@ function recomputeEquips(state: DuelState): void {
       host.equipDef = (host.equipDef ?? 0) + bonus;
     }
   }
+  // D11 (L96) Shadow Spell 1244: el monstruo atado es 700 más débil mientras
+  // la trampa sigue boca arriba (0x546a83, sub 0x2bc).
+  for (const p of state.players.values()) {
+    for (const card of p.st) {
+      if (card.id !== 1244 || !card.faceUp) continue;
+      const host = card.shadowBound;
+      if (!host || host.zone !== 'field' || !host.faceUp) continue;
+      host.equipAtk = (host.equipAtk ?? 0) - 700;
+      host.equipDef = (host.equipDef ?? 0) - 700;
+    }
+  }
   // apply_slayer_debuff (duel.cpp:370-393): el −500 ATK/DEF por cada
   // familiar Slate que este monstruo destruyó mientras siga BOCARRIA en el
   // campo — vive en el contador, así que cada recompute lo vuelve a aplicar.
@@ -2638,6 +2662,22 @@ function sweepEquips(state: DuelState): void {
       if (c.circleLocked && !circleBound.has(c)) c.circleLocked = false; // duel.cpp:218-225
     }
   }
+  // D11 (L96) Shadow Spell atada: sale con su objetivo (igual que la Circle,
+  // pero bloquea con shadowLocked, no con circleLocked).
+  for (const [game, p] of state.players) {
+    for (let i = p.st.length - 1; i >= 0; i--) {
+      const card = p.st[i];
+      if (card.id !== 1244 || card.shadowBound === undefined) continue;
+      const target = card.shadowBound;
+      if (target && target.zone === 'field' && target.faceUp) continue; // sigue atada
+      if (target) target.shadowLocked = false;
+      p.st.splice(i, 1);
+      card.shadowBound = undefined;
+      card.zone = 'grave';
+      p.grave.push(card.id);
+      state.log.push(`${getCardName(card.id)} is sent to the Graveyard.`);
+    }
+  }
   for (let i = state.held.length - 1; i >= 0; i--) {
     const held = state.held[i];
     const source = held.source;
@@ -2753,6 +2793,7 @@ export const Continuous = {
   RobbinGoblin: 'RobbinGoblin',
   LightOfIntervention: 'LightOfIntervention',
   FairyBox: 'FairyBox',
+  ShadowSpell: 'ShadowSpell',
 } as const;
 export type ContinuousKind = (typeof Continuous)[keyof typeof Continuous];
 
@@ -2774,6 +2815,7 @@ const CONTINUOUS_KIND: Record<number, ContinuousKind> = {
   1045: 'RobbinGoblin',
   1151: 'LightOfIntervention',
   1424: 'FairyBox',
+  1244: 'ShadowSpell',
 };
 
 /** Spells del enum: los kinds hasta GravekeepersServant (continuous.cpp:27-30). */
@@ -2983,6 +3025,35 @@ export function activateContinuousTrap(state: DuelState, game: Game, cardId: num
     fxPush(state, { kind: 'Activate', side: fxSide(state, game), cardId, silent: cardId === 1204 });
     replayRecord(state, actionLine('activate_set', idx, 0));
     resolveEffect(state, game, mainFx, 0, { sourceId: cardId });
+    pushActivationReaction(state, game, cardId, true);
+    openNextSelfTrigger(state);
+    return true;
+  }
+  if (card.id === 1244) {
+    // D11 (L96) Shadow Spell: trampa continua que se ATA a un monstruo rival
+    // boca arriba (0x545620 con 0x4dc). No puede atacar (FUN_00544100) y es
+    // 700 más débil (0x546a83). Objetivo: el más fuerte del rival
+    // (aproximación documentada del chooser, como en el core).
+    const foe = otherGame(state, game);
+    const opp = playerOf(state, foe);
+    let target = -1;
+    let bestAtk = -1;
+    if (opp) {
+      for (let z = 0; z < opp.field.length; z++) {
+        const m = opp.field[z];
+        if (m.faceUp && atkOf(m) > bestAtk) { bestAtk = atkOf(m); target = z; }
+      }
+    }
+    if (!opp || target < 0) return false; // NoEffect: nada que atar
+    const m = opp.field[target];
+    card.faceUp = true;
+    card.setThisTurn = false;
+    card.shadowBound = m;
+    m.shadowLocked = true;
+    state.log.push(`${gameName(game)} activates ${getCardName(cardId)}.`);
+    fxPush(state, { kind: 'Activate', side: fxSide(state, game), cardId });
+    replayRecord(state, actionLine('activate_set', idx, 0));
+    recomputeTerrain(state);
     pushActivationReaction(state, game, cardId, true);
     openNextSelfTrigger(state);
     return true;
@@ -3941,7 +4012,7 @@ export function canAttackNow(state: DuelState, card: CardInstance): boolean {
   // invocación (duel.cpp:3403 solo mira attacked_this_turn).
   if (!attacker || attacker.attacked || attacker.position !== 'attack') return false;
   sweepEquips(state); // mismos helpers y mismo orden que attack()
-  if (attacker.circleLocked || attacker.attackLocked) return false;
+  if (attacker.circleLocked || attacker.attackLocked || attacker.shadowLocked) return false;
   if (restrictBlocks(state, attacker)) return false;
   if (attackBlockedByContinuous(state, state.turnPlayer, attacker)) return false;
   return true;
@@ -3968,7 +4039,7 @@ export function attack(state: DuelState, attackerId: number, targetId?: number):
   sweepEquips(state);
   // Spellbinding Circle (duel.cpp:3305) y Dark-Eyes Illusionist (duel.cpp:3306):
   // el rechazo no gasta el ataque ni la ventana.
-  if (attacker.circleLocked || attacker.attackLocked) return false;
+  if (attacker.circleLocked || attacker.attackLocked || attacker.shadowLocked) return false;
   if (restrictBlocks(state, attacker)) return false; // Thousand-Eyes Restrict (duel.cpp:3244)
 
   // Validar el objetivo ANTES de abrir ventana: un ataque inválido no
