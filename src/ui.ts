@@ -295,7 +295,7 @@ export interface UI {
    * Selector de opción del prompt de activación (1448: atributo 1..6;
    * 962: ATK/DEF). Espeja el prompt que el original muestra al activar.
    */
-  optionPick: { cardId: number } | null;
+  optionPick: { cardId: number; choice: number } | null;
   /** Selección de objetivo para Reinforcements/Castle Walls (BOOST_IDS). */
   boostPick: { cardId: number } | null;
   /** Ataque dos puntas (1005): 3 zonas, propia / propia / rival. */
@@ -4083,8 +4083,8 @@ function optionRect(i: number): { x: number; y: number; w: number; h: number } {
   return { x: SX(390), y: SY(226) + i * SY(44), w: SX(220), h: SY(36) };
 }
 
-function openOptionPick(ui: UI, cardId: number): void {
-  ui.optionPick = { cardId };
+function openOptionPick(ui: UI, cardId: number, choice = 0): void {
+  ui.optionPick = { cardId, choice };
 }
 
 /** Clic en una opción del prompt; true si lo consumió. */
@@ -4098,7 +4098,7 @@ function handleOptionPickClick(ui: UI, x: number, y: number): boolean {
     const r = optionRect(i);
     if (inRect(x, y, r.x, r.y, r.w, r.h)) {
       ui.optionPick = null;
-      if (!activateHandSpell(duel, human, op.cardId, 0, options[i].value)) rejectAction(ui);
+      if (!activateHandSpell(duel, human, op.cardId, op.choice, options[i].value)) rejectAction(ui);
       return true;
     }
   }
@@ -4642,7 +4642,9 @@ function applyCardAction(ui: UI, action: CardAction): void {
     // target elegido (filtros +8). Card 1059 reuses this exact path: cardActions
     // lists one `activateAt` row per own zone via targetChoices (the same
     // OfferOwnMonsters shape, choice = 1 + own-zone bit); no new UI framework.
-    case 'activateAt': ok = activateHandSpell(duel, human, action.cardId, action.choice); break;
+    case 'activateAt':
+      if (action.cardId === 1448 || action.cardId === 962) { openOptionPick(ui, action.cardId, action.choice); ok = true; break; }
+      ok = activateHandSpell(duel, human, action.cardId, action.choice); break;
     case 'setST': ok = setSpellTrap(duel, human, action.cardId); break;
     case 'effect': {
       // El original deja designar qué monstruos propios se ofrecen
