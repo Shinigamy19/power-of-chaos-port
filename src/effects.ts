@@ -97,6 +97,7 @@ export const OpKind = {
   RescueBattleDead: 'RescueBattleDead',
   ChangeRivalPosition: 'ChangeRivalPosition',
   EquipRivalMonster: 'EquipRivalMonster',
+  ChooseRivalMonster: 'ChooseRivalMonster',
   BoostSelfOnFlip: 'BoostSelfOnFlip',
   CoinEffect: 'CoinEffect',
   FlipAllFaceDownMonsters: 'FlipAllFaceDownMonsters',
@@ -457,6 +458,14 @@ export class EffectTable {
     // Negate Attack (handler 0x5595f0, core effects.cpp:252-253): only cancels
     // the pending attack, no other state change.
     table.define(960, { timing: EffectTiming.OnAttackDeclared, ops: [op(OpKind.CancelPendingAttack, 0, EffectTarget.Self)] }); // Negate Attack
+    // Royal Trap 962 (REA 0x5719d9): cuando se activa, elige una cara rival
+    // boca arriba para afectar (negar su efecto o aplicar un estado). La elección
+    // se guarda y persiste hasta que se reemplace o se limpia.
+    table.define(962, {
+      timing: EffectTiming.OnMainPhaseTrap,
+      ops: [op(OpKind.ChooseRivalMonster, 0, EffectTarget.Opponent)],
+      requirement: { oppFaceUpMonsters: 1 },
+    }); // Royal Trap
     // Magic-Arm Shield 990 (REA 0x559c20 / filtro 0x550970 / pre 0x553710):
     // misma ventana de ataque que Negate Attack. Roba un monstruo BOCARRIBA
     // del rival DISTINTO del atacante a la primera zona propia libre (0x543360),

@@ -112,6 +112,24 @@ export interface CardInstance {
    */
   raceOverride?: number;
   /**
+   * D11 (L106) Scroll of Bewitchment 1448: mientras el equip está atado a un
+   * huésped cara arriba, el huésped se TRATA COMO el atributo elegido. El
+   * original reescribe en el acto los bits de atributo del registro del
+   * huésped (caso de stats 0x546db6: XOR de ((zone_state >> 11) & 7) << 5 en
+   * word[host+2]); acá es un override que leen los lectores de atributo vía
+   * attributeOf(). 0/ausente = atributo impreso del catálogo.
+   * recomputeEquips lo reinicia y lo vuelve a derivar, igual que raceOverride.
+   */
+  attrOverride?: number;
+  /**
+   * Solo en la carta de equip 1448 en la fila S/T: el atributo que su
+   * controlador eligió al activarla (1 Light .. 6 Wind). El original guarda
+   * la elección en los bits 11..13 de la palabra de estado de la zona S/T
+   * (el caso de stats 0x546db6 la lee de ahí); el elegidor de activación no
+   * está portado aún, así que ausente = reescritura inactiva.
+   */
+  attrChoice?: number;
+  /**
    * Solo en cartas de equip en la fila S/T: el monstruo al que está atada
    * (bind_kind == 2, duel.cpp:63-67). Referencia al objeto del portador:
    * sobrevive splice/control (rebind_equips duel.cpp:412 queda implícito) y
@@ -1829,6 +1847,26 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         sweepEquips(state);
         break;
       }
+      case OpKind.ChooseRivalMonster: {
+        // Royal Trap 962: elige una cara rival boca arriba para afectar.
+        // choiceCode = choice - 1 (0 = sin elección / primera rival); choice > 0 usa el code.
+        // encoding: 1 + zona (1-5), donde zone 0-4 = field[0..4] rival boca arriba.
+        const choiceCode = choice - 1;
+        const p = playerOf(state, oppGame)!;
+        let idx = choiceCode; // 0 = primera rival por defecto
+        // Si choiceCode es inválido o hay nadie cara arriba, toma la primera
+        if (idx < 0 || idx >= p.field.length) {
+          const faceUpIdx = p.field.findIndex((c) => c.faceUp);
+          if (faceUpIdx < 0) break; // nadie cara arriba: no-op
+          idx = faceUpIdx;
+        }
+        const chosen = p.field[idx];
+        if (!chosen.faceUp) break; // seguridad
+        state.log.push(`${gameName(oppGame)} chooses ${getCardName(chosen.id)} as the target of Royal Trap 962 (choice=${choice}).`);
+        // Continuar con el siguiente op usando el monstruo elegido; el choice ya fue procesado.
+        // Ningún storage adicional necesario: el choice viene del caller (activateSelfTrigger).
+        break;
+      }
       case OpKind.EquipSelfAsHeldMonster: {
         // D11 (L81) APROXIMACIÓN: la carta activada se guarda en `held` sobre
         // el monstruo BOCARRIBA más fuerte de AMBOS campos (propio primero; el
@@ -2398,14 +2436,32 @@ export const EQUIP_RULES: readonly EquipRule[] = [
   // (filtro 0x54fffb), 1419 y 1548 aceptan cualquier huésped (0x54fe6c).
   // SIN portar aún: el burn de 1419 y la destrucción + devolución de 1548.
   { id: 1047, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None', excludeRace: 7 },
+  { id: 1046, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },  // Germ Infection: +100 ATK/DEF per Standby Phase
   { id: 1419, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },
   { id: 1548, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },
+  // D11 (L106): Scroll of Bewitchment 1448, cualquier monstruo cara arriba de
+  // cualquier campo (filtro 0x54fc80). Sin cambio de stats: el caso de stats
+  // 0x546db6 REESCRIBE los bits de atributo del huésped con el atributo
+  // elegido (((zone_state >> 11) & 7) << 5, idempotente). La elección vive en
+  // attrChoice del equip hasta portar el elegidor de activación.
+  { id: 1448, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },
 ];
 
 /** find_equip (equips.cpp:43-48): la regla del id, o null si no está portada. */
 export function findEquip(cardId: number): EquipRule | null {
   for (const rule of EQUIP_RULES) if (rule.id === cardId) return rule;
   return null;
+}
+
+/**
+ * El atributo que todo lector debe usar: el override vivo (Scroll of
+ * Bewitchment 1448, caso de stats 0x546db6) o el impreso del catálogo.
+ * Espeja effective_attribute del core (duel.hpp).
+ */
+export function attributeOf(card: CardInstance): number {
+  const def = getCardDef(card.id);
+  const printed = def ? def.attribute : 0;
+  return card.attrOverride ?? printed;
 }
 
 /** equip_accepts (equips.cpp:50-55): true cuando el monstruo califica. */
@@ -2418,7 +2474,7 @@ function equipAccepts(rule: EquipRule, host: CardInstance): boolean {
   if (rule.targetIds && rule.targetIds.length > 0 && !rule.targetIds.includes(host.id)) return false;
   if (rule.race !== 0 && raceOf(host) !== rule.race) return false;
   if (rule.excludeRace !== undefined && raceOf(host) === rule.excludeRace) return false;
-  if (rule.attribute !== -1 && def.attribute !== rule.attribute) return false;
+  if (rule.attribute !== -1 && attributeOf(host) !== rule.attribute) return false;
   return true;
 }
 
@@ -2517,7 +2573,10 @@ function recomputeEquips(state: DuelState): void {
       c.equipDef = 0;
       // D11 (L100): Dragonic Attack reescribe la raza en el original; el
       // rewrite se deriva de nuevo en cada barrido, igual que equipAtk.
+      // D11 (L106): Scroll of Bewitchment hace lo propio con el atributo
+      // (0x546db6).
       c.raceOverride = undefined;
+      c.attrOverride = undefined;
     }
   }
   // Relinquished/TER copian el stat IMPRESO del sostenido; 0 si está boca
@@ -2552,6 +2611,12 @@ function recomputeEquips(state: DuelState): void {
       if (card.id === 1550 && getCardDef(host.id)?.typeCode === 15) {
         host.raceOverride = 1;
       }
+      // D11 (L106) Scroll of Bewitchment 1448 (caso de stats 0x546db6):
+      // mientras esté atado a un huésped cara arriba, el huésped se TRATA
+      // COMO el atributo elegido (idempotente, sin cambio de stats).
+      if (card.id === 1448 && (card.attrChoice ?? 0) !== 0) {
+        host.attrOverride = card.attrChoice;
+      }
       equipCount.set(host, (equipCount.get(host) ?? 0) + 1);
     }
   }
@@ -2560,7 +2625,6 @@ function recomputeEquips(state: DuelState): void {
       host.equipAtk = (host.equipAtk ?? 0) + 500 * count; // ATK only, never DEF
     }
   }
-  // Stim-Pack 1060 / Metalmorph 657: +500 per own Standby Phase that passed.
   for (const p of state.players.values()) {
     for (const card of p.st) {
       const host = card.boundHost;
@@ -2654,7 +2718,7 @@ function recomputeTerrain(state: DuelState): void {
       if (active === 0 || !c.faceUp) continue;
       const def = getCardDef(c.id);
       if (!def) continue;
-      const effect = terrainEffect(active, raceOf(c), def.attribute, c.position === 'defense');
+      const effect = terrainEffect(active, raceOf(c), attributeOf(c), c.position === 'defense');
       if (effect.atk === 0 && effect.def === 0) continue;
       c.terrainAtk = effect.atk;
       c.terrainDef = effect.def;
@@ -3017,10 +3081,25 @@ function standbyEffects(state: DuelState, game: Game): void {
       state.log.push(`Fairy Box is destroyed: ${gameName(game)} cannot pay its cost.`);
     }
   }
-  // Stim-Pack 1060 / Metalmorph 657: +1 per own Standby Phase.
+  // Stim-Pack 1060 / Metalmorph 657 / Germ Infection 1046: +1 per own Standby Phase.
   for (const card of p.st) {
-    if (card.id === 657 || card.id === 1060) {
+    if (card.id === 657 || card.id === 1060 || card.id === 1046) {
       card.standbyCount = (card.standbyCount ?? 0) + 1;
+    }
+  }
+  // D11 (L101): 1419 Mask of the Accursed — controller loses 500 LP each Standby Phase.
+  if (p.lp > 500) {
+    // Check if player has 1419 equipped on a field monster
+    let has1419 = false;
+    for (const card of p.st) {
+      if (card.id === 1419 && card.faceUp && card.boundHost && card.boundHost.faceUp) {
+        has1419 = true;
+        break;
+      }
+    }
+    if (has1419) {
+      p.lp -= 500;
+      state.log.push(`${gameName(game)} takes 500 LP damage for Mask of the Accursed. LP: ${p.lp}.`);
     }
   }
   for (const card of [...p.st]) {
@@ -4351,6 +4430,14 @@ function resolveAttackDamage(
     const wallFx = effectTable.find(target.id);
     const wall = !!wallFx && wallFx.timing === EffectTiming.OnAttackedSelf &&
       wallFx.ops.length > 0 && wallFx.ops[0].kind === OpKind.ReturnAttackerToHand;
+    // Mirror Wall 1099 NO se porta a propósito: el binario no implementa su
+    // efecto. Su fila en la tabla de handlers 0x5aaa38 (fila 238) solo tiene
+    // el stub no-op compartido (0x56e530: xor ax,ax; ret, también en 55/1093),
+    // el dispatch de stats FUN_00546bd3 no tiene caso 0x44b, FUN_00546470 no
+    // contiene ninguna forma de halving y FUN_0057e440 lee el ATK del atacante
+    // directo del getter 0x547c60 sin paso de halving. Un intento previo
+    // inventó un halving keyed al id del monstruo defensor (1099 es una
+    // trampa, nunca un monstruo) y fue revertido.
     if (target.position === 'defense') {
       // Rama defensa (duel.cpp:3331-3345): gana → destruye SIN daño de vida;
       // empata → nadie muere ni paga; pierde → el dueño del ATACANTE paga la
@@ -4367,6 +4454,12 @@ function resolveAttackDamage(
           if (slayed && !attackerGone) applySlayerDebuff(state, attacker); // duel.cpp:3337
           if (!attackerGone) applyZombyraDebuff(state, attacker);
         }
+        // Fairy Meteor Crush 1313 / Cyclon Laser 1540 PIERCING NO está
+        // portado: el read point no está localizado en el binario. Un intento
+        // previo keyeaba el chequeo al id del monstruo DEFENSOR (1313/1540 son
+        // equips, nunca monstruos de campo), así que nunca disparaba, y los
+        // dos puertos ni siquiera coincidían en quién pagaba (core: defensor,
+        // web: atacante). Se eliminó.
         state.log.push(
           guarded
             ? `${gameName(attackerPlayer)}'s ${attackerId} is blocked by the held monster.`

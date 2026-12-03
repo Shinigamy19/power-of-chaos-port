@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   newDuel, attack, endTurn, activateHandSpell, activateMonsterEffect,
   destroyMonster, changeBattlePosition,
-  EQUIP_RULES, findEquip, equipTargets, atkOf, defOf, heldMonster,
+  EQUIP_RULES, findEquip, equipTargets, atkOf, defOf, heldMonster, attributeOf,
 } from '../src/duel';
 import { Game } from '../src/catalog';
 
@@ -53,15 +53,47 @@ describe('equip cards T24', () => {
       { id: 71, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },          // Cocoon of Evolution (ForcedStats)
       { id: 1550, race: 15, attribute: -1, atk: 500, def: 500, leave: 'None' },  // Dragonic Attack
       { id: 1047, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None', excludeRace: 7 }, // Paralyzing Potion
+      { id: 1046, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },      // Germ Infection (+100/Standby)
       { id: 1419, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },      // Mask of the Accursed
       { id: 1548, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },      // Ekibyo Drakmord
+      { id: 1448, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },      // Scroll of Bewitchment (AttributeRewrite)
     ];
-    expect(EQUIP_RULES.length).toBe(37);
+    expect(EQUIP_RULES.length).toBe(39);
     expect([...EQUIP_RULES]).toEqual(expected);
     // D11 (L44): Axe of Despair 303 ported (+1000 ATK, FUN_00546111),
     // needed by 1074's tutorial combo. Unknown ids still excluded.
     expect(findEquip(303)).not.toBeNull();
     expect(findEquip(99999)).toBeNull();
+  });
+
+  it('D11 (L106): Scroll of Bewitchment 1448 rewrites the host attribute (0x546db6)', () => {
+    // El caso de stats 0x546db6 reescribe los bits de atributo del huésped
+    // con el atributo elegido (((zone_state >> 11) & 7) << 5) en cada pase —
+    // IDEMPOTENTE y sin cambio de ATK/DEF. La elección vive en attrChoice del
+    // equip hasta portar el elegidor de activación.
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Main1';
+    const p1 = d.players.get(Game.Yugi)!;
+    p1.field.push(fieldCard(500, Game.Yugi));
+    p1.hand.push(handCard(1448, Game.Yugi));
+    p1.hand.push(handCard(303, Game.Yugi)); // Axe of Despair (cualquier host): dispara un re-barrido
+    const atk0 = atkOf(p1.field[0]);
+    expect(equipTargets(d, Game.Yugi, 1448)).toEqual([1]); // cualquier monstruo propio
+    expect(activateHandSpell(d, Game.Yugi, 1448)).toBe(true);
+    const equip = p1.st.find((c) => c.id === 1448)!;
+    // Sin elección: la reescritura queda inactiva (atributo impreso).
+    expect(p1.field[0].attrOverride).toBeUndefined();
+    expect(attributeOf(p1.field[0])).not.toBeUndefined();
+    // Elegir LIGHT (1): el huésped se TRATA COMO Light.
+    equip.attrChoice = 1;
+    activateHandSpell(d, Game.Yugi, 303); // re-barrido: reset + re-derivación
+    expect(p1.field[0].attrOverride).toBe(1);
+    expect(attributeOf(p1.field[0])).toBe(1);
+    // Idempotente: un segundo pase (fin de turno) NO mueve el atributo.
+    endTurn(d);
+    expect(p1.field[0].attrOverride).toBe(1);
+    // La reescritura nunca cambia ATK/DEF: solo el +1000 del segundo equip.
+    expect(atkOf(p1.field[0])).toBe(atk0 + 1000);
   });
 
   it('D11 (L92): the Insect/EARTH/LIGHT equips apply their decoded bonus', () => {
