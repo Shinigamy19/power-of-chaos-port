@@ -1601,8 +1601,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 }
                 exitModes()
             }
-            else -> if (handleRitualRow(item.id) || handleRescueRow(item.id) || handleCoinRow(item.id)) {
-                // a Tribute of a ritual spell
+            else -> if (handleRitualRow(item.id) || handleRescueRow(item.id) || handleCoinRow(item.id) || handleActivationOptionRow(item.id)) {
+                // a Tribute of a ritual spell / activation option
             } else if (item.id.startsWith("$ACTION_ACTIVATE_SET:")) {
                 controller.activateSet(item.id.substringAfterLast(':').toInt())
             } else if (item.id.startsWith("${PopupPresenter.ACTION_ACTIVATE_TRAP}:")) {
@@ -1808,6 +1808,13 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         return true
     }
 
+    /** A popup row of the 1448/962 activation option picker; true when [id] was one. */
+    private fun handleActivationOptionRow(id: String): Boolean {
+        val (_, option) = ActivationOptionPresenter.parse(id) ?: return false
+        onActivateClicked(option)
+        return true
+    }
+
     /** A popup row of the rescue chooser; true when [id] was one. */
     private fun handleRescueRow(id: String): Boolean {
         val (zone, index) = RescuePickPresenter.parse(id) ?: return false
@@ -1909,7 +1916,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         )
     }
 
-    private fun onActivateClicked() {
+    private fun onActivateClicked(option: Int = 0) {
         val st = state
         val cardId = st?.hand?.getOrNull(0)?.getOrNull(selectedHandIndex)
         if (st != null && cardId == RevivePresenter.MONSTER_REBORN_ID) {
@@ -1933,6 +1940,19 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             startRitualPick(st, selectedHandIndex, ritual.first, ritual.second)
             return
         }
+        // 1448/962: the original prompts for the rewritten attribute / +700 stat
+        // before the activation resolves. Ask once, then continue with the normal
+        // target-selection flow carrying the chosen option.
+        if (option == 0 && cardId != null && ActivationOptionPresenter.needsOption(cardId)) {
+            val rows = ActivationOptionPresenter.rows(cardId)
+            if (rows.isNotEmpty()) {
+                popupMonsterZone = -1
+                originalDialog.showMessage("${catalogById[cardId]?.name ?: "#$cardId"}: elige") {
+                    showPopup(FrameRect(300f, 240f, 480f, 360f), rows)
+                }
+                return
+            }
+        }
         // Equip spells: the engine lists the legal monsters (either field).
         val equipTargets = st?.canAct?.handTargets?.getOrNull(selectedHandIndex).orEmpty()
         if (st != null && equipTargets.isNotEmpty()) {
@@ -1943,7 +1963,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             startFieldPick(
                 FieldPick.Request(
                     DialogText.DESIGNATE_TARGET, refs, cancelable = true, windowBound = false,
-                ) { ref -> controller.activateSpell(hand, PickPresenter.sideZoneChoice(ref.player, ref.zone)) },
+                ) { ref -> controller.activateSpell(hand, PickPresenter.sideZoneChoice(ref.player, ref.zone), option) },
             )
             return
         }
@@ -1953,7 +1973,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 PickPresenter.DE_SPELL_ID -> FieldPick.Request(
                     DialogText.DESIGNATE_TARGET, FieldPick.spellTraps(st),
                     cancelable = true, windowBound = false,
-                ) { ref -> controller.activateSpell(hand, PickPresenter.sideZoneChoice(ref.player, ref.zone)) }
+                ) { ref -> controller.activateSpell(hand, PickPresenter.sideZoneChoice(ref.player, ref.zone), option) }
                 PickPresenter.REMOVE_TRAP_ID -> FieldPick.Request(
                     DialogText.DESIGNATE_TARGET,
                     // Only face-up Trap cards qualify (the original's filter).
@@ -1961,11 +1981,11 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                         !card.down && catalogById[card.id]?.typeCode == "Trap"
                     },
                     cancelable = true, windowBound = false,
-                ) { ref -> controller.activateSpell(hand, PickPresenter.sideZoneChoice(ref.player, ref.zone)) }
+                ) { ref -> controller.activateSpell(hand, PickPresenter.sideZoneChoice(ref.player, ref.zone), option) }
                 PickPresenter.CHANGE_OF_HEART_ID -> FieldPick.Request(
                     DialogText.DESIGNATE_TARGET, FieldPick.monsters(st, own = false),
                     cancelable = true, windowBound = false,
-                ) { ref -> controller.activateSpell(hand, PickPresenter.rivalMonsterChoice(ref.zone)) }
+                ) { ref -> controller.activateSpell(hand, PickPresenter.rivalMonsterChoice(ref.zone), option) }
                 else -> null
             }
             if (request != null && request.targets.isNotEmpty()) {
@@ -1973,7 +1993,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 return
             }
         }
-        controller.activateSpell(selectedHandIndex)
+        controller.activateSpell(selectedHandIndex, 0, option)
     }
 
     // ------------------------------------------------------ fusion (S21.6)

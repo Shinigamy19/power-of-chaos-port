@@ -117,7 +117,8 @@ class DuelController(
 
     override fun setSpellTrap(handIndex: Int) = submit(KIND_SET_ST, handIndex, 0)
 
-    override fun activateSpell(handIndex: Int, choice: Int) = submit(KIND_ACTIVATE_SPELL, handIndex, choice)
+    override fun activateSpell(handIndex: Int, choice: Int, option: Int) =
+        submit(KIND_ACTIVATE_SPELL, handIndex, packActivateOption(choice, option))
 
     override fun enterBattle() = submit(KIND_ENTER_BATTLE, 0, 0)
 
@@ -354,6 +355,9 @@ class DuelController(
 
         /** A won single duel awards 1 card (S10 rules verified in L12). */
         const val DUEL_REWARD_CARDS = 1
+
+        /** Packs an activation option (1448/962) into the activate_spell `b` arg. */
+        fun packActivateOption(choice: Int, option: Int): Int = choice or (option shl 16)
 
         private const val MAX_PUMP_STEPS = 10_000
     }

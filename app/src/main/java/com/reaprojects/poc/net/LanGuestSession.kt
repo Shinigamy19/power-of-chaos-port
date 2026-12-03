@@ -50,7 +50,8 @@ class LanGuestSession(
 
     override fun setSpellTrap(handIndex: Int) = act(DuelController.KIND_SET_ST, handIndex, 0)
 
-    override fun activateSpell(handIndex: Int, choice: Int) = act(DuelController.KIND_ACTIVATE_SPELL, handIndex, choice)
+    override fun activateSpell(handIndex: Int, choice: Int, option: Int) =
+        act(DuelController.KIND_ACTIVATE_SPELL, handIndex, DuelController.packActivateOption(choice, option))
 
     override fun enterBattle() = act(DuelController.KIND_ENTER_BATTLE, 0, 0)
 

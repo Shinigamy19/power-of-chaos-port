@@ -68,8 +68,8 @@ class PvpHostSession(
     override fun setSpellTrap(handIndex: Int) =
         localIntent(DuelController.KIND_SET_ST, handIndex, 0)
 
-    override fun activateSpell(handIndex: Int, choice: Int) =
-        localIntent(DuelController.KIND_ACTIVATE_SPELL, handIndex, choice)
+    override fun activateSpell(handIndex: Int, choice: Int, option: Int) =
+        localIntent(DuelController.KIND_ACTIVATE_SPELL, handIndex, DuelController.packActivateOption(choice, option))
 
     override fun enterBattle() = localIntent(DuelController.KIND_ENTER_BATTLE, 0, 0)
 

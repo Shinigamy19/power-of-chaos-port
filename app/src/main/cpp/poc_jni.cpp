@@ -993,7 +993,10 @@ Java_com_reaprojects_poc_engine_NativeEngine_action(JNIEnv *env, jobject /* this
     } else if (k == "set_st") {
         error = duel.set_spell_trap(static_cast<std::size_t>(a));
     } else if (k == "activate_spell") {
-        error = duel.activate_hand_spell(static_cast<std::size_t>(a), static_cast<int>(b));
+        const unsigned int packed = static_cast<unsigned int>(static_cast<int>(b));
+        const int choice = static_cast<int>(packed & 0xFFFFu);
+        const int option = static_cast<int>((packed >> 16) & 0xFFFFu);
+        error = duel.activate_hand_spell(static_cast<std::size_t>(a), choice, option);
     } else if (k == "enter_battle") {
         error = duel.enter_battle();
     } else if (k == "enter_main2") {

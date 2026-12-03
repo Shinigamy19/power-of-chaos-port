@@ -51,7 +51,7 @@ interface DuelSession {
 
     fun setSpellTrap(handIndex: Int)
 
-    fun activateSpell(handIndex: Int, choice: Int = 0)
+    fun activateSpell(handIndex: Int, choice: Int = 0, option: Int = 0)
 
     fun enterBattle()
 
