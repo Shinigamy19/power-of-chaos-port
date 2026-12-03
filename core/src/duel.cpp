@@ -261,6 +261,8 @@ void Duel::sweep_circles() {
                     const EquipRule *rule = find_equip(gone.id);
                     if (rule != nullptr && rule->leave == EquipLeave::DeckTop) {
                         players_[p].deck.insert(players_[p].deck.begin(), gone);  // front = top
+                    } else if (rule != nullptr && rule->leave == EquipLeave::ToOwnerHand) {
+                        players_[p].hand.push_back(gone);  // 0x56561c: to the controller's hand
                     } else {
                         players_[p].graveyard.push_back(gone);
                         if (rule != nullptr && rule->leave == EquipLeave::Burn500) {
@@ -865,9 +867,37 @@ void Duel::standby_effects(int player) {
             slot.reset();
         }
     }
+    // Mask of the Accursed 1419: the per-monster standby walk (0x577236)
+    // counts the face-up 1419 equips bound to EACH of the standby player's
+    // face-up monsters — the equip may sit in the RIVAL's row (any-host
+    // filter 0x54fe6c) — and the HOST'S CONTROLLER loses count*500 through
+    // 0x54ef90. There is no LP gate: the loss applies raw.
+    int accursed_burn = 0;
+    for (int z = 0; z < 5; ++z) {
+        const auto &host = players_[player].monster_zones[z];
+        if (!host.has_value() || host->face_down) continue;
+        int count = 0;
+        for (int s = 0; s < 2; ++s) {
+            for (const auto &slot : players_[s].spell_trap_zones) {
+                if (!slot.has_value() || slot->face_down || slot->id != 1419 ||
+                    slot->bind_kind != 2 || slot->bound_side != player ||
+                    slot->bound_zone != z) {
+                    continue;
+                }
+                ++count;
+            }
+        }
+        accursed_burn += 500 * count;
+    }
+    if (accursed_burn > 0) {
+        players_[player].life_points -= accursed_burn;
+        check_life_points(player);
+    }
     // Stim-Pack 1060 / Metalmorph 657: +1 to the per-Standby counter of every
     // PerStandbyPhase equip OWNED by the player whose Standby Phase this is
     // (aux2 0x565580 default path; the counter lives at card+0xa119e2).
+    // Ekibyo Drakmord 1548 counts its own Standby Phases the same way (the
+    // per-zone walk 0x576810 reads the equip's turn-counter bits).
     for (int s = 0; s < 2; ++s) {
         if (s != player) continue;  // only the owner's Standby Phase counts
         for (auto &slot : players_[s].spell_trap_zones) {
@@ -876,7 +906,30 @@ void Duel::standby_effects(int player) {
             if (rule != nullptr && rule->bonus == EquipBonus::PerStandbyPhase) {
                 ++slot->standby_count;
             }
+            if (slot->id == 1548) {
+                ++slot->standby_count;
+            }
         }
+    }
+    // Ekibyo Drakmord 1548: on the 2nd own Standby Phase after activation the
+    // HOST is destroyed (per-zone walk 0x5768f0: 0x54e420) and the equip
+    // returns to its owner's hand (leave case 0x56561c). Approximation: the
+    // original keeps the counter in the zone record's status bits (2..5),
+    // rebuilt wholesale by its record sync; here it is the slot's
+    // standby_count, incremented on the owner's Standby only.
+    for (auto &slot : players_[player].spell_trap_zones) {
+        if (!slot.has_value() || slot->face_down || slot->id != 1548 ||
+            slot->bind_kind != 2 || slot->bound_zone < 0) {
+            continue;
+        }
+        auto &host = players_[slot->bound_side].monster_zones[slot->bound_zone];
+        if (!host.has_value() || host->face_down) continue;
+        if (slot->standby_count < 2) continue;
+        destroy_monster(slot->bound_side, slot->bound_zone, false);
+        slot->bound_side = slot->bound_zone = -1;
+        slot->bind_kind = 0;
+        players_[player].hand.push_back(*slot);
+        slot.reset();
     }
     recompute_equips();
     life_points_changed();  // Megamorph: the standby costs may cross the rival's LP

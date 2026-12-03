@@ -68,8 +68,11 @@ enum class EquipBonus : std::uint8_t {
 // the monster it equips left (the cards' own text).
 enum class EquipLeave : std::uint8_t {
     None,
-    Burn500,  // Black Pendant: 500 points of direct damage to the opponent
-    DeckTop,  // Horn of the Unicorn, Sword of Deep-Seated: back on top of the deck
+    Burn500,      // Black Pendant: 500 points of direct damage to the opponent
+    DeckTop,      // Horn of the Unicorn, Sword of Deep-Seated: back on top of the deck
+    ToOwnerHand,  // Ekibyo Drakmord 1548: back in its owner's hand whenever it
+                  // leaves (leave case 0x56561c computes the side opposite of
+                  // the host = the equip's controller)
 };
 
 struct EquipRule {

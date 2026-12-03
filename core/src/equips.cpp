@@ -82,7 +82,7 @@ constexpr EquipRule kEquips[] = {
 {1046, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::PerStandbyPhase, {0, 0, 0}, 0},
 {962, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::ChosenStat, {0, 0, 0}, 0},
 {1419, kAny, kNoAttr, 0, 0},
-{1548, kAny, kNoAttr, 0, 0},
+{1548, kAny, kNoAttr, 0, 0, EquipLeave::ToOwnerHand},
 // D11 (L106): Scroll of Bewitchment 1448 — the stat case 0x546db6 REWRITES
 // the host's attribute bits to the chosen attribute every stat pass
 // (((zone_state >> 11) & 7) << 5, idempotent, no ATK/DEF change). The chosen

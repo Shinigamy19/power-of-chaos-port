@@ -6208,6 +6208,72 @@ TEST(seven_completed_962_gives_nothing_to_a_non_machine_host) {
     CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1500);
     CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1200);
 }
+TEST(mask_of_the_accursed_1419_burns_the_host_controller_per_standby) {
+    // Decoded per-monster standby walk 0x577236: each of the standby player's
+    // face-up monsters with face-up 1419 equips bound to it makes the HOST'S
+    // CONTROLLER lose count*500 through 0x54ef90 — no LP gate, and a second
+    // copy multiplies the burn.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 37, 1000, 1000),
+                  {vanilla(9900, 1500, 1200), spell(1419), spell(1419)}),
+        uniform_deck(2, 40, 1000, 1000),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 -> P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 -> P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1419), 1), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1419), 1), ActionError::None);
+    // P0's next Standby (T5): both copies burn -> -1000.
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 -> P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 -> P0 standby
+    CHECK_EQ(duel.player(0).life_points, 8000 - 1000);
+    // No LP gate: at 300 LP the raw loss drives the duel to its end.
+    duel.set_life_points(0, 300);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T5 -> P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T6 -> P0 standby: -1000
+    CHECK(duel.over());
+    CHECK_EQ(duel.winner(), 1);
+}
+TEST(mask_of_the_accursed_1419_burns_the_host_controller_when_equipped_by_the_rival) {
+    // The any-host filter 0x54fe6c lets the RIVAL equip 1419 to P0's monster;
+    // the per-monster walk 0x577236 still charges the HOST'S CONTROLLER.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {vanilla(9900, 1500, 1200)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {spell(1419)}),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 -> P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 -> P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 -> P1
+    // P1 equips P0's zone-0 monster (rival rel = 1 -> code 1 + 5).
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 1, 1419), 6), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 -> P0 standby: the HOST pays
+    CHECK_EQ(duel.player(0).life_points, 8000 - 500);
+    CHECK_EQ(duel.player(1).life_points, 8000);  // the equip's owner pays nothing
+}
+TEST(ekibyo_drakmord_1548_destroys_the_host_on_the_second_own_standby) {
+    // Per-zone walk 0x576810: the equip's turn counter (status bits 2..5)
+    // reaching the threshold destroys the host (0x5768f0: 0x54e420); the
+    // leave case 0x56561c returns the equip to its owner's hand.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000),
+                  {vanilla(9900, 1500, 1200), spell(1548)}),
+        uniform_deck(2, 40, 1000, 1000),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 -> P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 -> P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1548), 1), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T3 -> P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T4 -> P0 standby #1: survives
+    CHECK(duel.monster_slot(0, 0).has_value());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T5 -> P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T6 -> P0 standby #2: destroyed
+    CHECK(!duel.monster_slot(0, 0).has_value());
+    bool back = false;
+    for (const auto &c : duel.player(0).hand) back |= (c.id == 1548);
+    CHECK(back);
+}
 TEST(dragonic_attack_1550_is_refused_on_a_non_warrior_host) {
     // The filter 0x54fc80 for 1550 is `type_code == 0xf`, so a Machine host
     // is not a legal target and nothing is spent.
