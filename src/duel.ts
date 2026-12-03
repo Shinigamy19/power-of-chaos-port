@@ -4762,7 +4762,9 @@ function destinyEndStep(state: DuelState, game: Game): void {
 
 export function endTurn(state: DuelState): boolean {
   if (state.window) return false; // WindowOpen (duel.cpp:789)
-  if (state.phase !== 'Draw' && state.phase !== 'Main1' && state.phase !== 'Main2' && state.phase !== 'Battle' && state.phase !== 'End') return false;
+  // End is accepted for the web phase-advance flow (nextPhase at End -> endTurn);
+  // core end_turn only receives Main1/Battle/Main2 because it sets End internally.
+  if (state.phase !== 'Main1' && state.phase !== 'Battle' && state.phase !== 'Main2' && state.phase !== 'End') return false; // WrongPhase (duel.cpp:1304)
   const nextPlayer = opponentOf(state, state.turnPlayer);
   if (!nextPlayer) return false;
   const next = nextPlayer.game;
