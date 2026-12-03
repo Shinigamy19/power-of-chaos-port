@@ -73,6 +73,12 @@ struct CardInstance {
     // passed while this equip stayed on the field (FUN_00546470 default path
     // accumulates 0x1f4 = 500 per Standby). Incremented in standby_effects.
     std::uint8_t standby_count{0};
+    // Scroll of Bewitchment 1448: the attribute its controller chose at
+    // activation (1 Light .. 6 Wind). The original keeps the choice in bits
+    // 11..13 of the S/T zone record's state word (stat case 0x546db6 reads
+    // ((zone_state >> 11) & 7)); the activation chooser is not ported yet, so
+    // 0 (no choice) means the rewrite stays inactive.
+    std::uint8_t attribute_choice{0};
     // Vengeful Bog Spirit: this monster was flip summoned this turn.
     bool flip_summoned_this_turn{false};
     // Field spells: the ATK / DEF the active terrain currently adds to this
@@ -112,6 +118,13 @@ struct CardInstance {
     // 0 = no override (use the printed race); otherwise the effective race.
     // Recomputed from scratch by recompute_equips, exactly like equip_atk.
     std::uint8_t race_override{0};
+    // D11 (L106) Scroll of Bewitchment 1448: while the equip is bound to a
+    // face-up host the host is TREATED AS the chosen attribute. The original
+    // rewrites the host record's attribute bits in place (stat case 0x546db6:
+    // XOR-set ((zone_state >> 11) & 7) << 5 into word[host+2]), so every
+    // attribute reader sees the chosen value. 0 = no override (use the
+    // printed attribute). Recomputed from scratch, exactly like race_override.
+    std::uint8_t attribute_override{0};
 };
 
 // The race a race reader must use: the live override (Dragonic Attack) or the
@@ -121,11 +134,19 @@ inline std::uint8_t effective_race(const CardInstance &card) {
     return card.race_override != 0 ? card.race_override : card.props.type_code;
 }
 
-// Same, for callers that only hold CardProps (equip_accepts). The override is
-// copied into the type_code of the returned value.
+// The attribute an attribute reader must use: the live override (Scroll of
+// Bewitchment 1448) or the printed attribute from the card catalog.
+inline std::uint8_t effective_attribute(const CardInstance &card) {
+    return card.attribute_override != 0 ? card.attribute_override
+                                        : card.props.attribute_raw;
+}
+
+// Same, for callers that only hold CardProps (equip_accepts). The overrides
+// are copied into the type_code / attribute_raw of the returned value.
 inline CardProps effective_props(const CardInstance &card) {
     CardProps props = card.props;
     if (card.race_override != 0) props.type_code = card.race_override;
+    if (card.attribute_override != 0) props.attribute_raw = card.attribute_override;
     return props;
 }
 
@@ -242,6 +263,11 @@ public:
     // Test/simulation hook: resolve an EffectTable row directly, for rules
     // (e.g. Destiny Board cleanup) that have no convenient activation path.
     int apply_effect_for_test(int owner, const CardEffect &effect);
+    // Test/simulation hook (and the future activation chooser's entry point):
+    // stores the attribute a Scroll of Bewitchment 1448 activation chose
+    // (1..6). The stat case 0x546db6 reads the choice from the equip's zone
+    // state every stat pass; 0 clears the rewrite.
+    void set_equip_attribute_choice(int player, int zone, std::uint8_t attribute);
 
     // S19.7: installs `player`'s Fusion Deck (card instances). It is NOT part
     // of the main deck: start() neither shuffles nor draws it, and it is

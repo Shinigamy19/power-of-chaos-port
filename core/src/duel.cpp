@@ -348,6 +348,7 @@ void Duel::clear_field_marks(CardInstance &card) {
     card.attack_locked = false;
     card.shadow_locked = false;
     card.race_override = 0;
+    card.attribute_override = 0;
     card.lock_side = card.lock_zone = -1;
 }
 
@@ -460,8 +461,10 @@ void Duel::recompute_equips() {
             if (!slot.has_value()) continue;
             // Dragonic Attack 1550 rewrites the race in place; the original
             // restores the printed race before every recompute, so the
-            // override starts from 0 and is re-derived below.
+            // override starts from 0 and is re-derived below. Scroll of
+            // Bewitchment 1448 does the same to the attribute (0x546db6).
             slot->race_override = 0;
+            slot->attribute_override = 0;
             if (slot->equip_atk != 0) {
                 slot->props.atk_stored = static_cast<std::uint16_t>(std::max(
                     0, static_cast<int>(slot->props.atk_stored) - slot->equip_atk / 10));
@@ -575,6 +578,16 @@ void Duel::recompute_equips() {
                 atk = def = 500 * zones;
             } else if (rule->bonus == EquipBonus::PerStandbyPhase) {
                 atk = def = 500 * static_cast<int>(slot->standby_count);
+            } else if (rule->bonus == EquipBonus::AttributeRewrite) {
+                // D11 (L106) Scroll of Bewitchment 1448 (stat case 0x546db6):
+                // the host's attribute bits are REWRITTEN to the chosen
+                // attribute ((zone_state >> 11) & 7) every stat pass — an
+                // idempotent set with no ATK/DEF change. The chosen attribute
+                // lives in the equip slot (attribute_choice); the rewrite
+                // stays inactive until the activation chooser is ported.
+                if (slot->attribute_choice != 0) {
+                    host->attribute_override = slot->attribute_choice;
+                }
             }
             const int atk_before = static_cast<int>(host->props.atk_stored);
             const int def_before = static_cast<int>(host->props.def_stored);
@@ -763,7 +776,7 @@ void Duel::recompute_terrain() {
             // before the terrain step for a face-down card).
             if (active == 0 || slot->face_down) continue;
             const TerrainEffect effect = terrain_effect(
-                active, effective_race(*slot), slot->props.attribute_raw,
+                active, effective_race(*slot), effective_attribute(*slot),
                 slot->position == Position::Defense);
             if (effect.atk == 0 && effect.def == 0) continue;
             const int atk_before = static_cast<int>(slot->props.atk_stored);
@@ -4542,8 +4555,25 @@ void Duel::battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
     const bool target_defense =
         target_slot->face_down || target_slot->position == Position::Defense;
     if (target_defense) {
+        // Mirror Wall 1099: ATK halving - when defender has Mirror Wall equipped,
+        // the attacker's ATK is halved for battle damage comparison.
+        // Mirror Wall 1099 is NOT ported on purpose: the binary implements no
+        // effect for it. Its row in the 0x5aaa38 handler table (row 238) holds
+        // only the shared no-op can-activate stub (0x56e530: xor ax,ax; ret,
+        // also used by cards 55/1093), the stat dispatch FUN_00546bd3 has no
+        // 0x44b case, FUN_00546470 holds no halving form, and the battle
+        // damage head FUN_0057e440 reads the attacker ATK straight from the
+        // 0x547c60 getter with no halving step. An earlier attempt invented a
+        // halving keyed on the defender monster's id (1099 is a trap and can
+        // never be a monster) and was reverted.
         const int target_def = target_slot->props.def();
         if (attacker_atk > target_def) {
+            // Fairy Meteor Crush 1313 / Cyclon Laser 1540 PIERCING is NOT
+            // ported: the read point is not located in the binary yet. An
+            // earlier attempt keyed the check on the DEFENDER monster's id
+            // (1313/1540 are equip spells and can never be field monsters),
+            // so it could never fire, and the two ports even disagreed on
+            // who pays (core: defender, web: attacker). It was removed.
             const bool slayed = is_slate_family(target_slot->id);
             if (!relinquished_guard(target_player, opponent_zone)) {
                 destroy_monster(target_player, opponent_zone, true);
@@ -4709,6 +4739,13 @@ ActionError Duel::attack(int my_zone, int opponent_zone) {
     // other window open they open now — after the damage fully resolved.
     open_next_self_trigger();
     return ActionError::None;
+}
+
+void Duel::set_equip_attribute_choice(int player, int zone, std::uint8_t attribute) {
+    auto &slot = players_[player].spell_trap_zones[zone];
+    if (!slot.has_value() || slot->id != 1448) return;
+    slot->attribute_choice = attribute <= 6 ? attribute : 0;
+    recompute_equips();
 }
 
 void Duel::set_life_points(int player, int life_points) {

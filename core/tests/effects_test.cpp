@@ -6128,6 +6128,39 @@ TEST(dragonic_attack_1550_adds_500_and_treats_the_host_as_dragon) {
     CHECK_EQ(duel.monster_slot(0, 0)->race_override, 1);
     CHECK_EQ(duel.equip_targets(0, 314), (std::vector<int>{1}));
 }
+TEST(scroll_of_bewitchment_1448_rewrites_the_host_attribute) {
+    // D11 (L106): Scroll of Bewitchment 1448. The stat case 0x546db6 XOR-sets
+    // the chosen attribute (((zone_state >> 11) & 7) << 5) into the host's
+    // type word every stat pass — an IDEMPOTENT rewrite with no ATK/DEF
+    // change. The chosen attribute lives in the equip slot (attribute_choice)
+    // until the activation chooser is ported; 0 keeps the rewrite inactive.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000),
+                  {vanilla(9900, 1500, 1200), spell(1448)}),
+        uniform_deck(2, 40, 1000, 1000),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 -> P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 -> P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.equip_targets(0, 1448), (std::vector<int>{1}));  // any face-up monster
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1448), 1), ActionError::None);
+    // No choice stored yet: the rewrite stays inactive (printed Dark, 2).
+    CHECK_EQ(duel.monster_slot(0, 0)->attribute_override, 0);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1500);
+    // Choose LIGHT (1): the host is now TREATED AS Light.
+    duel.set_equip_attribute_choice(0, 0, 1);
+    CHECK_EQ(duel.monster_slot(0, 0)->attribute_override, 1);
+    // Idempotent: further stat passes keep the chosen attribute instead of
+    // shifting it.
+    duel.set_equip_attribute_choice(0, 0, 1);
+    CHECK_EQ(duel.monster_slot(0, 0)->attribute_override, 1);
+    // Stats untouched: the rewrite never changes ATK / DEF.
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1500);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1200);
+    // Clearing the choice restores the printed attribute on the next pass.
+    duel.set_equip_attribute_choice(0, 0, 0);
+    CHECK_EQ(duel.monster_slot(0, 0)->attribute_override, 0);
+}
 TEST(dragonic_attack_1550_is_refused_on_a_non_warrior_host) {
     // The filter 0x54fc80 for 1550 is `type_code == 0xf`, so a Machine host
     // is not a legal target and nothing is spent.

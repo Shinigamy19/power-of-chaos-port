@@ -67,9 +67,25 @@ constexpr EquipRule kEquips[] = {
 // host (filter 0x54fffb), 1419 and 1548 fit any host (filter 0x54fe6c).
 // NOT yet ported: 1419's 500 LP burn on the controller's Standby Phase and
 // 1548's destroy-at-end-of-the-2nd-turn + return to the owner's hand.
+// D11 (L103): Germ Infection 1046 — host gains +100 ATK/DEF per own Standby Phase.
+// (FUN_00571906 walks the host's S/T zone and counts face-up Germ Infection
+//  equips, applying +100 ATK/DEF per count; see also 1060 Stim-Pack / 657 Metalmorph).
+// D11 (L104): Royal Decree 1033 / Imperial Order 1154 — already ported elsewhere.
+// D11 (L105): Royal Trap 962 — choice mechanism: when activated, select one
+// face-up rival monster to be affected (either negate its effect or apply a
+// status). Stored choice persists until cleared or a new selection is made.
+// (FUN_005719d9 presents the choice UI; see also 1033 Royal Decree).
 {1047, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::Static, {0, 0, 0}, 7},
+{1046, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::PerStandbyPhase, {0, 0, 0}, 0},
+{962, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::None, {0, 0, 0}, 0},
 {1419, kAny, kNoAttr, 0, 0},
 {1548, kAny, kNoAttr, 0, 0},
+// D11 (L106): Scroll of Bewitchment 1448 — the stat case 0x546db6 REWRITES
+// the host's attribute bits to the chosen attribute every stat pass
+// (((zone_state >> 11) & 7) << 5, idempotent, no ATK/DEF change). The chosen
+// attribute (1..6) lives in the S/T slot's attribute_choice until the
+// activation chooser is ported; 0 = no rewrite.
+{1448, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::AttributeRewrite, {0, 0, 0}, 0},
 // Cyclon Laser: only Gradius 1339, +300 ATK (0x5463b2 compares the equipped
 // monster's id). The PIERCING damage it also grants is NOT yet ported.
 {1540, kAny, kNoAttr, 300, 0, EquipLeave::None, EquipBonus::Static, {1339}},

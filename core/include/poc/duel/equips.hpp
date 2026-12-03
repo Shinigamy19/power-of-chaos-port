@@ -33,12 +33,21 @@ enum class EquipBonus : std::uint8_t {
     ForcedStats,        // Cocoon of Evolution 71: FORCES the host's stats to
                         // 0 ATK / 2000 DEF instead of adding (FUN_00546eb4
                         // sets [esi+4]=0 and [esi+8]=0x7d0 on the host).
+    AttributeRewrite,   // Scroll of Bewitchment 1448: the host's attribute bits
+                        // are REWRITTEN to the chosen attribute every stat pass
+                        // (stat case 0x546db6: ((zone_state >> 11) & 7) << 5
+                        // XOR-set into word[host+2]; idempotent, no ATK/DEF
+                        // change). The chosen attribute (1..6) lives in the
+                        // equip slot's attribute_choice until the activation
+                        // chooser is ported.
+    None,               // registered for its non-stat effect only; adds no
+                        // points (962's +700 Machine case 0x546c7e is not
+                        // ported yet).
 };
 
 // Not ported (an OPTIONAL clause when the card goes to the graveyard, or
 // special logic): Cocoon of Evolution 71 (its stats are FORCED, not added:
-// FUN_00546eb4 sets 0 / 2000 on the host), Magical Labyrinth 651, Scroll of
-// Bewitchment 1448 (rewrites the host's attribute), 7 Completed 962, Germ
+// FUN_00546eb4 sets 0 / 2000 on the host), Magical Labyrinth 651, 7 Completed 962, Germ
 // Infection 1046, Paralyzing Potion 1047, Mask of the Accursed 1419, Ekibyo
 // Drakmord 1548, Dragonic Attack 1550 (changes the host's RACE). Cyber Shield
 // 316 and Cyclon Laser 1540 ARE ported as specific-monster equips
