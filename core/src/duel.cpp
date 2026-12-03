@@ -588,6 +588,16 @@ void Duel::recompute_equips() {
                 if (slot->attribute_choice != 0) {
                     host->attribute_override = slot->attribute_choice;
                 }
+            } else if (rule->bonus == EquipBonus::ChosenStat) {
+                // 7 Completed 962 (stat case 0x546c7e): ONLY a Machine host
+                // (race 7) gains points; the activation's stored choice picks
+                // ATK (1, 0x2bc) or DEF (2). Any other choice value or host
+                // race adds nothing, idempotently.
+                if (slot->stat_choice == 1 && effective_race(*host) == 7) {
+                    atk = 700;
+                } else if (slot->stat_choice == 2 && effective_race(*host) == 7) {
+                    def = 700;
+                }
             }
             const int atk_before = static_cast<int>(host->props.atk_stored);
             const int def_before = static_cast<int>(host->props.def_stored);
@@ -4745,6 +4755,13 @@ void Duel::set_equip_attribute_choice(int player, int zone, std::uint8_t attribu
     auto &slot = players_[player].spell_trap_zones[zone];
     if (!slot.has_value() || slot->id != 1448) return;
     slot->attribute_choice = attribute <= 6 ? attribute : 0;
+    recompute_equips();
+}
+
+void Duel::set_equip_stat_choice(int player, int zone, std::uint8_t choice) {
+    auto &slot = players_[player].spell_trap_zones[zone];
+    if (!slot.has_value() || slot->id != 962) return;
+    slot->stat_choice = (choice == 1 || choice == 2) ? choice : 0;
     recompute_equips();
 }
 

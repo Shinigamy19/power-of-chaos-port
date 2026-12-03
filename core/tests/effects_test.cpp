@@ -6161,6 +6161,53 @@ TEST(scroll_of_bewitchment_1448_rewrites_the_host_attribute) {
     duel.set_equip_attribute_choice(0, 0, 0);
     CHECK_EQ(duel.monster_slot(0, 0)->attribute_override, 0);
 }
+TEST(seven_completed_962_gives_700_atk_or_def_to_a_machine_host_by_choice) {
+    // 7 Completed 962: the stat case 0x546c7e grants the host +700 (0x2bc)
+    // ATK or DEF ONLY while the host is Machine (race 7); the ATK/DEF pick
+    // comes from the activation's choice in the zone state word bits 11+
+    // (1 = ATK, 2 = DEF). Idempotent like every equip.
+    CardInstance machine;
+    machine.id = 9902;
+    machine.props = CardProps::from_values(Attribute::Light, 4, 7, SubType::Effect, 1000, 1000);
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000),
+                  {vanilla(9900, 1500, 1200), machine, spell(962)}),
+        uniform_deck(2, 40, 1000, 1000),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 -> P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 -> P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9902), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 962), 1), ActionError::None);
+    // No choice stored yet: no points.
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1000);
+    // Choice 1 = ATK: +700 ATK, DEF untouched.
+    duel.set_equip_stat_choice(0, 0, 1);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1700);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1000);
+    // Idempotent: a second pass does not stack.
+    duel.set_equip_stat_choice(0, 0, 1);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1700);
+    // Choice 2 = DEF: the ATK bonus is replaced by the DEF bonus.
+    duel.set_equip_stat_choice(0, 0, 2);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1000);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1700);
+}
+TEST(seven_completed_962_gives_nothing_to_a_non_machine_host) {
+    // The stat case 0x546c7e refuses non-Machine hosts (race != 7): the equip
+    // may bind (filter 0x54fc80 = any face-up monster) but adds no points.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000),
+                  {vanilla(9900, 1500, 1200), spell(962)}),
+        uniform_deck(2, 40, 1000, 1000),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 -> P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 -> P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 962), 1), ActionError::None);
+    duel.set_equip_stat_choice(0, 0, 1);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1500);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1200);
+}
 TEST(dragonic_attack_1550_is_refused_on_a_non_warrior_host) {
     // The filter 0x54fc80 for 1550 is `type_code == 0xf`, so a Machine host
     // is not a legal target and nothing is spent.

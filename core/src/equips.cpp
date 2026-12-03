@@ -71,13 +71,16 @@ constexpr EquipRule kEquips[] = {
 // (FUN_00571906 walks the host's S/T zone and counts face-up Germ Infection
 //  equips, applying +100 ATK/DEF per count; see also 1060 Stim-Pack / 657 Metalmorph).
 // D11 (L104): Royal Decree 1033 / Imperial Order 1154 — already ported elsewhere.
-// D11 (L105): Royal Trap 962 — choice mechanism: when activated, select one
-// face-up rival monster to be affected (either negate its effect or apply a
-// status). Stored choice persists until cleared or a new selection is made.
-// (FUN_005719d9 presents the choice UI; see also 1033 Royal Decree).
+// 7 Completed 962 — an EQUIP (row 147 of the 0x5aaa38 table: can-activate
+// 0x555f40, the shared any-face-up filter 0x54fc80, activation 0x5669d0),
+// NOT a trap: the earlier "Royal Trap / FUN_005719d9 choice UI" label was a
+// misreading (0x5719d9 is the trap gate checking for 1419 via push 0x58b).
+// Its stat case 0x546c7e gives the host +700 ATK or DEF (0x2bc) only while
+// the host is Machine (race 7), the ATK/DEF pick coming from the activation's
+// choice in the zone state word bits 11+ (1 = ATK, 2 = DEF).
 {1047, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::Static, {0, 0, 0}, 7},
 {1046, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::PerStandbyPhase, {0, 0, 0}, 0},
-{962, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::None, {0, 0, 0}, 0},
+{962, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::ChosenStat, {0, 0, 0}, 0},
 {1419, kAny, kNoAttr, 0, 0},
 {1548, kAny, kNoAttr, 0, 0},
 // D11 (L106): Scroll of Bewitchment 1448 — the stat case 0x546db6 REWRITES

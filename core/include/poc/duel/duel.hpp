@@ -79,6 +79,10 @@ struct CardInstance {
     // ((zone_state >> 11) & 7)); the activation chooser is not ported yet, so
     // 0 (no choice) means the rewrite stays inactive.
     std::uint8_t attribute_choice{0};
+    // 7 Completed 962: the ATK/DEF pick its controller made at activation
+    // (1 = ATK, 2 = DEF), read by the stat case 0x546c7e from the same zone
+    // state bits. 0 = no choice (no points). Only a Machine host gains.
+    std::uint8_t stat_choice{0};
     // Vengeful Bog Spirit: this monster was flip summoned this turn.
     bool flip_summoned_this_turn{false};
     // Field spells: the ATK / DEF the active terrain currently adds to this
@@ -268,6 +272,9 @@ public:
     // (1..6). The stat case 0x546db6 reads the choice from the equip's zone
     // state every stat pass; 0 clears the rewrite.
     void set_equip_attribute_choice(int player, int zone, std::uint8_t attribute);
+    // Same hook for 7 Completed 962: the ATK/DEF pick (1 = ATK, 2 = DEF)
+    // read by the stat case 0x546c7e; 0 clears it.
+    void set_equip_stat_choice(int player, int zone, std::uint8_t choice);
 
     // S19.7: installs `player`'s Fusion Deck (card instances). It is NOT part
     // of the main deck: start() neither shuffles nor draws it, and it is

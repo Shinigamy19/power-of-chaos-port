@@ -40,20 +40,27 @@ enum class EquipBonus : std::uint8_t {
                         // change). The chosen attribute (1..6) lives in the
                         // equip slot's attribute_choice until the activation
                         // chooser is ported.
+    ChosenStat,         // 7 Completed 962: the stat case 0x546c7e gives the
+                        // host +700 ATK or DEF (state word bits 11+ hold the
+                        // activation's choice: 1 = ATK, 2 = DEF) but ONLY a
+                        // Machine host (race 7) gains points. Applied in
+                        // recompute_equips from the slot's stat_choice.
     None,               // registered for its non-stat effect only; adds no
-                        // points (962's +700 Machine case 0x546c7e is not
-                        // ported yet).
+                        // points.
 };
 
 // Not ported (an OPTIONAL clause when the card goes to the graveyard, or
 // special logic): Cocoon of Evolution 71 (its stats are FORCED, not added:
-// FUN_00546eb4 sets 0 / 2000 on the host), Magical Labyrinth 651, 7 Completed 962, Germ
+// FUN_00546eb4 sets 0 / 2000 on the host), Magical Labyrinth 651, Germ
 // Infection 1046, Paralyzing Potion 1047, Mask of the Accursed 1419, Ekibyo
 // Drakmord 1548, Dragonic Attack 1550 (changes the host's RACE). Cyber Shield
 // 316 and Cyclon Laser 1540 ARE ported as specific-monster equips
-// (target_ids), but the PIERCING battle damage that 1540 and Fairy Meteor
-// Crush 1313 (FUN_00546d9a, no stat change) share is NOT yet ported - 1540
-// currently grants only its +300 ATK, which is a documented approximation.
+// (target_ids). The PIERCING battle damage the cards' text mentions for 1540
+// and Fairy Meteor Crush 1313 does NOT exist in the binary: 1540's stat class
+// is the plain static handler (0x546bc0), 1313 has no stat case at all, and
+// the battle region holds no presence check for either id (no push 0x521 /
+// push 0x604 0x545620-style call, and the only id compares there are family
+// RANGES - 0x520 and 0x605..0x608 - for unrelated flags). Nothing to port.
 // Beast of Gilfer 1242 is a MONSTER that equips itself from the graveyard, so
 // it never reaches this table. Metalmorph 657 / Stim-Pack 1060 ARE ported
 // (trap-activated equip + per-Standby-Phase counter).
