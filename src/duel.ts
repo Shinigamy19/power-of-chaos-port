@@ -3468,7 +3468,9 @@ export function planRitual(
   return { ok: true, plan };
 }
 
-export function activateHandSpell(state: DuelState, game: Game, cardId: number, choice = 0): boolean {
+export function activateHandSpell(
+  state: DuelState, game: Game, cardId: number, choice = 0, option = 0,
+): boolean {
   if (duelOver(state)) return false;
   if (state.phase !== 'Main1' && state.phase !== 'Main2') return false;
   if (state.turnPlayer !== game) return false;
@@ -3585,6 +3587,14 @@ export function activateHandSpell(state: DuelState, game: Game, cardId: number, 
     card.setThisTurn = false;
     card.summoningSick = false;
     card.boundHost = host; // bind_kind = 2 (duel.cpp:2318-2320)
+    // D11: 1448/962 llevan la elección del prompt en `option` (1448: atributo
+    // 1..6; 962: 1 = ATK, 2 = DEF). Un valor fuera de rango (o el default 0)
+    // deja la reescritura/bonus inactiva, como el estado pre-prompt original.
+    if (card.id === 1448) {
+      card.attrChoice = option >= 1 && option <= 6 ? option : undefined;
+    } else if (card.id === 962) {
+      card.statChoice = option === 1 || option === 2 ? option : undefined;
+    }
     p.st.push(card);
     recomputeTerrain(state); // también aplica el equip (duel.cpp:2322)
     openNextSelfTrigger(state);

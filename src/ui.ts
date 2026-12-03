@@ -291,6 +291,11 @@ export interface UI {
   } | null;
   /** Selector de monstruos propios a ofrecer (pickOfferedMonsters). */
   offerPick: { cardId: number; need: number; picked: number[] } | null;
+  /**
+   * Selector de opción del prompt de activación (1448: atributo 1..6;
+   * 962: ATK/DEF). Espeja el prompt que el original muestra al activar.
+   */
+  optionPick: { cardId: number } | null;
   /** Selección de objetivo para Reinforcements/Castle Walls (BOOST_IDS). */
   boostPick: { cardId: number } | null;
   /** Ataque dos puntas (1005): 3 zonas, propia / propia / rival. */
@@ -371,6 +376,7 @@ export function createUI(canvas: HTMLCanvasElement): UI {
     ritualPick: null,
     revivePick: null,
     offerPick: null,
+    optionPick: null,
     boostPick: null,
     twoProngedPick: null,
     selfTargetPick: null,
@@ -4046,6 +4052,76 @@ function openOfferPick(ui: UI, cardId: number, need: number): void {
   ui.offerPick = { cardId, need, picked: [] };
 }
 
+/**
+ * Opciones del prompt de activación: Scroll of Bewitchment 1448 elige el
+ * atributo reescrito (1 Luz .. 6 Viento) y 7 Completed 962 el stat +700
+ * (1 = ATK, 2 = DEF). Los valores son los que lee el caso de stats del EXE
+ * (bits 11..13 de la palabra de estado de zona).
+ */
+function activationOptions(cardId: number): Array<{ label: string; value: number }> {
+  if (cardId === 1448) {
+    return [
+      { label: 'Luz', value: 1 },
+      { label: 'Oscuridad', value: 2 },
+      { label: 'Agua', value: 3 },
+      { label: 'Fuego', value: 4 },
+      { label: 'Tierra', value: 5 },
+      { label: 'Viento', value: 6 },
+    ];
+  }
+  if (cardId === 962) {
+    return [
+      { label: 'ATK +700', value: 1 },
+      { label: 'DEF +700', value: 2 },
+    ];
+  }
+  return [];
+}
+
+/** Rectángulo del botón i del selector de opciones (layout determinista). */
+function optionRect(i: number): { x: number; y: number; w: number; h: number } {
+  return { x: SX(390), y: SY(226) + i * SY(44), w: SX(220), h: SY(36) };
+}
+
+function openOptionPick(ui: UI, cardId: number): void {
+  ui.optionPick = { cardId };
+}
+
+/** Clic en una opción del prompt; true si lo consumió. */
+function handleOptionPickClick(ui: UI, x: number, y: number): boolean {
+  const op = ui.optionPick;
+  if (!op) return false;
+  const duel = ui.duel, human = ui.duelGame;
+  if (!duel || human === null) { ui.optionPick = null; return true; }
+  const options = activationOptions(op.cardId);
+  for (let i = 0; i < options.length; i++) {
+    const r = optionRect(i);
+    if (inRect(x, y, r.x, r.y, r.w, r.h)) {
+      ui.optionPick = null;
+      if (!activateHandSpell(duel, human, op.cardId, 0, options[i].value)) rejectAction(ui);
+      return true;
+    }
+  }
+  ui.optionPick = null; // clic fuera = cancelar
+  return true;
+}
+
+/** Cartel + botones del selector de opción de activación. */
+function drawOptionPick(ui: UI): void {
+  const op = ui.optionPick;
+  if (!op) return;
+  const { ctx } = ui;
+  const options = activationOptions(op.cardId);
+  drawRect(ctx, SX(360), SY(184), SX(280), SY(64) + options.length * SY(44), 'rgba(20,16,10,0.94)', true);
+  drawRect(ctx, SX(360), SY(184), SX(280), SY(64) + options.length * SY(44), '#d4af37', false, 3);
+  centerText(ctx, `${getCardName(op.cardId)}: elige`, SX(500), SY(206), '#ffd700', SS(14), true);
+  options.forEach((o, i) => {
+    const r = optionRect(i);
+    drawRect(ctx, r.x, r.y, r.w, r.h, 'rgba(60,48,20,0.9)', true, 2);
+    centerText(ctx, o.label, r.x + r.w / 2, r.y + r.h / 2, '#ffe9a8', SS(13), true);
+  });
+}
+
 /** Clic en el campo propio mientras se ofrecen monstruos; true si lo consumió. */
 function handleOfferPickClick(ui: UI, x: number, y: number): boolean {
   const op = ui.offerPick;
@@ -4558,6 +4634,9 @@ function applyCardAction(ui: UI, action: CardAction): void {
       if (findRitual(action.cardId)) { openRitualPick(ui, duel, human, action.cardId); ok = true; break; }
       // Monster Reborn: el original pregunta objetivo (ambos cementerios) y posición.
       if (action.cardId === kMonsterRebornId) { openRevivePick(ui, duel, human, action.cardId); ok = true; break; }
+      // D11: 1448/962 abren el selector de opción del prompt original
+      // (atributo reescrito / ATK-DEF) antes de activar.
+      if (action.cardId === 1448 || action.cardId === 962) { openOptionPick(ui, action.cardId); ok = true; break; }
       ok = activateHandSpell(duel, human, action.cardId, 0); break; // choice 0 = equip primero
     }
     // target elegido (filtros +8). Card 1059 reuses this exact path: cardActions
@@ -5008,6 +5087,9 @@ function renderDuel(ui: UI, duel: DuelState): void {
   }
   if (ui.offerPick && !duel.window && duelResult(duel) === 'ongoing') {
     drawOfferPick(ui);
+  }
+  if (ui.optionPick && !duel.window && duelResult(duel) === 'ongoing') {
+    drawOptionPick(ui);
   }
 
   // Coin toss effect (the exe's coin effect), above the field and under the result message.
@@ -5581,6 +5663,8 @@ export function handleClick(ui: UI, x: number, y: number): void {
   if (ui.revivePick && handleRevivePickClick(ui, x, y)) return;
   // Selector de ofrendas: clic en zonas propias hasta completar el coste.
   if (ui.offerPick && handleOfferPickClick(ui, x, y)) return;
+  // Selector de opción de activación (1448/962): clic en un botón de opción.
+  if (ui.optionPick && handleOptionPickClick(ui, x, y)) return;
 
   // T38: popup de acciones de carta abierto: una fila decide; un clic fuera
   // lo cierra y la entrada sigue normal (DuelActivity dismissPopup + re-tap).

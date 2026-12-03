@@ -147,6 +147,32 @@ describe('equip cards T24', () => {
     expect(p1.hand.some((c) => c.id === 1548)).toBe(true);
   });
 
+  it('the activation option carries the 1448 attribute and the 962 stat choice', () => {
+    // El parámetro `option` de activateHandSpell transporta la elección del
+    // prompt: 1448 con option 3 (Agua) reescribe sin hook posterior; 962 con
+    // option 2 = +700 DEF; una opción fuera de rago deja el equip inactivo.
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Main1';
+    const p1 = d.players.get(Game.Yugi)!;
+    p1.field.push(fieldCard(1339, Game.Yugi)); // Gradius: Machine
+    p1.hand.push(handCard(1448, Game.Yugi));
+    expect(activateHandSpell(d, Game.Yugi, 1448, 0, 3)).toBe(true);
+    expect(p1.st.find((c) => c.id === 1448)!.attrChoice).toBe(3);
+    expect(attributeOf(p1.field[0])).toBe(3);
+    // 962 con option 2 = DEF.
+    p1.hand.push(handCard(962, Game.Yugi));
+    const def0 = defOf(p1.field[0]);
+    expect(activateHandSpell(d, Game.Yugi, 962, 0, 2)).toBe(true);
+    expect(defOf(p1.field[0])).toBe(def0 + 700);
+    // Opción fuera de rango: el equip se ata inactivo.
+    p1.hand.push(handCard(962, Game.Yugi));
+    expect(activateHandSpell(d, Game.Yugi, 962, 0, 9)).toBe(true);
+    const copies = p1.st.filter((c) => c.id === 962);
+    expect(copies).toHaveLength(2);
+    expect(copies[0].statChoice).toBe(2);
+    expect(copies[1].statChoice).toBeUndefined();
+  });
+
   it('962 (7 Completed): +700 ATK or DEF by choice, Machine host only (0x546c7e)', () => {
     // El caso de stats 0x546c7e da +700 (0x2bc) ATK o DEF sólo a un huésped
     // Machine (raza 7); la elección (1 = ATK, 2 = DEF) vive en statChoice del
