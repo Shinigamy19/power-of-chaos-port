@@ -2344,7 +2344,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
  * (equips.hpp:25-29): Burn500 quema 500 LP al RIVAL del controller del
  * equip; DeckTop la devuelve al tope del mazo de su controller.
  */
-export type EquipLeave = 'None' | 'Burn500' | 'DeckTop';
+export type EquipLeave = 'None' | 'Burn500' | 'DeckTop' | 'ToOwnerHand';
 
 /** Regla de una carta de equip (equips.hpp:31-38). */
 export interface EquipRule {
@@ -2426,7 +2426,10 @@ export const EQUIP_RULES: readonly EquipRule[] = [
   { id: 1047, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None', excludeRace: 7 },
   { id: 1046, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },  // Germ Infection: +100 ATK/DEF per Standby Phase
   { id: 1419, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },
-  { id: 1548, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },
+  // Ekibyo Drakmord 1548: vuelve a la mano de su DUEÑO al salir por cualquier
+  // motivo (caso de leave 0x56561c), destruye al huésped en la 2da Standby
+  // propia (walker 0x576810: contador de bits 2..5 → 0x54e420).
+  { id: 1548, race: 0, attribute: -1, atk: 0, def: 0, leave: 'ToOwnerHand' },
   // D11 (L106): Scroll of Bewitchment 1448, cualquier monstruo cara arriba de
   // cualquier campo (filtro 0x54fc80). Sin cambio de stats: el caso de stats
   // 0x546db6 REESCRIBE los bits de atributo del huésped con el atributo
@@ -2753,6 +2756,12 @@ function sweepEquips(state: DuelState): void {
         card.zone = 'deck';
         p.deck.push(card.id); // el tope del mazo web es el FINAL (drawCards usa pop)
         state.log.push(`${getCardName(card.id)} returns to the top of ${gameName(game)}'s Deck.`);
+      } else if (rule && rule.leave === 'ToOwnerHand') {
+        // Ekibyo Drakmord 1548 (0x56561c): a la mano de su controlador.
+        card.zone = 'hand';
+        card.summoningSick = true;
+        p.hand.push(card);
+        state.log.push(`${getCardName(card.id)} returns to ${gameName(game)}'s hand.`);
       } else {
         card.zone = 'grave';
         p.grave.push(card.id);
@@ -3090,20 +3099,51 @@ function standbyEffects(state: DuelState, game: Game): void {
       card.standbyCount = (card.standbyCount ?? 0) + 1;
     }
   }
-  // D11 (L101): 1419 Mask of the Accursed — controller loses 500 LP each Standby Phase.
-  if (p.lp > 500) {
-    // Check if player has 1419 equipped on a field monster
-    let has1419 = false;
-    for (const card of p.st) {
-      if (card.id === 1419 && card.faceUp && card.boundHost && card.boundHost.faceUp) {
-        has1419 = true;
-        break;
+  // D11 (L101): 1419 Mask of the Accursed — decoded walk 0x577236: por CADA
+  // monstruo boca arriba del jugador de Standby se cuentan los 1419
+  // equipados a él (el equip puede vivir en la fila del RIVAL, filtro
+  // any-host 0x54fe6c) y el CONTROLADOR DEL HUÉSPED pierde count×500 por
+  // 0x54ef90. SIN gate de LP: la pérdida es cruda.
+  let accursedBurn = 0;
+  for (const host of p.field) {
+    if (!host.faceUp) continue;
+    let count = 0;
+    for (const q of state.players.values()) {
+      for (const card of q.st) {
+        if (card.id === 1419 && card.faceUp && card.boundHost === host) count++;
       }
     }
-    if (has1419) {
-      p.lp -= 500;
-      state.log.push(`${gameName(game)} takes 500 LP damage for Mask of the Accursed. LP: ${p.lp}.`);
+    accursedBurn += 500 * count;
+  }
+  if (accursedBurn > 0) {
+    p.lp -= accursedBurn;
+    state.log.push(`${gameName(game)} takes ${accursedBurn} LP damage for Mask of the Accursed. LP: ${p.lp}.`);
+    checkLifePoints(state, game);
+  }
+  // Ekibyo Drakmord 1548: cuenta sus propias Standby Phases (walker
+  // 0x576810 lee los bits de contador del equip) y en la 2da destruye al
+  // huésped (0x54e420); el equip vuelve a la mano del dueño por su leave.
+  for (const card of p.st) {
+    if (card.id === 1548 && card.faceUp) {
+      card.standbyCount = (card.standbyCount ?? 0) + 1;
     }
+  }
+  for (let i = p.st.length - 1; i >= 0; i--) {
+    const card = p.st[i];
+    if (card.id !== 1548 || !card.faceUp) continue;
+    const host = card.boundHost;
+    if (!host || host.zone !== 'field' || !host.faceUp) continue;
+    if ((card.standbyCount ?? 0) < 2) continue;
+    const hostIdx = host.owner === game ? p.field.indexOf(host) : playerOf(state, host.owner)!.field.indexOf(host);
+    destroyMonster(state, host.owner, hostIdx, false);
+    state.log.push(`Ekibyo Drakmord destroys ${getCardName(host.id)}.`);
+    // El equip vuelve a la mano del dueño (leave 0x56561c) sin pasar por el sweep.
+    p.st.splice(i, 1);
+    card.boundHost = undefined;
+    card.zone = 'hand';
+    card.summoningSick = true;
+    p.hand.push(card);
+    state.log.push(`${getCardName(card.id)} returns to ${gameName(game)}'s hand.`);
   }
   for (const card of [...p.st]) {
     if (!card.faceUp || continuousKind(card.id) !== Continuous.MessengerOfPeace) continue;

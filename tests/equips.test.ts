@@ -3,6 +3,7 @@ import {
   newDuel, attack, endTurn, activateHandSpell, activateMonsterEffect,
   destroyMonster, changeBattlePosition,
   EQUIP_RULES, findEquip, equipTargets, atkOf, defOf, heldMonster, attributeOf,
+  beginTurn,
 } from '../src/duel';
 import { Game } from '../src/catalog';
 
@@ -55,7 +56,7 @@ describe('equip cards T24', () => {
       { id: 1047, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None', excludeRace: 7 }, // Paralyzing Potion
       { id: 1046, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },      // Germ Infection (+100/Standby)
       { id: 1419, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },      // Mask of the Accursed
-      { id: 1548, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },      // Ekibyo Drakmord
+      { id: 1548, race: 0, attribute: -1, atk: 0, def: 0, leave: 'ToOwnerHand' }, // Ekibyo Drakmord
       { id: 1448, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },      // Scroll of Bewitchment (AttributeRewrite)
       { id: 962, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },       // 7 Completed (ChosenStat)
     ];
@@ -95,6 +96,55 @@ describe('equip cards T24', () => {
     expect(p1.field[0].attrOverride).toBe(1);
     // La reescritura nunca cambia ATK/DEF: solo el +1000 del segundo equip.
     expect(atkOf(p1.field[0])).toBe(atk0 + 1000);
+  });
+
+  it('1419 (Mask of the Accursed): the HOST controller pays count*500 per Standby, no gate (0x577236)', () => {
+    // Walk 0x577236 decodificado: por cada monstruo boca arriba del jugador de
+    // Standby con 1419 equipados se cobra count×500 al CONTROLADOR DEL
+    // HUÉSPED; sin gate de LP y con multiplicación por copias.
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Main1';
+    const p1 = d.players.get(Game.Yugi)!;
+    p1.field.push(fieldCard(1339, Game.Yugi));
+    p1.hand.push(handCard(1419, Game.Yugi), handCard(1419, Game.Yugi));
+    expect(activateHandSpell(d, Game.Yugi, 1419)).toBe(true);
+    expect(activateHandSpell(d, Game.Yugi, 1419)).toBe(true);
+    endTurn(d); // T2 Kaiba: su Standby no cobra (sus monstruos no tienen 1419)
+    expect(p1.lp).toBe(8000);
+    beginTurn(d, Game.Yugi, true); // T3 Yugi: Standby con dos copias
+    expect(p1.lp).toBe(8000 - 1000);
+  });
+
+  it('1419 equipped by the rival charges the HOST controller, not the owner (0x577236)', () => {
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Main1';
+    const p1 = d.players.get(Game.Yugi)!;
+    const p2 = d.players.get(Game.Kaiba)!;
+    p1.field.push(fieldCard(1339, Game.Yugi));
+    endTurn(d); // T2 Kaiba
+    d.phase = 'Main1';
+    p2.hand.push(handCard(1419, Game.Kaiba));
+    expect(activateHandSpell(d, Game.Kaiba, 1419, 6)).toBe(true); // rival zona 0
+    beginTurn(d, Game.Yugi, true); // T3 Yugi: el HUÉSPED paga
+    expect(p1.lp).toBe(8000 - 500);
+    expect(p2.lp).toBe(8000);
+  });
+
+  it('1548 (Ekibyo Drakmord): destroys the host on the 2nd own Standby and returns to hand (0x576810)', () => {
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Main1';
+    const p1 = d.players.get(Game.Yugi)!;
+    p1.field.push(fieldCard(1339, Game.Yugi));
+    p1.hand.push(handCard(1548, Game.Yugi));
+    expect(activateHandSpell(d, Game.Yugi, 1548)).toBe(true);
+    endTurn(d); // T2 Kaiba
+    beginTurn(d, Game.Yugi, true); // T3: Standby #1 — sobrevive
+    expect(p1.field.some((c) => c.id === 1339)).toBe(true);
+    expect(p1.st.some((c) => c.id === 1548)).toBe(true);
+    endTurn(d); // T4 Kaiba
+    beginTurn(d, Game.Yugi, true); // T5: Standby #2 — destruye y vuelve
+    expect(p1.field.some((c) => c.id === 1339)).toBe(false);
+    expect(p1.hand.some((c) => c.id === 1548)).toBe(true);
   });
 
   it('962 (7 Completed): +700 ATK or DEF by choice, Machine host only (0x546c7e)', () => {
