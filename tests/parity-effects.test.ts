@@ -229,6 +229,10 @@ describe('parity effects (effects_test.cpp)', () => {
     const p1 = d.players.get(Game.Yugi)!;
     const p2 = d.players.get(Game.Kaiba)!;
     p1.hand.push(handCard(1009, Game.Yugi)); // De-Spell
+    // Determinista: el mazo real también trae un 1009; si el robo con la mano
+    // llena lo manda al cementerio, la aserción de abajo lo confundiría con
+    // el rechazo. Quitar esa copia deja el robo inocuo.
+    p1.deck = p1.deck.filter((id) => id !== 1009);
     endTurn(d); toMain1(d);
     p2.hand.push(handCard(1002, Game.Kaiba)); // solo una TRAMPA seteada
     expect(setSpellTrap(d, Game.Kaiba, 1002)).toBe(true);
@@ -249,6 +253,7 @@ describe('parity effects (effects_test.cpp)', () => {
     const p1 = d.players.get(Game.Yugi)!;
     const p2 = d.players.get(Game.Kaiba)!;
     p1.hand.push(handCard(1009, Game.Yugi));
+    p1.deck = p1.deck.filter((id) => id !== 1009); // misma aleatoriedad del robo
     endTurn(d); toMain1(d);
     p2.hand.push(handCard(1002, Game.Kaiba), handCard(1010, Game.Kaiba)); // trampa (zona 0) + Olla (zona 1)
     expect(setSpellTrap(d, Game.Kaiba, 1002)).toBe(true);

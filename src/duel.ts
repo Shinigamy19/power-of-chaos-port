@@ -130,6 +130,13 @@ export interface CardInstance {
    */
   attrChoice?: number;
   /**
+   * Solo en la carta de equip 962 (7 Completed) en la fila S/T: la elección
+   * ATK/DEF de su controlador al activarla (1 = ATK, 2 = DEF), leída por el
+   * caso de stats 0x546c7e de los mismos bits de estado de zona. Ausente = sin
+   * puntos. Sólo un huésped Machine gana.
+   */
+  statChoice?: number;
+  /**
    * Solo en cartas de equip en la fila S/T: el monstruo al que está atada
    * (bind_kind == 2, duel.cpp:63-67). Referencia al objeto del portador:
    * sobrevive splice/control (rebind_equips duel.cpp:412 queda implícito) y
@@ -1847,26 +1854,6 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         sweepEquips(state);
         break;
       }
-      case OpKind.ChooseRivalMonster: {
-        // Royal Trap 962: elige una cara rival boca arriba para afectar.
-        // choiceCode = choice - 1 (0 = sin elección / primera rival); choice > 0 usa el code.
-        // encoding: 1 + zona (1-5), donde zone 0-4 = field[0..4] rival boca arriba.
-        const choiceCode = choice - 1;
-        const p = playerOf(state, oppGame)!;
-        let idx = choiceCode; // 0 = primera rival por defecto
-        // Si choiceCode es inválido o hay nadie cara arriba, toma la primera
-        if (idx < 0 || idx >= p.field.length) {
-          const faceUpIdx = p.field.findIndex((c) => c.faceUp);
-          if (faceUpIdx < 0) break; // nadie cara arriba: no-op
-          idx = faceUpIdx;
-        }
-        const chosen = p.field[idx];
-        if (!chosen.faceUp) break; // seguridad
-        state.log.push(`${gameName(oppGame)} chooses ${getCardName(chosen.id)} as the target of Royal Trap 962 (choice=${choice}).`);
-        // Continuar con el siguiente op usando el monstruo elegido; el choice ya fue procesado.
-        // Ningún storage adicional necesario: el choice viene del caller (activateSelfTrigger).
-        break;
-      }
       case OpKind.EquipSelfAsHeldMonster: {
         // D11 (L81) APROXIMACIÓN: la carta activada se guarda en `held` sobre
         // el monstruo BOCARRIBA más fuerte de AMBOS campos (propio primero; el
@@ -2422,8 +2409,9 @@ export const EQUIP_RULES: readonly EquipRule[] = [
   { id: 1042, race: 0, attribute: -1, atk: 500, def: 500, leave: 'DeckTop' }, // Sword of Deep-Seated
   { id: 657, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },          // Metalmorph (trap equip, +500 per own Standby)
   { id: 1060, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },         // Stim-Pack (trap equip, +500 per own Standby)
-  // Cyclon Laser: sólo Gradius 1339, +300 ATK (0x5463b2). El PIERCING que
-  // también otorga NO está portado todavía (aproximación documentada).
+  // Cyclon Laser: sólo Gradius 1339, +300 ATK (0x5463b2). El PIERCING que el
+  // texto menciona NO existe en el binario (su clase de stats es el handler
+  // estático 0x546bc0 y la región de batalla no chequea presencia de 1540).
   { id: 1540, race: 0, attribute: -1, atk: 300, def: 0, leave: 'None', targetIds: [1339] },
   // D11 (L98): Cocoon of Evolution 71 FORCES host stats to 0 ATK / 2000 DEF
   // instead of adding (FUN_00546eb4 sets [esi+4]=0 and [esi+8]=0x7d0).
@@ -2445,6 +2433,12 @@ export const EQUIP_RULES: readonly EquipRule[] = [
   // elegido (((zone_state >> 11) & 7) << 5, idempotente). La elección vive en
   // attrChoice del equip hasta portar el elegidor de activación.
   { id: 1448, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },
+  // 7 Completed 962: EQUIP (fila 147 de la tabla 0x5aaa38: filtro compartido
+  // 0x54fc80 = cualquier monstruo cara arriba), NO una trampa. El caso de
+  // stats 0x546c7e da +700 ATK o DEF (0x2bc) sólo a un huésped Machine
+  // (raza 7); la elección (1 = ATK, 2 = DEF) vive en statChoice hasta portar
+  // el elegidor de activación.
+  { id: 962, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },
 ];
 
 /** find_equip (equips.cpp:43-48): la regla del id, o null si no está portada. */
@@ -2616,6 +2610,15 @@ function recomputeEquips(state: DuelState): void {
       // COMO el atributo elegido (idempotente, sin cambio de stats).
       if (card.id === 1448 && (card.attrChoice ?? 0) !== 0) {
         host.attrOverride = card.attrChoice;
+      }
+      // 7 Completed 962 (caso de stats 0x546c7e): sólo un huésped Machine
+      // (raza 7) gana puntos; la elección guardada elige ATK (1) o DEF (2),
+      // +700 cada uno, idempotente.
+      if (card.id === 962 && (card.statChoice === 1 || card.statChoice === 2)) {
+        if (raceOf(host) === 7) {
+          if (card.statChoice === 1) host.equipAtk = (host.equipAtk ?? 0) + 700;
+          else host.equipDef = (host.equipDef ?? 0) + 700;
+        }
       }
       equipCount.set(host, (equipCount.get(host) ?? 0) + 1);
     }

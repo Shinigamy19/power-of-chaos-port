@@ -57,8 +57,9 @@ describe('equip cards T24', () => {
       { id: 1419, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },      // Mask of the Accursed
       { id: 1548, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },      // Ekibyo Drakmord
       { id: 1448, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },      // Scroll of Bewitchment (AttributeRewrite)
+      { id: 962, race: 0, attribute: -1, atk: 0, def: 0, leave: 'None' },       // 7 Completed (ChosenStat)
     ];
-    expect(EQUIP_RULES.length).toBe(39);
+    expect(EQUIP_RULES.length).toBe(40);
     expect([...EQUIP_RULES]).toEqual(expected);
     // D11 (L44): Axe of Despair 303 ported (+1000 ATK, FUN_00546111),
     // needed by 1074's tutorial combo. Unknown ids still excluded.
@@ -94,6 +95,48 @@ describe('equip cards T24', () => {
     expect(p1.field[0].attrOverride).toBe(1);
     // La reescritura nunca cambia ATK/DEF: solo el +1000 del segundo equip.
     expect(atkOf(p1.field[0])).toBe(atk0 + 1000);
+  });
+
+  it('962 (7 Completed): +700 ATK or DEF by choice, Machine host only (0x546c7e)', () => {
+    // El caso de stats 0x546c7e da +700 (0x2bc) ATK o DEF sólo a un huésped
+    // Machine (raza 7); la elección (1 = ATK, 2 = DEF) vive en statChoice del
+    // equip hasta portar el elegidor de activación. Idempotente.
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Main1';
+    const p1 = d.players.get(Game.Yugi)!;
+    p1.field.push(fieldCard(1339, Game.Yugi)); // Gradius: Machine
+    p1.hand.push(handCard(962, Game.Yugi));
+    p1.hand.push(handCard(303, Game.Yugi)); // Axe of Despair: dispara re-barridos (+1000 ATK)
+    const atk0 = atkOf(p1.field[0]);
+    const def0 = defOf(p1.field[0]);
+    expect(equipTargets(d, Game.Yugi, 962)).toEqual([1]);
+    expect(activateHandSpell(d, Game.Yugi, 962)).toBe(true);
+    const equip = p1.st.find((c) => c.id === 962)!;
+    // Sin elección: sin puntos.
+    expect(atkOf(p1.field[0])).toBe(atk0);
+    // Elegir ATK (1): +700 ATK; el re-barrido del Axe dispara la derivación.
+    equip.statChoice = 1;
+    activateHandSpell(d, Game.Yugi, 303);
+    expect(atkOf(p1.field[0])).toBe(atk0 + 700 + 1000);
+    expect(defOf(p1.field[0])).toBe(def0);
+    // Cambiar la elección a DEF (2): el ATK vuelve y la DEF sube (idempotente).
+    equip.statChoice = 2;
+    endTurn(d);
+    expect(atkOf(p1.field[0])).toBe(atk0 + 1000);
+    expect(defOf(p1.field[0])).toBe(def0 + 700);
+  });
+
+  it('962 (7 Completed): a non-Machine host gains nothing even with a choice', () => {
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Main1';
+    const p1 = d.players.get(Game.Yugi)!;
+    p1.field.push(fieldCard(500, Game.Yugi)); // Man-Eater Bug: Insect, no Machine
+    p1.hand.push(handCard(962, Game.Yugi));
+    const atk0 = atkOf(p1.field[0]);
+    expect(activateHandSpell(d, Game.Yugi, 962)).toBe(true);
+    p1.st.find((c) => c.id === 962)!.statChoice = 1;
+    endTurn(d); // re-barrido del fin de turno
+    expect(atkOf(p1.field[0])).toBe(atk0);
   });
 
   it('D11 (L92): the Insect/EARTH/LIGHT equips apply their decoded bonus', () => {

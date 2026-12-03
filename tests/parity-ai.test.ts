@@ -240,6 +240,9 @@ describe('parity ai (ai_test.cpp)', () => {
       const p1 = d.players.get(Game.Yugi)!;
       const p2 = d.players.get(Game.Kaiba)!;
       p1.hand = [handCard(347, Game.Yugi)]; // solo Swords
+      // Robos deterministas: el mazo real introduce aleatoriedad (una copia
+      // robada del 347 mantiene la mano dedicada a Swords en T3).
+      p1.deck = Array.from({ length: 35 }, () => 347);
       endTurn(d); toMain1(d); // T2 Kaiba
       p2.hand.push(handCard(40, Game.Kaiba)); // 1400 (C++: 9500 sintético)
       expect(normalSummon(d, Game.Kaiba, 40)).toBe(true);
