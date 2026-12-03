@@ -4856,7 +4856,7 @@ export function endTurn(state: DuelState): boolean {
 
 export function enterBattle(state: DuelState): boolean {
   if (state.window) return false; // WindowOpen (duel.cpp:850)
-  if (state.phase !== 'Main1' && state.phase !== 'Main2') return false;
+  if (state.phase !== 'Main1') return false; // WrongPhase (duel.cpp:1419)
   // El opener NO tiene Battle Phase en el turno 1 (duel.cpp:955-961): se
   // rechaza LA FASE, no solo los ataques — attack() conserva su propio
   // opening_turn_ como segunda red (duel.cpp:3387).
