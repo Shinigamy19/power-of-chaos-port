@@ -451,7 +451,12 @@ public:
     // 1 + (gy_index << 2) + (opponent_graveyard << 1) + defense_position.
     // An invalid choice is refused with InvalidTarget before anything is
     // spent. Other spells ignore it.
-    ActionError activate_hand_spell(std::size_t hand_index, int choice = 0);
+    // `option` carries the activation choice the original's prompt gathers:
+    // Scroll of Bewitchment 1448 picks the rewritten attribute (1..6) and
+    // 7 Completed 962 the +700 stat (1 = ATK, 2 = DEF). 0 (the default)
+    // leaves those rewrites inactive — the state the original only reaches
+    // through its zone-state bits after the choice prompt.
+    ActionError activate_hand_spell(std::size_t hand_index, int choice = 0, int option = 0);
 
     // Field ignition monster effects (Catapult Turtle, Cannon Soldier, Amazon
     // Archer, Hysteric Fairy): the face-up monster in own zone `zone` pays its

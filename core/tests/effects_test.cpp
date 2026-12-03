@@ -6274,6 +6274,49 @@ TEST(ekibyo_drakmord_1548_destroys_the_host_on_the_second_own_standby) {
     for (const auto &c : duel.player(0).hand) back |= (c.id == 1548);
     CHECK(back);
 }
+TEST(activation_option_carries_the_1448_attribute_choice) {
+    // The activation prompt's choice arrives in `option`: 1448 with option 3
+    // (Water) rewrites the host's attribute WITHOUT any post-hoc hook; an
+    // out-of-range option binds the equip with the rewrite inactive.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000),
+                  {vanilla(9900, 1500, 1200), spell(1448)}),
+        uniform_deck(2, 40, 1000, 1000),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 -> P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 -> P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1448), 1, 3), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->attribute_override, 3);
+    Duel duel2 = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000),
+                  {vanilla(9900, 1500, 1200), spell(1448)}),
+        uniform_deck(2, 40, 1000, 1000),
+        &test_table());
+    CHECK_EQ(duel2.end_turn(), ActionError::None);
+    CHECK_EQ(duel2.end_turn(), ActionError::None);
+    CHECK_EQ(duel2.normal_summon(hand_index(duel2, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel2.activate_hand_spell(hand_index(duel2, 0, 1448), 1, 9), ActionError::None);
+    CHECK_EQ(duel2.monster_slot(0, 0)->attribute_override, 0);
+}
+TEST(activation_option_carries_the_962_stat_choice) {
+    // 7 Completed 962 with option 2 (DEF): +700 DEF on the Machine host
+    // straight from the activation, no post-hoc hook.
+    CardInstance machine;
+    machine.id = 9902;
+    machine.props = CardProps::from_values(Attribute::Light, 4, 7, SubType::Effect, 1000, 1000);
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000),
+                  {machine, spell(962)}),
+        uniform_deck(2, 40, 1000, 1000),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 -> P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 -> P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9902), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 962), 1, 2), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1000);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1700);
+}
 TEST(dragonic_attack_1550_is_refused_on_a_non_warrior_host) {
     // The filter 0x54fc80 for 1550 is `type_code == 0xf`, so a Machine host
     // is not a legal target and nothing is spent.

@@ -3156,7 +3156,7 @@ void Duel::shuffle_after_effect(int player) {
     log_activation(player, 0, ActivationKind::Shuffle, -1);
 }
 
-ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
+ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice, int option) {
     if (over_) return ActionError::DuelOver;
     if (window_.open) return ActionError::WindowOpen;
     if (phase_ != Phase::Main1 && phase_ != Phase::Main2) {
@@ -3285,6 +3285,15 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice) {
         placed.bind_kind = 2;
         placed.bound_side = host_side;
         placed.bound_zone = host_zone;
+        // D11: 1448/962 carry their prompt's choice in `option`; an out-of-
+        // range value (or the 0 default) keeps the rewrite/bonus inactive.
+        if (card.id == 1448) {
+            placed.attribute_choice =
+                option >= 1 && option <= 6 ? static_cast<std::uint8_t>(option) : 0;
+        } else if (card.id == 962) {
+            placed.stat_choice =
+                option == 1 || option == 2 ? static_cast<std::uint8_t>(option) : 0;
+        }
         state.spell_trap_zones[free_zone] = placed;
         recompute_terrain();  // also applies the equip
         open_next_self_trigger();
