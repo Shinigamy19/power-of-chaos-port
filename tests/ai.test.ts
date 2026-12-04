@@ -242,7 +242,7 @@ describe('IA completa T28', () => {
     p1.hand = [handCard(343, Game.Yugi)];
     p2.lp = 300;
     applyAIAction(d, Game.Yugi);
-    expect(p2.lp).toBe(0);
+    expect(p2.lp).toBe(-200); // core does not clamp LP (duel.cpp:2126)
     expect(duelResult(d)).toBe(Game.Yugi);
     expect(p1.grave).toContain(343);
   });

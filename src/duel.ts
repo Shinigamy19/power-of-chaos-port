@@ -1487,7 +1487,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
           const hit = o.target === EffectTarget.Both || (o.target === EffectTarget.Opponent ? g === oppGame : g === owner);
           if (!hit) continue;
           const p = playerOf(state, g)!;
-          p.lp = Math.max(0, p.lp - o.param);
+          p.lp -= o.param;
           state.log.push(`${gameName(g)} takes ${o.param} damage. LP: ${p.lp}.`);
           checkLifePoints(state, g); // duel.cpp:1470-1477
         }
@@ -1762,7 +1762,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
       }
       case OpKind.DealDamageHalfOfferedAtk: {
         const p = playerOf(state, oppGame)!;
-        p.lp = Math.max(0, p.lp - Math.floor(lastOfferedAtk / 2));
+        p.lp -= Math.floor(lastOfferedAtk / 2);
         state.log.push(`${gameName(oppGame)} takes ${Math.floor(lastOfferedAtk / 2)} damage. LP: ${p.lp}.`);
         checkLifePoints(state, oppGame); // duel.cpp:1944
         break;
@@ -1981,7 +1981,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
             // (división entera, duel.cpp:1872-1879).
             const total = srcP.field.reduce((n, c) => n + atkOf(c), 0);
             for (let z = srcP.field.length - 1; z >= 0; z--) destroyMonster(state, owner, z);
-            srcP.lp = Math.max(0, srcP.lp - Math.floor(total / 2));
+            srcP.lp -= Math.floor(total / 2);
             state.log.push(`${gameName(owner)} loses ${Math.floor(total / 2)} Life Points. LP: ${srcP.lp}.`);
             checkLifePoints(state, owner); // duel.cpp:1879
           }
@@ -2209,7 +2209,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
             const idx = p.field.findIndex((c) => c.id === w.cardId);
             if (idx >= 0) {
               const atk = atkOf(p.field[idx]);
-              p.lp = Math.max(0, p.lp - atk);
+              p.lp -= atk;
               state.log.push(`${gameName(w.player)} takes ${atk} damage. LP: ${p.lp}.`);
               checkLifePoints(state, w.player); // duel.cpp:2177-2178
             }
@@ -2284,11 +2284,11 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         if (best < 0) break;
         const atk = atkOf(p.field[best]);
         destroyMonster(state, owner, best);
-        p.lp = Math.max(0, p.lp - atk);
+        p.lp -= atk;
         checkLifePoints(state, owner); // duel.cpp:2120-2121: dueño primero
         if (!duelOver(state)) {
           const oppP = playerOf(state, oppGame)!;
-          oppP.lp = Math.max(0, oppP.lp - atk);
+          oppP.lp -= atk;
           state.log.push(`Both players take ${atk} damage.`);
           checkLifePoints(state, oppGame); // duel.cpp:2122-2124
         }
@@ -2771,7 +2771,7 @@ function sweepEquips(state: DuelState): void {
         state.log.push(`${getCardName(card.id)} is sent to the Graveyard.`);
         if (rule && rule.leave === 'Burn500') {
           const opp = opponentOf(state, game)!;
-          opp.lp = Math.max(0, opp.lp - 500);
+          opp.lp -= 500;
           state.log.push(`${gameName(opp.game)} takes 500 damage. LP: ${opp.lp}.`);
           checkLifePoints(state, opp.game); // duel.cpp:200
         }
@@ -3031,7 +3031,7 @@ function thornDiscard(state: DuelState, player: Game, count: number): void {
   if (count <= 0 || !continuousActiveFor(state, Continuous.MagicThorn, otherGame(state, player))) return;
   const p = playerOf(state, player);
   if (!p) return;
-  p.lp = Math.max(0, p.lp - 500 * count);
+  p.lp -= 500 * count;
   state.log.push(`${gameName(player)} pays ${500 * count} LP to Magic Thorn. LP: ${p.lp}.`);
   checkLifePoints(state, player); // duel.cpp:612
 }
@@ -4560,7 +4560,7 @@ function resolveAttackDamage(
         loseBattleLife(state, opp.game, damage);
         if (reflects) {
           const ap = playerOf(state, attackerPlayer)!;
-          ap.lp = Math.max(0, ap.lp - damage);
+          ap.lp -= damage;
           state.log.push(`${gameName(attackerPlayer)} takes ${damage} damage from the held monster. LP: ${ap.lp}.`);
           checkLifePoints(state, attackerPlayer); // duel.cpp:3271-3272 (primero el atacante)
         }

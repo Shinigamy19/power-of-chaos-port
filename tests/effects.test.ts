@@ -240,7 +240,7 @@ describe('effects T22', () => {
     p2.lp = 100; // Sparks (200) ends the duel
     p1.hand.push(handCard(342, Game.Yugi), handCard(343, Game.Yugi)); // Sparks, Hinotama
     expect(activateHandSpell(d, Game.Yugi, 342)).toBe(true);
-    expect(p2.lp).toBe(0);
+    expect(p2.lp).toBe(-100); // core does not clamp LP (duel.cpp:2076)
     // Hinotama must not resolve after the duel is over.
     const lpAfter = p1.lp;
     activateHandSpell(d, Game.Yugi, 343);
