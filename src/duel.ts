@@ -2115,6 +2115,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
           if (summonCue === null) summonCue = { game: g, zone, cardId: id };
           state.log.push(`${gameName(g)} Special Summons ${getCardName(id)} from the Graveyard.`);
         }
+        recomputeTerrain(state); // duel.cpp:2596
         break;
       }
       case OpKind.DiscardEachOtherHand: {
