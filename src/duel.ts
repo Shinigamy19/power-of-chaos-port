@@ -850,7 +850,10 @@ export function destroyMonster(state: DuelState, game: Game, index: number, byBa
   const card = p.field[index];
   p.field.splice(index, 1);
   card.zone = 'grave';
-  p.grave.push(card.id);
+  // T4 batch 6 (duel.cpp:1663-1667): a controlled monster goes to its OWNER's
+  // graveyard, not the controller's.
+  const graveOwner = playerOf(state, card.originalOwner ?? game) ?? p;
+  graveOwner.grave.push(card.id);
   state.log.push(`${gameName(game)}'s ${getCardName(card.id)} is destroyed.`);
   fxPush(state, { kind: 'Destroy', side: fxSide(state, game), zone: index, cardId: card.id });
   // T4b-2 (duel.cpp:1096-1111): al morir en el campo, un monstruo con
