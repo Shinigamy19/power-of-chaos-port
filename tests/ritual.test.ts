@@ -208,6 +208,21 @@ describe('ritual summon path (duel.cpp:2349-2400)', () => {
     expect(p1.field[0].id).toBe(SWORD);
   });
 
+  it('recomputes terrain for the ritual-summoned monster (duel.cpp:3349)', () => {
+    // Yami (334) gives Spellcaster +200/+200. Relinquished (730) is a Spellcaster ritual.
+    const { d, p1 } = ritualDuel({ hand: [BLACK_ILLUSION, RELINQUISHED, LESSER_DRAGON] });
+    p1.fieldZone = {
+      id: 334, owner: Game.Yugi, zone: 'fieldZone', position: 'defense',
+      faceUp: true, summoningSick: false, attacked: false,
+    } as any;
+    d.activeFieldPlayer = Game.Yugi;
+    expect(activateHandSpell(d, Game.Yugi, BLACK_ILLUSION)).toBe(true);
+    const summoned = p1.field[0];
+    expect(summoned.id).toBe(RELINQUISHED);
+    expect(summoned.terrainAtk).toBe(200);
+    expect(summoned.terrainDef).toBe(200);
+  });
+
   it('the bitmask choice selects exactly the offered monsters', () => {
     const { d, p1 } = ritualDuel({ hand: [DANCE, SWORD, LESSER_DRAGON], field: [STEEL_OGRE] });
     // Campo zona 0 (bit 0) + mano índice 2 (bit 7).

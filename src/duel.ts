@@ -3509,6 +3509,7 @@ export function activateHandSpell(
     card.summonedThisTurn = true;
     card.specialSummoned = true; // el brillo de una invocación por efecto
     p.field.push(card);
+    recomputeTerrain(state); // recompute_terrain (duel.cpp:3194)
     fxPush(state, { kind: 'Reborn', side: fxSide(state, game), zone: p.field.length - 1, cardId });
     state.log.push(`${gameName(game)} Special Summons ${getCardName(cardId)} by removing a monster from play.`);
     replayRecord(state, actionLine('activate_spell', cardId, choice));
@@ -3647,6 +3648,7 @@ export function activateHandSpell(
     summoned.specialSummoned = true; // el brillo de una invocación por efecto
     const insertAt = plan.fieldZones.length > 0 ? Math.min(...plan.fieldZones) : p.field.length;
     p.field.splice(insertAt, 0, summoned);
+    recomputeTerrain(state); // recompute_terrain (duel.cpp:3349)
     fxPush(state, { kind: 'Reborn', side: fxSide(state, game), zone: insertAt, cardId: summoned.id });
     state.log.push(`${gameName(game)} Special Summons ${getCardName(ritual.monster)} by Ritual Summon.`);
     replayRecord(state, actionLine('activate_spell', cardId, choice));
@@ -3908,6 +3910,7 @@ function maybeOpenSpellWindow(state: DuelState, spellPlayer: Game, spellId: numb
  * reposo — una ventana a la vez y nunca con el duelo terminado.
  */
 function openNextSelfTrigger(state: DuelState): void {
+  recomputeTerrain(state); // recompute_terrain (duel.cpp:1739)
   if (duelOver(state) || state.window || state.selfTriggers.length === 0) return;
   const trigger = state.selfTriggers[0];
   state.window = { kind: 'self', player: trigger.player, cardId: trigger.cardId, owner: trigger.player };
