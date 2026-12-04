@@ -1661,8 +1661,13 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         break;
       }
       case OpKind.OfferOwnMonsters: {
-        // Costo de un efecto de campo: ofrece los N más débiles (o la máscara
-        // de choice) al cementerio; recuerda su ATK para el op de daño.
+        // Costo de un efecto de campo: ofrece los N mas debiles (o la mascara
+        // de choice) al cementerio; recuerda su ATK para el op de damage.
+        // Parity (duel.cpp:2390-2406 + offer_tribute lambda): el tributo usa
+        // offer_tribute (NO destroy_monster): no encola self-trigger, strip
+        // temp bonuses/field marks, envia al cementerio del dueno original,
+        // y el ATK ofrecido es el IMPRESO (no temp/equip/terrain). sweep_circles
+        // se llama una sola vez al final.
         const p = playerOf(state, owner)!;
         const zones: number[] = [];
         if (choice !== 0) {
@@ -1670,15 +1675,36 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
             if ((choiceCode & (1 << z)) !== 0) zones.push(z);
           }
         } else {
-          const present = [...p.field.keys()].sort((a, b) => atkOf(p.field[a]) - atkOf(p.field[b]));
+          const present = [...p.field.keys()].sort((a, b) => getCardProps(p.field[a].id).atk - getCardProps(p.field[b].id).atk);
           for (let i = 0; i < o.param && i < present.length; i++) zones.push(present[i]);
         }
         lastOfferedAtk = 0;
         for (const z of [...zones].sort((a, b) => b - a)) {
           if (z >= p.field.length) continue;
-          lastOfferedAtk += atkOf(p.field[z]);
-          destroyMonster(state, owner, z);
+          const card = p.field[z];
+          // offer_tribute semantics (duel.cpp offer_tribute lambda):
+          lastOfferedAtk += getCardProps(card.id).atk;
+          // strip temp bonuses + clear field marks
+          card.tempAtk = 0;
+          card.tempDef = 0;
+          card.terrainAtk = 0;
+          card.terrainDef = 0;
+          card.equipAtk = 0;
+          card.equipDef = 0;
+          card.attackLocked = false;
+          card.shadowLocked = false;
+          card.circleLocked = false;
+          card.raceOverride = undefined;
+          card.lockTarget = undefined;
+          // send to original owner's graveyard
+          const graveOwner = playerOf(state, card.originalOwner ?? owner) ?? p;
+          p.field.splice(z, 1);
+          card.zone = 'grave';
+          card.originalOwner = undefined;
+          graveOwner.grave.push(card.id);
+          state.log.push(`${gameName(owner)} offers ${getCardName(card.id)} as Tribute.`);
         }
+        sweepEquips(state);
         break;
       }
       case OpKind.OfferBothSidesOneMonster: {
