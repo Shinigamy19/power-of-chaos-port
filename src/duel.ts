@@ -1716,20 +1716,35 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         // destroyMonster is the existing path: field -> GY + selfTriggers.
         const ownP = playerOf(state, owner)!;
         const oppP = playerOf(state, oppGame)!;
-        let ownZone = 0;
+        let ownZone = -1;
         if (choice !== 0) {
           for (let z = 0; z < ownP.field.length; z++) {
             if ((choiceCode & (1 << z)) !== 0) { ownZone = z; break; }
           }
+        } else {
+          if (ownP.field.length > 0) ownZone = 0;
         }
-        if (ownZone < ownP.field.length) destroyMonster(state, owner, ownZone);
+        if (ownZone >= 0 && ownZone < ownP.field.length) {
+          // offer_tribute semantics (duel.cpp offer_tribute lambda):
+          const card = ownP.field[ownZone];
+          card.tempAtk = 0; card.tempDef = 0; card.terrainAtk = 0; card.terrainDef = 0;
+          card.equipAtk = 0; card.equipDef = 0; card.attackLocked = false;
+          card.shadowLocked = false; card.circleLocked = false;
+          card.raceOverride = undefined; card.lockTarget = undefined;
+          const graveOwner = playerOf(state, card.originalOwner ?? owner) ?? ownP;
+          ownP.field.splice(ownZone, 1);
+          card.zone = 'grave'; card.originalOwner = undefined;
+          graveOwner.grave.push(card.id);
+          state.log.push(`${gameName(owner)} offers ${getCardName(card.id)} as Tribute.`);
+        }
         let oppZone = 0;
         let bestAtk = -1;
         for (let z = 0; z < oppP.field.length; z++) {
-          const a = atkOf(oppP.field[z]);
+          const a = getCardProps(oppP.field[z].id).atk;
           if (a > bestAtk) { bestAtk = a; oppZone = z; }
         }
         if (oppP.field.length > 0) destroyMonster(state, oppGame, oppZone);
+        sweepEquips(state);
         break;
       }
       case OpKind.MillTopDeckCards: {

@@ -67,8 +67,11 @@ describe('card 1059 Comparta el dolor (both sides tribute one)', () => {
 
     expect(activateHandSpell(d, Game.Yugi, 1059, 2)).toBe(true);
     expect(p1.grave).toContain(573);
-    // The witch's OnDestroyedSelf search is queued as a self-trigger window.
-    expect(d.selfTriggers?.some((t) => t.cardId === 573)).toBe(true);
+    // Parity (duel.cpp offer_tribute): the OWN tributed monster does NOT
+    // queue an OnDestroyedSelf self-trigger (only the opponent's destroyed
+    // monster does, via destroy_monster). Witch 573's search does NOT fire
+    // when she is the one offered as tribute.
+    expect(d.selfTriggers?.some((t) => t.cardId === 573) ?? false).toBe(false);
   });
 
   it('refuses when either side has no monster and spends nothing', () => {
