@@ -1641,7 +1641,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
           const limit = (o.param % 1000) * 10;
           let best = -1;
           let bestAtk = -1;
-          for (let i = p.deck.length - 1; i >= 0; i--) {
+          for (let i = 0; i < p.deck.length; i++) {
             const def = lookupCard(p.deck[i]);
             if (!def || def.isSpell || def.isTrap) continue;
             if (def.attribute !== attribute || def.atk > limit) continue;
