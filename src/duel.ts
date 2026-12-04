@@ -1863,6 +1863,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         const card = p.field[zone];
         card.position = card.position === 'attack' ? 'defense' : 'attack';
         state.log.push(`${gameName(oppGame)} changes battle position of ${getCardName(card.id)} to ${card.position}.`);
+        recomputeTerrain(state); // duel.cpp:2755
         break;
       }
       case OpKind.EquipRivalMonster: {
@@ -1961,6 +1962,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         if (idx >= 0 && idx < p.field.length) {
           p.field[idx].tempAtk = (p.field[idx].tempAtk ?? 0) + 500;
           p.field[idx].tempDef = (p.field[idx].tempDef ?? 0) + 500;
+          recomputeTerrain(state); // duel.cpp:2604
         }
         break;
       }
@@ -1972,6 +1974,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         if (idx >= 0 && idx < p.field.length && !p.field[idx].effectUsed) {
           p.field[idx].effectUsed = true;
           p.field[idx].tempAtk = (p.field[idx].tempAtk ?? 0) + atkOf(p.field[idx]);
+          recomputeTerrain(state); // duel.cpp:2608
         }
         break;
       }
