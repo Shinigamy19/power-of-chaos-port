@@ -35,6 +35,8 @@ export const EffectTiming = {
   OnTrapActivation: 'OnTrapActivation',
   /** Trampa normal seteada activada manualmente en la Main Phase del dueño (Call of the Haunted, Jar of Greed). */
   OnMainPhaseTrap: 'OnMainPhaseTrap',
+  /** Ventana de respuesta S23: el no-activador responde con Magic Jammer/Seven Tools antes de que la activación resuelva. REA S23 (duel.cpp:3865). */
+  ResponseWindow: 'ResponseWindow',
 } as const;
 export type EffectTiming = (typeof EffectTiming)[keyof typeof EffectTiming];
 

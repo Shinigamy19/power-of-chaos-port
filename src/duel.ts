@@ -192,12 +192,27 @@ export interface HeldMonster {
 
 /** Ventana de respuesta abierta (T23).`trap` = contra-ventana anidada (Seven Tools). */
 export interface DuelWindow {
-  kind: 'summon' | 'attack' | 'self' | 'spell' | 'trap' | 'flip';
+  kind: 'summon' | 'attack' | 'self' | 'spell' | 'trap' | 'flip' | 'response';
   player: Game;
   cardId: number;
   owner: Game;
   targetId?: number;
   tactical?: boolean;
+  open: boolean;
+}
+
+/** Códigos de error de acción (paridad con core::ActionError, duel.cpp:89-106). */
+export enum ActionError {
+  None = 0,
+  DuelOver = 1,
+  WrongPhase = 2,
+  InvalidTarget = 3,
+  NoEffect = 4,
+  WindowOpen = 5,
+  HandIndexOutOfRange = 6,
+  ZoneFull = 7,
+  NotEnoughLP = 8,
+  InvalidCardType = 9,
 }
 
 export interface DuelState {
@@ -266,9 +281,30 @@ export interface DuelState {
   /** Trampa activada pendiente mientras una contra-ventana (Seven Tools) decide. */
   pendingTrap?: { player: Game; cardId: number; choice: number; effect: CardEffect };
   /**
+   *  /**
+   * Ventana RESPONSE pendiente (REA S23): una activación (hechizo mano / trampa continua / trampa seteada)
+   * espera a que el no-activador responda con Magic Jammer (vs hechizo) o Seven Tools (vs trampa).
+   * Una a la vez, sin chain. Si se declina, la activación prosigue con `response_skip_open_`.
+   */
+  responsePending?: {
+    active: boolean;
+    source: 'handSpell' | 'continuousTrap' | 'setTrap';
+    activator: Game;
+    handIndex: number;
+    choice: number;
+    zone: number;
+    pendingId: number;
+    pendingIsSpell: boolean;
+    hasSavedWindow: boolean;
+    savedWindow?: DuelWindow;
+  };
+  /** Guarda exactamente UNA response window por activación (REA: response_skip_open_). */
+  responseSkipOpen?: boolean;
+
+ /**
    * T31: sink aditivo de eventos FX. Campo opcional para no romper el
    * contrato de DuelState: se inicializa perezosamente en fxPush. El UI lo
-   * drena por Ã­ndice (fxConsumed) y alimenta FxSystem.enqueue.
+   * drena por índice (fxConsumed) y alimenta FxSystem.enqueue.
    */
   fxEvents?: FxEvent[];
   /**
@@ -3927,7 +3963,7 @@ function maybeOpenSummonWindow(state: DuelState, summonedPlayer: Game, summoned:
     if (!fx || fx.timing !== EffectTiming.OnSummon) continue;
     const trapHoleLike = fx.ops.length > 0 && fx.ops[0].kind === OpKind.DestroySummonedMonster;
     if (trapHoleLike && (summoned.specialSummoned || getCardProps(summoned.id).atk < 1000)) continue;
-    state.window = { kind: 'summon', player: summonedPlayer, cardId: summoned.id, owner };
+    state.window = { kind: 'summon', player: summonedPlayer, cardId: summoned.id, owner, open: true };
     state.log.push(`Response window opens: ${gameName(owner)} may respond to the summon of ${getCardName(summoned.id)}.`);
     return;
   }
@@ -3996,7 +4032,7 @@ function maybeOpenSpellWindow(state: DuelState, spellPlayer: Game, spellId: numb
   const response = counterForSpell(state, owner, spellId);
   if (response === null) return;
   state.pendingSpell = { player: spellPlayer, cardId: spellId, choice };
-  state.window = { kind: 'spell', player: spellPlayer, cardId: spellId, owner, tactical: response.tactical };
+  state.window = { kind: 'spell', player: spellPlayer, cardId: spellId, owner, tactical: response.tactical, open: true };
   state.log.push(`Response window opens: ${gameName(owner)} may ${response.tactical ? 'respond to' : 'counter'} ${getCardName(spellId)} with ${getCardName(response.id)}.`);
 }
 
@@ -4008,7 +4044,7 @@ function openNextSelfTrigger(state: DuelState): void {
   recomputeTerrain(state); // recompute_terrain (duel.cpp:1739)
   if (duelOver(state) || state.window || state.selfTriggers.length === 0) return;
   const trigger = state.selfTriggers[0];
-  state.window = { kind: 'self', player: trigger.player, cardId: trigger.cardId, owner: trigger.player };
+  state.window = { kind: 'self', player: trigger.player, cardId: trigger.cardId, owner: trigger.player, open: true };
   state.log.push(`Response window opens: ${gameName(trigger.player)} may activate the effect of ${getCardName(trigger.cardId)}.`);
 }
 
@@ -4036,6 +4072,206 @@ export function pendingTriggers(state: DuelState): number[] {
 export function triggerWindow(state: DuelState): DuelState['window'] {
   return state.window;
 }
+
+/**
+ * RESPONSE WINDOW (REA S23, duel.cpp:3865-4227): el no-activador puede
+ * responder con Magic Jammer (vs hechizo pendiente) o Seven Tools (vs trampa
+ * pendiente) antes de que la activación resuelva. Una a la vez, sin chain.
+ * Returns true si se abrió la ventana, false si no hay counter válido.
+ */
+export function openResponseWindow(
+  state: DuelState,
+  source: 'handSpell' | 'continuousTrap' | 'setTrap',
+  activator: Game,
+  handIndex: number = 0,
+  choice: number = 0,
+  zone: number = -1,
+  pendingId: number,
+  pendingIsSpell: boolean
+): boolean {
+  if (duelOver(state)) return false;
+  if (state.window?.kind === 'response' && state.window.open) return false;
+  if (state.responseSkipOpen) {
+    state.responseSkipOpen = false;
+    return false;
+  }
+
+  const responder = otherGame(state, activator);
+  const other = playerOf(state, responder);
+  if (!other) return false;
+
+  const wanted = pendingIsSpell ? 1029 : 1030;
+  let holds = false;
+  for (const slot of other.st) {
+    if (slot.id === (pendingIsSpell ? 1029 : 1030) && !slot.faceUp && !slot.setThisTurn) {
+      holds = true;
+      break;
+    }
+  }
+  if (!holds) return false;
+  const counterFx = effectTable.find(pendingIsSpell ? 1029 : 1030);
+  if (!counterFx || counterFx.timing !== EffectTiming.ResponseWindow) return false;
+
+  if (pendingIsSpell) {
+    if (pendingId === 1039) return false;
+  } else {
+    if (other.lp <= 1000) return false;
+  }
+
+  const hasSavedWindow = !!state.window && state.window.open;
+  const savedWindow = hasSavedWindow ? state.window : undefined;
+
+  state.responsePending = {
+    active: true,
+    source,
+    activator,
+    handIndex,
+    choice,
+    zone,
+    pendingId,
+    pendingIsSpell,
+    hasSavedWindow,
+    savedWindow,
+  };
+  state.responseSkipOpen = false;
+
+  state.window = {
+    kind: 'response',
+    player: responder,
+    cardId: 0,
+    owner: responder,
+    open: true,
+  };
+  state.log.push("Response window opens: " + gameName(responder) + " may respond with " + (pendingIsSpell ? "Magic Jammer" : "Seven Tools") + ".");
+  return true;
+}
+
+export function pendingResponseCards(state: DuelState): number[] {
+  const w = state.window;
+  if (!w || w.kind !== 'response' || !w.open || !state.responsePending?.active) return [];
+  const rp = state.responsePending!;
+  const wanted = rp.pendingIsSpell ? 1029 : 1030;
+  const zones: number[] = [];
+  const p = playerOf(state, w.owner);
+  if (!p) return [];
+  for (let i = 0; i < p.st.length; i++) {
+    const slot = p.st[i];
+    if (slot.id === (rp.pendingIsSpell ? 1029 : 1030) && !slot.faceUp && !slot.setThisTurn) {
+      zones.push(i);
+    }
+  }
+  return zones;
+}
+
+export function resumePendingActivation(state: DuelState): ActionError {
+  if (duelOver(state) || !state.responsePending?.active) return ActionError.NoEffect;
+  const rp = state.responsePending!;
+  state.responsePending.active = false;
+  state.responseSkipOpen = true;
+
+  let error = ActionError.None;
+  if (rp.source === 'handSpell') {
+    error = activateHandSpell(state, rp.activator, rp.pendingId, rp.choice) ? ActionError.None : ActionError.NoEffect;
+  } else if (rp.source === 'continuousTrap') {
+    error = activateContinuousTrap(state, rp.activator, rp.zone) ? ActionError.None : ActionError.NoEffect;
+  } else if (rp.source === 'setTrap') {
+    if (rp.hasSavedWindow && rp.savedWindow) {
+      state.window = rp.savedWindow;
+    }
+    error = activateSetTrap(state, rp.activator, rp.zone, rp.choice) ? ActionError.None : ActionError.NoEffect;
+  }
+  state.responsePending.active = false;
+  return error;
+}
+
+export function activateResponse(
+  state: DuelState,
+  responder: Game,
+  counterZone: number,
+  discardIndex: number = -1
+): ActionError {
+  if (duelOver(state)) return ActionError.DuelOver;
+  if (!state.window || state.window.kind !== 'response' || !state.window.open) {
+    return ActionError.WrongPhase;
+  }
+  const rp = state.responsePending;
+  if (!rp?.active) return ActionError.NoEffect;
+
+  const p = playerOf(state, responder);
+  if (!p || counterZone < 0 || counterZone >= p.st.length) return ActionError.InvalidTarget;
+  const counterSlot = p.st[counterZone];
+  if (!counterSlot) return ActionError.InvalidTarget;
+
+  const counterId = counterSlot.id;
+  const vsSpell = rp.pendingIsSpell;
+  const wanted = vsSpell ? 1029 : 1030;
+  const counterFx = effectTable.find(counterId);
+  if (counterId !== wanted || counterSlot.faceUp || counterSlot.setThisTurn ||
+      !counterFx || counterFx.timing !== EffectTiming.ResponseWindow) {
+    return ActionError.NoEffect;
+  }
+
+  if (vsSpell) {
+    if (p.hand.length === 0 || rp.pendingId === 1039) return ActionError.NoEffect;
+  } else if (p.lp <= 1000) {
+    return ActionError.NoEffect;
+  }
+
+  const pending = { ...rp };
+  state.responsePending = { active: false, source: 'handSpell', activator: pending.activator, handIndex: 0, choice: 0, zone: -1, pendingId: 0, pendingIsSpell: false, hasSavedWindow: false, savedWindow: undefined };
+  state.window = { kind: 'response', player: pending.activator, cardId: 0, owner: pending.activator, open: true };
+
+  if (vsSpell) {
+    let discardIdx = discardIndex;
+    if (discardIdx < -1 || (discardIdx >= 0 && discardIdx >= p.hand.length)) {
+      return ActionError.HandIndexOutOfRange;
+    }
+    if (discardIdx < 0) discardIdx = Math.floor(Math.random() * p.hand.length);
+    const discard = p.hand.splice(discardIdx, 1)[0];
+    discard.zone = 'grave';
+    p.grave.push(discard.id);
+    state.log.push(gameName(responder) + " discards " + getCardName(discard.id) + " for Magic Jammer.");
+    thornDiscard(state, responder, 1);
+  } else {
+    const sevenToolsFx = effectTable.find(1030);
+    if (sevenToolsFx) resolveEffect(state, responder, sevenToolsFx, 0);
+  }
+
+  const counter = p.st.splice(counterZone, 1)[0];
+  counter.zone = 'grave';
+  p.grave.push(counter.id);
+
+  if (rp.zone >= 0) {
+    const act = playerOf(state, rp.activator)!;
+    if (rp.zone < act.st.length) {
+      const negated = act.st.splice(rp.zone, 1)[0];
+      negated.zone = 'grave';
+      act.grave.push(negated.id);
+    }
+    state.log.push(gameName(rp.activator) + " activates " + getCardName(rp.pendingId) + " (negated).");
+  } else {
+    const act = playerOf(state, rp.activator)!;
+    if (rp.handIndex < act.hand.length) {
+      const negated = act.hand.splice(rp.handIndex, 1)[0];
+      negated.zone = 'grave';
+      act.grave.push(negated.id);
+    }
+    state.log.push(gameName(rp.activator) + " activates " + getCardName(rp.pendingId) + " (negated).");
+  }
+
+  state.log.push(gameName(responder) + " activates " + getCardName(counter.id) + " (response).");
+
+  if (rp.hasSavedWindow && rp.savedWindow) {
+    state.window = rp.savedWindow;
+  } else {
+    openNextSelfTrigger(state);
+  }
+  state.responsePending = undefined;
+  return ActionError.None;
+}
+
+
+
 
 /**
  * resume_pending_attack (duel.cpp:3023-3042): el ataque declarado se
@@ -4165,7 +4401,7 @@ export function activateSetTrap(state: DuelState, game: Game, cardId: number, ch
   if (cardId !== 1030 && sevenTools && rivalP.lp > 1000 && w.kind !== 'trap') {
     state.pendingTrap = { player: game, cardId, choice, effect: fx };
     (state.windowStack ??= []).push({ ...w });
-    state.window = { kind: 'trap', player: game, cardId, owner: rival };
+    state.window = { kind: 'trap', player: game, cardId, owner: rival, open: true };
     state.log.push(`Response window opens: ${gameName(rival)} may counter ${getCardName(cardId)} with Seven Tools.`);
     return true;
   }
@@ -4437,7 +4673,7 @@ export function attack(state: DuelState, attackerId: number, targetId?: number):
     const fx = effectTable.find(card.id);
     if (fx && fx.timing === EffectTiming.OnAttackDeclared) {
       state.pendingAttackCancelled = false; // reset defensivo (duel.cpp:3315)
-      state.window = { kind: 'attack', player: state.turnPlayer, cardId: attackerId, owner: opp.game, targetId };
+      state.window = { kind: 'attack', player: state.turnPlayer, cardId: attackerId, owner: opp.game, targetId, open: true };
       state.log.push(`Response window opens: ${gameName(opp.game)} may respond to the attack of ${getCardName(attackerId)}.`);
       return true;
     }
@@ -4560,7 +4796,7 @@ function resolveAttackDamage(
         }
         if (!skipFlip && needsChoice && targetId !== undefined) {
           state.pendingFlip = { attackerPlayer, attackerId, targetId, attackerAtk: declaredAtk };
-          state.window = { kind: 'flip', player: opp.game, cardId: target.id, owner: opp.game, targetId };
+          state.window = { kind: 'flip', player: opp.game, cardId: target.id, owner: opp.game, targetId, open: true };
           state.log.push(`Flip window opens: ${gameName(opp.game)} may choose the target of ${getCardName(target.id)}.`);
           return; // la batalla continÃºa en choose_flip_target
         }
