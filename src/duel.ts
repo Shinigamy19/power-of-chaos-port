@@ -969,7 +969,7 @@ function lowestFaceUpIndex(p: Player): number {
   let bestAtk = 0;
   for (let z = 0; z < p.field.length; z++) {
     if (!p.field[z].faceUp) continue;
-    const atk = atkOf(p.field[z]);
+    const atk = getCardProps(p.field[z].id).atk;
     if (best < 0 || atk < bestAtk) { bestAtk = atk; best = z; }
   }
   return best;
