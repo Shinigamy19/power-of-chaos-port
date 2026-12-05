@@ -1306,7 +1306,10 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
           summoningSick: false, attacked: false, specialSummoned: true,
           summonedThisTurn: true,
         });
+        const token = p.field[p.field.length - 1];
         if (summonCue === null) summonCue = { game: owner, zone, cardId: 1922 };
+        maybeOpenSummonWindow(state, owner, token);
+        recomputeTerrain(state); // duel.cpp:2098
         break;
       }
       case OpKind.SpecialSummonFromGraveyard: {
