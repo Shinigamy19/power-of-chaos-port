@@ -2350,9 +2350,15 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         // pierden LP igual a su ATK leído al resolver. Campo propio vacío:
         // no-op limpio (nada muere y no hay burn).
         const p = playerOf(state, owner)!;
-        const best = strongestIndex(p);
+        // Core (duel.cpp:2949-2972): strongest by PRINTED ATK, burn = printed ATK.
+        let best = -1;
+        let bestAtk = -1;
+        for (let z = 0; z < p.field.length; z++) {
+          const atk = getCardProps(p.field[z].id).atk;
+          if (atk > bestAtk) { bestAtk = atk; best = z; }
+        }
         if (best < 0) break;
-        const atk = atkOf(p.field[best]);
+        const atk = bestAtk;
         destroyMonster(state, owner, best);
         p.lp -= atk;
         checkLifePoints(state, owner); // duel.cpp:2120-2121: dueño primero
