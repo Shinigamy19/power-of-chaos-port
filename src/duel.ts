@@ -1544,7 +1544,18 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
           const z = choiceCode;
           if (z >= 0 && z < oppP.field.length) best = z;
         } else {
-          best = strongestIndex(oppP);
+          let bestAtk = -1;
+          for (let z = 0; z < oppP.field.length; z++) {
+            const card = oppP.field[z];
+            // Core (duel.cpp:2198-2218): param != 0 filters face-up + race match.
+            if (o.param !== 0) {
+              if (!card.faceUp) continue;
+              const race = raceOf(card);
+              if (race !== o.param) continue;
+            }
+            const atk = getCardProps(card.id).atk;
+            if (atk > bestAtk) { bestAtk = atk; best = z; }
+          }
         }
         const zone = freeZone(ownP);
         if (best < 0 || zone < 0) break;
@@ -1570,7 +1581,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         for (let z = 0; z < oppP.field.length; z++) {
           const card = oppP.field[z];
           if (!card.faceUp || z === skipZone) continue;
-          const atk = atkOf(card);
+          const atk = getCardProps(card.id).atk;
           if (atk > bestAtk) { bestAtk = atk; best = z; }
         }
         if (best < 0 || freeZone(ownP) < 0) break;

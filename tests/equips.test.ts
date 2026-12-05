@@ -453,10 +453,12 @@ describe('equip cards T24', () => {
     p1.hand.push(handCard(300, Game.Yugi));
     expect(activateHandSpell(d, Game.Yugi, 300)).toBe(true);
     expect(atkOf(p1.field[0])).toBe(1000);
-    // Turno de Kaiba: Change of Heart toma el más fuerte (empate → zona 0).
+    // Turno de Kaiba: Change of Heart toma el más fuerte por ATK impreso.
+    // (Parity: core usa printed ATK, no efectivo. Armaill 700 < Sangan 1000,
+    // así que elegimos explícitamente la zona 0 para probar el rebind del equip.)
     d.turnPlayer = Game.Kaiba;
     p2.hand.push(handCard(1027, Game.Kaiba));
-    expect(activateHandSpell(d, Game.Kaiba, 1027)).toBe(true);
+    expect(activateHandSpell(d, Game.Kaiba, 1027, 1)).toBe(true);
     const moved = p2.field.find((c) => c.id === 171);
     expect(moved).toBeDefined();
     expect(atkOf(moved!)).toBe(1000); // el equip siguió al monstruo: ni doble ni perdido
