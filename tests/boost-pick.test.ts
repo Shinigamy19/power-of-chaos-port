@@ -9,7 +9,7 @@ describe('boost trap target picker (Android PickPresenter.BOOST_IDS)', () => {
   it('the engine decodes choice = 1 + own zone for boosts', () => {
     const src = duel();
     expect(src).toMatch(/firstKind === OpKind\.BoostOwnMonsterAtk \|\| firstKind === OpKind\.BoostOwnMonsterDef/);
-    expect(src).toMatch(/const zone = choice !== 0 \? choiceCode : strongestIndex\(p\)/);
+    expect(src).toMatch(/const zone = choice !== 0 \? choiceCode : \(\(\) =>/);
   });
 
   it('clicking a boost trap in the window opens the target picker', () => {

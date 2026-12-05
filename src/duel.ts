@@ -2214,7 +2214,15 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         // +param ATK/DEF hasta el fin del turno; choice = 1 + zona propia,
         // 0 = el más fuerte.
         const p = playerOf(state, owner)!;
-        const zone = choice !== 0 ? choiceCode : strongestIndex(p);
+        const zone = choice !== 0 ? choiceCode : (() => {
+          // Core (duel.cpp:2814-2829): strongest by PRINTED ATK.
+          let best = -1; let bestAtk = -1;
+          for (let z = 0; z < p.field.length; z++) {
+            const atk = getCardProps(p.field[z].id).atk;
+            if (atk > bestAtk) { bestAtk = atk; best = z; }
+          }
+          return best;
+        })();
         if (zone < 0 || zone >= p.field.length) break;
         if (o.kind === OpKind.BoostOwnMonsterAtk) p.field[zone].tempAtk = (p.field[zone].tempAtk ?? 0) + o.param;
         else p.field[zone].tempDef = (p.field[zone].tempDef ?? 0) + o.param;
