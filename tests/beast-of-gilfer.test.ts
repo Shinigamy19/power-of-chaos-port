@@ -75,19 +75,19 @@ describe('Beast of Gilfer 1242 (documented approximation)', () => {
 
   it('becomes a held equip on the strongest face-up monster of either side, with no stat copy', () => {
     const { d, p1, p2 } = scenario();
-    const hostAtk = atkOf(p2.field[0]); // rival 2000 > own 1500: auto-pick, no chooser
+    const hostAtk = atkOf(p1.field[0]); // printed ATK tie (both 1000 default) → own field first (parity)
     expect(activateHandSpell(d, Game.Yugi, GILFER, 0)).toBe(true);
     expect(p1.hand.some((c) => c.id === GILFER)).toBe(false);
     expect(p1.grave).not.toContain(GILFER); // held, not in the graveyard
     expect(d.held).toHaveLength(1);
     expect(d.held[0].card.id).toBe(GILFER);
-    expect(d.held[0].source).toBe(p2.field[0]);
+    expect(d.held[0].source).toBe(p1.field[0]);
     expect(d.held[0].owner).toBe(Game.Yugi);
-    expect(heldMonster(d, p2.field[0])?.id).toBe(GILFER);
-    expect(heldMonster(d, p1.field[0])).toBeNull();
-    expect(p2.field[0].zone).toBe('field'); // the host is untouched
-    expect(atkOf(p2.field[0])).toBe(hostAtk); // NO stat copy
-    expect(p2.field[0].equipAtk ?? 0).toBe(0);
+    expect(heldMonster(d, p1.field[0])?.id).toBe(GILFER);
+    expect(heldMonster(d, p2.field[0])).toBeNull();
+    expect(p1.field[0].zone).toBe('field'); // the host is untouched
+    expect(atkOf(p1.field[0])).toBe(hostAtk); // NO stat copy
+    expect(p1.field[0].equipAtk ?? 0).toBe(0);
     expect(p1.st).toHaveLength(0); // approximation: the free S/T zone is not occupied
   });
 

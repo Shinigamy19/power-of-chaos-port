@@ -1941,7 +1941,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
           if (!pl) continue;
           for (const c of pl.field) {
             if (!c.faceUp) continue;
-            const atk = atkOf(c);
+            const atk = getCardProps(c.id).atk;
             if (best < 0 || atk > best) { best = atk; host = c; }
           }
         }
