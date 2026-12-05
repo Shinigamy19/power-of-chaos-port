@@ -173,4 +173,25 @@ describe('counter-magic response windows (REA ground truth)', () => {
     expect(p2.field.length).toBe(0); // Raigeki resolvió: destruyó el monstruo
     expect(p2.st.length).toBe(1); // Jammer sigue seteado
   });
+
+  it('AI responds to a spell with Magic Jammer when window opens (D13 dispatcher)', () => {
+    const d = newDuel(Game.Yugi, Game.Kaiba);
+    d.phase = 'Main1';
+    d.openingTurn = false;
+    setAiLevelProvider(() => 5);
+    setAiHumanSeat(Game.Yugi);
+    const p1 = d.players.get(Game.Yugi)!;
+    const p2 = d.players.get(Game.Kaiba)!; // AI responder
+    p1.hand = [hand(336, Game.Yugi)]; // Raigeki
+    p2.field = [field(61, Game.Kaiba)];
+    p2.st = [setST(1029, Game.Kaiba)]; // Magic Jammer
+    p2.hand = [hand(50, Game.Kaiba)]; // discard fodder
+    activateHandSpell(d, Game.Yugi, 336);
+    expect(d.window?.kind).toBe('spell');
+    expect(d.window?.owner).toBe(Game.Kaiba);
+    applyAIAction(d, Game.Kaiba);
+    expect(d.window).toBeUndefined();
+    expect(p2.field.length).toBe(1); // negated
+    expect(p2.grave).toContain(1029);
+  });
 });
