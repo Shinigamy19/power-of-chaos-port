@@ -1443,7 +1443,14 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
           side = t.game;
           if (t.zone >= 0 && t.zone < p.field.length) best = t.zone;
         } else {
-          best = strongestIndex(playerOf(state, oppGame)!);
+          // Core (duel.cpp:2021-2042): strongest by PRINTED ATK, ties to lowest zone.
+          const oppP = playerOf(state, oppGame)!;
+          let bestAtk = -1;
+          for (let z = 0; z < oppP.field.length; z++) {
+            const atk = getCardProps(oppP.field[z].id).atk;
+            if (atk > bestAtk) { bestAtk = atk; best = z; }
+          }
+          if (oppP.field.length === 0) best = -1;
         }
         if (best >= 0) destroyMonster(state, side, best);
         break;
