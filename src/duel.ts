@@ -2031,7 +2031,12 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
           (state.notices ??= []).push(coinNotice(tosses, -1));
           if (heads >= 2) {
             const oppP = playerOf(state, oppGame)!;
-            const best = strongestIndex(oppP);
+            // Core (duel.cpp:1842-1857): strongest by PRINTED ATK.
+            let best = -1; let bestAtk = -1;
+            for (let z = 0; z < oppP.field.length; z++) {
+              const atk = getCardProps(oppP.field[z].id).atk;
+              if (atk > bestAtk) { bestAtk = atk; best = z; }
+            }
             if (best >= 0) destroyMonster(state, oppGame, best);
           }
           break;
