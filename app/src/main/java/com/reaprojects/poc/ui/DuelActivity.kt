@@ -2966,7 +2966,57 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         }
     }
 
+    /** A coin toss is playing: later states wait so the whole animation (and its message) comes first. */
+    private var coinHold = false
+    private var coinCarrier: DuelState? = null
+    private val heldStates = ArrayDeque<DuelState>()
+
+    /** True when [state] was parked behind a coin toss; the toss starts from the board as it still is. */
+    private fun holdForCoin(state: DuelState): Boolean {
+        if (coinHold) {
+            heldStates.addLast(state)
+            return true
+        }
+        val before = this.state ?: return false
+        if (state === coinCarrier) return false
+        val coins = com.reaprojects.poc.audio.StateDiffDetector.detect(before, state)
+            .filterIsInstance<com.reaprojects.poc.audio.PocEvent.CardActivated>().filter { it.kind == "coin" }
+        if (coins.isEmpty()) return false
+        coinHold = true
+        coinCarrier = state
+        heldStates.addFirst(state)
+        startCoinToss(coins, before)
+        return true
+    }
+
+    /** The tosses of one batch (Time Wizard, Goddess of Whim, Barrel Dragon): one animation, one message, then the rest. */
+    private fun startCoinToss(coins: List<com.reaprojects.poc.audio.PocEvent.CardActivated>, before: DuelState) {
+        val toss = coins[0]
+        val hasCall = toss.cardId != CoinPresenter.BARREL_DRAGON
+        val text = CoinPresenter.message(coins.map { it.zone }, hasCall = hasCall)
+        val faces = coins.map { (it.zone and 1) == 0 } // result 0 = Heads
+        // zone bit 1 = the call was right; Barrel Dragon has no call and its good outcome is Heads.
+        val calledHeads = if (!hasCall) true else if ((toss.zone and 2) != 0) faces[0] else !faces[0]
+        // The coin starts on the card that tossed it (first monster of that side with that id).
+        val col = before.mon.getOrNull(toss.side)?.indexOfFirst { it?.id == toss.cardId } ?: -1
+        val slot = DuelFrame.zoneRect(toss.side, col.coerceAtLeast(0), monsterRow = true)
+        coinFx.onToss(((slot.left + slot.right) / 2f).toInt(), ((slot.top + slot.bottom) / 2f).toInt(), faces, calledHeads)
+        mainHandler.removeCallbacks(coinFxTick)
+        mainHandler.post(coinFxTick)
+        // The exe plays the toss sound when the coin leaves the card; the message waits for the landing.
+        mainHandler.postDelayed({ audioDirector.playCue("internal/coin.wav") }, CoinFxModel.SOUND_TICK * CoinFxModel.TICK_MS)
+        mainHandler.postDelayed({
+            originalDialog.showMessage(text) { releaseHeldStates() }
+        }, CoinFxModel.durationMs(faces.size))
+    }
+
+    private fun releaseHeldStates() {
+        coinHold = false
+        while (!coinHold && heldStates.isNotEmpty()) onState(heldStates.removeFirst())
+    }
+
     override fun onState(state: DuelState) {
+        if (holdForCoin(state)) return
         if (networkMode) {
             Log.i(
                 LAN_TAG,
@@ -3945,28 +3995,6 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         // traps, flip effects and GY self-triggers come from the native
         // activation log (CardActivated); hand spells keep the inferred
         // SpellActivated too. One flash per snapshot either way.
-        // The coin tosses of one batch (Time Wizard, Goddess of Whim, Barrel Dragon): one message.
-        val coins = events.filterIsInstance<com.reaprojects.poc.audio.PocEvent.CardActivated>()
-            .filter { it.kind == "coin" }
-        if (coins.isNotEmpty()) {
-            val toss = coins[0]
-            val hasCall = toss.cardId != CoinPresenter.BARREL_DRAGON
-            val text = CoinPresenter.message(coins.map { it.zone }, hasCall = hasCall)
-            val faces = coins.map { (it.zone and 1) == 0 } // result 0 = Heads
-            // zone bit 1 = the call was right; Barrel Dragon has no call and its good outcome is Heads.
-            val calledHeads = if (!hasCall) true else if ((toss.zone and 2) != 0) faces[0] else !faces[0]
-            // The coin starts on the card that tossed it (first monster of that side with that id).
-            val col = state?.mon?.getOrNull(toss.side)?.indexOfFirst { it?.id == toss.cardId } ?: -1
-            val slot = DuelFrame.zoneRect(toss.side, col.coerceAtLeast(0), monsterRow = true)
-            mainHandler.post {
-                coinFx.onToss(((slot.left + slot.right) / 2f).toInt(), ((slot.top + slot.bottom) / 2f).toInt(), faces, calledHeads)
-                mainHandler.removeCallbacks(coinFxTick)
-                mainHandler.post(coinFxTick)
-                // The exe plays the toss sound when the coin leaves the card; the message waits for the landing.
-                mainHandler.postDelayed({ audioDirector.playCue("internal/coin.wav") }, CoinFxModel.SOUND_TICK * CoinFxModel.TICK_MS)
-                mainHandler.postDelayed({ originalDialog.showMessage(text) {} }, CoinFxModel.durationMs(faces.size))
-            }
-        }
         // Dice roll: the core logs the result in the activation's zone (1..6),
         // the same payload the web port passes as the Dice fx `amount`.
         val diceRolls = events.filterIsInstance<com.reaprojects.poc.audio.PocEvent.CardActivated>()
