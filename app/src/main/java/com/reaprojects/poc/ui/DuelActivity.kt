@@ -821,16 +821,11 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         // lp_water.bmp. NOTHING here is aspect-locked: the canisters and the
         // orb ring are painted INTO detail.bmp, which the L38 full-bleed
         // transform STRETCHES, so the runtime art must stretch with them.
-        lpOpp = LifeDigitsView(this)
-        frameContainer.addView(
-            lpOpp,
-            frameLayoutParams(DuelFrame.LifeFrame.digitsRect(DuelFrame.LifeFrame.DIGITS_TOP_OPP)),
-        )
-        lpMe = LifeDigitsView(this)
-        frameContainer.addView(
-            lpMe,
-            frameLayoutParams(DuelFrame.LifeFrame.digitsRect(DuelFrame.LifeFrame.DIGITS_TOP_ME)),
-        )
+        val digitLayout = DuelFrame.LifeFrame.digitLayout(intent.getStringExtra(EXTRA_GAME) ?: "yugi")
+        lpOpp = LifeDigitsView(this).also { it.layout = digitLayout }
+        frameContainer.addView(lpOpp, frameLayoutParams(DuelFrame.LifeFrame.digitsRect(digitLayout.topOpp, digitLayout)))
+        lpMe = LifeDigitsView(this).also { it.layout = digitLayout }
+        frameContainer.addView(lpMe, frameLayoutParams(DuelFrame.LifeFrame.digitsRect(digitLayout.topMe, digitLayout)))
         orbOpp = LifeOrbView(this)
         frameContainer.addView(orbOpp, frameLayoutParams(DuelFrame.LifeFrame.CRYSTAL_OPP))
         orbMe = LifeOrbView(this)

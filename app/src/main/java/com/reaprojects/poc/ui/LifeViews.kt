@@ -87,6 +87,9 @@ class LifeDigitsView(context: Context) : View(context) {
 
     private var strip: Bitmap? = null
 
+    /** The game's digit placement (right edge, cell size); Yugi's until told otherwise. */
+    var layout: DuelFrame.LifeFrame.DigitLayout = DuelFrame.LifeFrame.YUGI_DIGITS
+
     private val paint = Paint().apply {
         isFilterBitmap = false
         isAntiAlias = false
@@ -106,7 +109,7 @@ class LifeDigitsView(context: Context) : View(context) {
         val cellW = art.width / GLYPH_COUNT
         if (cellW <= 0) return
         val originX = left.toFloat()
-        for (digit in DuelFrame.LifeFrame.digits(lp, top.toFloat())) {
+        for (digit in DuelFrame.LifeFrame.digits(lp, top.toFloat(), layout)) {
             src.set(digit.value * cellW, 0, digit.value * cellW + cellW, art.height)
             dst.set(
                 digit.rect.left - originX, 0f,

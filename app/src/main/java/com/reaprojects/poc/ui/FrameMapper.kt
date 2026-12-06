@@ -237,6 +237,23 @@ object DuelFrame {
         /** The five canisters start here: DIGITS_RIGHT - 5 * DIGIT_WIDTH. */
         const val DIGITS_LEFT = DIGITS_RIGHT - 5 * DIGIT_WIDTH
 
+        /**
+         * Where a game puts its `lp_123` strip: each pack's `lifepoint.txt` gives the right edge X and the
+         * top Y of the 2P/1P rows, and the strip's own cell size (strip width / 10) is the glyph size.
+         */
+        data class DigitLayout(val right: Float, val topOpp: Float, val topMe: Float, val cellW: Float, val cellH: Float) {
+            val left: Float get() = right - 5 * cellW
+        }
+
+        val YUGI_DIGITS = DigitLayout(DIGITS_RIGHT, DIGITS_TOP_OPP, DIGITS_TOP_ME, DIGIT_WIDTH, DIGIT_HEIGHT)
+
+        /** lifepoint.txt of kaiba (143,23,561; 190x16 strip) and joey (186,1,528; 260x34 strip). */
+        fun digitLayout(game: String): DigitLayout = when (game) {
+            "kaiba" -> DigitLayout(143f, 23f, 561f, 19f, 16f)
+            "joey" -> DigitLayout(186f, 1f, 528f, 26f, 34f)
+            else -> YUGI_DIGITS
+        }
+
         /** One digit of a life total: which glyph, and the canister it fills. */
         data class Digit(val value: Int, val index: Int, val rect: FrameRect)
 
@@ -245,7 +262,7 @@ object DuelFrame {
          * LP 7100 -> canister 0 empty, then 7, 1, 0, 0. Values outside
          * 0..99999 are clamped, and 0 still occupies the last canister.
          */
-        fun digits(lp: Int, top: Float): List<Digit> {
+        fun digits(lp: Int, top: Float, layout: DigitLayout = YUGI_DIGITS): List<Digit> {
             val clamped = lp.coerceIn(0, 99999)
             val text = clamped.toString()
             val first = 5 - text.length
@@ -254,19 +271,19 @@ object DuelFrame {
                 Digit(
                     value = ch - '0',
                     index = slot,
-                    rect = canisterRect(slot, top),
+                    rect = canisterRect(slot, top, layout),
                 )
             }
         }
 
         /** The whole five-canister digit strip for one side. */
-        fun digitsRect(top: Float): FrameRect =
-            FrameRect(DIGITS_LEFT, top, DIGITS_RIGHT, top + DIGIT_HEIGHT)
+        fun digitsRect(top: Float, layout: DigitLayout = YUGI_DIGITS): FrameRect =
+            FrameRect(layout.left, top, layout.right, top + layout.cellH)
 
         /** Rect of canister [index]'s digit slot (0 = leftmost). */
-        fun canisterRect(index: Int, top: Float): FrameRect {
-            val left = DIGITS_LEFT + DIGIT_WIDTH * index
-            return FrameRect(left, top, left + DIGIT_WIDTH, top + DIGIT_HEIGHT)
+        fun canisterRect(index: Int, top: Float, layout: DigitLayout = YUGI_DIGITS): FrameRect {
+            val left = layout.left + layout.cellW * index
+            return FrameRect(left, top, left + layout.cellW, top + layout.cellH)
         }
 
         /** Liquid level 0..1 for [lp]; negative life reads as an empty gauge. */
