@@ -143,7 +143,15 @@ export interface CardInstance {
    * el portador "ausente" se detecta por zone !== 'field'.
    */
   boundHost?: CardInstance;
-}
+
+
+  /**
+   * D11: param del equip-from-trap (EquipFromTrap op.param):
+   * 0=657 permanent, 1=1060 standby counter, 2=1550 race rewrite, 3=1313 no stat,
+   * 4=1540 Gradius only, 5=71 force 0/2000, 6=1242 GY equip.
+   * Usado por recomputeEquips para aplicar el efecto correcto.
+   */
+  equipParam?: number;}
 
 export interface Player {
   game: Game;
@@ -748,11 +756,11 @@ export function setMonster(state: DuelState, game: Game, cardId: number, tribute
   return true;
 }
 
-function getCardProps(id: number): { atk: number; def: number; level: number } {
-  // Stats reales del catÃ¡logo generado (bin#/card_*.bin vÃ­a src/content.ts).
+function getCardProps(id: number): { atk: number; def: number; level: number; attribute: number } {
+  // Stats reales del catálogo generado (bin#/card_*.bin vía src/content.ts).
   const card = lookupCard(id);
-  if (card) return { atk: card.atk, def: card.def, level: card.level };
-  return { atk: 1000, def: 1000, level: 4 };
+  if (card) return { atk: card.atk, def: card.def, level: card.level, attribute: card.attribute ?? 0 };
+  return { atk: 1000, def: 1000, level: 4, attribute: 0 };
 }
 
 export function atkOf(card: CardInstance): number {
@@ -1264,6 +1272,9 @@ export interface EffectRun {
   /** D11 (L81): la carta de la mano que OpKind.EquipSelfAsHeldMonster guarda
    *  en `held` (no hay lookup de catÃ¡logo para reconstruir su instancia). */
   heldCard?: CardInstance;
+
+  /** Zona S/T de la trampa activada (para equip-from-trap). */
+  zone?: number;
 }
 
 /**
@@ -2435,6 +2446,123 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         state.log.push(`${getCardName(card.id)} is destroyed.`);
         break;
       }
+      // D11: EquipFromTrap (1060 Stim-Pack, 657 Metalmorph, 1550 Dragonic Attack,
+      // 1313 Fairy Meteor Crush, 1540 Cyclon Laser, 71 Cocoon of Evolution, 1242 Beast of Gilfer).
+      // param: 0=657 permanent, 1=1060 standby counter, 2=1550 race rewrite, 3=1313 no change,
+      // 4=1540 Gradius only, 5=71 force 0/2000, 6=1242 GY equip.
+      // REA: handler 0x555f40, pre 0x54fc80, resolve 0x565580/0x560150.
+      case OpKind.EquipFromTrap: {
+        const equipParam = o.param;
+        const p = playerOf(state, owner);
+        const opp = playerOf(state, oppGame);
+        if (!p || !opp) break;
+        // El target viene en choice (1 + side*5 + zone), same as EquipRivalMonster.
+        const code = (choice > 0 ? choice - 1 : 0);
+        const side = Math.floor(code / 5);
+        const zone = code % 5;
+        const hostSide = side === 0 ? owner : oppGame;
+        const hostOwner = playerOf(state, hostSide);
+        const host = hostOwner?.field[zone];
+        if (!host || !host.faceUp) break;
+        // Verificar accept del equip segun param.
+        let accept = false;
+        const equipId = run.sourceId ?? 0;
+        if (equipParam === 4) {
+          // Cyclon Laser 1540: solo Gradius 1339
+          accept = host.id === 1339;
+        } else if (equipParam === 6) {
+          // Beast of Gilfer 1242: equipa al mas fuerte (race/atributo filtro en precondicion)
+          accept = true; // precondicion ya validada
+        } else {
+          // 657/1060/1550/1313/71: filtro raza/atributo estandar
+          const eqRule = findEquip(equipId);
+          accept = eqRule ? equipAccepts(eqRule, host) : true;
+        }
+        if (!accept) break;
+        // Encontrar zona S/T libre del ACTIVADOR (owner de la trampa).
+        let freeZone = -1;
+        for (let z = 0; z < p.st.length; z++) if (!p.st[z]) { freeZone = z; break; }
+        if (freeZone === -1) break;
+        // Mover la trampa de su zona a la zona S/T libre, boca arriba, bindeada al host.
+        const trapZone = run.zone ?? -1;
+        if (trapZone < 0 || trapZone >= p.st.length) break;
+        const trapCard = p.st[trapZone];
+        if (!trapCard || trapCard.faceUp) break;
+        p.st.splice(trapZone, 1);
+        trapCard.faceUp = true;
+        trapCard.setThisTurn = false;
+        trapCard.boundHost = host;
+        trapCard.standbyCount = equipParam === 1 ? 1 : 0; // 1060 = 1 counter, otros = 0
+        trapCard.equipParam = equipParam; // guardar param para resolveEquip
+        p.st[freeZone] = trapCard;
+        state.log.push(`${gameName(owner)} activates ${getCardName(trapCard.id)}.`);
+        fxPush(state, { kind: 'Activate', side: fxSide(state, owner), cardId: trapCard.id });
+        replayRecord(state, actionLine('activate_set', trapZone, choice));
+        recomputeEquips(state);
+        break;
+      }
+      // D11: FlipAttributeXor (1448 Scroll of Bewitchment). Handler 0x5620d0.
+      // XORs target's attribute with 0x1f (all 5 bits). Instant, no equip.
+      case OpKind.FlipAttributeXor: {
+        const p = playerOf(state, owner);
+        const opp = playerOf(state, oppGame);
+        if (!p || !opp) break;
+        const code = (choice > 0 ? choice - 1 : 0);
+        const side = Math.floor(code / 5);
+        const zone = code % 5;
+        const hostSide = side === 0 ? owner : oppGame;
+        const hostOwner = playerOf(state, hostSide);
+        const host = hostOwner?.field[zone];
+        if (!host || !host.faceUp) break;
+        // XOR attribute with 0x1f (bits 0-4 = all attributes)
+        const newAttr = ((getCardProps(host.id).attribute ?? 0) ^ 0x1f);
+        // Store attribute override for host (used by recomputeEquips/attrOf)
+        host.attrOverride = newAttr;
+        state.log.push(`${gameName(owner)} activates Scroll of Bewitchment on ${getCardName(host.id)}.`);
+        fxPush(state, { kind: 'Activate', side: fxSide(state, owner), cardId: 1448 });
+        // La carta va al cementerio (no equip)
+        const sourceId = run.sourceId ?? 1448;
+        const act = playerOf(state, owner)!;
+        const srcIdx = act.st.findIndex(c => c.id === sourceId);
+        if (srcIdx >= 0) {
+          const card = act.st.splice(srcIdx, 1)[0];
+          card.zone = 'grave';
+          act.grave.push(card.id);
+        }
+        break;
+      }
+      // D11: SpecialSummonSheepTokens (1902 Scapegoat). Handler 0x5603e0 / resolve 0x554600.
+      // param = number of tokens to summon (4). Tokens are id 1922 (Sheep), Defense position.
+      // Uses freeZone + push like SpecialSummonToken to keep field array compact.
+      case OpKind.SpecialSummonSheepTokens: {
+        const count = o.param;
+        const p = playerOf(state, owner);
+        if (!p) break;
+        let summoned = 0;
+        for (let i = 0; i < count; i++) {
+          const zone = freeZone(p);
+          if (zone < 0) break;
+          const token: CardInstance = {
+            id: 1922, // Sheep token
+            owner,
+            zone: 'field',
+            position: 'defense',
+            faceUp: true,
+            summoningSick: true,
+            attacked: false,
+          };
+          p.field.push(token);
+          summoned++;
+          if (summonCue === null) summonCue = { game: owner, zone, cardId: 1922 };
+        }
+        if (summoned > 0) {
+          state.log.push(`${gameName(owner)} activates Scapegoat.`);
+          fxPush(state, { kind: 'Activate', side: fxSide(state, owner), cardId: 1902 });
+          replayRecord(state, actionLine('activate_spell', 1902, 0));
+          recomputeTerrain(state);
+        }
+        break;
+      }
     }
   }
 
@@ -2697,6 +2825,7 @@ export function equipTargets(state: DuelState, game: Game, cardId: number): numb
 function recomputeEquips(state: DuelState): void {
   for (const p of state.players.values()) {
     for (const c of p.field) {
+      if (!c) continue; // skip empty slots
       c.equipAtk = 0;
       c.equipDef = 0;
       // D11 (L100): Dragonic Attack reescribe la raza en el original; el
@@ -2766,10 +2895,20 @@ function recomputeEquips(state: DuelState): void {
     for (const card of p.st) {
       const host = card.boundHost;
       if (!host || host.zone !== 'field' || !host.faceUp) continue;
-      if (card.id !== 657 && card.id !== 1060) continue;
-      const bonus = 500 * (card.standbyCount ?? 0);
-      host.equipAtk = (host.equipAtk ?? 0) + bonus;
-      host.equipDef = (host.equipDef ?? 0) + bonus;
+      // D11: EquipFromTrap cards (657, 1060, 1550, 1313, 1540, 71, 1242 trap path)
+      // handled by equipParam. 657/1060 also have standby counter.
+      if (card.id === 657 || card.id === 1060) {
+        const bonus = 500 * (card.standbyCount ?? 0);
+        host.equipAtk = (host.equipAtk ?? 0) + bonus;
+        host.equipDef = (host.equipDef ?? 0) + bonus;
+      } else if (card.equipParam !== undefined) {
+        // 1550 (param 2): race rewrite to Dragon handled in main equip loop above
+        // 1313 (param 3): no stat change - skip
+        // 1540 (param 4): Gradius only - equipAccepts already filters
+        // 71 (param 5): force 0/2000 handled later
+        // 1242 trap path (param 6): no stat copy, just held storage
+        continue;
+      }
     }
   }
   // D11 (L96) Shadow Spell 1244: el monstruo atado es 700 mÃ¡s dÃ©bil mientras
@@ -2848,6 +2987,7 @@ function recomputeTerrain(state: DuelState): void {
   }
   for (const p of state.players.values()) {
     for (const c of p.field) {
+      if (!c) continue; // skip empty slots
       // Deshacer el delta previo (cards sin terreno quedan intactas).
       c.terrainAtk = 0;
       c.terrainDef = 0;

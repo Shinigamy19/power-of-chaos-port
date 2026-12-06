@@ -9,14 +9,18 @@ function handCard(id: number, game: Game) {
 
 // Android core effects.cpp:419-430 (Scapegoat): 4 Sheep Tokens (1922, 0/0,
 // Defense) into the first 4 free zones + 1-turn attack lock; needs 4 zones.
+// D11: updated to use SpecialSummonSheepTokens op (param=4) + AttackLock.
 describe('Scapegoat 1902', () => {
   it('is an ignition spell with 4 token summons and an attack lock', () => {
     const fx = effectTable.find(1902);
     expect(fx).not.toBeNull();
     expect(fx!.timing).toBe(EffectTiming.Ignition);
-    expect(fx!.ops.filter((o) => o.kind === OpKind.SpecialSummonToken)).toHaveLength(4);
-    expect(fx!.ops[4].kind).toBe(OpKind.AttackLock);
-    expect(fx!.ops[4].param).toBe(1);
+    // D11: now uses SpecialSummonSheepTokens (param=4) + AttackLock
+    expect(fx!.ops.filter((o) => o.kind === OpKind.SpecialSummonSheepTokens)).toHaveLength(1);
+    expect(fx!.ops[0].kind).toBe(OpKind.SpecialSummonSheepTokens);
+    expect(fx!.ops[0].param).toBe(4);
+    expect(fx!.ops[1].kind).toBe(OpKind.AttackLock);
+    expect(fx!.ops[1].param).toBe(1);
     expect(fx!.requirement?.ownFreeMonsterZones).toBe(4);
   });
 
@@ -34,8 +38,9 @@ describe('Scapegoat 1902', () => {
     p1.field = [];
     expect(requirementMet(d, Game.Yugi, fx.requirement)).toBe(true);
     expect(activateHandSpell(d, Game.Yugi, 1902)).toBe(true);
-    expect(p1.field).toHaveLength(4);
-    expect(p1.field.every((c) => c.id === 1922 && c.position === 'defense' && c.faceUp)).toBe(true);
+    const tokens = p1.field.filter((c) => c !== undefined);
+    expect(tokens).toHaveLength(4);
+    expect(tokens.every((c) => c.id === 1922 && c.position === 'defense' && c.faceUp)).toBe(true);
     expect(d.attackLocks[Game.Yugi]).toBe(1);
     expect(p1.grave).toContain(1902);
   });

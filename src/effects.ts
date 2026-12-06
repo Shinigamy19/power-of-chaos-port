@@ -170,6 +170,27 @@ export const OpKind = {
    *  cuando 0x545510(side, zone, 0, 0) > 0, es decir tiene al menos un Equip
    *  Card adosado. Ignora la raza. */
   DestroyAllEquippedMonsters: 'DestroyAllEquippedMonsters',
+  /** D11: Equip from trap (1060 Stim-Pack, 657 Metalmorph). Handler 0x555f40:
+   *  precondition 0x54fc80 (valid face-up target, equip accepts host, free S/T zone).
+   *  Resolve 0x565580: flips trap face-up, binds to host, sets standby counter (1060)
+   *  or 0 (657), stays on field (no graveyard), recompute_equips.
+   *  Target encoding: 1 + side*5 + zone (own side first, then opponent).
+   *  For 1060, standby counter decrements each Standby Phase of OWNER (not host's controller).
+   *  For 657, no counter (permanent equip until host leaves/flips down).
+   *  For 1550/1313/1540/71: same handler but different op kinds (race/attr/stat rewrite).
+   */
+  EquipFromTrap: 'EquipFromTrap',
+  /** D11: Scroll of Bewitchment 1448. Handler 0x5620d0:
+   *  XORs target's attribute with 0x1f (all bits). Precondition: valid face-up target.
+   *  No equip, no graveyard, instant effect. Target: 1 + side*5 + zone.
+   */
+  FlipAttributeXor: 'FlipAttributeXor',
+  /** D11: Scapegoat 1902. Handler 0x5603e0 / resolve 0x554600:
+   *  Special summons up to 4 Sheep tokens (id 1922) in DEF position
+   *  on activator's side. Cannot activate if opponent has Monster Gate / etc.
+   *  (precondition 0x554600 checks field space). Each token gets Sheep id 1922.
+   */
+  SpecialSummonSheepTokens: 'SpecialSummonSheepTokens',
 } as const;
 export type OpKind = (typeof OpKind)[keyof typeof OpKind];
 
@@ -591,10 +612,68 @@ export class EffectTable {
       ops: [op(OpKind.MoveEquipToMonster, 0, EffectTarget.Both)],
       requirement: { ownEquipWithAltHost: 1 },
     }); // Sastre del inconstante
-    // L65: Metalmorph 657 / Stim-Pack 1060 (trap-activated equips). OnSummon
-    // timing so the responder gets a window when the rival summons.
-    table.define(657, { timing: EffectTiming.OnSummon, ops: [] });
-    table.define(1060, { timing: EffectTiming.OnSummon, ops: [] });
+    // D11: Metalmorph 657 (trap-activated equip, permanent until host leaves/flips down).
+    // Handler 0x555f40, pre 0x54fc80, resolve 0x565580. No standby counter.
+    table.define(657, {
+      timing: EffectTiming.OnTrapActivation,
+      ops: [op(OpKind.EquipFromTrap, 0, EffectTarget.Both)],
+      requirement: { anyFaceUpMonsters: 1, ownFreeSpellTrapZones: 1 },
+    });
+    // D11: Stim-Pack 1060 (trap-activated equip with standby counter).
+    // Same handler/pre/resolve as 657. Counter at card instance offset 0xc
+    // decrements each owner's Standby Phase; when 0, equip destroys itself.
+    table.define(1060, {
+      timing: EffectTiming.OnTrapActivation,
+      ops: [op(OpKind.EquipFromTrap, 1, EffectTarget.Both)], // param=1 = has standby counter
+      requirement: { anyFaceUpMonsters: 1, ownFreeSpellTrapZones: 1 },
+    }); // Stim-Pack
+    // D11: Scroll of Bewitchment 1448 (FlipAttributeXor). Handler 0x5620d0.
+    // XORs target's attribute with 0x1f (all bits). No equip, instant effect.
+    table.define(1448, {
+      timing: EffectTiming.OnTrapActivation,
+      ops: [op(OpKind.FlipAttributeXor, 0, EffectTarget.Both)],
+      requirement: { anyFaceUpMonsters: 1 },
+    });
+    // D11: Dragonic Attack 1550 (EquipFromTrap with race rewrite).
+    // Same handler as 1060/657. Rewrites host race to Dragon (0x17) + 500/500.
+    table.define(1550, {
+      timing: EffectTiming.OnTrapActivation,
+      ops: [op(OpKind.EquipFromTrap, 2, EffectTarget.Both)], // param=2 = race rewrite
+      requirement: { anyFaceUpMonsters: 1, ownFreeSpellTrapZones: 1 },
+    });
+    // D11: Fairy Meteor Crush 1313 (EquipFromTrap - no stat change).
+    // Handler 0x555f40 falls through to default (no stat change).
+    table.define(1313, {
+      timing: EffectTiming.OnTrapActivation,
+      ops: [op(OpKind.EquipFromTrap, 3, EffectTarget.Both)], // param=3 = no stat change
+      requirement: { anyFaceUpMonsters: 1, ownFreeSpellTrapZones: 1 },
+    });
+    // D11: Cyclon Laser 1540 (EquipFromTrap - host must be Gradius 1339).
+    // Same handler. Only equips to Gradius (id 1339).
+    table.define(1540, {
+      timing: EffectTiming.OnTrapActivation,
+      ops: [op(OpKind.EquipFromTrap, 4, EffectTarget.Both)], // param=4 = Gradius only
+      requirement: { anyFaceUpMonsters: 1, ownFreeSpellTrapZones: 1 },
+    });
+    // D11: Cocoon of Evolution 71 (EquipFromTrap - forces 0/2000).
+    // Handler 0x555f40 calls FUN_00546eb4 which forces 0 ATK / 2000 DEF on host.
+    table.define(71, {
+      timing: EffectTiming.OnTrapActivation,
+      ops: [op(OpKind.EquipFromTrap, 5, EffectTarget.Both)], // param=5 = force 0/2000
+      requirement: { anyFaceUpMonsters: 1, ownFreeSpellTrapZones: 1 },
+    });
+    // D11: Scapegoat 1902 (SpecialSummonSheepTokens). Handler 0x5603e0 / resolve 0x554600.
+    // Special summons 4 Sheep tokens (id 1922) in Defense. Pre: 4 free monster zones.
+    // Overwrites previous placeholder definition.
+    table.define(1902, {
+      timing: EffectTiming.Ignition,
+      ops: [
+        op(OpKind.SpecialSummonSheepTokens, 4, EffectTarget.Self),
+        op(OpKind.AttackLock, 1, EffectTarget.Self),
+      ],
+      requirement: { ownFreeMonsterZones: 4 },
+    });
+
     // Carta 170 "Ojo grande" (tutorial 2 de Kaiba, log L52). Fila 0x5aab88 ->
     // handler 0x555d30: máquina de estados de FLIP que muestra las <=5 cartas
     // superiores del mazo y pone la elegida arriba. Sin precondición: un mazo
