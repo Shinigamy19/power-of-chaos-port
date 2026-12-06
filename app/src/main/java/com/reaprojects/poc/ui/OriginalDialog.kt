@@ -92,8 +92,8 @@ class OriginalDialog(
         this.onNo = onNo
         frame.setImageBitmap(composeFrame())
         text.text = message
-        yesArt.setImageBitmap(key("duel/dialog/yes_s_n") ?: key("duel/dialog/yes_e_n"))
-        noArt.setImageBitmap(key("duel/dialog/no_s_n") ?: key("duel/dialog/no_e_n"))
+        yesArt.setImageBitmap(key("duel/dialog/yes_s_n") ?: key("duel/dialog/yes_e_n") ?: button("Sí"))
+        noArt.setImageBitmap(key("duel/dialog/no_s_n") ?: key("duel/dialog/no_e_n") ?: button("No"))
         for (v in arrayOf(frame, text, yesArt, noArt, yes, no)) {
             v.visibility = View.VISIBLE
             v.bringToFront()
@@ -105,7 +105,7 @@ class OriginalDialog(
         this.onYes = onOk
         frame.setImageBitmap(composeFrame())
         text.text = message
-        okArt.setImageBitmap(key("duel/dialog/ok_s_n") ?: key("duel/dialog/ok_e_n"))
+        okArt.setImageBitmap(key("duel/dialog/ok_s_n") ?: key("duel/dialog/ok_e_n") ?: button("OK"))
         for (v in arrayOf(frame, text, okArt, ok)) {
             v.visibility = View.VISIBLE
             v.bringToFront()
@@ -116,8 +116,39 @@ class OriginalDialog(
         for (v in arrayOf(frame, text, yesArt, noArt, yes, no, okArt, ok)) v.visibility = View.GONE
     }
 
+    /**
+     * Kaiba and Joey ship their own dialog art (`win_*`, `dial_*`) under other names, so Yugi's `yoko_*`/`back`
+     * pieces and `yes_s_n`-style buttons are absent there. Without a fallback the prompt had no frame and no
+     * visible button (a soft lock). shortcut: plain panel and buttons, port the real art when it is decoded.
+     */
+    private fun panel(w: Int, h: Int, fill: Int, border: Int): Bitmap {
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        val box = android.graphics.RectF(1f, 1f, w - 1f, h - 1f)
+        paint.color = fill
+        canvas.drawRoundRect(box, 6f, 6f, paint)
+        paint.style = android.graphics.Paint.Style.STROKE
+        paint.strokeWidth = 2f
+        paint.color = border
+        canvas.drawRoundRect(box, 6f, 6f, paint)
+        return out
+    }
+
+    private fun button(label: String): Bitmap {
+        val out = panel(111, 33, 0xFF2A3A6A.toInt(), 0xFFD8B04A.toInt())
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 16f
+            textAlign = android.graphics.Paint.Align.CENTER
+        }
+        Canvas(out).drawText(label, out.width / 2f, out.height / 2f + 6f, paint)
+        return out
+    }
+
     /** Edges + side tiles + fill, composed once per show at native size. */
     private fun composeFrame(): Bitmap {
+        if (key("duel/dialog/back") == null) return panel(WIDTH.toInt(), HEIGHT.toInt(), 0xE6181C2C.toInt(), 0xFFD8B04A.toInt())
         val out = Bitmap.createBitmap(WIDTH.toInt(), HEIGHT.toInt(), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val top = key("duel/dialog/yoko_u")

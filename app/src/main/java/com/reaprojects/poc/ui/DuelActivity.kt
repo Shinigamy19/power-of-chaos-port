@@ -1408,7 +1408,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         reviveScrollBox = firstArt("duel/list/sele_box", "duel/list/scroll_box")
         val field = fieldArtMap[0]
         val crystal = chromeArt.load("duel/life/lp_crystal")
-        val digits = chromeArt.loadRedKeyed("duel/life/lp_123")
+        // The digit strip is red-matted in Yugi/Kaiba and green-matted in Joey.
+        val digits = if ((chromeArt.load("duel/life/lp_123")?.getPixel(0, 0) ?: 0) and 0xFFFFFF == 0x00FF00) {
+            chromeArt.loadColorKey("duel/life/lp_123")
+        } else {
+            chromeArt.loadRedKeyed("duel/life/lp_123")
+        }
         val water = chromeArt.load("duel/life/lp_water")
         val line = chromeArt.load("duel/detail/line")
         // T29: only the left 16px track column of scroll_bar.bmp is valid
