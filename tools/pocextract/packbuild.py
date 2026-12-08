@@ -324,7 +324,10 @@ def chrome_source_files(source: Path) -> list[Path]:
     for path in sorted(p for p in source.rglob("*") if p.is_file()):
         rel = path.relative_to(source)
         if rel.parts and rel.parts[0] in CHROME_SKIP_DIRS:
-            continue
+            # bin#/ holds the catalog + card art, but the Tutorial mode needs
+            # its DLG text tables (dlg_text*.bin / dlg_indx*.bin).
+            if not (rel.parts[0] == "bin#" and path.name.lower().startswith("dlg_")):
+                continue
         if path.suffix.lower() in CHROME_SKIP_SUFFIXES:
             continue
         files.append(path)

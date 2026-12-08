@@ -419,6 +419,15 @@ class TitlePresenterTest {
                     )
                     continue
                 }
+                if (entry == DuelEntry.TUTORIAL) {
+                    // Modo Tutorial is built - opens the tutorial menu.
+                    assertEquals(
+                        "$game: Tutorial opens the tutorial menu",
+                        TitleTarget.OpenTutorial(game),
+                        presenter.duelTargetFor(entry),
+                    )
+                    continue
+                }
                 assertEquals(
                     "$game/$entry -> honest coming-soon dialog",
                     TitleTarget.ComingSoon(game, entry.label),

@@ -89,6 +89,13 @@
             android:exported="false"
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- Modo Tutorial: menú de guiones + reproducción guiada. -->
+        <activity
+            android:name=".ui.TutorialActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
     </application>
 
 </manifest>

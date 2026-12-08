@@ -42,6 +42,9 @@ sealed class TitleTarget {
 
     data class OpenReplay(val game: String) : TitleTarget()
 
+    /** Modo Tutorial: menú de guiones + reproducción (TutorialActivity). */
+    data class OpenTutorial(val game: String) : TitleTarget()
+
     /**
      * Engine-scope mode not built yet (tournament ladder, replay
      * recording, scripted tutorial): the screen shows the honest
@@ -275,6 +278,7 @@ class TitlePresenter(private val game: String) {
         DuelEntry.INDIVIDUAL -> TitleTarget.StartRps(game)
         DuelEntry.LAN -> TitleTarget.OpenLanLobby(game)
         DuelEntry.REPLAY -> TitleTarget.OpenReplay(game)
+        DuelEntry.TUTORIAL -> TitleTarget.OpenTutorial(game)
         else -> TitleTarget.ComingSoon(game, entry.label)
     }
 

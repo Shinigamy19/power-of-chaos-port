@@ -600,6 +600,8 @@ class TitleActivity : PortActivity() {
                 error("Duelo LAN sale del submenÃº de duelo, no del menÃº principal")
             is TitleTarget.OpenReplay ->
                 error("Replay sale del submen\u00fa de duelo, no del men\u00fa principal")
+            is TitleTarget.OpenTutorial ->
+                error("Tutorial sale del submen\u00fa de duelo, no del men\u00fa principal")
             TitleTarget.Exit -> finish()
         }
     }
@@ -617,6 +619,7 @@ class TitleActivity : PortActivity() {
                 StartActivity.start(this, target.game, launch.aiLevel, launch.fullDeck)
             is TitleTarget.OpenLanLobby -> LanLobbyActivity.start(this, target.game)
             is TitleTarget.OpenReplay -> ReplayActivity.start(this, target.game)
+            is TitleTarget.OpenTutorial -> TutorialActivity.start(this, target.game)
             is TitleTarget.ComingSoon -> showComingSoonDialog(entry)
             else -> error("$target no sale del submenÃº de duelo")
         }
