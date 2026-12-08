@@ -903,7 +903,7 @@ export interface CoinToss {
 export function coinNotice(results: number[], call: number): string {
   const face = (r: number) => (r === 0 ? 'Cara' : 'Cruz');
   if (call < 0 || results.length !== 1) return `Resultado: ${results.map(face).join(', ')}`;
-  return `SaliÃ³ ${face(results[0])}. ${results[0] === call ? 'Â¡Acertaste!' : 'Fallaste.'}`;
+  return `Salió ${face(results[0])}. ${results[0] === call ? '¡Acertaste!' : 'Fallaste.'}`;
 }
 
 function tossCoin(state: DuelState, owner: Game, sourceId: number, call: number): number {
