@@ -63,6 +63,26 @@ export function parseTutorialYdr(bytes: Uint8Array): TutorialRecord[] {
   return out;
 }
 
+/**
+ * Cabecera del .ydr con los dos mazos del guion (REA 2026-11-29,
+ * replay_trace.py:58-61): u16 count + ids en 0x18 (deck1) y 0x70 (deck2).
+ * El tutorial juega sobre un duelo real, así que estos mazos inicializan el
+ * tablero de fondo.
+ */
+export function parseTutorialHeader(bytes: Uint8Array): { deck1: number[]; deck2: number[] } {
+  const u16 = (at: number) => bytes[at] | (bytes[at + 1] << 8);
+  const readDeck = (at: number): number[] => {
+    if (at + 2 > bytes.length) return [];
+    const n = Math.min(u16(at), 60);
+    const out: number[] = [];
+    for (let i = 0; i < n && at + 2 + i * 2 + 1 < bytes.length; i++) {
+      out.push(u16(at + 2 + i * 2));
+    }
+    return out;
+  };
+  return { deck1: readDeck(0x18), deck2: readDeck(0x70) };
+}
+
 /** Verbos de presentación del dispatcher de replay (L42/L62). */
 export const TutorialVerb = {
   BustWait: 0xeb,

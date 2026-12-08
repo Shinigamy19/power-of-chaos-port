@@ -8,9 +8,10 @@
 // originales del juego: se leen en runtime del content pack del usuario.
 import { Game } from './catalog.js';
 import { gameKey } from './content.js';
+import { newDuel, type DuelState } from './duel.js';
 import {
-  DlgTable, TutorialPlayer, parseTutorialYdr, tutorialMenuItems, tutorialMenuPos,
-  TUTORIAL_MENU_POS, type TutorialPresenter,
+  DlgTable, TutorialPlayer, parseTutorialHeader, parseTutorialYdr, tutorialMenuItems,
+  tutorialMenuPos, TUTORIAL_MENU_POS, type TutorialPresenter,
 } from './tutorial.js';
 
 /** Superficie del canvas del port (ui.ts:66-67) y base 800x600 del original. */
@@ -65,10 +66,16 @@ export interface TutorialUiState {
   play: TutorialPlay | null;
   loading: boolean;
   error: string | null;
+  /**
+   * Duelo de fondo del tutorial (como el original: el tutorial corre sobre el
+   * tablero real). Se inicializa con los mazos de la cabecera del .ydr y NO lo
+   * juega la IA: solo se presenta.
+   */
+  duel: DuelState | null;
 }
 
 export function newTutorialState(game: Game): TutorialUiState {
-  return { game, sel: 0, count: tutorialCount(game), play: null, loading: false, error: null };
+  return { game, sel: 0, count: tutorialCount(game), play: null, loading: false, error: null, duel: null };
 }
 
 // ------------------------------------------------ carga de guion y textos
@@ -100,14 +107,15 @@ export async function startTutorial(state: TutorialUiState, id: number): Promise
   state.error = null;
   const key = gameKey(state.game);
   try {
+    let raw: Uint8Array | null = null;
     let records = scriptCache.get(`${key}/${id}`);
     if (!records) {
-      const bytes = await fetchBytes(assetPath(state.game, `tutorial/tutorial${id}.ydr`));
-      if (!bytes) {
+      raw = await fetchBytes(assetPath(state.game, `tutorial/tutorial${id}.ydr`));
+      if (!raw) {
         state.error = 'Falta el guion del tutorial en el content pack.';
         return;
       }
-      records = parseTutorialYdr(bytes);
+      records = parseTutorialYdr(raw);
       scriptCache.set(`${key}/${id}`, records);
     }
     let table = textCache.get(key);
@@ -122,6 +130,19 @@ export async function startTutorial(state: TutorialUiState, id: number): Promise
       }
       table = DlgTable.parse(text, index);
       textCache.set(key, table);
+    }
+    // Tablero de fondo: el tutorial del original corre sobre un duelo real.
+    // Los mazos salen de la cabecera del .ydr; el seed queda en 1 hasta
+    // decodificar la semilla del guion (aproximación documentada).
+    if (!raw) raw = await fetchBytes(assetPath(state.game, `tutorial/tutorial${id}.ydr`));
+    if (raw) {
+      const header = parseTutorialHeader(raw);
+      const rival = state.game === Game.Yugi ? Game.Kaiba : state.game === Game.Kaiba ? Game.Joey : Game.Yugi;
+      state.duel = newDuel(
+        state.game, rival, state.game,
+        header.deck2.length > 0 ? { main: header.deck2, fusion: [] } : null,
+        1,
+      );
     }
     const presenter = makePresenter(state);
     const player = new TutorialPlayer(records, table, presenter);
@@ -208,10 +229,13 @@ export function stripDialogCodes(line: string): string {
   return line.replace(/@./g, '').replace(/<HR>/g, '\n');
 }
 
-/** Dibuja la pantalla completa (menú o reproducción). */
-export function renderTutorial(state: TutorialUiState, ctx: CanvasRenderingContext2D, images: Images): void {
+/**
+ * Dibuja la pantalla completa (menú o reproducción). `drawBoard` (opcional)
+ * pinta el tablero del duelo de fondo antes del overlay, como el original.
+ */
+export function renderTutorial(state: TutorialUiState, ctx: CanvasRenderingContext2D, images: Images, drawBoard?: () => void): void {
   if (state.play) {
-    renderPlay(state, ctx, images);
+    renderPlay(state, ctx, images, drawBoard);
     return;
   }
   const bg = image(images, state.game, 'tutorial/menu_menu00.png');
@@ -242,10 +266,14 @@ export function renderTutorial(state: TutorialUiState, ctx: CanvasRenderingConte
   if (state.error) center(ctx, state.error, SY(560), '#f88', SY(12));
 }
 
-function renderPlay(state: TutorialUiState, ctx: CanvasRenderingContext2D, images: Images): void {
+function renderPlay(state: TutorialUiState, ctx: CanvasRenderingContext2D, images: Images, drawBoard?: () => void): void {
   const p = state.play!;
-  ctx.fillStyle = '#0d0a06';
-  ctx.fillRect(0, 0, W, H);
+  if (drawBoard && state.duel) {
+    drawBoard(); // tablero real del duelo de fondo
+  } else {
+    ctx.fillStyle = '#0d0a06';
+    ctx.fillRect(0, 0, W, H);
+  }
   // Bustup: izquierdo en (0,75), derecho espejado (manifiesto bustup_l/r.txt).
   // Solo Yugi trae retratos en su Data.dat; sin arte el paso se salta.
   if (p.bust !== null) {

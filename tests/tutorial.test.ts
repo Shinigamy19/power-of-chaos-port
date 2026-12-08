@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  parseTutorialYdr, verbName, DlgTable, TutorialPlayer, TutorialPresenter,
+  parseTutorialYdr, parseTutorialHeader, verbName, DlgTable, TutorialPlayer, TutorialPresenter,
   tutorialMenuItems, tutorialMenuPos, TUTORIAL_MENU_POS,
   type TutorialRecord,
 } from '../src/tutorial';
@@ -64,6 +64,20 @@ describe('tutorial .ydr parser', () => {
     shifted.set(bytes.subarray(0xcc), 0xca);
     const recs = parseTutorialYdr(shifted);
     expect(recs[0]).toEqual({ code: 0x00f1, side: 0, ref: 0x000a, param: 0, extra: 0 });
+  });
+
+  it('reads the two decks from the header', () => {
+    const bytes = ydr([]);
+    const put = (at: number, ids: number[]) => {
+      bytes[at] = ids.length;
+      ids.forEach((id, i) => {
+        bytes[at + 2 + i * 2] = id & 0xff;
+        bytes[at + 3 + i * 2] = (id >> 8) & 0xff;
+      });
+    };
+    put(0x18, [61, 62, 63]);
+    put(0x70, [64, 65]);
+    expect(parseTutorialHeader(bytes)).toEqual({ deck1: [61, 62, 63], deck2: [64, 65] });
   });
 
   it('rejects a bad magic', () => {

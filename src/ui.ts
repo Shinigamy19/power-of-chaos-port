@@ -1138,7 +1138,10 @@ export function render(ui: UI): void {
   }
   if (screen === 'tutorial' && ui.tutorial) {
     tickTutorial(ui.tutorial, performance.now());
-    renderTutorial(ui.tutorial, ctx, ui.images);
+    // El tutorial corre sobre el tablero real (como el original).
+    renderTutorial(ui.tutorial, ctx, ui.images, () => {
+      if (ui.tutorial?.duel) renderDuel(ui, ui.tutorial.duel);
+    });
     return;
   }
   if (!duel) return;
@@ -5472,6 +5475,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
           openReplayViewer(ui);
         } else if (label === 'Tutorial') {
           ui.tutorial = newTutorialState(ui.menuGame ?? Game.Yugi);
+          ui.duelGame = ui.menuGame ?? Game.Yugi; // perspectiva del tablero de fondo
           ui.screen = 'tutorial';
         } else {
           ui.soonMsg = SOON_TEXT[label] ?? 'Próximamente';
