@@ -5567,7 +5567,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
       // Iniciar primer duelo directamente (sin RPS).
       const opp = opps[0];
       ui.duelGame = game;
-      ui.duel = newDuel(game, opp, game);
+      ui.duel = newDuel(game, opp, game, null, freshDuelSeed(ui));
       resetDuelFx(ui);
       ui.blindsAt = performance.now();
       ui.dealSounded = 0;
@@ -5600,7 +5600,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
           const game = ui.menuGame ?? Game.Yugi;
           const opp = ui.tournamentOpponents[ui.tournamentRound] as Game;
           ui.duelGame = game;
-          ui.duel = newDuel(game, opp, game);
+          ui.duel = newDuel(game, opp, game, null, freshDuelSeed(ui));
           resetDuelFx(ui);
           ui.blindsAt = performance.now();
           ui.dealSounded = 0;
@@ -5923,6 +5923,15 @@ export function tickRps(ui: UI, now: number, dtMs = 16): void {
 }
 
 /** Reinicia timelines y sink consumido al crear un duelo nuevo. */
+/**
+ * D15: nuevo seed por duelo. Se guarda en la cabecera del replay para que
+ * el duelo se pueda reproducir (barajados, monedas, dados, descartes).
+ */
+function freshDuelSeed(ui: UI): number {
+  ui.replaySeed = Math.floor(Math.random() * 0x100000000) >>> 0;
+  return ui.replaySeed;
+}
+
 function resetDuelFx(ui: UI): void {
   ui.fx.reset();
   ui.turnBanner.cancel();
@@ -5948,7 +5957,7 @@ export function startDuel(ui: UI, gameId: Game, first?: Game): void {
   ui.chosenOpponentDeck = getCpuDecks(gameId).find((d) => d.name === name)
     ?? getCpuDecks(gameId)[0] ?? null;
   ui.duelGame = gameId;
-  ui.duel = newDuel(gameId, opponent, first, ui.chosenOpponentDeck);
+  ui.duel = newDuel(gameId, opponent, first, ui.chosenOpponentDeck, freshDuelSeed(ui));
   ui.blindsAt = performance.now(); // transición blinds del janken -> tablero (REA 520ms)
   ui.dealSounded = 0;
   ui.lpSumSeen = [...ui.duel.players.values()].reduce((sum, p) => sum + p.lp, 0);
@@ -5977,7 +5986,6 @@ export function startDuel(ui: UI, gameId: Game, first?: Game): void {
   // T32: cada duelo nuevo arranca sin replay guardado y con la cabecera
   // lista para el ganador del RPS (first ?? gameId ocupa el asiento 0).
   ui.replayAutoSaved = false;
-  ui.replaySeed = 0;
   ui.replayStartingPlayer = (first ?? gameId) === gameId ? 0 : 1;
   // La primera carta de la mano llena el panel, como en el original.
   const firstCard = ui.duel.players.get(gameId)?.hand[0];
@@ -6176,7 +6184,7 @@ export function handleKey(ui: UI, key: string): void {
             const game = ui.menuGame ?? Game.Yugi;
             const opp = ui.tournamentOpponents[ui.tournamentRound] as Game;
             ui.duelGame = game;
-            ui.duel = newDuel(game, opp, game);
+            ui.duel = newDuel(game, opp, game, null, freshDuelSeed(ui));
             resetDuelFx(ui);
             ui.blindsAt = performance.now();
             ui.dealSounded = 0;

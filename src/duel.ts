@@ -322,6 +322,13 @@ export interface DuelState {
    * Paridad con Duel::actionLog_ del core (sin re-drive: solo se guarda texto).
    */
   replayActions?: string[];
+  /**
+   * D15: PRNG determinista del duelo (paridad con core `rng_`, duel.hpp:878).
+   * Cuando existe, reemplaza a Math.random en TODO el motor: mismo seed ->
+   * misma secuencia (barajados, monedas, dados, descartes al azar), asi un
+   * replay guardado con su seed reproduce el duelo. Ausente = Math.random.
+   */
+  rng?: () => number;
 }
 
 /** Tope del sink: evita crecimiento ilimitado sin correr el Ã­ndice consumido. */
@@ -375,10 +382,10 @@ export function gameName(game: Game): string {
   return game === Game.Yugi ? 'Yugi' : game === Game.Kaiba ? 'Kaiba' : 'Joey';
 }
 
-export function newPlayer(game: Game, deckIds: number[], fusionIds: number[] = []): Player {
+export function newPlayer(game: Game, deckIds: number[], fusionIds: number[] = [], rng?: () => number): Player {
   // El original baraja el mazo antes del duelo (Fisher-Yates). El mazo de
   // fusiÃ³n NO se baraja (duel.hpp:203-205).
-  const deck = shuffleDeck([...deckIds]);
+  const deck = shuffleDeck([...deckIds], rng);
   return {
     game,
     lp: START_LP,
@@ -392,12 +399,36 @@ export function newPlayer(game: Game, deckIds: number[], fusionIds: number[] = [
 }
 
 /** Baraja in-place con Fisher-Yates (el RNG del motor). */
-export function shuffleDeck(deck: number[]): number[] {
+export function shuffleDeck(deck: number[], rng?: () => number): number[] {
+  const random = rng ?? Math.random;
   for (let i = deck.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(random() * (i + 1));
     [deck[i], deck[j]] = [deck[j], deck[i]];
   }
   return deck;
+}
+
+/**
+ * D15: PRNG determinista (mulberry32) para replays. Mismo seed -> misma
+ * secuencia, asi un replay guardado reproduce barajados, monedas, dados y
+ * descartes al azar. El motor Android usa std::mt19937(rng_); mulberry32 es
+ * la version TS (la secuencia exacta no cruza de C++ a TS porque std::shuffle
+ * no es portable, pero dentro de cada port es reproducible).
+ */
+export function makeRng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** D15: el RNG del estado (seed del replay) o Math.random si no hay. */
+function rand(state: DuelState): number {
+  return state.rng ? state.rng() : Math.random();
 }
 
 /**
@@ -424,11 +455,14 @@ export function newDuel(
   game2: Game,
   first?: Game,
   rivalDeck?: { main: number[]; fusion: number[] } | null,
+  seed?: number,
 ): DuelState {
   const d1 = getDeck(game1);
   const d2 = rivalDeck ?? getDeck(game2);
-  const p1 = newPlayer(game1, d1.main, d1.fusion);
-  const p2 = newPlayer(game2, d2.main, d2.fusion);
+  // D15: seed opcional (replay). Sin seed el duelo sigue usando Math.random.
+  const rng = seed !== undefined ? makeRng(seed) : undefined;
+  const p1 = newPlayer(game1, d1.main, d1.fusion, rng);
+  const p2 = newPlayer(game2, d2.main, d2.fusion, rng);
   const players = new Map<Game, Player>([
     [game1, p1],
     [game2, p2],
@@ -451,6 +485,7 @@ export function newDuel(
     skipNextTurn: {},
     fxEvents: [],
     replayActions: [],
+    rng,
   };
   // El reparto inicial NUNCA gana por Exodia (duel.cpp:78-81): la mano
   // completa se declara en el primer robo real (Draw Phase).
@@ -667,7 +702,7 @@ export function setSpellTrap(state: DuelState, game: Game, cardId: number): bool
   card.circleBound = undefined; // una trampa re-seteada no conserva el atado de cÃ­rculo
   p.st.push(card);
   state.log.push(`${gameName(game)} sets ${getCardName(cardId)} in the Spell/Trap row.`);
-  fxPush(state, { kind: 'Set', side: fxSide(state, game), zone: p.st.length - 1, cardId, starRadius: setFxStarRadius(Math.random()) });
+  fxPush(state, { kind: 'Set', side: fxSide(state, game), zone: p.st.length - 1, cardId, starRadius: setFxStarRadius(rand(state)) });
   replayRecord(state, actionLine('set_st', cardId, 0));
   return true;
 }
@@ -741,7 +776,7 @@ export function setMonster(state: DuelState, game: Game, cardId: number, tribute
   state.log.push(faceDown
     ? `${gameName(game)} Sets a monster in Defense Position (face-down).`
     : `${gameName(game)} Sets a monster in Defense Position (face-up by Light of Intervention).`);
-  fxPush(state, { kind: 'Set', side: fxSide(state, game), zone: p.field.length - 1, cardId, starRadius: setFxStarRadius(Math.random()) });
+  fxPush(state, { kind: 'Set', side: fxSide(state, game), zone: p.field.length - 1, cardId, starRadius: setFxStarRadius(rand(state)) });
   replayRecord(state, actionLine('set_monster', cardId, resolvedZones.reduce((m, z) => m | (1 << z), 0)));
   if (!faceDown) {
     maybeOpenSummonWindow(state, game, card); // duel.cpp:1042
@@ -873,7 +908,7 @@ export function coinNotice(results: number[], call: number): string {
 
 function tossCoin(state: DuelState, owner: Game, sourceId: number, call: number): number {
   const forced = state.forcedCoins;
-  const result = forced && forced.length > 0 ? (forced.shift()! & 1) : Math.floor(Math.random() * 2);
+  const result = forced && forced.length > 0 ? (forced.shift()! & 1) : Math.floor(rand(state) * 2);
   const right = call >= 0 && call === result;
   state.log.push(
     `${gameName(owner)} tosses a coin for ${getCardName(sourceId)}: ${result === 0 ? 'Heads' : 'Tails'}` +
@@ -1412,7 +1447,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         const discardSide = (g: Game) => {
           const p = playerOf(state, g)!;
           for (let i = 0; i < o.param && p.hand.length > 0; i++) {
-            const idx = Math.floor(Math.random() * p.hand.length);
+            const idx = Math.floor(rand(state) * p.hand.length);
             const card = p.hand.splice(idx, 1)[0];
             card.zone = 'grave';
             p.grave.push(card.id);
@@ -1510,7 +1545,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         // monstruos del bando nombrado, hasta el fin del turno (tempAtk/Def
         // se limpian en endTurn). Los monstruos invocados despuÃ©s no se ven
         // afectados: no tenÃ­an el bonus al resolver.
-        const roll = 1 + Math.floor(Math.random() * 6);
+        const roll = 1 + Math.floor(rand(state) * 6);
         const delta = roll * o.param;
         const g = o.target === EffectTarget.Opponent ? oppGame : owner;
         const target = playerOf(state, g);
@@ -2090,7 +2125,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         }
         // Time Wizard / Goddess of Whim: el jugador elige la llamada.
         let call = choice - 1;
-        if (call < 0) call = Math.floor(Math.random() * 2); // auto (duel.cpp:1861-1864)
+        if (call < 0) call = Math.floor(rand(state) * 2); // auto (duel.cpp:1861-1864)
         const toss = tossCoin(state, owner, sourceId, call);
         const right = toss === call;
         (state.coinFx ??= []).push({ game: owner, zone: idx, faces: [toss === 0], calledHeads: call === 0 });
@@ -2231,7 +2266,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
           if (chosen && chooser === pickGame && choiceCode >= 0 && choiceCode < vp.hand.length) {
             idx = choiceCode;
           } else {
-            idx = Math.floor(Math.random() * vp.hand.length);
+            idx = Math.floor(rand(state) * vp.hand.length);
           }
           const card = vp.hand.splice(idx, 1)[0];
           card.zone = 'grave';
@@ -2439,7 +2474,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
         const candidates: number[] = [];
         for (let z = 0; z < p.st.length; z++) if (!p.st[z].faceUp) candidates.push(z);
         if (candidates.length === 0) break;
-        const pick = candidates[Math.floor(Math.random() * candidates.length)];
+        const pick = candidates[Math.floor(rand(state) * candidates.length)];
         const card = p.st.splice(pick, 1)[0];
         card.zone = 'grave';
         p.grave.push(card.id);
@@ -2571,7 +2606,7 @@ export function resolveEffect(state: DuelState, owner: Game, effect: CardEffect,
     const searchKinds: OpKind[] = [OpKind.SearchDeckById, OpKind.SearchDeckByMaxAtk, OpKind.SearchDeckByKind,
       OpKind.SpecialSummonFromDeckByAttribute, OpKind.SpecialSummonSameNameFromDeck];
     if (effect.ops.some((o) => searchKinds.includes(o.kind))) {
-      shuffleDeck(playerOf(state, owner)!.deck);
+      shuffleDeck(playerOf(state, owner)!.deck, state.rng);
       fxPush(state, { kind: 'Shuffle', side: fxSide(state, owner) });
     }
   }
@@ -3592,7 +3627,7 @@ function gambleReady(state: DuelState, game: Game): boolean {
 function resolveGamble(state: DuelState, game: Game): void {
   const p = playerOf(state, game);
   if (!p) return;
-  const call = Math.floor(Math.random() * 2); // llamada automÃ¡tica
+  const call = Math.floor(rand(state) * 2); // llamada automÃ¡tica
   if (tossCoin(state, game, 1303, call) === call) {
     while (p.hand.length < 5 && !duelOver(state)) drawCards(state, game, 1);
     state.log.push(`${gameName(game)} called it right and draws until 5 cards.`);
@@ -4366,7 +4401,7 @@ export function activateResponse(
     if (discardIdx < -1 || (discardIdx >= 0 && discardIdx >= p.hand.length)) {
       return ActionError.HandIndexOutOfRange;
     }
-    if (discardIdx < 0) discardIdx = Math.floor(Math.random() * p.hand.length);
+    if (discardIdx < 0) discardIdx = Math.floor(rand(state) * p.hand.length);
     const discard = p.hand.splice(discardIdx, 1)[0];
     discard.zone = 'grave';
     p.grave.push(discard.id);
@@ -4789,7 +4824,7 @@ export function attack(state: DuelState, attackerId: number, targetId?: number):
   // queda en 0 ATK para la batalla (tempAtk lo revierte el barrido de fin
   // de turno, duel.cpp:3424-3432)â€¦
   if (continuousActiveFor(state, Continuous.FairyBox, opp.game)) {
-    const call = Math.floor(Math.random() * 2);
+    const call = Math.floor(rand(state) * 2);
     if (tossCoin(state, opp.game, 1424, call) === call) {
       const zeroed = getCardProps(attacker.id).atk;
       attacker.tempAtk = (attacker.tempAtk ?? 0) - zeroed;
@@ -4838,7 +4873,7 @@ function loseBattleLife(state: DuelState, player: Game, amount: number): void {
   if (amount > 0 &&
       continuousActiveFor(state, Continuous.RobbinGoblin, otherGame(state, player)) &&
       p.hand.length > 0) {
-    const idx = Math.floor(Math.random() * p.hand.length);
+    const idx = Math.floor(rand(state) * p.hand.length);
     const card = p.hand.splice(idx, 1)[0];
     card.zone = 'grave';
     p.grave.push(card.id);
