@@ -191,9 +191,10 @@ export class TutorialPlayer {
   private readonly table: DlgTable;
   private readonly presenter: TutorialPresenter;
 
-  /** ticks de WaitTicks en ms: el largo exacto del tick del original no está
-   *  verificado; 100 ms por tick es una aproximación documentada. */
-  static readonly TICK_MS = 100;
+  /** Duración de un tick en ms. El bucle principal del original corre a 30 fps
+   *  (REA: límite en 0x5aa180 = 0x1e, loop 0x40c140; 60 solo con -speedy),
+   *  así que un tick es 1000/30 ms. */
+  static readonly TICK_MS = 1000 / 30;
 
   constructor(records: TutorialRecord[], table: DlgTable, presenter: TutorialPresenter) {
     this.records = records;
