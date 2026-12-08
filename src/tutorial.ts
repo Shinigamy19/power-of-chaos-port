@@ -267,11 +267,11 @@ export class TutorialPlayer {
     this.next();
   }
 
-  /** Clic del jugador: libera el paso que esperaba. */
+  /** Clic del jugador: libera el paso que esperaba. El bustup queda visible
+   *  hasta que un `0xec` (clear) o un nuevo bust lo cambie, como el original. */
   advance(): void {
     if (!this.busy) return;
     this.busy = false;
-    this.presenter.hideBust();
     this.next();
   }
 

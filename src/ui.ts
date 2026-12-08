@@ -15,6 +15,10 @@ import {
 } from './duel.js';
 import { effectTable, EffectTiming, OpKind } from './effects.js';
 import { isFieldSpell } from './terrain.js';
+import {
+  newTutorialState, renderTutorial, tickTutorial, handleTutorialClick,
+  handleTutorialKey, confirmTutorialSelection, type TutorialUiState,
+} from './tutorial-ui.js';
 import { handPickRows, handPickIndexAt, handPickChoice } from './hand-pick.js';
 
 /** S9: exe terrain table (terrain.cpp:15-21) -> the shipped field art. */
@@ -160,7 +164,7 @@ const TITLE_DUELAR = { x: 287.5, w: 300, y: 462, h: 42 } as const;
 export interface UI {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
-  screen: 'select' | 'menu' | 'duelSub' | 'start' | 'rps' | 'duel' | 'options' | 'deck' | 'collection' | 'tournament' | 'replay';
+  screen: 'select' | 'menu' | 'duelSub' | 'start' | 'rps' | 'duel' | 'options' | 'deck' | 'collection' | 'tournament' | 'replay' | 'tutorial';
   duel: DuelState | null;
   selectedCardId: number | null;
   /** Posición del puntero en píxeles del canvas; null si nunca se movió. */
@@ -340,6 +344,8 @@ export interface UI {
   replayStartingPlayer: number;
   /** Ya se guardó el replay del duelo actual (evita duplicados por frame). */
   replayAutoSaved: boolean;
+  /** Modo Tutorial (menú + reproducción de guiones); null hasta entrar. */
+  tutorial: TutorialUiState | null;
 }
 
 export function createUI(canvas: HTMLCanvasElement): UI {
@@ -402,6 +408,7 @@ export function createUI(canvas: HTMLCanvasElement): UI {
     replaySeed: 0,
     replayStartingPlayer: 0,
     replayAutoSaved: false,
+    tutorial: null,
   };
   preloadImages(ui);
   return ui;
@@ -1127,6 +1134,11 @@ export function render(ui: UI): void {
   }
   if (screen === 'replay') {
     renderReplay(ui);
+    return;
+  }
+  if (screen === 'tutorial' && ui.tutorial) {
+    tickTutorial(ui.tutorial, performance.now());
+    renderTutorial(ui.tutorial, ctx, ui.images);
     return;
   }
   if (!duel) return;
@@ -5397,6 +5409,15 @@ export function handleClick(ui: UI, x: number, y: number): void {
     handleReplayClick(ui, x, y);
     return;
   }
+  if (ui.screen === 'tutorial' && ui.tutorial) {
+    const consumed = handleTutorialClick(ui.tutorial, x, y);
+    // Clic en un item ya seleccionado = confirmar (arranca el guion o sale con END).
+    if (consumed && !ui.tutorial.play && !confirmTutorialSelection(ui.tutorial)) {
+      ui.screen = 'duelSub';
+      ui.tutorial = null;
+    }
+    return;
+  }
   if (ui.screen === 'select') {
     if (ui.soonMsg) { ui.soonMsg = null; return; }
     for (const g of TITLE_GAMES) {
@@ -5449,6 +5470,9 @@ export function handleClick(ui: UI, x: number, y: number): void {
           ui.screen = 'tournament';
         } else if (label === 'Modo Repetición') {
           openReplayViewer(ui);
+        } else if (label === 'Tutorial') {
+          ui.tutorial = newTutorialState(ui.menuGame ?? Game.Yugi);
+          ui.screen = 'tutorial';
         } else {
           ui.soonMsg = SOON_TEXT[label] ?? 'Próximamente';
         }
@@ -6070,6 +6094,23 @@ export function handleKey(ui: UI, key: string): void {
   if (ui.screen === 'start') {
     if (key === ' ' || key === 'Enter' || key === 'Escape') advanceStartLine(ui);
     return;
+  }
+  if (ui.screen === 'tutorial' && ui.tutorial) {
+    const consumed = handleTutorialKey(ui.tutorial, key);
+    if (consumed) {
+      if (key === 'Enter' || key === ' ') {
+        if (!ui.tutorial.play && !confirmTutorialSelection(ui.tutorial)) {
+          ui.screen = 'duelSub';
+          ui.tutorial = null;
+        }
+      }
+      return;
+    }
+    if (key === 'Escape') {
+      ui.screen = 'duelSub';
+      ui.tutorial = null;
+      return;
+    }
   }
   if (ui.screen === 'replay') {
     if (ui.replayDetail) {

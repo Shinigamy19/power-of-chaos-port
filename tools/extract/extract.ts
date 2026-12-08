@@ -602,6 +602,67 @@ function extractDecks(
   };
 }
 
+/**
+ * Modo Tutorial: guiones .ydr, menú, bustups, ventanas de diálogo y las tablas
+ * de texto DLG (español, el idioma del port) al content pack.
+ * Evidencia: L42/L62 (verbos del dispatcher), L43 (dlg_text/indx), manifiestos
+ * tutorial/menu.txt, bustup_l.txt, back.txt.
+ */
+function extractTutorial(archive: Archive, game: GameConfig, stats: ExtractionStats): void {
+  const p = game.prefix;
+  // Guiones: y\file\tutorialN.ydr (Kaiba tiene 6, Yugi 4).
+  for (const name of archive.find(`${p}\\file\\tutorial`)) {
+    if (!name.toLowerCase().endsWith('.ydr')) continue;
+    const out = name.split('\\').pop()!.replace(/\.ydr$/i, '');
+    writeAsset(`${game.key}/tutorial/${out}.ydr`, archive.read(name));
+    stats.files++;
+  }
+  // Menú en español (menu_s): fondo, 4 items idle/selected y END.
+  for (const name of archive.find(`${p}\\tutorial\\menu_s\\`)) {
+    if (!name.toLowerCase().endsWith('.bmp')) continue;
+    const bitmap = decodeBmp(archive.read(name));
+    const out = name.split('\\').pop()!.replace(/^t_/, '').replace(/\.bmp$/i, '');
+    writeAsset(`${game.key}/tutorial/menu_${out}.png`, encodePngRgb(bitmap.width, bitmap.height, bitmap.rgb));
+    stats.files++;
+  }
+  // Bustups (retratos, bocas, null) y ventanas de diálogo (fuki).
+  for (const name of archive.find(`${p}\\tutorial\\bustup\\`)) {
+    const lower = name.toLowerCase();
+    const base = name.split('\\').pop()!;
+    if (lower.endsWith('.bmp')) {
+      const bitmap = decodeBmp(archive.read(name));
+      writeAsset(`${game.key}/tutorial/bustup_${base.replace(/\.bmp$/i, '')}.png`, encodePngRgb(bitmap.width, bitmap.height, bitmap.rgb));
+      stats.files++;
+    } else if (lower.endsWith('.yga')) {
+      const yga = decodeYga(archive.read(name));
+      writeAsset(`${game.key}/tutorial/bustup_${base.replace(/\.yga$/i, '')}.png`, encodePngRgba(yga.width, yga.height, bgraToRgba(yga.bgra)));
+      stats.files++;
+    }
+  }
+  for (const name of archive.find(`${p}\\tutorial\\fuki\\`)) {
+    const lower = name.toLowerCase();
+    const base = name.split('\\').pop()!;
+    if (lower.endsWith('.bmp')) {
+      const bitmap = decodeBmp(archive.read(name));
+      writeAsset(`${game.key}/tutorial/fuki_${base.replace(/\.bmp$/i, '')}.png`, encodePngRgb(bitmap.width, bitmap.height, bitmap.rgb));
+      stats.files++;
+    } else if (lower.endsWith('.yga')) {
+      const yga = decodeYga(archive.read(name));
+      writeAsset(`${game.key}/tutorial/fuki_${base.replace(/\.yga$/i, '')}.png`, encodePngRgba(yga.width, yga.height, bgraToRgba(yga.bgra)));
+      stats.files++;
+    }
+  }
+  // Tablas de texto DLG en español (L43): indx = offsets u32, text = cp1252.
+  for (const [src, out] of [
+    [`bin#\\dlg_textspa.bin`, 'dlg_text.bin'],
+    [`bin#\\dlg_indxspa.bin`, 'dlg_indx.bin'],
+  ] as const) {
+    if (!archive.has(src)) continue;
+    writeAsset(`${game.key}/tutorial/${out}`, archive.read(src));
+    stats.files++;
+  }
+}
+
 function formatIds(ids: number[]): string {
   return `[${ids.join(',')}]`;
 }
@@ -637,6 +698,8 @@ for (const game of GAMES) {
   }
   extractChrome(archive, game, stats);
   extractDeckChrome(archive, game, stats);
+
+  extractTutorial(archive, game, stats);
 
   const decks = extractDecks(archive, game, installRoot);
   console.log(`  mazo del jugador: ${decks.player.main.length} cartas`);

@@ -117,7 +117,7 @@ describe('TutorialPlayer', () => {
     expect(spy.events).toEqual(['bust:0']);
     expect(player.waitingForInput).toBe(true);
     player.advance();
-    expect(spy.events).toEqual(['bust:0', 'hide', 'text:0:1:linea']);
+    expect(spy.events).toEqual(['bust:0', 'text:0:1:linea']);
     expect(player.waitingForInput).toBe(true);
   });
 
