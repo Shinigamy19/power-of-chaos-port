@@ -3155,6 +3155,14 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             mainHandler.removeCallbacks(replayTick)
             mainHandler.postDelayed(replayTick, 600L)
         }
+        // Safety net: the recorded actions ran out while a response window for
+        // the player is still open (a mismatch can leave it dangling). In
+        // replay mode the popup is suppressed, so without this the viewer
+        // freezes with no way to advance; decline the window once.
+        if (replayMode && !state.over && replayIndex >= replayActions.size &&
+            state.window.open && state.window.owner == 0) {
+            mainHandler.post { controller.resolveWindow() } // fuera del publish
+        }
     }
 
     /**
