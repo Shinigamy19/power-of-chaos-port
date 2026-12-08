@@ -19,6 +19,30 @@ const H = 720;
 const SX = (v: number) => (v * W) / 800;
 const SY = (v: number) => (v * H) / 600;
 
+/**
+ * Tabla de 9 filas del verbo 0xed (REA 2026-12-08, FUN_00404530 en
+ * Yugi_Pc.exe: tabla local_6c indexada por uVar4*3): cada fila = (x, y, style).
+ * FUN_00468470 dibuja el texto en (x, y - 0x40). style < 0 = ventana b\u00e1sica;
+ * 4..7 = variantes de fuki (sin decodificar). El mapeo param->fila (1-based vs
+ * 0-based) NO est\u00e1 verificado: se usa el valor tal cual, acotado a 0..8.
+ */
+export const TEXT_ROWS = [
+  { x: 260, y: 500, style: -1 },
+  { x: 260, y: 100, style: -1 },
+  { x: 16, y: 500, style: -1 },
+  { x: 16, y: 100, style: -1 },
+  { x: 260, y: 500, style: 4 },
+  { x: 260, y: 100, style: 5 },
+  { x: 260, y: 100, style: 6 },
+  { x: 16, y: 500, style: 7 },
+  { x: 16, y: 100, style: 4 },
+] as const;
+
+/** Fila de presentación para el `param` del registro 0xed (acotada a 0..8). */
+export function textRow(param: number): { x: number; y: number; style: number } {
+  return TEXT_ROWS[Math.max(0, Math.min(8, param))] ?? TEXT_ROWS[0];
+}
+
 /** Cantidad de guiones por juego (extraídos: Yugi 4, Kaiba 6; Joey sin evidencia). */
 export function tutorialCount(game: Game): number {
   return game === Game.Yugi ? 4 : game === Game.Kaiba ? 6 : 0;
@@ -233,20 +257,25 @@ function renderPlay(state: TutorialUiState, ctx: CanvasRenderingContext2D, image
       ctx.drawImage(art, x, SY(75), w, h);
     }
   }
-  // Ventana de diálogo: fuki del original en la franja inferior.
+  // Ventana de diálogo: fuki del original, ubicada por la fila de
+  // presentación decodificada (TEXT_ROWS: y=500 abajo, y=100 arriba;
+  // FUN_00468470 dibuja el texto en (x, y - 0x40)).
+  const row = p.text ? textRow(p.text.row) : null;
+  const winY = row && row.y < 300 ? SY(60) : SY(400);
+  const textX = row ? SX(Math.max(16, row.x)) : SX(60);
   const fuki = image(images, state.game, 'tutorial/fuki_tutorial_win0.png');
-  if (fuki) ctx.drawImage(fuki, SX(60), SY(400), SX(680), SY(120));
+  if (fuki) ctx.drawImage(fuki, SX(60), winY, SX(680), SY(120));
   else {
     ctx.fillStyle = 'rgba(20,14,6,0.92)';
-    ctx.fillRect(SX(40), SY(400), SX(720), SY(120));
+    ctx.fillRect(SX(40), winY, SX(720), SY(120));
     ctx.strokeStyle = '#d4af37';
     ctx.lineWidth = 2;
-    ctx.strokeRect(SX(40), SY(400), SX(720), SY(120));
+    ctx.strokeRect(SX(40), winY, SX(720), SY(120));
   }
   if (p.text) {
     ctx.fillStyle = '#fff';
     ctx.font = `${Math.round(SY(13))}px monospace`;
-    wrap(ctx, stripDialogCodes(p.text.line), SX(60), SY(430), SX(680), SY(18));
+    wrap(ctx, stripDialogCodes(p.text.line), textX, winY + SY(30), SX(640), SY(18));
   }
   // Cursor/flecha (el arte no está decodificado: triángulo simple, aproximación).
   if (p.cursor) {

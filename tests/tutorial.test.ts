@@ -4,7 +4,7 @@ import {
   tutorialMenuItems, tutorialMenuPos, TUTORIAL_MENU_POS,
   type TutorialRecord,
 } from '../src/tutorial';
-import { stripDialogCodes } from '../src/tutorial-ui';
+import { stripDialogCodes, textRow, TEXT_ROWS } from '../src/tutorial-ui';
 
 /** Guion .ydr sintético (NO es un asset del original): header + records. */
 function ydr(records: [number, number, number, number][]): Uint8Array {
@@ -155,6 +155,16 @@ describe('dialog text', () => {
   it('strips @N format codes and turns <HR> into a paragraph break', () => {
     expect(stripDialogCodes('@2Hola@0 mundo')).toBe('Hola mundo');
     expect(stripDialogCodes('Uno<HR>Dos')).toBe('Uno\nDos');
+  });
+
+  it('has the nine decoded presentation rows and clamps the index', () => {
+    // REA FUN_00404530: filas (x, y, style); y=500 abajo, y=100 arriba.
+    expect(TEXT_ROWS).toHaveLength(9);
+    expect(textRow(0)).toEqual({ x: 260, y: 500, style: -1 });
+    expect(textRow(1)).toEqual({ x: 260, y: 100, style: -1 });
+    expect(textRow(3)).toEqual({ x: 16, y: 100, style: -1 });
+    expect(textRow(99)).toEqual(TEXT_ROWS[8]); // acotado
+    expect(textRow(-5)).toEqual(TEXT_ROWS[0]);
   });
 });
 
