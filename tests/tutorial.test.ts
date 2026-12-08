@@ -4,6 +4,7 @@ import {
   tutorialMenuItems, tutorialMenuPos, TUTORIAL_MENU_POS,
   type TutorialRecord,
 } from '../src/tutorial';
+import { stripDialogCodes } from '../src/tutorial-ui';
 
 /** Guion .ydr sintético (NO es un asset del original): header + records. */
 function ydr(records: [number, number, number, number][]): Uint8Array {
@@ -147,6 +148,13 @@ describe('TutorialPlayer', () => {
     player.advance();
     player.tick(TutorialPlayer.TICK_MS * 100);
     expect(player.finished).toBe(true);
+  });
+});
+
+describe('dialog text', () => {
+  it('strips @N format codes and turns <HR> into a paragraph break', () => {
+    expect(stripDialogCodes('@2Hola@0 mundo')).toBe('Hola mundo');
+    expect(stripDialogCodes('Uno<HR>Dos')).toBe('Uno\nDos');
   });
 });
 

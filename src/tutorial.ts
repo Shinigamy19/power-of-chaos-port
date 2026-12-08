@@ -100,7 +100,13 @@ export function verbName(code: number): string {
  * `dlg_textspa.bin` (strings cp1252 terminadas en NUL; L43).
  */
 export class DlgTable {
-  private constructor(private readonly text: Uint8Array, private readonly index: Uint32Array) {}
+  private readonly text: Uint8Array;
+  private readonly index: Uint32Array;
+
+  private constructor(text: Uint8Array, index: Uint32Array) {
+    this.text = text;
+    this.index = index;
+  }
 
   static parse(text: Uint8Array, index: Uint8Array): DlgTable {
     const n = Math.floor(index.length / 4);

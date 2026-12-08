@@ -118,6 +118,10 @@ function makePresenter(state: TutorialUiState): TutorialPresenter {
     moveCursor(x, y, ticks, _side) {
       const p = play();
       if (!p) return;
+      // Espacio de coordenadas del cursor NO decodificado: los valores del
+      // exe exceden 800x600 (ej. 0xCF1,0x494). Fuera de la pantalla base se
+      // omite el paso en vez de inventar una transformación.
+      if (x > 800 || y > 600) return;
       const from = p.cursor ?? { x, y, toX: x, toY: y, ticks: 0 };
       p.cursor = { x: from.x, y: from.y, toX: x, toY: y, ticks };
     },
@@ -174,9 +178,10 @@ function image(images: Images, game: Game, rel: string): HTMLImageElement | null
   return img && img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-/** Texto de diálogo sin los códigos de formato `@N` del original. */
+/** Texto de diálogo sin los códigos de formato `@N` del original; `<HR>`
+ *  es el salto de párrafo de los textos DLG. */
 export function stripDialogCodes(line: string): string {
-  return line.replace(/@./g, '');
+  return line.replace(/@./g, '').replace(/<HR>/g, '\n');
 }
 
 /** Dibuja la pantalla completa (menú o reproducción). */
@@ -265,20 +270,22 @@ function center(ctx: CanvasRenderingContext2D, text: string, y: number, color: s
 }
 
 function wrap(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxW: number, lineH: number): void {
-  const words = text.split(' ');
-  let line = '';
   let yy = y;
-  for (const word of words) {
-    const test = line ? `${line} ${word}` : word;
-    if (ctx.measureText(test).width > maxW && line) {
-      ctx.fillText(line, x, yy);
-      yy += lineH;
-      line = word;
-    } else {
-      line = test;
+  for (const paragraph of text.split('\n')) {
+    let line = '';
+    for (const word of paragraph.split(' ')) {
+      const test = line ? `${line} ${word}` : word;
+      if (ctx.measureText(test).width > maxW && line) {
+        ctx.fillText(line, x, yy);
+        yy += lineH;
+        line = word;
+      } else {
+        line = test;
+      }
     }
+    if (line) ctx.fillText(line, x, yy);
+    yy += lineH;
   }
-  if (line) ctx.fillText(line, x, yy);
 }
 
 // ------------------------------------------------ interacción
