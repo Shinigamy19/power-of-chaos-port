@@ -115,8 +115,9 @@ class TutorialPlayer(
     private var busy = false
 
     companion object {
-        /** ms por tick: el largo real del tick del original no está verificado. */
-        const val TICK_MS = 100.0
+        /** ms por tick: el bucle del original corre a 30 fps (REA: límite en
+         *  0x5aa180 = 0x1e, loop 0x40c140), así que 1 tick = 1000/30 ms. */
+        const val TICK_MS = 1000.0 / 30.0
     }
 
     val finished: Boolean get() = index >= records.size
