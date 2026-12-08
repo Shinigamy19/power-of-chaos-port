@@ -925,11 +925,11 @@ void Duel::standby_effects(int player) {
         auto &host = players_[slot->bound_side].monster_zones[slot->bound_zone];
         if (!host.has_value() || host->face_down) continue;
         if (slot->standby_count < 2) continue;
+        // destroy_monster termina en sweep_circles(), que aplica el leave de
+        // 1548 (ToOwnerHand: la carta vuelve a la mano del dueño) y RESETEA el
+        // slot: no se puede volver a tocar `slot` después (bug previo: deref
+        // de optional vacío -> assert en Debug).
         destroy_monster(slot->bound_side, slot->bound_zone, false);
-        slot->bound_side = slot->bound_zone = -1;
-        slot->bind_kind = 0;
-        players_[player].hand.push_back(*slot);
-        slot.reset();
     }
     recompute_equips();
     life_points_changed();  // Megamorph: the standby costs may cross the rival's LP
@@ -3956,6 +3956,35 @@ ActionError Duel::resume_pending_activation(const ResponsePending &pending) {
     return error;
 }
 
+void Duel::negate_pending_activation(const ResponsePending &pending, int responder,
+                                    std::uint16_t counter_id, bool vs_spell) {
+    // La activación pendiente SE loguea: ocurrió (el original la anuncia
+    // antes de que el counter responda).
+    if (pending.zone >= 0) {
+        log_activation(pending.activator, pending.pending_id, ActivationKind::Trap,
+                       pending.zone);
+    } else {
+        log_activation(pending.activator, pending.pending_id, ActivationKind::Spell, -1);
+    }
+    PlayerState &activator_side = players_[pending.activator];
+    if (pending.source == ResponsePending::Source::HandSpell) {
+        if (pending.hand_index < activator_side.hand.size()) {
+            activator_side.graveyard.push_back(
+                activator_side.hand[pending.hand_index]);
+            activator_side.hand.erase(activator_side.hand.begin() +
+                                      static_cast<long>(pending.hand_index));
+        }
+    } else if (pending.zone >= 0 && pending.zone < 5) {
+        auto &slot = activator_side.spell_trap_zones[pending.zone];
+        if (slot.has_value()) {
+            activator_side.graveyard.push_back(*slot);
+            slot.reset();
+        }
+    }
+    log_activation(responder, counter_id,
+                   vs_spell ? ActivationKind::Spell : ActivationKind::Trap, -1);
+}
+
 ActionError Duel::activate_response(std::size_t counter_index, int discard_index) {
     if (over_) return ActionError::DuelOver;
     // Same contract as activate_set_trap: no response window -> wrong timing.
@@ -4019,33 +4048,48 @@ ActionError Duel::activate_response(std::size_t counter_index, int discard_index
     // The counter is spent from its SET zone (L64).
     other.graveyard.push_back(*counter_slot);
     counter_slot.reset();
-    // --- S23.2: the pending activation is NEGATED - its effect never
-    // resolves and its card ends in the graveyard (spell sent / trap
-    // destroyed). The pending activation IS logged: it happened (the
-    // original announces it before the counter answers).
-    if (pending.zone >= 0) {
-        log_activation(pending.activator, pending.pending_id, ActivationKind::Trap,
-                       pending.zone);
-    } else {
-        log_activation(pending.activator, pending.pending_id, ActivationKind::Spell, -1);
-    }
-    PlayerState &activator_side = players_[pending.activator];
-    if (pending.source == ResponsePending::Source::HandSpell) {
-        if (pending.hand_index < activator_side.hand.size()) {
-            activator_side.graveyard.push_back(
-                activator_side.hand[pending.hand_index]);
-            activator_side.hand.erase(activator_side.hand.begin() +
-                                      static_cast<long>(pending.hand_index));
+    // Cadena: si el counter puede ser contraatacado (Seven Tools del otro
+    // lado), la negación espera y se abre una ventana sobre el counter.
+    if (counter_id == kMagicJammer && !chain_outer_valid_) {
+        const PlayerState &orig = players_[1 - responder];
+        bool holds = false;
+        for (const auto &slot : orig.spell_trap_zones) {
+            if (slot.has_value() && slot->id == kSevenTools && slot->face_down &&
+                !slot->set_this_turn) {
+                holds = true;
+                break;
+            }
         }
-    } else if (pending.zone >= 0 && pending.zone < 5) {
-        auto &slot = activator_side.spell_trap_zones[pending.zone];
-        if (slot.has_value()) {
-            activator_side.graveyard.push_back(*slot);
-            slot.reset();
+        if (holds && orig.life_points > 1000) {
+            chain_outer_pending_ = pending;
+            chain_outer_valid_ = true;
+            ResponsePending counter_pending;
+            counter_pending.active = true;
+            counter_pending.activator = responder;
+            counter_pending.pending_id = kMagicJammer;
+            counter_pending.pending_is_spell = false;
+            response_pending_ = counter_pending;
+            window_ = TriggerWindow{};
+            window_.open = true;
+            window_.timing = EffectTiming::ResponseWindow;
+            window_.owner = 1 - responder;
+            return ActionError::None;
         }
     }
-    log_activation(responder, counter_id,
-                   vs_spell ? ActivationKind::Spell : ActivationKind::Trap, -1);
+    // Seven Tools niega el Magic Jammer: la activación externa se reanuda.
+    if (chain_outer_valid_ && counter_id == kSevenTools) {
+        const ResponsePending outer = chain_outer_pending_;
+        chain_outer_valid_ = false;
+        chain_outer_pending_ = ResponsePending{};
+        log_activation(responder, counter_id, ActivationKind::Trap, -1);
+        window_ = TriggerWindow{};
+        response_pending_ = ResponsePending{};
+        resume_pending_activation(outer);
+        return ActionError::None;
+    }
+    // --- S23.2: la activación pendiente se NIEGA: su efecto no resuelve y su
+    // carta termina en el cementerio (hechizo enviado / trampa destruida).
+    negate_pending_activation(pending, responder, counter_id, vs_spell);
     // --- close; a set-trap source restores the outer window it interrupted,
     // otherwise drain any self-trigger queued while the window waited. ---
     window_ = TriggerWindow{};
@@ -4225,6 +4269,20 @@ ActionError Duel::resolve_trigger_window() {
         const ResponsePending pending = response_pending_;
         response_pending_ = ResponsePending{};
         window_ = TriggerWindow{};
+        if (chain_outer_valid_) {
+            // Seven Tools declinado: el Jammer niega la activación externa.
+            const ResponsePending outer = chain_outer_pending_;
+            chain_outer_valid_ = false;
+            chain_outer_pending_ = ResponsePending{};
+            negate_pending_activation(outer, pending.activator, kMagicJammer,
+                                      outer.pending_is_spell);
+            if (outer.has_saved_window) {
+                window_ = outer.saved_window;
+            } else {
+                open_next_self_trigger();
+            }
+            return ActionError::None;
+        }
         return resume_pending_activation(pending);
     }
     const bool was_attack_window =

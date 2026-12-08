@@ -5333,6 +5333,21 @@ Duel duel_with_pending_trap_and_seven_tools() {
     return duel;
 }
 
+// Cadena: P0 holds Pot of Greed and a set Seven Tools; P1 holds a set Jammer.
+Duel duel_with_chain_spell_jammer_seven_tools() {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000), {spell(kPotOfGreed), trap(kSevenTools)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {trap(kMagicJammer)}),
+        &test_table());
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, kSevenTools)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 -> P1
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 1, kMagicJammer)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 -> P0 (flag clears)
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kPotOfGreed)), ActionError::None);
+    CHECK(duel.trigger_window_open());
+    return duel;
+}
+
 }  // namespace
 
 TEST(response_window_opens_for_magic_jammer_before_a_spell_resolves) {
@@ -5475,6 +5490,32 @@ TEST(activating_seven_tools_pays_1000_and_destroys_the_pending_trap) {
     CHECK_EQ(duel.player(1).hand.size(), counter_hand_before);
     CHECK_EQ(duel.player(1).graveyard.size(), 1u);
     CHECK_EQ(duel.player(1).graveyard[0].id, kSevenTools);
+}
+
+TEST(chain_seven_tools_negates_the_jammer_and_the_spell_resolves) {
+    Duel duel = duel_with_chain_spell_jammer_seven_tools();
+    const std::size_t deck_before = duel.player(0).deck.size();
+    // Jammer: descarta la primera carta de la mano de P1.
+    CHECK_EQ(duel.activate_response(0, 0), ActionError::None);
+    CHECK(duel.trigger_window_open());          // ventana de Seven Tools
+    CHECK_EQ(duel.trigger_window()->owner, 0);  // el activador original responde
+    CHECK_EQ(duel.player(0).life_points, 8000);
+    CHECK_EQ(duel.activate_response(0, -1), ActionError::None);  // Seven Tools
+    CHECK(!duel.trigger_window_open());
+    CHECK_EQ(duel.player(0).life_points, 7000);
+    // Pot of Greed desnegado (LIFO): resuelve y roba 2.
+    CHECK_EQ(duel.player(0).deck.size(), deck_before - 2);
+}
+
+TEST(chain_declining_seven_tools_keeps_the_jammer_negation) {
+    Duel duel = duel_with_chain_spell_jammer_seven_tools();
+    const std::size_t deck_before = duel.player(0).deck.size();
+    CHECK_EQ(duel.activate_response(0, 0), ActionError::None);
+    CHECK(duel.trigger_window_open());
+    CHECK_EQ(duel.resolve_trigger_window(), ActionError::None);  // Omitir Seven Tools
+    CHECK(!duel.trigger_window_open());
+    CHECK_EQ(duel.player(0).deck.size(), deck_before);  // Pot negado: no roba
+    CHECK_EQ(duel.player(0).life_points, 8000);
 }
 
 TEST(the_set_zone_path_cannot_close_a_response_window) {

@@ -663,6 +663,11 @@ private:
     // Set only while a decline re-enters its activation: exactly ONE response
     // window may ever be offered per activation.
     bool response_skip_open_{false};
+    // Cadena (chain): cuando un counter (Magic Jammer) puede ser a su vez
+    // contraatacado (Seven Tools), la activación externa espera acá en vez
+    // de negarse de inmediato; resolución LIFO como el original.
+    ResponsePending chain_outer_pending_{};
+    bool chain_outer_valid_{false};
     // S23.1: opens the response window for `1 - activator` when that player
     // holds a counter whose precondition passes (Jammer vs SPELL pending +
     // Spiritualism exclusion; Seven Tools vs TRAP pending + LP > 1000, all
@@ -677,6 +682,10 @@ private:
     // S23.3 (decline): closes the response window and re-runs the deferred
     // activation with the one-shot open guard, so it resolves normally.
     ActionError resume_pending_activation(const ResponsePending &pending);
+    // Niega una activación pendiente: su carta al cementerio de su dueño y
+    // los logs de activación del pendiente y del counter. Sin tocar ventanas.
+    void negate_pending_activation(const ResponsePending &pending, int responder,
+                                   std::uint16_t counter_id, bool vs_spell);
 
     // True when `effect` is a flip effect whose target the player picks
     // (a single Destroy/Return-strongest op) and the config enables it.
