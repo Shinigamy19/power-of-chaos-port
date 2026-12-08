@@ -2495,36 +2495,43 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             currentPopup = view
             return
         }
-        val density = resources.displayMetrics.density
-        val pad = (6 * density).toInt()
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val back = chromeArt.load("duel/dialog/back")
-            if (back != null) {
-                background = BitmapDrawable(resources, Bitmap.createScaledBitmap(back, 180, 110, true))
-            } else {
-                setBackgroundColor(0xEE202838.toInt())
-            }
-            setPadding(pad, pad, pad, pad)
+        // Menú con el arte ORIGINAL del diálogo por juego (veredicto en
+        // odd/analysis/reference-comparison.md): marco y filas de opción del pack.
+        val dialogDir = "duel/dialog/"
+        val pieces = when (pack.game) {
+            "yugi" -> MenuPopupView.Pieces(
+                top = chromeArt.load(dialogDir + "yoko_u"),
+                middle = chromeArt.load(dialogDir + "back"),
+                bottom = chromeArt.load(dialogDir + "yoko_d"),
+                side = chromeArt.load(dialogDir + "tate"),
+                optionOff = chromeArt.load(dialogDir + "sentaku_1"),
+                optionOn = chromeArt.load(dialogDir + "sentaku_3"),
+            )
+            "kaiba" -> MenuPopupView.Pieces(
+                top = chromeArt.load(dialogDir + "win_top"),
+                middle = chromeArt.load(dialogDir + "win_mid"),
+                bottom = chromeArt.load(dialogDir + "win_bot_non"),
+                optionOff = chromeArt.load(dialogDir + "3taku_off"),
+                optionOn = chromeArt.load(dialogDir + "3taku_on"),
+            )
+            "joey" -> MenuPopupView.Pieces(
+                middle = chromeArt.load(dialogDir + "dial_base"),
+                bottom = chromeArt.load(dialogDir + "dial_bott"),
+                optionOn = chromeArt.load(dialogDir + "3taku_on2"),
+            )
+            else -> MenuPopupView.Pieces()
         }
-        for (item in items) {
-            val row = TextView(this).apply {
-                text = item.label
-                setTextColor(if (item.enabled) Color.WHITE else 0x66FFFFFF)
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
-                gravity = Gravity.CENTER
-                setPadding(pad, pad / 2, pad, pad / 2)
-                setOnClickListener { onPopupAction(item) }
-            }
-            panel.addView(row)
+        val menu = MenuPopupView(this, pieces, items) { onPopupAction(it) }
+        val popupH = MenuPopupView.popupHeight(items.size).toInt()
+        val wrapper = FrameLayout(this).apply {
+            addView(menu, FrameLayout.LayoutParams(180, popupH))
         }
-        val wrapper = FrameLayout(this).apply { addView(panel) }
         // L38: the popup keeps its 180-frame-px proportions (net width
         // 180*sy) at the anchor's proportional position. Dynamic view:
         // counter taken at creation; the popup is dismissed/recreated on
         // the next state publish.
         lockAspect(wrapper, register = false)
-        val lp = FrameLayout.LayoutParams(180, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+        val lp = FrameLayout.LayoutParams(180, popupH).apply {
             leftMargin = (anchor.right + 4f).coerceAtMost(800f - 182f).toInt().coerceAtLeast(2)
             topMargin = anchor.top.toInt().coerceIn(2, 600 - 220)
         }
