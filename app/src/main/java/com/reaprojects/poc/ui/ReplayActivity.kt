@@ -70,6 +70,13 @@ class ReplayActivity : PortActivity() {
             }
         }
         root.addView(playBtn)
+        // Salida explícita del modo repetición: sin esto sólo el gesto/tecla
+        // de atrás del sistema permitía volver, y el usuario quedaba atrapado.
+        val backBtn = android.widget.Button(this).apply {
+            text = "Atrás"
+            setOnClickListener { finish() }
+        }
+        root.addView(backBtn)
         setContentView(root)
 
         refresh()
