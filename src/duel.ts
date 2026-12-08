@@ -287,7 +287,7 @@ export interface DuelState {
    */
   pendingSpell?: { player: Game; cardId: number; choice: number };
   /** Trampa activada pendiente mientras una contra-ventana (Seven Tools) decide. */
-  pendingTrap?: { player: Game; cardId: number; choice: number; effect: CardEffect };
+  pendingTrap?: { player: Game; cardId: number; choice: number; effect: CardEffect; card: CardInstance };
   /**
    *  /**
    * Ventana RESPONSE pendiente (REA S23): una activación (hechizo mano / trampa continua / trampa seteada)
@@ -4539,6 +4539,7 @@ export function activateSetTrap(state: DuelState, game: Game, cardId: number, ch
   // Contra-magia (REA 0x55aa80): Magic Jammer niega el hechizo pendiente.
   // El hechizo ya fue al cementerio al activarse; NO se resuelve. Coste:
   // descartar 1 carta NO-hechizo de la mano (0x5521a0(side,1), choice=1+zona).
+  let chainUnwoundSpell = false;
   if (cardId === 1030 && w.kind === 'trap' && state.pendingTrap) {
     // Seven Tools: paga 1000 LP (LP ya > 1000 verificado) y NIEGA la trampa
     // pendiente, que NO resuelve. El rival configura el bloqueo de la trampa.
@@ -4546,6 +4547,13 @@ export function activateSetTrap(state: DuelState, game: Game, cardId: number, ch
     state.log.push(`${gameName(game)} pays 1000 LP for Seven Tools.`);
     state.log.push(`The activation of ${getCardName(state.pendingTrap.cardId)} is negated.`);
     checkLifePoints(state, game);
+    // Cadena: si el counter negado era el Magic Jammer, el hechizo original
+    // queda desnegado y resuelve al cerrar la ventana.
+    chainUnwoundSpell = state.pendingTrap.cardId === kMagicJammer && state.pendingSpell !== undefined;
+    // La trampa negada sale al cementerio de su dueño (el early return del
+    // bloque anidado la dejaba fuera de la fila y sin cementerio).
+    state.pendingTrap.card.zone = 'grave';
+    playerOf(state, state.pendingTrap.player)!.grave.push(state.pendingTrap.cardId);
     state.pendingTrap = undefined; // trampa negada: no resuelve
   } else if (fx.tacticalSpellId !== undefined && state.pendingSpell) {
     // Respuesta TÃCTICA: la trampa hace su efecto (Ceasefire) pero NO niega
@@ -4564,8 +4572,8 @@ export function activateSetTrap(state: DuelState, game: Game, cardId: number, ch
       p.grave.push(discard.id);
       state.log.push(`${gameName(game)} discards ${getCardName(discard.id)} for ${getCardName(cardId)}.`);
     }
-    state.log.push(`The activation of ${getCardName(state.pendingSpell.cardId)} is negated.`);
-    state.pendingSpell = undefined; // hechizo negado: no se reanuda
+    // La negaci��n NO se aplica ac����: si el rival puede responder con Seven Tools,
+    // la cadena decide (sistema de cadenas). Sin respuesta se niega abajo.
   }
   // Contra-trampa anidada (Seven Tools 1030, REA 0x553520): si el rival tiene
   // Seven Tools seteado y LP > 1000, se abre una contra-ventana `trap` y la
@@ -4574,11 +4582,18 @@ export function activateSetTrap(state: DuelState, game: Game, cardId: number, ch
   const rivalP = playerOf(state, rival)!;
   const sevenTools = rivalP.st.find((c) => c.id === 1030 && !c.faceUp && !c.setThisTurn);
   if (cardId !== 1030 && sevenTools && rivalP.lp > 1000 && w.kind !== 'trap') {
-    state.pendingTrap = { player: game, cardId, choice, effect: fx };
+    state.pendingTrap = { player: game, cardId, choice, effect: fx, card };
     (state.windowStack ??= []).push({ ...w });
     state.window = { kind: 'trap', player: game, cardId, owner: rival, open: true };
     state.log.push(`Response window opens: ${gameName(rival)} may counter ${getCardName(cardId)} with Seven Tools.`);
     return true;
+  }
+  // Nadie pudo responder al counter: su negaci��n se aplica ya (conducta hist��rica).
+  // Solo para counters de la ventana de HECHIZO: Seven Tools (ventana trap) no
+  // niega el hechizo pendiente; su resoluci��n va por pendingTrap.
+  if (fx.counterSpell && state.pendingSpell && w.kind === 'spell') {
+    state.log.push(`The activation of ${getCardName(state.pendingSpell.cardId)} is negated.`);
+    state.pendingSpell = undefined; // hechizo negado: no se reanuda
   }
   resolveEffect(state, game, fx, choice, { sourceId: cardId }); // lee el contexto de la ventana
   if (persistent) {
@@ -4632,7 +4647,18 @@ export function activateSetTrap(state: DuelState, game: Game, cardId: number, ch
       const pt = state.pendingTrap;
       state.pendingTrap = undefined;
       resolveEffect(state, pt.player, pt.effect, pt.choice, { sourceId: pt.cardId });
+      pt.card.zone = 'grave';
+      playerOf(state, pt.player)!.grave.push(pt.cardId);
     }
+  }
+  // Cadena resuelta a favor del hechizo: el Jammer fue negado, as�� que el
+  // hechizo original resuelve ahora y su ventana se cierra.
+  if (chainUnwoundSpell && state.pendingSpell) {
+    const ps = state.pendingSpell;
+    state.pendingSpell = undefined;
+    state.window = undefined;
+    const spellFx = effectTable.find(ps.cardId);
+    if (spellFx) finishPendingSpell(state, ps.player, ps.cardId, ps.choice, spellFx);
   }
   // La resoluciÃ³n pudo encolar self-triggers (duel.cpp:2837-2840).
   openNextSelfTrigger(state);
@@ -4677,8 +4703,19 @@ export function resolveTriggerWindow(state: DuelState): boolean {
     // y se reanuda la ventana padre (si la hay).
     const pt = state.pendingTrap;
     state.pendingTrap = undefined;
-    if (pt) resolveEffect(state, pt.player, pt.effect, pt.choice, { sourceId: pt.cardId });
+    if (pt) {
+      resolveEffect(state, pt.player, pt.effect, pt.choice, { sourceId: pt.cardId });
+      pt.card.zone = 'grave';
+      playerOf(state, pt.player)!.grave.push(pt.cardId);
+    }
     state.window = state.windowStack?.pop() ?? undefined;
+    // Cadena: el Jammer declinado niega el hechizo pendiente y su ventana
+    // restaurada ya no tiene nada que esperar.
+    if (pt && pt.cardId === kMagicJammer && state.pendingSpell) {
+      state.log.push(`The activation of ${getCardName(state.pendingSpell.cardId)} is negated.`);
+      state.pendingSpell = undefined;
+      state.window = undefined;
+    }
   }
   openNextSelfTrigger(state);
   return true;
