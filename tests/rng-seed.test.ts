@@ -14,6 +14,25 @@ describe('D15 seeded RNG', () => {
     expect(seqA).toEqual(seqB);
   });
 
+  it('matches the original MSVC rand() LCG exactly', () => {
+    // Referencia independiente con BigInt: holdrand = holdrand*0x343fd +
+    // 0x269ec3 (32 bits); el valor es (holdrand >> 16) & 0x7fff.
+    const reference = (seed: number, n: number): number[] => {
+      let x = BigInt(seed >>> 0);
+      const out: number[] = [];
+      for (let i = 0; i < n; i++) {
+        x = (x * 0x343fdn + 0x269ec3n) & 0xffffffffn;
+        out.push(Number((x >> 16n) & 0x7fffn) / 0x8000);
+      }
+      return out;
+    };
+    for (const seed of [0, 1, 12345, 0xdeadbeef]) {
+      const rng = makeRng(seed);
+      const got = [rng(), rng(), rng(), rng()];
+      expect(got).toEqual(reference(seed, 4));
+    }
+  });
+
   it('makeRng returns a different sequence for a different seed', () => {
     const a = makeRng(1);
     const b = makeRng(2);

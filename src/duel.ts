@@ -409,20 +409,18 @@ export function shuffleDeck(deck: number[], rng?: () => number): number[] {
 }
 
 /**
- * D15: PRNG determinista (mulberry32) para replays. Mismo seed -> misma
- * secuencia, asi un replay guardado reproduce barajados, monedas, dados y
- * descartes al azar. El motor Android usa std::mt19937(rng_); mulberry32 es
- * la version TS (la secuencia exacta no cruza de C++ a TS porque std::shuffle
- * no es portable, pero dentro de cada port es reproducible).
+ * D15: RNG del original (el rand() del CRT de MSVC), REA-verificado en
+ * Yugi_Pc.exe 0x585d62-0x585d81: `x = x*0x343fd + 0x269ec3` (32 bits) y
+ * retorno `(x >> 16) & 0x7fff`. Mismo seed -> misma secuencia que el juego
+ * original: un replay guardado con su seed reproduce barajados, monedas,
+ * dados y descartes al azar. Devuelve [0,1) para los call sites existentes
+ * (mapeo de distribucion uniforme aproximado: el original usa el entero).
  */
 export function makeRng(seed: number): () => number {
-  let a = seed >>> 0;
+  let holdrand = seed >>> 0;
   return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    holdrand = (Math.imul(holdrand, 0x343fd) + 0x269ec3) >>> 0;
+    return ((holdrand >>> 16) & 0x7fff) / 0x8000;
   };
 }
 
