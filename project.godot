@@ -1,0 +1,13 @@
+; Power of Chaos - Godot port (third port of the same engine).
+; Engine settings only; the game content comes from the user's own packs.
+config_version=5
+
+[application]
+
+config/name="Power of Chaos Godot Port"
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.3")
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
