@@ -33,6 +33,8 @@ function writeAsset(relativePath: string, bytes: Uint8Array): void {
 function keyColorOf(bitmap: Bitmap): [number, number, number] | null {
   const r = bitmap.rgb[0], g = bitmap.rgb[1], b = bitmap.rgb[2];
   if (r === 0 && g === 255 && b === 0) return [0, 255, 0];
+  // Joey's pre-duel bust (bust_up/start/reaction16) sits on a palette green (ChromeArt.loadKeyed).
+  if (r === 0 && g === 255 && b === 6) return [0, 255, 6];
   if (r === 255 && g === 0 && b === 0) return [255, 0, 0];
   if (r === 141 && g === 179 && b === 40) return [141, 179, 40];
   return null;

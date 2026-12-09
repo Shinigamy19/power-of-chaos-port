@@ -23,19 +23,54 @@ export const WIN_BANNER = rect(282.5, 232, 517.5, 317);
 export const FIRST_CHOICE = rect(200, 50, 600, 250);
 export const SECOND_CHOICE = rect(200, 350, 600, 550);
 
-export interface BgTile { path: string; r: FrameRect }
+/** `front` se dibuja sobre las filas; `belt` anima belt1..6 (1 avanza, -1 retrocede). */
+export interface BgTile { path: string; r: FrameRect; front?: boolean; belt?: 1 | -1 }
+
+/** Joey según su janken.txt y el dibujo 0x45e9f0: cintas bajo los huecos verdes, columnas delante. */
+function joeyTiles(): BgTile[] {
+  const tile = (name: string, x: number, y: number, w: number, h: number, extra: Partial<BgTile> = {}): BgTile =>
+    ({ path: `janken/${name}`, r: rect(x, y, x + w, y + h), ...extra });
+  return [
+    ...[0, 200, 400, 600].flatMap((x) => [0, 550].map((y) => tile('belt1', x, y, 200, 50, { belt: 1 }))),
+    ...[0, 600].flatMap((x) => [250, 300].map((y) => tile('belt6', x, y, 200, 50, { belt: -1 }))),
+    tile('bg_top', 106, 0, 473, 50),
+    tile('bg_mid_l', 106, 269, 74, 62),
+    tile('bg_mid_r', 620, 269, 90, 62),
+    tile('bg_bot', 219, 550, 491, 50),
+    tile('bg_mid_m1', 200, 250, 400, 100),
+    tile('bg_l1', 0, 0, 107, 600, { front: true }),
+    tile('bg_l2', 107, 444, 113, 156, { front: true }),
+    tile('bg_r1', 710, 0, 90, 600, { front: true }),
+    tile('bg_r2', 579, 0, 131, 184, { front: true }),
+  ];
+}
+
+/** Frame de cinta: scroll 24.8 / 768 = un frame cada 3 px. */
+export function beltFrame(position: number, way: 1 | -1): number {
+  const step = Math.floor(position / 3) % 6;
+  return 1 + (way > 0 ? step : 5 - step);
+}
+
+export const labelSlot = (game: string): FrameRect => (game === 'joey' ? rect(200, 250, 600, 350) : LABEL_SLOT);
+export const handsTop = (game: string): number => (game === 'joey' ? 350 : HAND_SLOTS[0].top);
+
+/** Las placas de turno de Joey miden 300x200, entre cintas verticales. */
+export function choiceRect(game: string, first: boolean): FrameRect {
+  const base = first ? FIRST_CHOICE : SECOND_CHOICE;
+  return game === 'joey' ? rect(250, base.top, 550, base.bottom) : base;
+}
+
+/** Paredes que tapan las fichas laterales en la elección de turno (Joey). */
+export function choiceWalls(game: string): BgTile[] {
+  if (game !== 'joey') return [];
+  return [50, 350].flatMap((y) => [
+    { path: 'janken/bg_kabe_l', r: rect(-1, y, 208, y + 200) },
+    { path: 'janken/bg_kabe_r', r: rect(591, y, 800, y + 200) },
+  ]);
+}
 /** Fondo: 6 paredes por banda ×3 + 4 centro = 22 tiles (yugi/kaiba). */
 export function backgroundTiles(game: string): BgTile[] {
-  if (game === 'joey') return [
-    { path: 'janken/bg_l1', r: rect(0, 0, 107, 600) },
-    { path: 'janken/bg_r1', r: rect(710, 0, 800, 600) },
-    { path: 'janken/bg_top', r: rect(107, 0, 710, 50) },
-    { path: 'janken/bg_kabe_l', r: rect(107, 50, 408, 250) },
-    { path: 'janken/bg_kabe_r', r: rect(409, 50, 710, 250) },
-    { path: 'janken/bg_mid_m1', r: rect(107, 250, 710, 350) },
-    { path: 'janken/bg_mid_m1', r: rect(107, 350, 710, 450) },
-    { path: 'janken/bg_bot', r: rect(107, 450, 710, 600) },
-  ];
+  if (game === 'joey') return joeyTiles();
   const out: BgTile[] = [];
   for (let i = 0; i < 3; i++) {
     const y = i * 200;

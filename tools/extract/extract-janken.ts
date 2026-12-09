@@ -3,7 +3,7 @@
 // assets/<game>/fx/janken/. Regenerable; no modifica el directorio Android.
 //
 //   node --experimental-strip-types tools/extract/extract-janken.ts
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { decodeBmp, type Bitmap } from './bmp.ts';
 import { encodePngRgba } from './png.ts';
@@ -65,7 +65,8 @@ function bmpToPng(bmp: ReturnType<typeof decodeBmp>, name: string): Uint8Array {
   if (/_[45]\.bmp$/i.test(name)) return floodKey(bmp);
   const n = bmp.width * bmp.height;
   const rgba = new Uint8Array(n * 4);
-  const key = keyColorOfBitmap(bmp);
+  // Los fondos de Joey tienen huecos verdes aunque la esquina no lo sea.
+  const key = keyColorOfBitmap(bmp) ?? (/^bg_/i.test(name) ? [0, 255, 0] : null);
   for (let i = 0; i < n; i++) {
     const r = bmp.rgb[i * 3], g = bmp.rgb[i * 3 + 1], b = bmp.rgb[i * 3 + 2];
     rgba[i * 4] = r; rgba[i * 4 + 1] = g; rgba[i * 4 + 2] = b;
@@ -81,6 +82,8 @@ for (const g of GAMES) {
   const dst = join(assetsRoot, g.key, 'fx', 'janken');
   mkdirSync(dst, { recursive: true });
   for (const f of readdirSync(src)) {
+    // Las piezas .yga ya vienen convertidas a PNG con alfa: se copian tal cual.
+    if (f.toLowerCase().endsWith('.png')) { copyFileSync(join(src, f), join(dst, f)); count++; continue; }
     if (!f.toLowerCase().endsWith('.bmp')) continue;
     const bmp = decodeBmp(new Uint8Array(readFileSync(join(src, f))));
     writeFileSync(join(dst, f.replace(/\.bmp$/i, '.png')), bmpToPng(bmp, f));

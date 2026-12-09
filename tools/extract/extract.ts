@@ -377,6 +377,8 @@ function extractChrome(archive: Archive, game: GameConfig, stats: ExtractionStat
 // ---------------------------------------------------------------------------
 
 const DECK_GREEN_KEY: readonly [number, number, number] = [0, 255, 0];
+/** Matte de Joey en kaban.bmp (el mismo de las tiras de iconos). */
+const DECK_ICON_MATTE: readonly [number, number, number] = [85, 255, 0];
 const DECK_MAGENTA_KEY: readonly [number, number, number] = [255, 0, 255];
 /** Matte medido de icon_zokusei (esquinas 85,255,0 en los tres juegos). */
 const DECK_ZOKUSEI_KEY: readonly [number, number, number] = [85, 255, 0];
@@ -506,14 +508,14 @@ function extractDeckChrome(archive: Archive, game: GameConfig, stats: Extraction
   // Columna izquierda: kaban + slot oval + flechas de swap + borde derecho.
   const kaban = read('kabegami\\kaban.bmp');
   if (kaban) {
-    emit('deck_kaban.png', pngPlain(kaban));
-    if (kaban.height >= 92) emit('deck_kaban_slot.png', pngPlain(subBitmap(kaban, 29, 35, 94, 57)));
+    emit('deck_kaban.png', pngKeyed(kaban, DECK_ICON_MATTE));
+    if (kaban.height >= 92) emit('deck_kaban_slot.png', pngKeyed(subBitmap(kaban, 29, 35, 94, 57), DECK_ICON_MATTE));
     if (kaban.width >= 38 && kaban.height >= 32) {
       emit('deck_swap_arrows.png', blendArrowPng(subBitmap(kaban, 4, 4, 34, 28)));
     }
   }
   const right = read('kabegami\\right.bmp');
-  if (right) emit('deck_right.png', pngPlain(right));
+  if (right) emit('deck_right.png', pngKeyed(right, DECK_GREEN_KEY));
 
   // Scrollbar: clave verde exacta (bar_long nunca se dibuja; paridad).
   for (const [file, rel] of [
@@ -558,10 +560,10 @@ function extractDeckChrome(archive: Archive, game: GameConfig, stats: Extraction
   // Diálogos: w_success/w_warning plain + cropMatte; arte OK solo yugi.
   const success =
     read('export\\w_success_s.bmp') ?? read('export\\w_success.bmp') ?? read('export\\w_success_e.bmp');
-  if (success) emit('deck_w_success.png', pngPlain(cropMatte(success)));
+  if (success) emit('deck_w_success.png', pngKeyed(cropMatte(success), DECK_GREEN_KEY));
   const warning =
     read('warning\\w_warning_s.bmp') ?? read('warning\\w_warning.bmp') ?? read('warning\\w_warning_e.bmp');
-  if (warning) emit('deck_w_warning.png', pngPlain(cropMatte(warning)));
+  if (warning) emit('deck_w_warning.png', pngKeyed(cropMatte(warning), DECK_GREEN_KEY));
   const okIdle = read('export\\success_o_1.bmp');
   if (okIdle) emit('deck_ok_idle.png', pngPlain(okIdle));
   const okPush = read('export\\success_o_2.bmp');
@@ -631,7 +633,7 @@ function extractTutorial(archive: Archive, game: GameConfig, stats: ExtractionSt
     const base = name.split('\\').pop()!;
     if (lower.endsWith('.bmp')) {
       const bitmap = decodeBmp(archive.read(name));
-      writeAsset(`${game.key}/tutorial/bustup_${base.replace(/\.bmp$/i, '')}.png`, encodePngRgb(bitmap.width, bitmap.height, bitmap.rgb));
+      writeAsset(`${game.key}/tutorial/bustup_${base.replace(/\.bmp$/i, '')}.png`, pngKeyed(bitmap, DECK_GREEN_KEY));
       stats.files++;
     } else if (lower.endsWith('.yga')) {
       const yga = decodeYga(archive.read(name));
