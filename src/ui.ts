@@ -1010,6 +1010,11 @@ function drawFx(ui: UI, duel: DuelState, zMin: number, zMax: number): void {
           ctx.clip();
           ctx.drawImage(img, cx - w / 2, cy - h / 2, w, h);
           ctx.restore();
+        } else if (op.srcY !== undefined) {
+          // Región vertical de origen (scroll del arcoíris): se dibuja la ventana
+          // (0, srcY, ancho nativo, srcH) escalada al destino.
+          const srcH = op.srcH ?? op.h;
+          ctx.drawImage(img, 0, op.srcY, img.naturalWidth, srcH, cx - w / 2, cy - h / 2, w, h);
         } else if (op.frame !== undefined && op.sheetW) {
           // Lámina horizontal (dados): un frame de la imagen original.
           ctx.drawImage(img, op.frame * op.sheetW, 0, op.sheetW, img.naturalHeight,

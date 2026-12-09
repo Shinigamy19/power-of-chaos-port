@@ -263,15 +263,25 @@ describe('T31 — cadencia de timelines', () => {
     expect(late.some((o) => o.asset?.includes('expl'))).toBe(false);
   });
 
-  it('summon stack uses both native 9x11 stars; sword uses its native 35x71', () => {
+  it('summon: phase 1 zooms the card in, phase 2 scrolls the rainbow region', () => {
     const rival = new FxSystem();
     rival.enqueue({ kind: 'Summon', side: 1, zone: 1, cardId: 5 });
-    const ops = rival.advance(0);
-    const stars = ops.filter((o) => o.asset?.includes('eff_star'));
-    expect(stars.map((o) => o.asset).sort()).toEqual([
-      'effect/eff_star0_y.png', 'effect/eff_star1_y.png',
+    // Fase 1 (counter 0): carta a FIELD_SIZE (50x72.5) con alpha cosenoidal.
+    const first = rival.advance(0);
+    expect(first).toHaveLength(1);
+    expect(first[0].asset).toBe('@card');
+    expect(first[0].cardId).toBe(5);
+    expect(first[0].w).toBeCloseTo(50, 3);
+    expect(first[0].h).toBeCloseTo(72.5, 3);
+    expect(first[0].alpha).toBeGreaterThan(0);
+    expect(first[0].alpha).toBeLessThan(1);
+    // Fase 2 (counter 72): ventana y=45, 49 px arriba y 23 abajo.
+    const later = rival.advance(297);
+    const rainbow = later.filter((o) => o.asset?.includes('eff_rainbow'));
+    expect(rainbow.map((o) => ({ srcY: o.srcY, srcH: o.srcH, dy: o.dy }))).toEqual([
+      { srcY: 45, srcH: 49, dy: -11.5 },
+      { srcY: 0, srcH: 23, dy: 24.5 },
     ]);
-    expect(stars.every((o) => Math.abs(o.w - 10.8) < 0.001 && Math.abs(o.h - 13.2) < 0.001)).toBe(true);
 
     const battle = new FxSystem();
     battle.enqueue({ kind: 'Battle', side: 0, zone: 2, amount: 800, cardId: 1 });
@@ -280,13 +290,14 @@ describe('T31 — cadencia de timelines', () => {
     expect(Math.abs(sword.h - 85.2) < 0.001).toBe(true); // 71 * 1.2
   });
 
-  it('Summon: the shine plays for both sides (original field-summon capture)', () => {
+  it('Summon: the shine plays for both sides after the card phase', () => {
     // El frame original field-summon.png muestra el halo arcoíris sobre el
     // monstruo del jugador, no sólo sobre el del rival.
     for (const side of [0, 1]) {
       const fx = new FxSystem();
       fx.enqueue({ kind: 'Summon', side, zone: 1, cardId: 5 });
-      expect(fx.advance(0).some((o) => o.asset?.includes('eff_rainbow'))).toBe(true);
+      expect(fx.advance(0).some((o) => o.asset?.includes('eff_rainbow'))).toBe(false);
+      expect(fx.advance(300).some((o) => o.asset?.includes('eff_rainbow'))).toBe(true);
     }
   });
 

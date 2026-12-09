@@ -95,7 +95,6 @@ export const FX = {
   SHUFFLE_TICKS: 40,
   SPECIAL_SUMMON_FRAMES: 24,
   SUMMON_FRAMES: 33,
-  SUMMON_DRAW_FRAMES: 9,
   BATTLE_SWORD_MS: 450,
   BATTLE_TUMBLE_MS: 400,
   // animations.md:463 — REA 0x40ccf0: 64 ticks vs monstruo, 32 directo (33ms).
@@ -229,6 +228,10 @@ export interface FxDraw {
   faceUp?: boolean;
   /** Exodia: fracción revelada de arriba abajo (0..1) para el wipe de la carta. */
   revealH?: number;
+  /** Región de origen: y inicial (px de la imagen) para el scroll del arcoíris. */
+  srcY?: number;
+  /** Alto de la región de origen en px de la imagen (por defecto `h`). */
+  srcH?: number;
   /** Lámina horizontal: frame y ancho de frame en píxeles de la imagen original. */
   frame?: number;
   sheetW?: number;
@@ -270,6 +273,10 @@ function lpAnchor(ev: FxEvent): FxAnchor {
 function mk(op: FxDraw['op'], ev: FxEvent, anchor: FxAnchor, over: Partial<FxDraw> = {}): FxDraw {
   return { op, anchor, dx: 0, dy: 0, w: 0, h: 0, alpha: 1, z: 0, cardId: ev.cardId, ...over };
 }
+
+/** Tabla de coseno del original (5325a0): int(cos(i*pi/256) * 65536), truncada por 585f5c. */
+const COS_FX: readonly number[] = Array.from({ length: 512 }, (_, i) => Math.trunc(Math.cos((i * Math.PI) / 256) * 65536));
+const cosFx = (angle: number): number => COS_FX[angle & 511];
 
 function heightAt(frames: number): number {
   const t = Math.max(0, Math.min(FX.CARD_FLIP_FRAMES, frames));
@@ -458,17 +465,32 @@ function emit(tl: Timeline, age: number): FxDraw[] {
       ];
     }
     case 'Summon': {
-      // El frame original field-summon.png muestra el halo también sobre el
-      // monstruo del jugador, así que el brillo se dibuja para ambos lados.
-      const frame = Math.min(FX.SUMMON_DRAW_FRAMES - 1, Math.floor(p / FX.TICK_MS));
-      const size = 64 + frame * 8;
-      return [
-        mk('sprite', ev, a, { asset: 'effect/eff_rainbow.png', w: size, h: size, alpha: 1 - frame / FX.SUMMON_DRAW_FRAMES, z: 10 }),
-        // summon.txt trae TRES capas; las estrellas son 9x11 nativas y se
-        // dibujan a tamaño original (DuelView.kt:658-660), no escaladas al arcoíris.
-        mk('sprite', ev, a, { asset: 'effect/eff_star0_y.png', w: 10.8, h: 13.2, alpha: 0.9, z: 11 }),
-        mk('sprite', ev, a, { asset: 'effect/eff_star1_y.png', w: 10.8, h: 13.2, alpha: 0.9, z: 12 }),
+      // Réplica del dibujo original (reference `duel_basic_effects.gd _summon`,
+      // contador +8 por tick): fase 1 la CARTA hace zoom-desvanecido desde
+      // FIELD_SIZE; fase 2 el arcoíris scrollea por región vertical.
+      const counter = Math.min(256, Math.floor(p / FX.TICK_MS) * 8);
+      const a = { kind: 'zone', side: ev.side ?? 0, zone: ev.zone ?? 0, row: 'monster' } as FxAnchor;
+      if (counter <= 64) {
+        const scale = (counter + 64) * 256;
+        const alpha = Math.max(0, Math.min(256, cosFx(counter + 56) >> 8)) / 256;
+        return [mk('sprite', ev, a, {
+          asset: '@card', w: (200 * scale) / 65536, h: (290 * scale) / 65536, alpha, z: 10,
+        })];
+      }
+      const alpha = Math.max(0, Math.min(255, (cosFx(counter - 160) * 3) >> 10)) / 256;
+      // eff_rainbow.png es 100x94: ventana de 50x72 scrolleando y=(counter*5/8)%94,
+      // partida en dos dibujos cuando la ventana da la vuelta.
+      const imageH = 94;
+      const srcY = Math.floor((counter * 5) / 8) % imageH;
+      const firstH = Math.min(72, imageH - srcY);
+      const ops: FxDraw[] = [
+        mk('sprite', ev, a, { asset: 'effect/eff_rainbow.png', w: 50, h: firstH, srcY, srcH: firstH, dy: -36 + firstH / 2, alpha, z: 10 }),
       ];
+      if (firstH < 72) {
+        const remaining = 72 - firstH;
+        ops.push(mk('sprite', ev, a, { asset: 'effect/eff_rainbow.png', w: 50, h: remaining, srcY: 0, srcH: remaining, dy: -36 + firstH + remaining / 2, alpha, z: 10 }));
+      }
+      return ops;
     }
     case 'Battle': {
       const ops: FxDraw[] = [];
