@@ -1237,11 +1237,19 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             scaleType = ImageView.ScaleType.FIT_XY; visibility = View.GONE
             isClickable = false; isFocusable = false
         }
-        frameContainer.addView(replayDialog, frameLayout(207f, 384f, 386f, 88f))
+        // Kaiba/Joey ship larger windows (409x135, 464x166): the reference centres them on
+        // (400,428) / (400,460) and puts the buttons at the offsets of dlg_replayq_{yes,no}.txt.
+        // Each row: window x,y,w,h then yes x,y,w,h then no x,y,w,h, in frame px.
+        val q = when (intent.getStringExtra(EXTRA_GAME)) {
+            "kaiba" -> floatArrayOf(196f, 361f, 409f, 135f, 319f, 457f, 70f, 20f, 412f, 457f, 70f, 20f)
+            "joey" -> floatArrayOf(168f, 377f, 464f, 166f, 326f, 484f, 68f, 26f, 414f, 484f, 68f, 26f)
+            else -> floatArrayOf(207f, 384f, 386f, 88f, 314f, 440f, 75f, 19f, 409f, 440f, 77f, 19f)
+        }
+        frameContainer.addView(replayDialog, frameLayout(q[0], q[1], q[2], q[3]))
         replayYes = replayChoiceArea { onReplayAnswer(true) }
-        frameContainer.addView(replayYes, frameLayout(314f, 440f, 75f, 19f))
+        frameContainer.addView(replayYes, frameLayout(q[4], q[5], q[6], q[7]))
         replayNo = replayChoiceArea { onReplayAnswer(false) }
-        frameContainer.addView(replayNo, frameLayout(409f, 440f, 77f, 19f))
+        frameContainer.addView(replayNo, frameLayout(q[8], q[9], q[10], q[11]))
         // "GUARDAR" window, positions measured on the capture (2026-11-12_06-36-37):
         // window (207,190), list box (278,234 .. 497,338), name field
         // (276,347 .. 503,366), GUARDAR (345,377) and CANCELAR (430,377), 75x20 each.
