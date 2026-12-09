@@ -104,12 +104,18 @@ class PackRepository(private val roots: List<File>, private val engine: EngineBr
         if (!catalogFile.isFile || !poolsFile.isFile) {
             val candidates = roots.joinToString(" | ") { File(it, game).absolutePath }
             throw PackMissingException(
-                "Falta el content pack \"$game\": se esperaba en alguna de: $candidates " +
-                    "(con catalog.json y pools.bin). Copia ahí el bundle construido " +
-                    "por el pipeline (assets-built/$game).",
+                GameText.tr(
+                    "Faltan los archivos de %s. Cargalos con Sincronizar > Cargar archivos, o copialos en: %s",
+                    game,
+                    candidates,
+                ),
             )
         }
-        val catalog = CatalogJson.parse(catalogFile.readText(Charsets.UTF_8))
+        GameText.load(dir)
+        val catalog = CatalogJson.localize(
+            CatalogJson.parse(catalogFile.readText(Charsets.UTF_8)),
+            File(dir, "text/cards_${GameLanguage.current.code}.json"),
+        )
         val poolsBin = poolsFile.readBytes()
         val decksDir = File(dir, "decks")
         val deckFiles = if (decksDir.isDirectory) {
@@ -347,6 +353,19 @@ class PackRepository(private val roots: List<File>, private val engine: EngineBr
 
 /** Parses the bundle's catalog.json (flat array of card records). */
 object CatalogJson {
+
+    /** Names and descriptions in the language of [texts]; unchanged when the pack has none. */
+    fun localize(catalog: List<CatalogCard>, texts: File): List<CatalogCard> {
+        if (!texts.isFile) return catalog
+        val byId = MiniJson.parse(texts.readText(Charsets.UTF_8)) as? Map<*, *> ?: return catalog
+        return catalog.map { card ->
+            val entry = byId[card.id.toString()] as? List<*> ?: return@map card
+            val name = entry.getOrNull(0) as? String ?: return@map card
+            val description = (entry.getOrNull(1) as? String).orEmpty().ifBlank { card.description }
+            card.copy(name = name, nameEs = name, description = description)
+        }
+    }
+
 
     fun parse(text: String): List<CatalogCard> {
         val array = MiniJson.parse(text) as? List<*>

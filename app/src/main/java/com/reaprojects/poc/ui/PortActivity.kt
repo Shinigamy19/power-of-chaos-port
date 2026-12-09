@@ -1,5 +1,8 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.PortSettings
+import android.os.Bundle
+import com.reaprojects.poc.data.GameLanguage
 import android.app.Activity
 import android.hardware.input.InputManager
 import android.os.SystemClock
@@ -59,6 +62,37 @@ open class PortActivity : Activity() {
         override fun onInputDeviceAdded(deviceId: Int) = applyPointerMode()
         override fun onInputDeviceRemoved(deviceId: Int) = applyPointerMode()
         override fun onInputDeviceChanged(deviceId: Int) = applyPointerMode()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Every screen reads its art and text in the language chosen on the game select.
+        GameLanguage.current = GameLanguage.of(
+            getSharedPreferences(GameOptions.PREFS_NAME, MODE_PRIVATE).getString("language", null),
+        )
+        loadPortSettings(this)
+        super.onCreate(savedInstanceState)
+        window.attributes = window.attributes.apply { preferredRefreshRate = PortSettings.frameRate.toFloat() }
+    }
+
+    /** The game select fills the screen; game screens follow the aspect setting. */
+    protected open val followsAspect: Boolean = true
+
+    override fun setContentView(view: View) {
+        if (!followsAspect || !PortSettings.originalAspect) return super.setContentView(view)
+        val bars = object : android.widget.FrameLayout(this) {
+            override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+                val width = MeasureSpec.getSize(widthSpec)
+                val height = MeasureSpec.getSize(heightSpec)
+                setMeasuredDimension(width, height)
+                getChildAt(0)?.measure(
+                    MeasureSpec.makeMeasureSpec(minOf(width, height * 4 / 3), MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(minOf(height, width * 3 / 4), MeasureSpec.EXACTLY),
+                )
+            }
+        }
+        bars.setBackgroundColor(android.graphics.Color.BLACK)
+        bars.addView(view, android.widget.FrameLayout.LayoutParams(-1, -1, android.view.Gravity.CENTER))
+        super.setContentView(bars)
     }
 
     override fun onResume() {
@@ -195,4 +229,13 @@ open class PortActivity : Activity() {
             ev.recycle()
         }
     }
+}
+
+/** Reads the stored play settings into [PortSettings]. */
+fun loadPortSettings(context: android.content.Context) {
+    val prefs = context.getSharedPreferences(GameOptions.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+    PortSettings.originalAspect = prefs.getBoolean("original_aspect", false)
+    PortSettings.frameRate = prefs.getInt("frame_rate", 0)
+    PortSettings.speed = prefs.getInt("speed", 1).coerceIn(1, 2)
+    PortSettings.quickPlay = prefs.getBoolean("quick_play", false)
 }

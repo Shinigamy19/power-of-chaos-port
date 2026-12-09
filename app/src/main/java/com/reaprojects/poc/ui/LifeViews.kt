@@ -1,5 +1,6 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameClock
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -53,12 +54,12 @@ class LifeDigitsView(context: Context) : View(context) {
     private var rollStartAt = 0L
     private val rollTick = object : Runnable {
         override fun run() {
-            val now = android.os.SystemClock.uptimeMillis()
+            val now = GameClock.now()
             if (now >= rollStartAt) {
                 val ticks = ((now - rollStartAt) / LpRoll.TICK_MS).toInt() + 1
                 applyShown(rollTarget + LpRoll.remainingAfter(rollFrom - rollTarget, ticks))
             }
-            if (shown != rollTarget) postDelayed(this, LpRoll.TICK_MS)
+            if (shown != rollTarget) postDelayed(this, GameClock.delay(LpRoll.TICK_MS))
         }
     }
 
@@ -81,7 +82,7 @@ class LifeDigitsView(context: Context) : View(context) {
         removeCallbacks(rollTick)
         rollFrom = shown
         rollTarget = target
-        rollStartAt = android.os.SystemClock.uptimeMillis() + delayMs
+        rollStartAt = GameClock.now() + delayMs
         post(rollTick)
     }
 
@@ -162,7 +163,7 @@ class LifeOrbView(context: Context) : View(context) {
         override fun run() {
             phase = (phase + 1) % PHASE_STEPS
             invalidate()
-            postDelayed(this, PHASE_PERIOD_MS)
+            postDelayed(this, GameClock.delay(PHASE_PERIOD_MS))
         }
     }
 
@@ -179,7 +180,7 @@ class LifeOrbView(context: Context) : View(context) {
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         removeCallbacks(ticker)
-        postDelayed(ticker, PHASE_PERIOD_MS)
+        postDelayed(ticker, GameClock.delay(PHASE_PERIOD_MS))
     }
 
     override fun onDetachedFromWindow() {

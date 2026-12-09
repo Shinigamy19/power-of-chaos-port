@@ -1,6 +1,6 @@
 package com.reaprojects.poc.ui
 
-import android.os.SystemClock
+import com.reaprojects.poc.data.GameClock
 import kotlin.math.cos
 
 /**
@@ -18,7 +18,7 @@ import kotlin.math.cos
  *   blit (`0x523740`) is not decoded yet. DECLARED LIMIT.
  */
 class SpecialSummonFxPresenter(
-    private val clock: () -> Long = { SystemClock.uptimeMillis() },
+    private val clock: () -> Long = { GameClock.now() },
 ) {
 
     /** [frame] 0..3 selects sp_sum_[ad]1..4. */

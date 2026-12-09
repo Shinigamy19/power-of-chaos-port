@@ -1,5 +1,6 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameText.tr
 import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Bitmap
@@ -95,7 +96,7 @@ object CardMagnifier {
         line(footer, 14f)
         AlertDialog.Builder(context)
             .setView(root)
-            .setPositiveButton("Cerrar", null)
+            .setPositiveButton(tr("Cerrar"), null)
             .show()
     }
 }

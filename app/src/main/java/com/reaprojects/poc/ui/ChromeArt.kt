@@ -1,5 +1,6 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameLanguage
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.io.File
@@ -102,12 +103,14 @@ class ChromeArt(private val packDirs: List<File>, private val charDir: String) {
         val cacheKey = "$relative|$keyColor"
         if (cache.containsKey(cacheKey)) return cache[cacheKey]
         var found: Bitmap? = null
-        outer@ for (dir in packDirs) {
-            for (ext in arrayOf("bmp", "png")) {
-                val file = File(File(dir, "chrome/$charDir"), "$relative.$ext")
-                if (file.isFile) {
-                    found = decodeFileSafely(file)
-                    if (found != null) break@outer
+        outer@ for (name in GameLanguage.artCandidates(relative)) {
+            for (dir in packDirs) {
+                for (ext in arrayOf("bmp", "png")) {
+                    val file = File(File(dir, "chrome/$charDir"), "$name.$ext")
+                    if (file.isFile) {
+                        found = decodeFileSafely(file)
+                        if (found != null) break@outer
+                    }
                 }
             }
         }

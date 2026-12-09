@@ -1,8 +1,8 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameClock
 import android.graphics.Bitmap
 import android.os.Handler
-import android.os.SystemClock
 import android.widget.ImageView
 import android.widget.TextView
 
@@ -28,10 +28,10 @@ class CardFlip(
         stop()
         art.setImageBitmap(oldArt ?: newArt)
         var shownNew = oldArt == null
-        val startMs = SystemClock.uptimeMillis()
+        val startMs = GameClock.now()
         val runnable = object : Runnable {
             override fun run() {
-                val frame = ((SystemClock.uptimeMillis() - startMs) * 60 / 1000).toInt()
+                val frame = ((GameClock.now() - startMs) * 60 / 1000).toInt()
                 val (showNew, scale) = DeckEditorPresenter.flipFrame(frame)
                 if (showNew && !shownNew) {
                     art.setImageBitmap(newArt)
@@ -51,7 +51,7 @@ class CardFlip(
                     tick = null
                     onDone()
                 } else {
-                    handler.postDelayed(this, 16)
+                    handler.postDelayed(this, GameClock.delay(16))
                 }
             }
         }

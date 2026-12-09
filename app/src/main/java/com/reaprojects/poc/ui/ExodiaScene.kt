@@ -1,5 +1,6 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameClock
 import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
@@ -134,7 +135,7 @@ object ExodiaScene {
         val view = SceneView(activity, parts)
         decor.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         android.animation.ValueAnimator.ofInt(0, ExodiaTimeline.TOTAL_MS.toInt()).apply {
-            duration = ExodiaTimeline.TOTAL_MS
+            duration = GameClock.delay(ExodiaTimeline.TOTAL_MS)
             interpolator = LinearInterpolator()
             var last = -1L
             addUpdateListener {

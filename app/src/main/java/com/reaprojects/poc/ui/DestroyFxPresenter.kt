@@ -1,6 +1,6 @@
 package com.reaprojects.poc.ui
+import com.reaprojects.poc.data.GameClock
 
-import android.os.SystemClock
 
 /**
  * S15.4/T48: destruction that does NOT come from a battle (Dark Hole, an
@@ -19,7 +19,7 @@ import android.os.SystemClock
  * from the original; this class only claims the explosion.
  */
 class DestroyFxPresenter(
-    private val clock: () -> Long = { SystemClock.uptimeMillis() },
+    private val clock: () -> Long = { GameClock.now() },
 ) {
 
     /** One zone's explosion, [frame] in 0 until [FRAMES]. */

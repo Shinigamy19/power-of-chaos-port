@@ -1,6 +1,6 @@
 package com.reaprojects.poc.ui
 
-import android.os.SystemClock
+import com.reaprojects.poc.data.GameClock
 import com.reaprojects.poc.engine.DuelState
 import kotlin.math.cos
 
@@ -23,7 +23,7 @@ import kotlin.math.cos
  * describe (no per-corner offsets were recovered).
  */
 class AffectIconPresenter(
-    private val clock: () -> Long = { SystemClock.uptimeMillis() },
+    private val clock: () -> Long = { GameClock.now() },
 ) {
 
     enum class Icon { EQUIP, CONTINUOUS, FIELD }

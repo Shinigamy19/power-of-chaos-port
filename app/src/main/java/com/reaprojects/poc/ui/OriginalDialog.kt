@@ -1,5 +1,6 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameText.tr
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -92,7 +93,7 @@ class OriginalDialog(
         this.onNo = onNo
         frame.setImageBitmap(composeFrame())
         text.text = message
-        yesArt.setImageBitmap(key("duel/dialog/yes_s_n") ?: key("duel/dialog/yes_e_n") ?: button("Sí"))
+        yesArt.setImageBitmap(key("duel/dialog/yes_s_n") ?: key("duel/dialog/yes_e_n") ?: button(tr("Sí")))
         noArt.setImageBitmap(key("duel/dialog/no_s_n") ?: key("duel/dialog/no_e_n") ?: button("No"))
         for (v in arrayOf(frame, text, yesArt, noArt, yes, no)) {
             v.visibility = View.VISIBLE

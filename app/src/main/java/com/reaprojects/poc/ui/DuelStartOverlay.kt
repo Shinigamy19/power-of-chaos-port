@@ -1,5 +1,6 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameClock
 import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
@@ -61,7 +62,7 @@ object DuelStartOverlay {
         val view = OverlayView(activity, art)
         decor.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         android.animation.ValueAnimator.ofInt(0, DuelStartTimeline.TOTAL_MS.toInt()).apply {
-            duration = DuelStartTimeline.TOTAL_MS
+            duration = GameClock.delay(DuelStartTimeline.TOTAL_MS)
             interpolator = LinearInterpolator()
             addUpdateListener { view.ms = (it.animatedValue as Int).toLong() }
             addListener(object : android.animation.AnimatorListenerAdapter() {

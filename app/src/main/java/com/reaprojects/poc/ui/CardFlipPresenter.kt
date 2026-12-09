@@ -1,4 +1,5 @@
 package com.reaprojects.poc.ui
+import com.reaprojects.poc.data.GameClock
 
 /**
  * T53 (S16): the card flip, measured from the original.
@@ -34,7 +35,7 @@ package com.reaprojects.poc.ui
  * sample for sample instead of approximating it.
  */
 class CardFlipPresenter(
-    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val clock: () -> Long = { GameClock.now() },
 ) {
 
     /**

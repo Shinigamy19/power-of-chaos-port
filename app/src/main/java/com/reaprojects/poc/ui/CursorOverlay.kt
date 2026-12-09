@@ -69,7 +69,7 @@ object CursorOverlay {
     fun loadAction(context: Context, key: String): Bitmap? = actions.getOrPut(key) {
         val roots = listOfNotNull(context.getExternalFilesDir(null), context.filesDir)
         var found: Bitmap? = null
-        loop@ for (lang in arrayOf("s", "e")) {
+        loop@ for (lang in arrayOf(com.reaprojects.poc.data.GameLanguage.current.art, "s", "e")) {
             for (game in arrayOf("yugi", "kaiba", "joey")) {
                 for (root in roots) {
                     val file = File(root, "$game/chrome/cursor/cursor_${lang}_$key.png")

@@ -1,4 +1,5 @@
 package com.reaprojects.poc.ui
+import com.reaprojects.poc.data.GameClock
 
 /**
  * T36 (S13.5): the pill-column flip when the turn owner changes,
@@ -12,7 +13,7 @@ package com.reaprojects.poc.ui
  * so the transition is not overwritten mid-play.
  */
 class FlipPresenter(
-    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val clock: () -> Long = { GameClock.now() },
 ) {
 
     /** One visible flip frame: sheet direction + index into the nine. */

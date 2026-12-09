@@ -1,5 +1,6 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameText.tr
 import com.reaprojects.poc.data.CatalogCard
 import com.reaprojects.poc.engine.CanAct
 import com.reaprojects.poc.engine.DuelState
@@ -86,32 +87,32 @@ object PopupPresenter {
             // Aqua Spirit / Garuda: activated from the hand (Special Summon by removing a
             // monster of their Attribute from the Graveyard); no Summon, no Set.
             isMonster(card) && card.id in SPIRIT_IDS -> listOf(
-                PopupItem(ACTION_ACTIVATE, "Activar", canAct.activateSpell),
-                PopupItem(ACTION_SUMMON, "Invocar", false),
-                PopupItem(ACTION_SET_MONSTER, "Set", false),
+                PopupItem(ACTION_ACTIVATE, tr("Activar"), canAct.activateSpell),
+                PopupItem(ACTION_SUMMON, tr("Invocar"), false),
+                PopupItem(ACTION_SET_MONSTER, tr("Set"), false),
             )
             // A ritual monster is only summoned by its ritual spell.
             isMonster(card) && card.subType == "Ritual" -> listOf(
-                PopupItem(ACTION_SUMMON, "Invocar", false),
-                PopupItem(ACTION_SET_MONSTER, "Set", false),
+                PopupItem(ACTION_SUMMON, tr("Invocar"), false),
+                PopupItem(ACTION_SET_MONSTER, tr("Set"), false),
             )
             // D11 (L82): Beast of Gilfer 1242 has an Ignition hand effect
             // (approximation of the original's Graveyard activation).
             isMonster(card) && card.id == 1242 -> listOf(
-                PopupItem(ACTION_ACTIVATE, "Activar", canAct.activateSpell),
-                PopupItem(ACTION_SUMMON, "Invocar", canAct.summon),
-                PopupItem(ACTION_SET_MONSTER, "Set", canAct.setMonster),
+                PopupItem(ACTION_ACTIVATE, tr("Activar"), canAct.activateSpell),
+                PopupItem(ACTION_SUMMON, tr("Invocar"), canAct.summon),
+                PopupItem(ACTION_SET_MONSTER, tr("Set"), canAct.setMonster),
             )
             isMonster(card) -> listOf(
-                PopupItem(ACTION_SUMMON, "Invocar", canAct.summon),
-                PopupItem(ACTION_SET_MONSTER, "Set", canAct.setMonster),
+                PopupItem(ACTION_SUMMON, tr("Invocar"), canAct.summon),
+                PopupItem(ACTION_SET_MONSTER, tr("Set"), canAct.setMonster),
             )
             card.typeCode == "Spell" -> listOf(
-                PopupItem(ACTION_ACTIVATE, "Activar", canAct.activateSpell),
-                PopupItem(ACTION_SET_ST, "Set", canAct.setSt),
+                PopupItem(ACTION_ACTIVATE, tr("Activar"), canAct.activateSpell),
+                PopupItem(ACTION_SET_ST, tr("Set"), canAct.setSt),
             )
             else -> listOf(
-                PopupItem(ACTION_SET_ST, "Set", canAct.setSt),
+                PopupItem(ACTION_SET_ST, tr("Set"), canAct.setSt),
             )
         }
     }
@@ -131,11 +132,11 @@ object PopupPresenter {
         val canChange = canChangeWith(monster, canAct)
         if (!canAttack && !canChange && !activatable) return emptyList()
         val items = mutableListOf(
-            PopupItem(ACTION_ATTACK, "Atacar", canAttack),
-            PopupItem(ACTION_CHANGE, "Cambiar", canChange),
+            PopupItem(ACTION_ATTACK, tr("Atacar"), canAttack),
+            PopupItem(ACTION_CHANGE, tr("Cambiar"), canChange),
         )
         // A monster with a field effect it can activate now (Cannon Soldier...).
-        if (activatable) items += PopupItem(ACTION_ACTIVATE_MONSTER, "Activar", true)
+        if (activatable) items += PopupItem(ACTION_ACTIVATE_MONSTER, tr("Activar"), true)
         return items
     }
 
@@ -169,12 +170,12 @@ object PopupPresenter {
     /** Trap-activation window: one "Activar: <name>" per candidate zone + Omitir. */
     fun forWindow(zones: List<Int>, nameOf: (Int) -> String): List<PopupItem> =
         zones.map { zone -> PopupItem("$ACTION_ACTIVATE_TRAP:$zone", "Activar: ${nameOf(zone)}", true) } +
-            PopupItem(ACTION_RESOLVE_WINDOW, "Omitir", true)
+            PopupItem(ACTION_RESOLVE_WINDOW, tr("Omitir"), true)
 
     /** T120: destroyed-card trigger window: Activar <name> + Omitir. */
     fun forSelfWindow(cardName: String): List<PopupItem> = listOf(
         PopupItem(ACTION_ACTIVATE_SELF, "Activar: $cardName", true),
-        PopupItem(ACTION_RESOLVE_WINDOW, "Omitir", true),
+        PopupItem(ACTION_RESOLVE_WINDOW, tr("Omitir"), true),
     )
 
     /**
@@ -197,11 +198,11 @@ object PopupPresenter {
         answerable: Boolean,
         nameOf: (Int) -> String,
     ): List<PopupItem> {
-        if (!answerable) return listOf(PopupItem(ACTION_RESOLVE_WINDOW, "Omitir", true))
+        if (!answerable) return listOf(PopupItem(ACTION_RESOLVE_WINDOW, tr("Omitir"), true))
         return zones.indices.mapNotNull { i ->
             val cardId = cards.getOrNull(i) ?: return@mapNotNull null
             PopupItem("$ACTION_ACTIVATE_RESPONSE:${zones[i]}", "Activar: ${nameOf(cardId)}", true)
-        } + PopupItem(ACTION_RESOLVE_WINDOW, "Omitir", true)
+        } + PopupItem(ACTION_RESOLVE_WINDOW, tr("Omitir"), true)
     }
 
     /**
@@ -214,8 +215,8 @@ object PopupPresenter {
         val main2 = state.phase == "battle" && state.current == 0 &&
             !state.window.open && !state.over
         return listOf(
-            PopupItem(ACTION_MAIN2, "Principal 2", main2),
-            PopupItem(ACTION_END_TURN, "Fin de turno", state.canAct.endTurn),
+            PopupItem(ACTION_MAIN2, tr("Principal 2"), main2),
+            PopupItem(ACTION_END_TURN, tr("Fin de turno"), state.canAct.endTurn),
         )
     }
 }

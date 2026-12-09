@@ -1,4 +1,5 @@
 package com.reaprojects.poc.ui
+import com.reaprojects.poc.data.GameText.tr
 
 /**
  * The coin cards (Time Wizard 15, Goddess of Whim 428, Barrel Dragon 742). The engine's `choice` for
@@ -18,8 +19,8 @@ object CoinPresenter {
     val CALL_IDS = setOf(15, 428)
 
     fun rows(zone: Int): List<PopupItem> = listOf(
-        PopupItem("$ACTION:$zone:0", "Cara", true),
-        PopupItem("$ACTION:$zone:1", "Cruz", true),
+        PopupItem("$ACTION:$zone:0", tr("Cara"), true),
+        PopupItem("$ACTION:$zone:1", tr("Cruz"), true),
     )
 
     /** `coin:<zone>:<0 Heads|1 Tails>` -> (zone, call), or null for any other id. */
@@ -34,7 +35,7 @@ object CoinPresenter {
     /** The engine's `choice` for a call. */
     fun choice(call: Int) = 1 + call
 
-    private fun face(result: Int) = if (result == 0) "Cara" else "Cruz"
+    private fun face(result: Int) = if (result == 0) tr("Cara") else tr("Cruz")
 
     /**
      * The message for the tosses of one activation ([zones] are the logged `zone` values in order).
@@ -44,6 +45,6 @@ object CoinPresenter {
         val faces = zones.joinToString(", ") { face(it and 1) }
         if (!hasCall || zones.size != 1) return "Resultado: $faces"
         val right = (zones[0] and 2) != 0
-        return "Salió ${face(zones[0] and 1)}. " + if (right) "¡Acertaste!" else "Fallaste."
+        return tr("Salió %s. ", face(zones[0] and 1)) + if (right) tr("¡Acertaste!") else tr("Fallaste.")
     }
 }

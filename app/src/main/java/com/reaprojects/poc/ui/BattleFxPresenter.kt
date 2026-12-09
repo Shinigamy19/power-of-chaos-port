@@ -1,5 +1,6 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameClock
 import com.reaprojects.poc.engine.DuelState
 import kotlin.math.PI
 import kotlin.math.cos
@@ -30,7 +31,7 @@ import kotlin.math.cos
  * action never leaves a card parked mid-field.
  */
 class BattleFxPresenter(
-    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val clock: () -> Long = { GameClock.now() },
 ) {
 
     /** One visible frame of battle motion; null phase = idle. */

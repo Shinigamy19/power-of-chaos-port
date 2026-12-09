@@ -1,5 +1,7 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameClock
+import com.reaprojects.poc.data.GameText.tr
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -76,11 +78,11 @@ class RpsActivity : PortActivity() {
     private var pickedTile = -1
     private val tick = object : Runnable {
         override fun run() {
-            val now = android.os.SystemClock.uptimeMillis()
+            val now = GameClock.now()
             if (lastTick != 0L) carousel.step((now - lastTick) / 1000f)
             lastTick = now
             layoutRows()
-            mainHandler.postDelayed(this, TICK_MS)
+            mainHandler.postDelayed(this, GameClock.delay(TICK_MS))
         }
     }
     private lateinit var revealPanel: android.view.View
@@ -105,7 +107,7 @@ class RpsActivity : PortActivity() {
             eyeStep = (eyeStep + 1) % EYE_LOOP.size
             val art = chrome.load("janken/jya_eye_${EYE_LOOP[eyeStep]}")
             if (art != null) eyeViews.forEach { it.setImageBitmap(art) }
-            mainHandler.postDelayed(this, EYE_PERIOD_MS)
+            mainHandler.postDelayed(this, GameClock.delay(EYE_PERIOD_MS))
         }
     }
     private val advance = Runnable { advanceToDuel() }
@@ -137,7 +139,7 @@ class RpsActivity : PortActivity() {
         buildUi()
         // Coming from the speech: blinds dissolve (no-op otherwise).
         root.post { BlindsTransition.play(this) }
-        mainHandler.postDelayed(tick, TICK_MS)
+        mainHandler.postDelayed(tick, GameClock.delay(TICK_MS))
     }
 
     override fun onDestroy() {
@@ -210,7 +212,7 @@ class RpsActivity : PortActivity() {
         // S21.10/T81: four eye slots, measured off the original's pick grid.
         eyeViews = (0 until ROW_TILES).map {
             val view = rowTile(RpsFrame.eyes[0])
-            view.contentDescription = "Ojos del rival"
+            view.contentDescription = tr("Ojos del rival")
             chrome.load("janken/jya_eye_1")?.let(view::setImageBitmap)
             view
         }
@@ -241,11 +243,11 @@ class RpsActivity : PortActivity() {
         frameContainer.addView(revealPanel, frameParams(RpsFrame.REVEAL_PANEL))
         playerReveal = aspectImage(RpsFrame.PLAYER_REVEAL).apply {
             visibility = android.view.View.INVISIBLE
-            contentDescription = "Tu mano"
+            contentDescription = tr("Tu mano")
         }
         aiReveal = aspectImage(RpsFrame.AI_REVEAL).apply {
             visibility = android.view.View.INVISIBLE
-            contentDescription = "Mano del rival"
+            contentDescription = tr("Mano del rival")
             // T21: the rival's throw hangs from the top edge, upside down,
             // so the owner is unmistakable.
             rotation = RpsFrame.AI_REVEAL_ROTATION
@@ -254,7 +256,7 @@ class RpsActivity : PortActivity() {
         winView = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_XY
             visibility = android.view.View.INVISIBLE
-            contentDescription = "Ganaste"
+            contentDescription = tr("Ganaste")
         }
         frameContainer.addView(winView, frameParams(RpsFrame.winBanner))
 
@@ -274,10 +276,10 @@ class RpsActivity : PortActivity() {
         choiceExtras.forEach { it.visibility = android.view.View.INVISIBLE }
 
         firstChoice = choicePanel(
-            RpsFrame.choiceRect(game, first = true), "Primero", "janken/start_first_s1",
+            RpsFrame.choiceRect(game, first = true), tr("Primero"), "janken/start_first_s1",
         ) { chooseFirst() }
         secondChoice = choicePanel(
-            RpsFrame.choiceRect(game, first = false), "Segundo", "janken/start_second_s1",
+            RpsFrame.choiceRect(game, first = false), tr("Segundo"), "janken/start_second_s1",
         ) { chooseSecond() }
         firstChoice.visibility = android.view.View.INVISIBLE
         secondChoice.visibility = android.view.View.INVISIBLE
@@ -289,7 +291,7 @@ class RpsActivity : PortActivity() {
             setTextColor(0xFFFFE9A8.toInt())
             gravity = android.view.Gravity.CENTER
             setShadowLayer(3f, 2f, 2f, Color.BLACK)
-            contentDescription = "Estado"
+            contentDescription = tr("Estado")
         }
         // The original shows no status text on this screen (only art).
         status.visibility = android.view.View.INVISIBLE
@@ -434,7 +436,7 @@ class RpsActivity : PortActivity() {
                 // The original re-prompts on the same screen, no result art.
                 pickedTile = -1
                 carousel.resume()
-                status.text = "¡Empate! Elige de nuevo."
+                status.text = tr("¡Empate! Elige de nuevo.")
             }
             is RpsPresenter.Outcome.Decided -> {
                 // The original holds the lit eye + lit hand for a beat, then
@@ -442,7 +444,7 @@ class RpsActivity : PortActivity() {
                 phase = Phase.REVEAL
                 carousel.stop()
                 lightRandomEye()
-                mainHandler.postDelayed({ showReveal(hand, outcome) }, PICK_HOLD_MS)
+                mainHandler.postDelayed({ showReveal(hand, outcome) }, GameClock.delay(PICK_HOLD_MS))
             }
         }
     }
@@ -450,7 +452,7 @@ class RpsActivity : PortActivity() {
     private fun showReveal(player: RpsPresenter.Hand, outcome: RpsPresenter.Outcome.Decided) {
         phase = Phase.REVEAL
         playJankenCue(JankenSound.outcome(outcome.playerWon))
-        status.text = if (outcome.playerWon) "¡Ganaste!" else "Perdiste."
+        status.text = if (outcome.playerWon) tr("¡Ganaste!") else tr("Perdiste.")
         // The reveal cut-outs own the bottom band the hands sat on, and the
         // "Selecciona tu mano" prompt no longer applies.
         // The side tiles stay; only the centre is replaced by the black panel.
@@ -458,40 +460,40 @@ class RpsActivity : PortActivity() {
 
         revealPanel.alpha = 0f
         revealPanel.visibility = android.view.View.VISIBLE
-        revealPanel.animate().alpha(1f).setDuration(PANEL_FADE_MS).start()
+        revealPanel.animate().alpha(1f).setDuration(GameClock.delay(PANEL_FADE_MS)).start()
         chrome.loadFloodKeyed(revealPath(player, 4))?.let {
             playerReveal.setImageBitmap(it)
             playerReveal.translationY = THROW_TRAVEL
             playerReveal.visibility = android.view.View.VISIBLE
-            playerReveal.animate().translationY(0f).setStartDelay(PANEL_FADE_MS)
-                .setDuration(THROW_MS).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+            playerReveal.animate().translationY(0f).setStartDelay(GameClock.delay(PANEL_FADE_MS))
+                .setDuration(GameClock.delay(THROW_MS)).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
         }
         chrome.loadFloodKeyed(revealPath(outcome.aiHand, 5))?.let {
             aiReveal.setImageBitmap(it)
             aiReveal.translationY = -THROW_TRAVEL
             aiReveal.visibility = android.view.View.VISIBLE
-            aiReveal.animate().translationY(0f).setStartDelay(PANEL_FADE_MS)
-                .setDuration(THROW_MS).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+            aiReveal.animate().translationY(0f).setStartDelay(GameClock.delay(PANEL_FADE_MS))
+                .setDuration(GameClock.delay(THROW_MS)).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
         }
         if (outcome.playerWon) {
             chrome.load(WIN_ART)?.let {
                 winView.setImageBitmap(it)
                 winView.alpha = 0f
                 winView.visibility = android.view.View.VISIBLE
-                winView.animate().alpha(1f).setStartDelay(PANEL_FADE_MS + THROW_MS)
-                    .setDuration(PANEL_FADE_MS).start()
+                winView.animate().alpha(1f).setStartDelay(GameClock.delay(PANEL_FADE_MS + THROW_MS))
+                    .setDuration(GameClock.delay(PANEL_FADE_MS)).start()
             }
-            mainHandler.postDelayed({ showChoice(true) }, CHOICE_DELAY_MS)
+            mainHandler.postDelayed({ showChoice(true) }, GameClock.delay(CHOICE_DELAY_MS))
         } else {
             // The pack ships no "lose" art, so the message is drawn in the
             // same slot and gold-on-brown style as the "GANAS" banner.
             winView.setImageBitmap(loseBanner())
-            winView.contentDescription = "Perdiste"
+            winView.contentDescription = tr("Perdiste")
             winView.alpha = 0f
             winView.visibility = android.view.View.VISIBLE
-            winView.animate().alpha(1f).setStartDelay(PANEL_FADE_MS + THROW_MS)
-                .setDuration(PANEL_FADE_MS).start()
-            mainHandler.postDelayed({ showChoice(false) }, CHOICE_DELAY_MS)
+            winView.animate().alpha(1f).setStartDelay(GameClock.delay(PANEL_FADE_MS + THROW_MS))
+                .setDuration(GameClock.delay(PANEL_FADE_MS)).start()
+            mainHandler.postDelayed({ showChoice(false) }, GameClock.delay(CHOICE_DELAY_MS))
         }
     }
 
@@ -540,13 +542,13 @@ class RpsActivity : PortActivity() {
         slideIn(firstChoice, -PLATE_TRAVEL)
         slideIn(secondChoice, PLATE_TRAVEL)
         if (playerChooses) {
-            status.text = "Elegí quién empieza."
+            status.text = tr("Elegí quién empieza.")
         } else {
             chrome.load("janken/start_first_s2")?.let(firstChoice::setImageBitmap)
-            status.text = "El rival eligió empezar."
+            status.text = tr("El rival eligió empezar.")
             firstChoice.isClickable = false
             secondChoice.isClickable = false
-            mainHandler.postDelayed({ decide(chooseFirst = true) }, AI_CHOICE_DELAY_MS)
+            mainHandler.postDelayed({ decide(chooseFirst = true) }, GameClock.delay(AI_CHOICE_DELAY_MS))
         }
     }
 
@@ -554,7 +556,7 @@ class RpsActivity : PortActivity() {
         view.alpha = 1f
         view.translationY = from
         view.visibility = android.view.View.VISIBLE
-        view.animate().translationY(0f).setDuration(PLATE_MS)
+        view.animate().translationY(0f).setDuration(GameClock.delay(PLATE_MS))
             .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
     }
 
@@ -565,10 +567,10 @@ class RpsActivity : PortActivity() {
     private fun settleChosen(chooseFirst: Boolean) {
         val chosen = if (chooseFirst) firstChoice else secondChoice
         val other = if (chooseFirst) secondChoice else firstChoice
-        other.animate().alpha(0f).setDuration(PLATE_FADE_MS).start()
+        other.animate().alpha(0f).setDuration(GameClock.delay(PLATE_FADE_MS)).start()
         val rect = if (chooseFirst) RpsFrame.firstChoice else RpsFrame.secondChoice
         chosen.animate().translationY(RpsFrame.CHOSEN_CENTRE_Y - rect.top)
-            .setStartDelay(PLATE_FADE_MS).setDuration(PLATE_MS).start()
+            .setStartDelay(GameClock.delay(PLATE_FADE_MS)).setDuration(GameClock.delay(PLATE_MS)).start()
     }
 
     private fun chooseFirst() = decide(chooseFirst = true)
@@ -585,9 +587,9 @@ class RpsActivity : PortActivity() {
         } else {
             chrome.load("janken/start_second_s2")?.let(secondChoice::setImageBitmap)
         }
-        status.text = if (chooseFirst) "Empezás vos." else "Empieza el rival."
+        status.text = if (chooseFirst) tr("Empezás vos.") else tr("Empieza el rival.")
         settleChosen(chooseFirst)
-        mainHandler.postDelayed(advance, ADVANCE_DELAY_MS)
+        mainHandler.postDelayed(advance, GameClock.delay(ADVANCE_DELAY_MS))
     }
 
     private fun advanceToDuel() {
@@ -637,9 +639,9 @@ class RpsActivity : PortActivity() {
     // ------------------------------------------------------------ labels
 
     private fun handLabel(hand: RpsPresenter.Hand): String = when (hand) {
-        RpsPresenter.Hand.ROCK -> "Piedra"
-        RpsPresenter.Hand.PAPER -> "Papel"
-        RpsPresenter.Hand.SCISSORS -> "Tijera"
+        RpsPresenter.Hand.ROCK -> tr("Piedra")
+        RpsPresenter.Hand.PAPER -> tr("Papel")
+        RpsPresenter.Hand.SCISSORS -> tr("Tijera")
     }
 
     /**
@@ -655,7 +657,7 @@ class RpsActivity : PortActivity() {
         const val EXTRA_FULL_DECK = "full_deck"
 
         /** Pick-prompt literal; also the prompt art's contentDescription. */
-        const val HEADER_TEXT = "Selecciona tu mano"
+        val HEADER_TEXT: String get() = tr("Selecciona tu mano")
 
         /** Wall/void color behind the tiles on the side gaps. */
         private const val BACKGROUND = 0xFF141C16.toInt()
@@ -694,7 +696,7 @@ class RpsActivity : PortActivity() {
         private const val ADVANCE_DELAY_MS = 1900L
 
         const val WIN_ART = "janken/jya_win_s"
-        private const val LOSE_TEXT = "PERDISTE"
+        private val LOSE_TEXT: String get() = tr("PERDISTE")
 
         val HAND_ART = mapOf(
             RpsPresenter.Hand.ROCK to "janken/jya_gu_1",

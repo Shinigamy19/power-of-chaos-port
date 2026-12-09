@@ -1,5 +1,6 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameText.tr
 import android.view.KeyEvent
 
 /**
@@ -43,5 +44,5 @@ object PcInputPresenter {
     const val STEP_MAX = 48f
 
     /** The one-line hint the options screen prints. */
-    const val HINT = "Flechas o WASD: mover · Enter: clic · Esc: volver"
+    val HINT: String get() = tr("Flechas o WASD: mover · Enter: clic · Esc: volver")
 }

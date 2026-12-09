@@ -1,5 +1,6 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameText.tr
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -43,7 +44,7 @@ class ReplayActivity : PortActivity() {
             orientation = LinearLayout.VERTICAL
         }
         val title = TextView(this).apply {
-            text = "Modo Repeticion - $game"
+            text = tr("Modo Repeticion - %s", game)
             textSize = 20f
             setPadding(16, 16, 16, 8)
         }
@@ -59,7 +60,7 @@ class ReplayActivity : PortActivity() {
         root.addView(scroll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         val playBtn = android.widget.Button(this).apply {
-            text = "Reproducir"
+            text = tr("Reproducir")
             setOnClickListener {
                 val f = selectedFile ?: return@setOnClickListener
                 val i = Intent(this@ReplayActivity, DuelActivity::class.java)
@@ -73,7 +74,7 @@ class ReplayActivity : PortActivity() {
         // Salida explícita del modo repetición: sin esto sólo el gesto/tecla
         // de atrás del sistema permitía volver, y el usuario quedaba atrapado.
         val backBtn = android.widget.Button(this).apply {
-            text = "Atrás"
+            text = tr("Atrás")
             setOnClickListener { finish() }
         }
         root.addView(backBtn)

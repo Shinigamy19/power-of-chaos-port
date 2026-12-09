@@ -1,5 +1,6 @@
 package com.reaprojects.poc.duel
 
+import com.reaprojects.poc.data.GameText.tr
 import com.reaprojects.poc.engine.ActionErrors
 import com.reaprojects.poc.engine.DuelState
 import com.reaprojects.poc.engine.EngineBridge
@@ -97,7 +98,7 @@ class DuelController(
             engine.createDuel(playerDeckYdc, aiDeckYdc, aiLevel, seed, startingPlayer)
         }
         if (handle == 0L) {
-            deliver { listener.onFatal("No se pudo iniciar el duelo: los mazos no parsean.") }
+            deliver { listener.onFatal(tr("No se pudo iniciar el duelo: los mazos no parsean.")) }
             return@execute
         }
         if (demo) {
@@ -258,7 +259,7 @@ class DuelController(
                 }
             }
         }
-        deliver { listener.onFatal("Bucle de duelo detenido por límite de seguridad.") }
+        deliver { listener.onFatal(tr("Bucle de duelo detenido por límite de seguridad.")) }
     }
 
     /**

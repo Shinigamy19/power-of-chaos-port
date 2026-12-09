@@ -1,5 +1,8 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.PortSettings
+import com.reaprojects.poc.data.GameClock
+import com.reaprojects.poc.data.GameText.tr
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -54,7 +57,7 @@ class StartActivity : PortActivity() {
         override fun run() {
             talkStep++
             applyFaceFrame()
-            mainHandler.postDelayed(this, TALK_PERIOD_MS)
+            mainHandler.postDelayed(this, GameClock.delay(TALK_PERIOD_MS))
         }
     }
 
@@ -73,30 +76,30 @@ class StartActivity : PortActivity() {
             Games.chromeDir(game),
         )
         buildUi()
-        sceneStart = android.os.SystemClock.uptimeMillis()
+        sceneStart = GameClock.now()
         playEntrance()
-        mainHandler.postDelayed(talk, TALK_PERIOD_MS)
-        mainHandler.postDelayed(rays, StartTimeline.RAYS_FROM_MS)
-        mainHandler.postDelayed({ advance() }, StartTimeline.TOTAL_MS)
+        mainHandler.postDelayed(talk, GameClock.delay(TALK_PERIOD_MS))
+        mainHandler.postDelayed(rays, GameClock.delay(StartTimeline.RAYS_FROM_MS))
+        mainHandler.postDelayed({ advance() }, GameClock.delay(StartTimeline.TOTAL_MS))
     }
 
     /** The bust slides in from the right, then the bubble pops. */
     private fun playEntrance() {
         bustGroup.forEach {
             it.translationX = StartTimeline.SLIDE_TRAVEL
-            it.animate().translationX(0f).setDuration(StartTimeline.SLIDE_MS)
+            it.animate().translationX(0f).setDuration(GameClock.delay(StartTimeline.SLIDE_MS))
                 .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
         }
         bubbleView.visibility = View.INVISIBLE
-        mainHandler.postDelayed({ bubbleView.visibility = View.VISIBLE }, StartTimeline.BUBBLE_AT_MS)
+        mainHandler.postDelayed({ bubbleView.visibility = View.VISIBLE }, GameClock.delay(StartTimeline.BUBBLE_AT_MS))
     }
 
     /** Burst rays blink on/off at the end of the speech (measured cadence). */
     private val rays = object : Runnable {
         override fun run() {
-            val elapsed = android.os.SystemClock.uptimeMillis() - sceneStart
+            val elapsed = GameClock.now() - sceneStart
             raysView?.visibility = if (StartTimeline.raysOn(elapsed)) View.VISIBLE else View.INVISIBLE
-            mainHandler.postDelayed(this, StartTimeline.RAY_HALF_PERIOD_MS)
+            mainHandler.postDelayed(this, GameClock.delay(StartTimeline.RAY_HALF_PERIOD_MS))
         }
     }
 
@@ -222,9 +225,11 @@ class StartActivity : PortActivity() {
         const val EXTRA_FULL_DECK = "full_deck"
 
         private const val TALK_PERIOD_MS = 260L
-        private const val SPEECH_DESCRIPTION = "Discurso del oponente; toca para continuar"
+        private val SPEECH_DESCRIPTION: String get() = tr("Discurso del oponente; toca para continuar")
 
         fun start(context: Context, game: String, aiLevel: Int, fullDeck: Boolean) {
+            // Quick play skips the opponent's speech.
+            if (PortSettings.quickPlay) return RpsActivity.start(context, game, aiLevel, fullDeck)
             context.startActivity(
                 Intent(context, StartActivity::class.java)
                     .putExtra(EXTRA_GAME, game)

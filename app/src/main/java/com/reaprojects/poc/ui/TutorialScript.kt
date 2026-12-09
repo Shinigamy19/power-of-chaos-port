@@ -1,4 +1,5 @@
 package com.reaprojects.poc.ui
+import com.reaprojects.poc.data.GameText.tr
 
 /**
  * Modo Tutorial: parser de los guiones .ydr y player de presentación.
@@ -173,4 +174,4 @@ fun tutorialCount(game: String): Int = when (game) {
 
 /** Items del menú: los N tutoriales + "Fin". */
 fun tutorialMenuItems(count: Int): List<String> =
-    (1..count).map { "Tutorial $it" } + "Fin"
+    (1..count).map { "Tutorial $it" } + tr("Fin")

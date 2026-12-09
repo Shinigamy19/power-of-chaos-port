@@ -1,10 +1,10 @@
 package com.reaprojects.poc.ui
+import com.reaprojects.poc.data.GameClock
 
-import android.os.SystemClock
 
 /** Clock presenter for the dice approximation (pure model in [DiceFx]). */
 class DiceFxPresenter(
-    private val clock: () -> Long = { SystemClock.uptimeMillis() },
+    private val clock: () -> Long = { GameClock.now() },
 ) {
     private var startMs = 0L
     private var dice = 0

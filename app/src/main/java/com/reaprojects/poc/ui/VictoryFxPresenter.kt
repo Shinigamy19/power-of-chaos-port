@@ -1,4 +1,5 @@
 package com.reaprojects.poc.ui
+import com.reaprojects.poc.data.GameClock
 
 /**
  * S22: the human duel end-of-duel flow, reproduced from the original
@@ -19,7 +20,7 @@ package com.reaprojects.poc.ui
  * The REPLAY phase is the only one that waits for input; [answer] advances it.
  */
 class VictoryFxPresenter(
-    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val clock: () -> Long = { GameClock.now() },
 ) {
 
     data class VictoryFx(val phase: Phase, val progress: Float)

@@ -1,4 +1,5 @@
 package com.reaprojects.poc.ui
+import com.reaprojects.poc.data.GameText.tr
 
 /**
  * Monster Reborn asks two things in the original (footage
@@ -39,8 +40,8 @@ object RevivePresenter {
 
     /** The position prompt for a picked target: attack, then defense. */
     fun positions(index: Int, side: Int): List<PopupItem> = listOf(
-        PopupItem("$ACTION_POSITION:${code(index, side, false)}", "Posición de ataque", true),
-        PopupItem("$ACTION_POSITION:${code(index, side, true)}", "Posición de defensa", true),
+        PopupItem("$ACTION_POSITION:${code(index, side, false)}", tr("Posición de ataque"), true),
+        PopupItem("$ACTION_POSITION:${code(index, side, true)}", tr("Posición de defensa"), true),
     )
 
     /** `revive:<index>:<side>` -> (index, side), or null for any other id. */

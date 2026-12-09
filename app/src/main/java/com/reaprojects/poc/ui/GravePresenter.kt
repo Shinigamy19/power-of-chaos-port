@@ -1,4 +1,5 @@
 package com.reaprojects.poc.ui
+import com.reaprojects.poc.data.GameText.tr
 
 /**
  * S20.1 graveyard viewer panel model, pure Kotlin (JVM-tested by
@@ -26,10 +27,10 @@ package com.reaprojects.poc.ui
 object GravePresenter {
 
     /** `dlg_textspa.bin` #327. */
-    const val MY_TITLE = "Mi Cementerio:"
+    val MY_TITLE: String get() = tr("Mi Cementerio:")
 
     /** `dlg_textspa.bin` #328. */
-    const val OPP_TITLE = "Cementerio del adversario:"
+    val OPP_TITLE: String get() = tr("Cementerio del adversario:")
 
     /** Player 1 is the opponent, 0 the human - same convention as [DuelFrame]. */
     fun title(seat: Int): String = if (seat == 1) OPP_TITLE else MY_TITLE

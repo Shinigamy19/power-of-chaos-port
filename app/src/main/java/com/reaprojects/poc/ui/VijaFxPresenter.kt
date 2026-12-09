@@ -1,10 +1,10 @@
 package com.reaprojects.poc.ui
+import com.reaprojects.poc.data.GameClock
 
-import android.os.SystemClock
 
 /** Clock presenter for the Destiny Board overlay (pure model in [VijaFx]). */
 class VijaFxPresenter(
-    private val clock: () -> Long = { SystemClock.uptimeMillis() },
+    private val clock: () -> Long = { GameClock.now() },
 ) {
     private var startMs = 0L
     private var zones: List<Int> = emptyList()

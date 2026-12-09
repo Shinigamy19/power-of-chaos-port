@@ -1,5 +1,6 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameText.tr
 import com.reaprojects.poc.engine.FusionOption
 
 /**
@@ -43,8 +44,8 @@ object FusionPresenter {
      */
     fun forPolymerization(options: List<FusionOption>, canSet: Boolean): List<PopupItem> =
         listOf(
-            PopupItem(ACTION_FUSION, "Fusionar", options.isNotEmpty()),
-            PopupItem(PopupPresenter.ACTION_SET_ST, "Set", canSet),
+            PopupItem(ACTION_FUSION, tr("Fusionar"), options.isNotEmpty()),
+            PopupItem(PopupPresenter.ACTION_SET_ST, tr("Set"), canSet),
         )
 
     /**

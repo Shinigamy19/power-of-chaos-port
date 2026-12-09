@@ -1,5 +1,6 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameText.tr
 import com.reaprojects.poc.data.CatalogCard
 
 /**
@@ -34,7 +35,7 @@ object DetailPresenter {
             show = true,
             name = card.name,
             description = card.description,
-            statsLine = if (monster) "ATAQUE ${card.atk} DEFENSA ${card.def}" else null,
+            statsLine = if (monster) tr("ATAQUE %s DEFENSA %s", card.atk, card.def) else null,
         )
     }
 }

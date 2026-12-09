@@ -1,4 +1,5 @@
 package com.reaprojects.poc.ui
+import com.reaprojects.poc.data.GameClock
 
 /**
  * T34 (S13.3): the original's turn-change banner and the full-screen
@@ -29,7 +30,7 @@ package com.reaprojects.poc.ui
  * - [flash]: the transition band, independent of the banner.
  */
 class TurnBannerPresenter(
-    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val clock: () -> Long = { GameClock.now() },
 ) {
 
     /** One visible frame of the turn banner: cycle step + progress. */

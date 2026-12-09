@@ -1,6 +1,6 @@
 package com.reaprojects.poc.ui
 
-import android.os.SystemClock
+import com.reaprojects.poc.data.GameClock
 import kotlin.random.Random
 
 /**
@@ -10,7 +10,7 @@ import kotlin.random.Random
  * SetFxPresenter, so the decoded Set model is reused for the flash/stars.
  */
 class TributeFxPresenter(
-    private val clock: () -> Long = { SystemClock.uptimeMillis() },
+    private val clock: () -> Long = { GameClock.now() },
     private val random: Random = Random.Default,
 ) {
     private val inner = SetFxPresenter(clock, random)

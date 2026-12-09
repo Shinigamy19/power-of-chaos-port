@@ -1,5 +1,6 @@
 package com.reaprojects.poc.duel
 
+import com.reaprojects.poc.data.GameClock
 import com.reaprojects.poc.engine.DuelState
 
 /**
@@ -108,7 +109,7 @@ object RivalPacing {
     /** Real-time pause on the controller thread; an interrupt (screen closed) just ends the wait. */
     fun sleep(ms: Long) {
         try {
-            Thread.sleep(ms)
+            Thread.sleep(GameClock.delay(ms))
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }

@@ -1,15 +1,19 @@
 package com.reaprojects.poc.ui
+import com.reaprojects.poc.data.GameText.tr
+import com.reaprojects.poc.data.GameText.tr
 
 /**
  * One entry of the per-game title menu (S11.1/T11b), in the original's
  * order.
  */
-enum class TitleEntry(val label: String) {
+enum class TitleEntry(private val spanish: String) {
     DUEL("Modo Duelo"),
     DECK_BUILD("Construcción de Deck"),
     CARD_LIST("Lista de Cartas"),
     OPTIONS("Opciones"),
-    EXIT("Salir"),
+    EXIT("Salir");
+
+    val label: String get() = tr(spanish)
 }
 
 /**
@@ -24,12 +28,14 @@ enum class TitleEntry(val label: String) {
  * [label] carries the natural-case string used for `contentDescription`
  * (accessibility + uiautomator, same pattern as T12).
  */
-enum class DuelEntry(val label: String) {
+enum class DuelEntry(private val spanish: String) {
     INDIVIDUAL("Duelo Individual"),
     TORNEO("Torneo"),
     REPLAY("Modo Repetición"),
     TUTORIAL("Tutorial"),
-    LAN("Duelo LAN entre 2 jugadores"),
+    LAN("Duelo LAN entre 2 jugadores");
+
+    val label: String get() = tr(spanish)
 }
 
 /** Navigation target of one title-menu entry. */
@@ -289,13 +295,11 @@ class TitlePresenter(private val game: String) {
      */
     fun soonMessage(entry: DuelEntry): String = when (entry) {
         DuelEntry.TORNEO ->
-            "El modo Torneo aún no está implementado en este port: falta el llavero de torneo."
+            tr("El modo Torneo aún no está implementado en este port: falta el llavero de torneo.")
         DuelEntry.REPLAY ->
-            "El modo Repetición aún no está implementado en este port: " +
-                "falta la grabación y reproducción de duelos."
+            tr("El modo Repetición aún no está implementado en este port: falta la grabación y reproducción de duelos.")
         DuelEntry.TUTORIAL ->
-            "El modo Tutorial aún no está implementado en este port: " +
-                "falta el guion de tutorial del original."
+            tr("El modo Tutorial aún no está implementado en este port: falta el guion de tutorial del original.")
         DuelEntry.LAN ->
             error("Duelo LAN navega al lobby de red, nunca a Próximamente")
         DuelEntry.INDIVIDUAL ->

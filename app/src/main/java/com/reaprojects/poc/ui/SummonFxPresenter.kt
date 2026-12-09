@@ -1,5 +1,6 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameClock
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -14,7 +15,7 @@ import kotlin.math.roundToInt
  * with alpha `min(255, cos(counter - 160) * 3 >> 10)`.
  */
 class SummonFxPresenter(
-    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val clock: () -> Long = { GameClock.now() },
 ) {
 
     /** One tick of the effect: [counter] runs 0..256. */

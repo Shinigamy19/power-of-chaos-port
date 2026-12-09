@@ -1,5 +1,7 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameText.tr
+import com.reaprojects.poc.data.GameText.tr
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
@@ -81,11 +83,11 @@ class LanLobbyActivity : PortActivity() {
             repo.load(game)
         } catch (e: PackMissingException) {
             AlertDialog.Builder(this)
-                .setTitle("Content pack faltante")
+                .setTitle(tr("Content pack faltante"))
                 .setMessage(e.message)
-                .setPositiveButton("Salir") { _, _ -> finish() }
+                .setPositiveButton(tr("Salir")) { _, _ -> finish() }
                 .setCancelable(false)
-                .show()
+                .showThemed(this, game)
             return
         }
         val masks = PackRepository.poolsMasks(pack.poolsBin)
@@ -101,11 +103,11 @@ class LanLobbyActivity : PortActivity() {
         }
         if (resolved == null) {
             AlertDialog.Builder(this)
-                .setTitle("Mazo no disponible")
-                .setMessage("No se pudo leer tu mazo ni el del juego. Revisá el content pack.")
-                .setPositiveButton("Salir") { _, _ -> finish() }
+                .setTitle(tr("Mazo no disponible"))
+                .setMessage(tr("No se pudo leer tu mazo ni el del juego. Revisá el content pack."))
+                .setPositiveButton(tr("Salir")) { _, _ -> finish() }
                 .setCancelable(false)
-                .show()
+                .showThemed(this, game)
             return
         }
         localDeckIds = resolved
@@ -132,12 +134,12 @@ class LanLobbyActivity : PortActivity() {
             setPadding(dp(24), dp(16), dp(24), dp(16))
         }
         root.addView(TextView(this).apply {
-            text = "Duelo LAN · ${Games.label(game)}"
+            text = tr("Duelo LAN · %s", Games.label(game))
             setTextColor(Color.rgb(232, 214, 160))
             textSize = 24f
         })
         root.addView(TextView(this).apply {
-            text = "Tu dispositivo: $localName · mazo de ${localDeckIds.size} cartas"
+            text = tr("Tu dispositivo: %s · mazo de %s cartas", localName, localDeckIds.size)
             setTextColor(Color.rgb(180, 180, 190))
             textSize = 14f
             setPadding(0, dp(4), 0, dp(12))
@@ -161,19 +163,19 @@ class LanLobbyActivity : PortActivity() {
         root.addView(status)
 
         setContentView(root)
-        updateStatus("Elegí hospedar o unirte. Los dos equipos deben estar en la misma red Wi-Fi.")
+        updateStatus(tr("Elegí hospedar o unirte. Los dos equipos deben estar en la misma red Wi-Fi."))
     }
 
     private fun hostPanel(): View = panel().apply {
-        addView(panelTitle("HOSPEDAR"))
+        addView(panelTitle(tr("HOSPEDAR")))
         addView(panelBody(hostAddressText()))
-        hostButton = primaryButton("Crear duelo LAN") { beginHost() }
+        hostButton = primaryButton(tr("Crear duelo LAN")) { beginHost() }
         addView(hostButton)
     }
 
     private fun joinPanel(): View = panel().apply {
-        addView(panelTitle("UNIRSE"))
-        addView(panelBody("Escribí la IP del anfitrión (la ves en su pantalla)."))
+        addView(panelTitle(tr("UNIRSE")))
+        addView(panelBody(tr("Escribí la IP del anfitrión (la ves en su pantalla).")))
         ipField = EditText(this@LanLobbyActivity).apply {
             hint = "192.168.0.10"
             inputType = InputType.TYPE_CLASS_TEXT
@@ -191,9 +193,9 @@ class LanLobbyActivity : PortActivity() {
         }
         addView(ipField)
         val row = LinearLayout(this@LanLobbyActivity).apply { orientation = LinearLayout.HORIZONTAL }
-        row.addView(secondaryButton("Buscar") { beginDiscovery() }, weight(1f))
+        row.addView(secondaryButton(tr("Buscar")) { beginDiscovery() }, weight(1f))
         row.addView(View(this@LanLobbyActivity), LinearLayout.LayoutParams(dp(8), 1))
-        joinButton = secondaryButton("Unirse") { beginJoin() }
+        joinButton = secondaryButton(tr("Unirse")) { beginJoin() }
         row.addView(joinButton, weight(1f))
         addView(row)
     }
@@ -236,9 +238,9 @@ class LanLobbyActivity : PortActivity() {
     private fun hostAddressText(): String {
         val ip = LanAddress.primary()
         return if (ip == null) {
-            "Sin Wi-Fi/Ethernet detectado. Igual podés intentarlo: el invitado deberá usar la IP de este equipo.\nPuerto ${LanDefaults.DUEL_PORT}."
+            tr("Sin Wi-Fi/Ethernet detectado. Igual podés intentarlo: el invitado deberá usar la IP de este equipo.\nPuerto %s.", LanDefaults.DUEL_PORT)
         } else {
-            "Tu IP: $ip\nPuerto: ${LanDefaults.DUEL_PORT}\nEl invitado debe escribirla con \"Unirse\"."
+            tr("Tu IP: %s\nPuerto: %s\nEl invitado debe escribirla con \"Unirse\".", ip, LanDefaults.DUEL_PORT)
         }
     }
 
@@ -258,13 +260,12 @@ class LanLobbyActivity : PortActivity() {
             }
         } catch (e: Exception) {
             AlertDialog.Builder(this)
-                .setTitle("No se pudo hospedar")
+                .setTitle(tr("No se pudo hospedar"))
                 .setMessage(
-                    "El puerto ${LanDefaults.DUEL_PORT} está ocupado o no se puede abrir " +
-                        "(${e.message}). Cerrá otra instancia del juego e intentá de nuevo.",
+                    tr("El puerto %s está ocupado o no se puede abrir (%s). Cerrá otra instancia del juego e intentá de nuevo.", LanDefaults.DUEL_PORT, e.message),
                 )
-                .setPositiveButton("Cerrar", null)
-                .show()
+                .setPositiveButton(tr("Cerrar"), null)
+                .showThemed(this, game)
             return
         }
         server = socket
@@ -281,7 +282,7 @@ class LanLobbyActivity : PortActivity() {
         hostButton.isEnabled = false
         joinButton.isEnabled = false
         ipField.isEnabled = false
-        updateStatus("Esperando al rival en ${LanAddress.primary() ?: "esta red"}:${LanDefaults.DUEL_PORT}…")
+        updateStatus(tr("Esperando al rival en %s:%s…", LanAddress.primary() ?: tr("esta red"), LanDefaults.DUEL_PORT))
         val masks = PackRepository.poolsMasks(pack.poolsBin)
         val gameBit = Games.bit(game)
         val seed = System.nanoTime()
@@ -305,15 +306,15 @@ class LanLobbyActivity : PortActivity() {
             runOnUiThread {
                 val deal = outcome.getOrNull()
                 if (deal == null) {
-                    val reason = outcome.exceptionOrNull()?.message ?: "Error desconocido."
+                    val reason = outcome.exceptionOrNull()?.message ?: tr("Error desconocido.")
                     resetLobby()
-                    updateStatus("No se pudo iniciar: $reason")
+                    updateStatus(tr("No se pudo iniciar: %s", reason))
                     if (!isFinishing) {
                         AlertDialog.Builder(this)
-                            .setTitle("Duelo LAN")
+                            .setTitle(tr("Duelo LAN"))
                             .setMessage(reason)
-                            .setPositiveButton("Cerrar", null)
-                            .show()
+                            .setPositiveButton(tr("Cerrar"), null)
+                            .showThemed(this, game)
                     }
                     return@runOnUiThread
                 }
@@ -335,14 +336,14 @@ class LanLobbyActivity : PortActivity() {
         if (busy) return
         val host = ipField.text.toString().trim()
         if (host.isEmpty()) {
-            Toast.makeText(this, "Escribí la IP del anfitrión.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("Escribí la IP del anfitrión."), Toast.LENGTH_SHORT).show()
             return
         }
         busy = true
         hostButton.isEnabled = false
         joinButton.isEnabled = false
         ipField.isEnabled = false
-        updateStatus("Conectando a $host:${LanDefaults.DUEL_PORT}…")
+        updateStatus(tr("Conectando a %s:%s…", host, LanDefaults.DUEL_PORT))
         thread(name = "lan-join-lobby") {
             val outcome = runCatching {
                 LanLobby.join(
@@ -356,14 +357,14 @@ class LanLobbyActivity : PortActivity() {
             runOnUiThread {
                 val deal = outcome.getOrNull()
                 if (deal == null) {
-                    val reason = outcome.exceptionOrNull()?.message ?: "Error desconocido."
+                    val reason = outcome.exceptionOrNull()?.message ?: tr("Error desconocido.")
                     resetLobby()
                     updateStatus(reason)
                     AlertDialog.Builder(this)
-                        .setTitle("No se pudo conectar")
+                        .setTitle(tr("No se pudo conectar"))
                         .setMessage(reason)
-                        .setPositiveButton("Cerrar", null)
-                        .show()
+                        .setPositiveButton(tr("Cerrar"), null)
+                        .showThemed(this, game)
                     return@runOnUiThread
                 }
                 handedOff = true
@@ -381,15 +382,15 @@ class LanLobbyActivity : PortActivity() {
 
     private fun beginDiscovery() {
         if (busy) return
-        updateStatus("Buscando anfitriones en la red…")
+        updateStatus(tr("Buscando anfitriones en la red…"))
         thread(name = "lan-discovery-scan") {
             val found = DiscoveryScanner.scan()
             runOnUiThread {
                 if (found.isEmpty()) {
-                    updateStatus("No encontré anfitriones. Escribí la IP a mano.")
+                    updateStatus(tr("No encontré anfitriones. Escribí la IP a mano."))
                     return@runOnUiThread
                 }
-                updateStatus("${found.size} anfitrión(es) encontrados.")
+                updateStatus(tr("%s anfitrión(es) encontrados.", found.size))
                 showHostPicker(found)
             }
         }
@@ -398,12 +399,12 @@ class LanLobbyActivity : PortActivity() {
     private fun showHostPicker(hosts: List<LanHostInfo>) {
         val labels = hosts.map { it.label }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("Elegí el anfitrión")
+            .setTitle(tr("Elegí el anfitrión"))
             .setItems(labels) { _, which ->
                 ipField.setText(hosts[which].address)
             }
-            .setNegativeButton("Cancelar", null)
-            .show()
+            .setNegativeButton(tr("Cancelar"), null)
+            .showThemed(this, game)
     }
 
     private fun resetLobby() {

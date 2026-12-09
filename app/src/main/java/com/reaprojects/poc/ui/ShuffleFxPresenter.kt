@@ -1,4 +1,5 @@
 package com.reaprojects.poc.ui
+import com.reaprojects.poc.data.GameClock
 
 /**
  * The deck shuffle animation of the original (`duel/effect/shuffle.txt`), pure Kotlin, JVM-tested by
@@ -15,7 +16,7 @@ package com.reaprojects.poc.ui
  *   `card_move` (index 15) plays every time `c % 64 == 0` inside that window.
  */
 class ShuffleFxPresenter(
-    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val clock: () -> Long = { GameClock.now() },
 ) {
 
     /** One rendered frame. [flying] = the panel travels (size [scale]); otherwise [frame] 1..5 is the deck art. */

@@ -1,5 +1,6 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameClock
 import com.reaprojects.poc.audio.PocEvent
 
 /**
@@ -40,7 +41,7 @@ import com.reaprojects.poc.audio.PocEvent
  */
 class CutInPresenter(
     private val game: String,
-    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val clock: () -> Long = { GameClock.now() },
     private val minBustIntervalMs: Long = MIN_BUST_INTERVAL_MS,
     /** Catalog level by card id (null = unknown); picks the T118 tribute line. */
     private val levelOf: (Int) -> Int? = { null },

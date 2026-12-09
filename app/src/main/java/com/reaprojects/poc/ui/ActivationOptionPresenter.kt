@@ -1,4 +1,5 @@
 package com.reaprojects.poc.ui
+import com.reaprojects.poc.data.GameText.tr
 
 /**
  * Options for hand-spell activations that need an explicit player choice:
@@ -14,12 +15,12 @@ object ActivationOptionPresenter {
 
     fun rows(cardId: Int): List<PopupItem> = when (cardId) {
         1448 -> listOf(
-            PopupItem("$ACTION:$cardId:1", "Luz", true),
-            PopupItem("$ACTION:$cardId:2", "Oscuridad", true),
-            PopupItem("$ACTION:$cardId:3", "Agua", true),
-            PopupItem("$ACTION:$cardId:4", "Fuego", true),
-            PopupItem("$ACTION:$cardId:5", "Tierra", true),
-            PopupItem("$ACTION:$cardId:6", "Viento", true),
+            PopupItem("$ACTION:$cardId:1", tr("Luz"), true),
+            PopupItem("$ACTION:$cardId:2", tr("Oscuridad"), true),
+            PopupItem("$ACTION:$cardId:3", tr("Agua"), true),
+            PopupItem("$ACTION:$cardId:4", tr("Fuego"), true),
+            PopupItem("$ACTION:$cardId:5", tr("Tierra"), true),
+            PopupItem("$ACTION:$cardId:6", tr("Viento"), true),
         )
         962 -> listOf(
             PopupItem("$ACTION:$cardId:1", "ATK +700", true),

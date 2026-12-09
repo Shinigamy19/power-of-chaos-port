@@ -1,6 +1,6 @@
 package com.reaprojects.poc.ui
 
-import android.os.SystemClock
+import com.reaprojects.poc.data.GameClock
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -141,7 +141,7 @@ object CoinFxModel {
 
 /** Plays one coin toss on the 30 Hz clock of the original's effects; mirrors the other effect presenters. */
 class CoinFxPresenter(
-    private val clock: () -> Long = { SystemClock.uptimeMillis() },
+    private val clock: () -> Long = { GameClock.now() },
 ) {
     private var startAt = -1L
     private var fromX = 0

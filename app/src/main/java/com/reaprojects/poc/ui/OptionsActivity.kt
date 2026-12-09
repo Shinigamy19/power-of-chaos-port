@@ -1,5 +1,6 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameText.tr
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -74,7 +75,7 @@ class OptionsActivity : PortActivity() {
         val geo = OptionFrame.forGame(game)
         root = FrameLayout(this).apply {
             isClickable = true
-            contentDescription = "Opciones"
+            contentDescription = tr("Opciones")
         }
         // Background: the shipped title wall (restored — the old code only
         // painted a flat colour, which is why the options screen looked bare).
@@ -102,12 +103,12 @@ class OptionsActivity : PortActivity() {
         )
 
         // MODO TACTIL / MODO PC: the two plates of the original's pair.
-        touchPlateView = PlateView(this, "MODO TÁCTIL").apply {
-            contentDescription = "Modo táctil"
+        touchPlateView = PlateView(this, tr("MODO TÁCTIL")).apply {
+            contentDescription = tr("Modo táctil")
             setOnClickListener { selectMode(pc = false) }
         }
-        pcPlateView = PlateView(this, "MODO PC").apply {
-            contentDescription = "Modo PC"
+        pcPlateView = PlateView(this, tr("MODO PC")).apply {
+            contentDescription = tr("Modo PC")
             setOnClickListener { selectMode(pc = true) }
         }
         frameContainer.addView(touchPlateView, frameParams(geo.touchPlate))
@@ -138,7 +139,7 @@ class OptionsActivity : PortActivity() {
 
         val track = View(this).apply {
             isClickable = true
-            contentDescription = "Volumen"
+            contentDescription = tr("Volumen")
         }
         frameContainer.addView(
             track,
@@ -174,7 +175,7 @@ class OptionsActivity : PortActivity() {
         geo.back?.let { backRect ->
             addArt(backRect, "title/op_s_back").apply {
                 isClickable = true
-                contentDescription = "Volver"
+                contentDescription = tr("Volver")
                 setOnClickListener { finish() }
             }
         }
@@ -184,7 +185,7 @@ class OptionsActivity : PortActivity() {
         // and only Joey's geometry defines the row (null elsewhere).
         val gameOptions = gameOptions()
         geo.fullDeck?.let { deckRect ->
-            fun deckLabel() = "Full Deck: ${if (gameOptions.fullDeck()) "SI" else "NO"}"
+            fun deckLabel() = tr("Full Deck: %s", if (gameOptions.fullDeck()) "SI" else "NO")
             val fullDeck = PlateView(this, deckLabel()).apply {
                 flatColor = INK
                 contentDescription = "Full Deck"
@@ -214,7 +215,7 @@ class OptionsActivity : PortActivity() {
             frameContainer.addView(mark, frameParams(limitedMark))
             val row = View(this).apply {
                 isClickable = true
-                contentDescription = "Cartas prohibidas"
+                contentDescription = tr("Cartas prohibidas")
                 setOnClickListener {
                     prefs.edit().putBoolean(KEY_LIMITED, !marked()).apply()
                     mark.visibility = if (marked()) View.VISIBLE else View.INVISIBLE

@@ -1,5 +1,6 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameClock
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -174,7 +175,7 @@ class CutInOverlay(
                     bust.translationX = SLIDE_OFFSET
                     bust.animate()
                         .translationX(0f)
-                        .setDuration(SLIDE_MS)
+                        .setDuration(GameClock.delay(SLIDE_MS))
                         .setInterpolator(INTERPOLATOR)
                         .start()
                 } else {
@@ -195,7 +196,7 @@ class CutInOverlay(
                 .alpha(1f)
                 .scaleX(1f)
                 .scaleY(1f)
-                .setDuration(NUMBER_MS)
+                .setDuration(GameClock.delay(NUMBER_MS))
                 .setInterpolator(INTERPOLATOR)
                 .start()
         } else {
@@ -229,13 +230,13 @@ class CutInOverlay(
             }
             val fullWidth = layer.x == 0 && primary.width >= FRAME_W - 1
             if (fullWidth) {
-                view.animate().alpha(1f).setDuration(FADE_MS).setInterpolator(INTERPOLATOR).start()
+                view.animate().alpha(1f).setDuration(GameClock.delay(FADE_MS)).setInterpolator(INTERPOLATOR).start()
             } else {
                 view.translationX = (FRAME_W - layer.x).toFloat()
                 view.animate()
                     .translationX(0f)
                     .alpha(1f)
-                    .setDuration(SLIDE_MS)
+                    .setDuration(GameClock.delay(SLIDE_MS))
                     .setInterpolator(INTERPOLATOR)
                     .start()
             }
@@ -243,7 +244,7 @@ class CutInOverlay(
             slot++
         }
         if (layerFrames.any { it.second != null }) {
-            mainHandler.postDelayed(blinkRunnable, BLINK_MS)
+            mainHandler.postDelayed(blinkRunnable, GameClock.delay(BLINK_MS))
         }
     }
 
@@ -255,7 +256,7 @@ class CutInOverlay(
             if (swap != null) layerViews[i].setImageBitmap(swap)
             else layerViews[i].setImageBitmap(pair.first)
         }
-        mainHandler.postDelayed(blinkRunnable, BLIDE_MS_TOTAL)
+        mainHandler.postDelayed(blinkRunnable, GameClock.delay(BLIDE_MS_TOTAL))
     }
 
     private fun clearScene() {
@@ -277,7 +278,7 @@ class CutInOverlay(
         val active = bust.visibility == View.VISIBLE
         val numberActive = numberWrap.visibility == View.VISIBLE
         if (active) {
-            bust.animate().alpha(0f).setDuration(FADE_MS).withEndAction {
+            bust.animate().alpha(0f).setDuration(GameClock.delay(FADE_MS)).withEndAction {
                 bust.visibility = View.GONE
                 bust.alpha = 1f
                 bust.translationX = 0f
@@ -291,7 +292,7 @@ class CutInOverlay(
             mainHandler.removeCallbacks(blinkRunnable)
             for ((i, view) in layerViews.withIndex()) {
                 if (view.visibility != View.VISIBLE) continue
-                view.animate().alpha(0f).setDuration(FADE_MS).withEndAction {
+                view.animate().alpha(0f).setDuration(GameClock.delay(FADE_MS)).withEndAction {
                     view.visibility = View.GONE
                     view.alpha = 1f
                     view.translationX = 0f
@@ -303,7 +304,7 @@ class CutInOverlay(
             }
         }
         if (numberActive) {
-            number.animate().alpha(0f).setDuration(FADE_MS).withEndAction {
+            number.animate().alpha(0f).setDuration(GameClock.delay(FADE_MS)).withEndAction {
                 numberWrap.visibility = View.GONE
                 number.alpha = 1f
             }.start()

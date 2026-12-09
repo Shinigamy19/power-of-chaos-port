@@ -453,6 +453,15 @@ def build_pack(
             encoding="utf-8",
         )
 
+        # ---- card names and descriptions per language
+        for code, texts in cards.load_translations(source).items():
+            wanted = {str(card): texts[card] for card in pool_ids if card in texts}
+            if wanted:
+                (out / "text").mkdir(exist_ok=True)
+                (out / "text" / f"cards_{code}.json").write_text(
+                    json.dumps(wanted, ensure_ascii=False), encoding="utf-8"
+                )
+
         # ---- card art (full + mini) via card/list_card.txt
         art_map = load_art_map(source, catalog)
         art_mapped = 0

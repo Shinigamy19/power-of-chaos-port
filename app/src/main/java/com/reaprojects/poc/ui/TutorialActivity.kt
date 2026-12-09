@@ -1,5 +1,7 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameClock
+import com.reaprojects.poc.data.GameText.tr
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -43,7 +45,7 @@ class TutorialActivity : PortActivity() {
         override fun run() {
             val p = player ?: return
             p.tick(100.0)
-            if (!p.finished) handler.postDelayed(this, 100L)
+            if (!p.finished) handler.postDelayed(this, GameClock.delay(100L))
         }
     }
 
@@ -70,8 +72,8 @@ class TutorialActivity : PortActivity() {
     private fun scriptFile(n: Int): File = File(packDir(), "chrome/${game.first()}/file/tutorial$n.ydr")
 
     /** Tablas DLG en español: `bin#\\dlg_{text,indx}spa.bin` bajo chrome/. */
-    private fun dlgTextFile(): File = File(packDir(), "chrome/bin#/dlg_textspa.bin")
-    private fun dlgIndexFile(): File = File(packDir(), "chrome/bin#/dlg_indxspa.bin")
+    private fun dlgTextFile(): File = File(packDir(), "chrome/bin#/dlg_text${com.reaprojects.poc.data.GameLanguage.current.table}.bin")
+    private fun dlgIndexFile(): File = File(packDir(), "chrome/bin#/dlg_indx${com.reaprojects.poc.data.GameLanguage.current.table}.bin")
 
     private fun showMenu() {
         handler.removeCallbacksAndMessages(null)
@@ -79,7 +81,7 @@ class TutorialActivity : PortActivity() {
         playIndex = -1
         root.removeAllViews()
         val title = TextView(this).apply {
-            text = "Modo Tutorial - $game"
+            text = tr("Modo Tutorial - %s", game)
             textSize = 20f
             setPadding(16, 16, 16, 8)
         }
@@ -87,7 +89,7 @@ class TutorialActivity : PortActivity() {
         val count = tutorialCount(game)
         if (count == 0) {
             root.addView(TextView(this).apply {
-                text = "El modo Tutorial no está disponible para este juego: falta el guion del original."
+                text = tr("El modo Tutorial no está disponible para este juego: falta el guion del original.")
                 setPadding(16, 8, 16, 8)
             })
         }
@@ -98,7 +100,7 @@ class TutorialActivity : PortActivity() {
             })
         }
         root.addView(Button(this).apply {
-            text = "Atrás"
+            text = tr("Atrás")
             setOnClickListener { finish() }
         })
     }
@@ -110,7 +112,7 @@ class TutorialActivity : PortActivity() {
         if (!ydr.isFile || !textFile.isFile || !indexFile.isFile) {
             showMenu()
             root.addView(TextView(this).apply {
-                text = "Falta el guion del tutorial en el content pack."
+                text = tr("Falta el guion del tutorial en el content pack.")
                 setPadding(16, 8, 16, 8)
             })
             return
@@ -143,7 +145,7 @@ class TutorialActivity : PortActivity() {
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 2f,
         ))
         val advance = Button(this).apply {
-            text = "Continuar"
+            text = tr("Continuar")
             setOnClickListener {
                 player?.advance()
                 refresh()
@@ -151,7 +153,7 @@ class TutorialActivity : PortActivity() {
         }
         root.addView(advance)
         root.addView(Button(this).apply {
-            text = "Atrás"
+            text = tr("Atrás")
             setOnClickListener { showMenu() }
         })
 
@@ -176,12 +178,12 @@ class TutorialActivity : PortActivity() {
             override fun panel(ref: Int, param: Int) = Unit
 
             override fun finish() {
-                textView?.text = "Fin del tutorial."
+                textView?.text = tr("Fin del tutorial.")
             }
         })
         player?.next()
         refresh()
-        handler.postDelayed(tick, 100L)
+        handler.postDelayed(tick, GameClock.delay(100L))
     }
 
     /** Empuja al texto el estado tras cada avance (la vista la dibuja el player). */

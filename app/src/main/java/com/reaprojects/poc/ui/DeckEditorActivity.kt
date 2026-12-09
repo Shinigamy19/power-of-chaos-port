@@ -1,5 +1,7 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.PortSettings
+import com.reaprojects.poc.data.GameText.tr
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
@@ -284,11 +286,11 @@ class DeckEditorActivity : PortActivity() {
             repo.load(game)
         } catch (e: PackMissingException) {
             AlertDialog.Builder(this)
-                .setTitle("Content pack faltante")
+                .setTitle(tr("Content pack faltante"))
                 .setMessage(e.message)
-                .setPositiveButton("Salir") { _, _ -> finish() }
+                .setPositiveButton(tr("Salir")) { _, _ -> finish() }
                 .setCancelable(false)
-                .show()
+                .showThemed(this, game)
             return
         }
 
@@ -417,20 +419,20 @@ class DeckEditorActivity : PortActivity() {
         val validation = DeckValidator.validate(deck.cards, maskById, gameBit)
         val sideValidation = DeckValidator.validateSide(deck.side, maskById, gameBit)
         val message = buildString {
-            append("Este mazo está guardado para ${Games.label(deck.game)}.")
+            append(tr("Este mazo está guardado para %s.", Games.label(deck.game)))
             if (validation.ok && sideValidation.ok) {
-                append("\n\nTodas sus cartas son legales en ${Games.label(game)}, así que se cargá tal cual.")
+                append(tr("\n\nTodas sus cartas son legales en %s, así que se cargó tal cual.", Games.label(game)))
             } else {
-                append("\n\nEs ilegal en ${Games.label(game)}:")
+                append(tr("\n\nEs ilegal en %s:", Games.label(game)))
                 if (!validation.ok) append("\n\n${validation.message}")
                 if (!sideValidation.ok) append("\n\n${sideValidation.message}")
             }
         }
         AlertDialog.Builder(this)
-            .setTitle("Mazo de otro juego")
+            .setTitle(tr("Mazo de otro juego"))
             .setMessage(message)
-            .setPositiveButton("Usar mazo", null)
-            .setNegativeButton("Descartar mazo") { _, _ ->
+            .setPositiveButton(tr("Usar mazo"), null)
+            .setNegativeButton(tr("Descartar mazo")) { _, _ ->
                 deckCounts = emptyMap()
                 fusionCounts = emptyMap()
                 sideCounts = emptyMap()
@@ -438,7 +440,7 @@ class DeckEditorActivity : PortActivity() {
                 renderAll()
             }
             .setCancelable(false)
-            .show()
+            .showThemed(this, game)
     }
 
     // --------------------------------------------------------------- layout
@@ -591,7 +593,7 @@ class DeckEditorActivity : PortActivity() {
             typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
             setTextColor(0xFFFFD24A.toInt())
             setOnClickListener { detailDescScroll.scrollBy(0, delta) }
-            contentDescription = if (delta < 0) "Subir descripcián" else "Bajar descripcián"
+            contentDescription = if (delta < 0) tr("Subir descripción") else tr("Bajar descripción")
             layoutParams = FrameLayout.LayoutParams(16, 14).apply {
                 gravity = if (atBottom) Gravity.BOTTOM else Gravity.TOP
             }
@@ -656,7 +658,7 @@ class DeckEditorActivity : PortActivity() {
                 selectedCardId = null
                 renderAll()
             }
-            contentDescription = "Cerrar detalle"
+            contentDescription = tr("Cerrar detalle")
         }
         clip.addView(
             detailCloseView,
@@ -669,7 +671,7 @@ class DeckEditorActivity : PortActivity() {
             setImageBitmap(CardMagnifier.icon())
             visibility = View.GONE
             isClickable = true
-            contentDescription = "Ver la carta en grande"
+            contentDescription = tr("Ver la carta en grande")
             setOnClickListener { showBigCard() }
         }
         clip.addView(
@@ -689,7 +691,7 @@ class DeckEditorActivity : PortActivity() {
         // Title banner top-left: dark plaque with gold border and gold
         // serif text (measured (18,8)-(219,54) on the original).
         headerTitle = TextView(this).apply {
-            text = "Construccián de Deck"
+            text = tr("Construcción de Deck")
             setTextColor(0xFFEDD988.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 17f)
             typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
@@ -708,17 +710,17 @@ class DeckEditorActivity : PortActivity() {
         // Export / Import / Back at their btn_*.txt coordinates; styled
         // text until the original art loads (text fallback, S11 spec).
         val btns = Games.deckButtons(game)
-        exportBtn = navButton("Exportar", 95, 28) { launchExport() }
+        exportBtn = navButton(tr("Exportar"), 95, 28) { launchExport() }
         frameContainer.addView(
             exportBtn,
             frameLayoutParams(btns.exportX.toFloat(), btns.exportY.toFloat(), 95f, 28f),
         )
-        importBtn = navButton("Importar", 95, 28) { launchImport() }
+        importBtn = navButton(tr("Importar"), 95, 28) { launchImport() }
         frameContainer.addView(
             importBtn,
             frameLayoutParams(btns.importX.toFloat(), btns.importY.toFloat(), 95f, 28f),
         )
-        backBtn = navButton("Atrás", 95, 39) { finishSaving() }
+        backBtn = navButton(tr("Atrás"), 95, 39) { finishSaving() }
         frameContainer.addView(
             backBtn,
             frameLayoutParams(btns.backX.toFloat(), btns.backY.toFloat(), 95f, 39f),
@@ -742,7 +744,7 @@ class DeckEditorActivity : PortActivity() {
             visibility = View.GONE
         }
         frameContainer.addView(swapArrowView, frameLayoutParams(DeckEditorFrame.lateralToggle))
-        lateralBtn = styledButton("Lateral", DeckEditorFrame.lateralToggle) {
+        lateralBtn = styledButton(tr("Lateral"), DeckEditorFrame.lateralToggle) {
             trunkExpanded = !trunkExpanded
             applyTrunkMode()
         }
@@ -785,7 +787,7 @@ class DeckEditorActivity : PortActivity() {
                     renderAll()
                 }
             }
-            contentDescription = "Editar mazo lateral"
+            contentDescription = tr("Editar mazo lateral")
         }
         frameContainer.addView(sideCountView, frameLayoutParams(DeckEditorFrame.sideCount))
         lockAspect(sideCountView)
@@ -865,7 +867,7 @@ class DeckEditorActivity : PortActivity() {
             scaleType = ImageView.ScaleType.FIT_XY
             visibility = View.GONE
             isClickable = true
-            contentDescription = "Cambiar el orden"
+            contentDescription = tr("Cambiar el orden")
             setOnClickListener {
                 trunkSort = trunkSort.next()
                 renderDetails()
@@ -1249,7 +1251,7 @@ class DeckEditorActivity : PortActivity() {
         }
         if (ids.isEmpty()) {
             detailContent.addView(
-                rowText("Sin cartas", bold = false, 9f).apply {
+                rowText(tr("Sin cartas"), bold = false, 9f).apply {
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, DeckEditorFrame.DETAIL_ROW_H.toInt(),
                     )
@@ -1267,7 +1269,7 @@ class DeckEditorActivity : PortActivity() {
 
     private fun trunkRow(id: Int) = DeckEditorPresenter.DetailRow(
         id = id,
-        name = names[id] ?: "Carta #$id",
+        name = names[id] ?: tr("Carta #%s", id),
         atk = atkById[id] ?: 0,
         def = defById[id] ?: 0,
         count = owned[id] ?: 0,
@@ -1337,7 +1339,7 @@ class DeckEditorActivity : PortActivity() {
                 renderAll()
                 true
             }
-            contentDescription = if (isSelected) "Seleccionada: ${row.name}" else "Tocar para seleccionar ${row.name}"
+            contentDescription = if (isSelected) "Seleccionada: ${row.name}" else tr("Tocar para seleccionar %s", row.name)
         }
         // L170: drag the row onto the deck to put a copy in (vertical moves still scroll).
         attachCardDrag(host, row.id, DropZone.TRUNK, horizontalOnly = true)
@@ -1543,7 +1545,7 @@ class DeckEditorActivity : PortActivity() {
         val inDeck = (deckCounts[id] ?: 0) + (fusionCounts[id] ?: 0) + (sideCounts[id] ?: 0)
         CardMagnifier.show(
             this, cardArt.full(id), info, monster,
-            "Poseídas: ${owned[id] ?: 0} · En el mazo: $inDeck",
+            tr("Poseídas: %s · En el mazo: %s", owned[id] ?: 0, inDeck),
         )
     }
 
@@ -1613,7 +1615,7 @@ class DeckEditorActivity : PortActivity() {
         listOf(pagePrev, pageLabel, pageNext).forEach { it.visibility = pagerVisibility }
         if (mainOrdered.isEmpty()) {
             val empty = TextView(this).apply {
-                text = if (sideMode) "Mazo lateral vacío." else "El mazo está vacío: toca una carta del bañl para agregarla."
+                text = if (sideMode) tr("Mazo lateral vacío.") else tr("El mazo está vacío: toca una carta del baúl para agregarla.")
                 setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f)
                 setTextColor(0xFF5A1E08.toInt())
                 gravity = Gravity.CENTER
@@ -1674,7 +1676,7 @@ class DeckEditorActivity : PortActivity() {
             detailCardId = id
             renderAll()
         }
-        host.contentDescription = "Ver ${names[id] ?: "Carta #$id"} (arrastrala al baúl para quitarla)"
+        host.contentDescription = tr("Ver %s (arrastrala al baúl para quitarla)", names[id] ?: "Carta #$id")
         return host
     }
 
@@ -1837,7 +1839,7 @@ class DeckEditorActivity : PortActivity() {
             }
         } else {
             // Visible but locked: the S10 progression display.
-            host.contentDescription = "No posees ${row.name}"
+            host.contentDescription = tr("No posees %s", row.name)
         }
         // S19.30: the tile is pure art (full card, FIT_XY) and must fill its
         // 39x68 frame slot like the original's touching cards; the 0.6
@@ -2215,7 +2217,7 @@ class DeckEditorActivity : PortActivity() {
         if (withForceSave) {
             val force = DeckDialogFrame.warningForce
             val forceBtn = TextView(this).apply {
-                text = "Guardar igual"
+                text = tr("Guardar igual")
                 gravity = Gravity.CENTER
                 setTextSize(TypedValue.COMPLEX_UNIT_PX, 10f)
                 typeface = Typeface.DEFAULT_BOLD
@@ -2245,7 +2247,12 @@ class DeckEditorActivity : PortActivity() {
      *  so windows/buttons land exactly where the frame coords say. */
     private fun dialogScales(): Pair<Float, Float> {
         val t = FrameMapper.compute(
-            resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels,
+            if (PortSettings.originalAspect) {
+                minOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels * 4 / 3)
+            } else {
+                resources.displayMetrics.widthPixels
+            },
+            resources.displayMetrics.heightPixels,
         )
         return t.sx to t.sy
     }
@@ -2283,19 +2290,19 @@ class DeckEditorActivity : PortActivity() {
     }
 
     private fun legacySuccess(after: () -> Unit) {
-        Toast.makeText(this, "Mazo guardado.", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, tr("Mazo guardado."), Toast.LENGTH_SHORT).show()
         after()
     }
 
     private fun legacyWarning(message: String, withForceSave: Boolean, onForce: () -> Unit) {
         val builder = AlertDialog.Builder(this)
-            .setTitle("Mazo inválido")
+            .setTitle(tr("Mazo inválido"))
             .setMessage(message)
         if (withForceSave) {
-            builder.setNegativeButton("Guardar igual") { _, _ -> onForce() }
+            builder.setNegativeButton(tr("Guardar igual")) { _, _ -> onForce() }
         }
-        builder.setPositiveButton("Corregir", null)
-        builder.show()
+        builder.setPositiveButton(tr("Corregir"), null)
+        builder.showThemed(this, game)
     }
 
     /**
@@ -2361,7 +2368,7 @@ class DeckEditorActivity : PortActivity() {
             // S19.14: original's success window replaces the Toast.
             showSuccessDialog {}
         } catch (e: Exception) {
-            Toast.makeText(this, "No se pudo exportar: ${e.message}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("No se pudo exportar: %s", e.message), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -2379,7 +2386,7 @@ class DeckEditorActivity : PortActivity() {
             val decoded = DeckBytes.decode(NativeEngine, bytes)
             if (decoded == null) {
                 // S19.14: warning window (single OK); Toast fallback inside.
-                showWarningDialog("Archivo no válido: no se pudo leer el mazo.", withForceSave = false)
+                showWarningDialog(tr("Archivo no válido: no se pudo leer el mazo."), withForceSave = false)
                 return
             }
             deckCounts = decoded.first.toList().groupingBy { it }.eachCount()
@@ -2389,7 +2396,7 @@ class DeckEditorActivity : PortActivity() {
             renderAll()
             showSuccessDialog {}
         } catch (e: Exception) {
-            Toast.makeText(this, "No se pudo importar: ${e.message}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr("No se pudo importar: %s", e.message), Toast.LENGTH_SHORT).show()
         }
     }
 

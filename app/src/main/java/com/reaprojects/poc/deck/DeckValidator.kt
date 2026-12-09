@@ -1,4 +1,6 @@
 package com.reaprojects.poc.deck
+import com.reaprojects.poc.data.GameText.tr
+import com.reaprojects.poc.data.GameText.tr
 
 /**
  * Deck legality for the trilogy as verified in S10/L12:
@@ -48,7 +50,7 @@ sealed class PlayerDeckPlan {
  * state where no pack (and therefore no pool) is installed.
  */
 object DeckStatus {
-    const val PACK_MISSING_TEXT = "Sin content pack"
+    val PACK_MISSING_TEXT: String get() = tr("Sin content pack")
 }
 
 object DeckValidator {
@@ -62,14 +64,14 @@ object DeckValidator {
         val errors = mutableListOf<String>()
 
         if (cards.size < MIN_CARDS || cards.size > MAX_CARDS) {
-            errors += "El mazo tiene ${cards.size} cartas; se requieren entre $MIN_CARDS y $MAX_CARDS."
+            errors += tr("El mazo tiene %s cartas; se requieren entre %s y %s.", cards.size, MIN_CARDS, MAX_CARDS)
         }
 
         val counts = cards.groupingBy { it }.eachCount()
         for ((id, copies) in counts.toSortedMap()) {
             val limit = CardLimits.maxCopies(id)
             if (copies > limit) {
-                errors += "La carta #$id tiene $copies copias (máximo $limit)."
+                errors += tr("La carta #%s tiene %s copias (máximo %s).", id, copies, limit)
             }
         }
 
@@ -80,7 +82,7 @@ object DeckValidator {
             }
             .sorted()
         if (illegal.isNotEmpty()) {
-            errors += "Fuera del pool de este juego (compatibilidad solo hacia adelante): #" +
+            errors += tr("Fuera del pool de este juego (compatibilidad solo hacia adelante): #") +
                 illegal.joinToString(", #") + "."
         }
 
@@ -119,7 +121,7 @@ object DeckValidator {
         for ((id, copies) in counts.toSortedMap()) {
             val limit = CardLimits.maxCopies(id)
             if (copies > limit) {
-                errors += "La carta de fusión #$id tiene $copies copias (máximo $limit)."
+                errors += tr("La carta de fusión #%s tiene %s copias (máximo %s).", id, copies, limit)
             }
         }
 
@@ -127,7 +129,7 @@ object DeckValidator {
             .filter { id -> subTypeById[id] != FUSION_SUB_TYPE }
             .sorted()
         if (notFusion.isNotEmpty()) {
-            errors += "Solo Monstruos de Fusión van en el mazo de fusión: #" +
+            errors += tr("Solo Monstruos de Fusión van en el mazo de fusión: #") +
                 notFusion.joinToString(", #") + "."
         }
 
@@ -138,7 +140,7 @@ object DeckValidator {
             }
             .sorted()
         if (illegal.isNotEmpty()) {
-            errors += "Fuera del pool de este juego (mazo de fusión): #" +
+            errors += tr("Fuera del pool de este juego (mazo de fusión): #") +
                 illegal.joinToString(", #") + "."
         }
 
@@ -159,13 +161,13 @@ object DeckValidator {
         if (side.isEmpty()) return ValidationResult.VALID
         val errors = mutableListOf<String>()
         if (side.size > MAX_SIDE_CARDS) {
-            errors += "El mazo lateral tiene ${side.size} cartas; máximo $MAX_SIDE_CARDS."
+            errors += tr("El mazo lateral tiene %s cartas; máximo %s.", side.size, MAX_SIDE_CARDS)
         }
         val counts = side.groupingBy { it }.eachCount()
         for ((id, copies) in counts.toSortedMap()) {
             val limit = CardLimits.maxCopies(id)
             if (copies > limit) {
-                errors += "La carta #$id tiene $copies copias en el mazo lateral (máximo $limit)."
+                errors += tr("La carta #%s tiene %s copias en el mazo lateral (máximo %s).", id, copies, limit)
             }
         }
         val illegal = side.distinct()
@@ -175,7 +177,7 @@ object DeckValidator {
             }
             .sorted()
         if (illegal.isNotEmpty()) {
-            errors += "Fuera del pool de este juego (mazo lateral): #" +
+            errors += tr("Fuera del pool de este juego (mazo lateral): #") +
                 illegal.joinToString(", #") + "."
         }
         return if (errors.isEmpty()) ValidationResult.VALID else ValidationResult(false, errors)
@@ -191,17 +193,17 @@ object DeckValidator {
         poolMaskById: Map<Int, Int>,
         gameBit: Int,
     ): String = when (result) {
-        is LoadResult.Missing -> "Sin mazo (se usará el predeterminado del juego)"
-        is LoadResult.Corrupt -> "Mazo inválido: archivo dañado o formato desconocido"
+        is LoadResult.Missing -> tr("Sin mazo (se usará el predeterminado del juego)")
+        is LoadResult.Corrupt -> tr("Mazo inválido: archivo dañado o formato desconocido")
         is LoadResult.Loaded -> {
             val validation = validate(result.deck.cards, poolMaskById, gameBit)
             val fusionSuffix =
                 if (result.deck.fusion.isEmpty()) "" else " · fusion: ${result.deck.fusion.size}"
             when {
-                validation.ok -> "Mazo: ${result.deck.cards.size} cartas ✓$fusionSuffix"
+                validation.ok -> tr("Mazo: %s cartas ✓%s", result.deck.cards.size, fusionSuffix)
                 result.deck.game != loadingGame ->
-                    "Mazo inválido (guardado para ${result.deck.game}): ${validation.message}"
-                else -> "Mazo inválido: ${validation.message}"
+                    tr("Mazo inválido (guardado para %s): %s", result.deck.game, validation.message)
+                else -> tr("Mazo inválido: %s", validation.message)
             }
         }
     }

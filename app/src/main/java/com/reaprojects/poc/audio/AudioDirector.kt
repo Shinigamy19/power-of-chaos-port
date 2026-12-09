@@ -175,6 +175,7 @@ class AudioDirector(private val bank: SoundBank) {
     private fun playSfx(file: File?) {
         if (file == null || muted) return
         if (bank.isSpeech(file)) {
+            if (com.reaprojects.poc.data.PortSettings.quickPlay) return
             speechQueue.addLast(file)
             if (speech == null) nextLine()
             return

@@ -1,5 +1,7 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameText.tr
+import com.reaprojects.poc.data.GameText.tr
 import com.reaprojects.poc.deck.CardLimits
 import com.reaprojects.poc.deck.DeckValidator
 
@@ -37,14 +39,16 @@ enum class DeckSection(val label: String) {
  * Effect, Fusion, Magic, Trap, Ritual). These filter the BROWSE list;
  * deck piles remain [DeckSection] via [sectionOf] for add routing.
  */
-enum class DeckCategory(val label: String) {
+enum class DeckCategory(private val spanish: String) {
     TODAS("Todas"),
     NORMAL("Normal"),
     EFECTO("Efecto"),
     FUSION("Fusión"),
     MAGIA("Magia"),
     TRAMPA("Trampa"),
-    RITUAL("Ritual"),
+    RITUAL("Ritual");
+
+    val label: String get() = tr(spanish)
 }
 
 /**
@@ -61,7 +65,7 @@ enum class PoolSort {
  * number); the icon shows the active mode and the mode survives a filter
  * change, as on the original.
  */
-enum class TrunkSort(val iconIndex: Int, val label: String) {
+enum class TrunkSort(val iconIndex: Int, private val spanish: String) {
     NAME(0, "nombre"),
     ATK(1, "ATK"),
     DEF(2, "DEF"),
@@ -69,6 +73,8 @@ enum class TrunkSort(val iconIndex: Int, val label: String) {
     ATTRIBUTE(4, "atributo"),
     LEVEL(5, "nivel"),
     ID(6, "número de carta");
+
+    val label: String get() = tr(spanish)
 
     fun next(): TrunkSort = values()[(ordinal + 1) % values().size]
 }
@@ -115,7 +121,7 @@ object DeckEditorPresenter {
             }
             DeckEditorRow(
                 id = id,
-                name = names[id] ?: "Carta #$id",
+                name = names[id] ?: tr("Carta #%s", id),
                 owned = ownedCopies,
                 inDeck = deckCounts[id] ?: 0,
                 enabled = ownedCopies > 0,
@@ -132,13 +138,13 @@ object DeckEditorPresenter {
         val current = deckCounts[id] ?: 0
         val ownedCopies = owned[id] ?: 0
         return when {
-            ownedCopies == 0 -> AddResult.Rejected("No posees esta carta.")
+            ownedCopies == 0 -> AddResult.Rejected(tr("No posees esta carta."))
             current >= CardLimits.maxCopies(id) ->
                 AddResult.Rejected(
-                    "Máximo ${CardLimits.maxCopies(id)} copia(s) de esta carta en el mazo.",
+                    tr("Máximo %s copia(s) de esta carta en el mazo.", CardLimits.maxCopies(id)),
                 )
             current >= ownedCopies ->
-                AddResult.Rejected("Solo posees $ownedCopies copia(s) de esta carta.")
+                AddResult.Rejected(tr("Solo posees %s copia(s) de esta carta.", ownedCopies))
             else -> AddResult.Added(deckCounts + (id to current + 1))
         }
     }
@@ -152,7 +158,7 @@ object DeckEditorPresenter {
     /** Right pane rows in deck insertion order. */
     fun deckRows(names: Map<Int, String>, deckCounts: Map<Int, Int>): List<DeckCountRow> =
         deckCounts.map { (id, count) ->
-            DeckCountRow(id, names[id] ?: "Carta #$id", count)
+            DeckCountRow(id, names[id] ?: tr("Carta #%s", id), count)
         }
 
     // ------------------------------------------------------- type sections (S11.4)
@@ -272,34 +278,34 @@ object DeckEditorPresenter {
     )
 
     /** English card-type code -> Spanish label as the original renders it. */
-    private val SPANISH_TYPE = mapOf(
-        "Warrior" to "Guerrero",
-        "Spellcaster" to "Lanzador de Conjuros",
-        "Dragon" to "Dragón",
-        "Machine" to "Máquina",
-        "Fiend" to "Demonio",
-        "Insect" to "Insecto",
-        "Beast" to "Bestia",
+    private val SPANISH_TYPE get() = mapOf(
+        "Warrior" to tr("Guerrero"),
+        "Spellcaster" to tr("Lanzador de Conjuros"),
+        "Dragon" to tr("Dragón"),
+        "Machine" to tr("Máquina"),
+        "Fiend" to tr("Demonio"),
+        "Insect" to tr("Insecto"),
+        "Beast" to tr("Bestia"),
         "Beast-Warrior" to "Bestia-Guerrero",
-        "Winged-Beast" to "Bestia Alada",
-        "Zombie" to "Zombi",
-        "Fish" to "Pez",
-        "Fairy" to "Hada",
-        "Plant" to "Planta",
-        "Dinosaur" to "Dinosaurio",
-        "Rock" to "Roca",
-        "Aqua" to "Acuático",
-        "Pyro" to "Piro",
-        "Sea-Serpent" to "Serpiente Marina",
-        "Thunder" to "Trueno",
-        "Reptile" to "Reptil",
-        "Spell" to "Magia",
-        "Trap" to "Trampa",
+        "Winged-Beast" to tr("Bestia Alada"),
+        "Zombie" to tr("Zombi"),
+        "Fish" to tr("Pez"),
+        "Fairy" to tr("Hada"),
+        "Plant" to tr("Planta"),
+        "Dinosaur" to tr("Dinosaurio"),
+        "Rock" to tr("Roca"),
+        "Aqua" to tr("Acuático"),
+        "Pyro" to tr("Piro"),
+        "Sea-Serpent" to tr("Serpiente Marina"),
+        "Thunder" to tr("Trueno"),
+        "Reptile" to tr("Reptil"),
+        "Spell" to tr("Magia"),
+        "Trap" to tr("Trampa"),
     )
 
-    private val SPANISH_SUBTYPE = mapOf(
-        "Effect" to "Efecto",
-        "Fusion" to "Fusión",
+    private val SPANISH_SUBTYPE get() = mapOf(
+        "Effect" to tr("Efecto"),
+        "Fusion" to tr("Fusión"),
         "Normal" to "Normal",
     )
 
@@ -329,7 +335,7 @@ object DeckEditorPresenter {
         }
         return DetailInfo(
             id = id,
-            name = names[id] ?: "Carta #$id",
+            name = names[id] ?: tr("Carta #%s", id),
             typeLabel = typeLabel,
             description = descById[id] ?: "",
             atk = atkById[id] ?: 0,

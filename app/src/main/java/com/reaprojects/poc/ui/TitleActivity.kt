@@ -1,6 +1,7 @@
 package com.reaprojects.poc.ui
 
 
+import com.reaprojects.poc.data.GameText.tr
 import com.reaprojects.poc.engine.NativeEngine
 import com.reaprojects.poc.data.PackRepository
 import com.reaprojects.poc.audio.SoundBank
@@ -661,10 +662,10 @@ class TitleActivity : PortActivity() {
      */
     private fun showComingSoonDialog(entry: DuelEntry) {
         AlertDialog.Builder(this)
-            .setTitle("PrÃ³ximamente")
+            .setTitle(tr("Próximamente"))
             .setMessage(presenter.soonMessage(entry))
-            .setPositiveButton("Cerrar", null)
-            .show()
+            .setPositiveButton(tr("Cerrar"), null)
+            .showThemed(this, game)
     }
 
     // -------------------------------------------------------- Opciones
@@ -683,7 +684,7 @@ class TitleActivity : PortActivity() {
         // S10 "Full Deck": the original option exists for Joey only.
         if (game == "joey") {
             content.addView(CheckBox(this).apply {
-                text = "Full Deck (cartas de los 3 juegos)"
+                text = tr("Full Deck (cartas de los 3 juegos)")
                 textSize = 14f
                 isChecked = options.fullDeck()
                 setOnCheckedChangeListener { _, checked -> options.setFullDeck(checked) }
@@ -693,7 +694,7 @@ class TitleActivity : PortActivity() {
         // Master mute note: same persisted key the duel screen toggles.
         val audioPrefs = getSharedPreferences(DuelActivity.PREFS_AUDIO, MODE_PRIVATE)
         content.addView(CheckBox(this).apply {
-            text = "Silenciar sonido (aplica en los duelos)"
+            text = tr("Silenciar sonido (aplica en los duelos)")
             textSize = 14f
             isChecked = audioPrefs.getBoolean(DuelActivity.KEY_MUTED, false)
             setOnCheckedChangeListener { _, checked ->
@@ -702,10 +703,10 @@ class TitleActivity : PortActivity() {
         })
 
         AlertDialog.Builder(this)
-            .setTitle("Opciones")
+            .setTitle(tr("Opciones"))
             .setView(content)
-            .setPositiveButton("Cerrar", null)
-            .show()
+            .setPositiveButton(tr("Cerrar"), null)
+            .showThemed(this, game)
     }
 
     // ------------------------------------------------------------- misc

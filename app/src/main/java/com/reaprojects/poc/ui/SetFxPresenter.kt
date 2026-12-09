@@ -1,6 +1,6 @@
 package com.reaprojects.poc.ui
 
-import android.os.SystemClock
+import com.reaprojects.poc.data.GameClock
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
@@ -25,7 +25,7 @@ import kotlin.random.Random
  * the measured cosine.
  */
 class SetFxPresenter(
-    private val clock: () -> Long = { SystemClock.uptimeMillis() },
+    private val clock: () -> Long = { GameClock.now() },
     private val random: Random = Random.Default,
 ) {
 

@@ -1,4 +1,5 @@
 package com.reaprojects.poc.ui
+import com.reaprojects.poc.data.GameText.tr
 
 /**
  * Seal of the Ancients (and The Stern Mystic): the controller looks at the rival's face-down cards and
@@ -10,6 +11,6 @@ object RevealPresenter {
     fun message(monsters: List<String>, spellTraps: List<String>): String? {
         val all = monsters + spellTraps
         if (all.isEmpty()) return null
-        return "Cartas boca abajo del rival: " + all.joinToString(", ") + "."
+        return tr("Cartas boca abajo del rival: ") + all.joinToString(", ") + "."
     }
 }

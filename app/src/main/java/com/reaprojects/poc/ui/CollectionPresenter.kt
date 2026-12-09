@@ -1,4 +1,5 @@
 package com.reaprojects.poc.ui
+import com.reaprojects.poc.data.GameText.tr
 
 /**
  * One row of the collection screen (S10).
@@ -20,7 +21,7 @@ data class CollectionRow(
 /** Pure list-building of the collection screen; the activity wires Views. */
 object CollectionPresenter {
 
-    const val FOREIGN_SECTION = "Cartas de otros juegos"
+    val FOREIGN_SECTION: String get() = tr("Cartas de otros juegos")
 
     /** Pool section: every card of the current game's pool in order. */
     fun rows(
@@ -34,7 +35,7 @@ object CollectionPresenter {
         val mask = maskById[id]
         CollectionRow(
             id = id,
-            name = names[id] ?: "Carta #$id",
+            name = names[id] ?: tr("Carta #%s", id),
             copies = copies,
             owned = copies > 0,
             availableHere = mask != null && (mask and gameBit) != 0,
@@ -59,7 +60,7 @@ object CollectionPresenter {
             if (mask != null && (mask and gameBit) != 0) return@mapNotNull null
             CollectionRow(
                 id = id,
-                name = names[id] ?: "Carta #$id",
+                name = names[id] ?: tr("Carta #%s", id),
                 copies = copies,
                 owned = true,
                 availableHere = false,
@@ -68,7 +69,7 @@ object CollectionPresenter {
         }
 
     /** Header "Colección: NN/POOL". */
-    fun headerText(poolSize: Int, ownedInPool: Int): String = "Colección: $ownedInPool/$poolSize"
+    fun headerText(poolSize: Int, ownedInPool: Int): String = tr("Colección: %s/%s", ownedInPool, poolSize)
 
     // ------------------------------------------------------ paging + counter (S11.5)
 

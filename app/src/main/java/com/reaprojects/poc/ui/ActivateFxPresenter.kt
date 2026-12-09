@@ -1,6 +1,6 @@
 package com.reaprojects.poc.ui
 
-import android.os.SystemClock
+import com.reaprojects.poc.data.GameClock
 import kotlin.math.cos
 import kotlin.math.min
 
@@ -28,7 +28,7 @@ import kotlin.math.min
  * x, with vertical offsets derived from the counter).
  */
 class ActivateFxPresenter(
-    private val clock: () -> Long = { SystemClock.uptimeMillis() },
+    private val clock: () -> Long = { GameClock.now() },
 ) {
 
     /** One rendered frame: [scale] 0..1 over the 164x164 art, [alpha] 0..1. */

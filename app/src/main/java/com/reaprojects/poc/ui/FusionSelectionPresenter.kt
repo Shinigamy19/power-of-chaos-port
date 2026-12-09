@@ -1,5 +1,6 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameText.tr
 import com.reaprojects.poc.engine.FusionMaterial
 
 /**
@@ -48,8 +49,7 @@ class FusionSelectionPresenter(
 
     /** Hint-bar sentence for the current step. */
     fun hint(): String =
-        "Elegí $needed material(es): toca tus cartas en la mano o tus monstruos " +
-            "($count/$needed)."
+        tr("Elegí %s material(es): toca tus cartas en la mano o tus monstruos (%s/%s).", needed, count, needed)
 
     /** Flat `[src, index, ...]` refs for `EngineBridge.fusionSummon`. */
     fun refs(): IntArray {

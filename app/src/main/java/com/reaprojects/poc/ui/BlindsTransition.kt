@@ -1,5 +1,7 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.PortSettings
+import com.reaprojects.poc.data.GameClock
 import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
@@ -42,7 +44,7 @@ object BlindsTransition {
 
     /** Snapshot of [root] at its current size (null when it has no size yet). */
     fun capture(root: View): Bitmap? {
-        if (root.width <= 0 || root.height <= 0) return null
+        if (PortSettings.quickPlay || root.width <= 0 || root.height <= 0) return null
         return runCatching {
             Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888).also {
                 root.draw(Canvas(it))
@@ -57,7 +59,7 @@ object BlindsTransition {
         val view = BlindsView(activity, bitmap)
         decor.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = DURATION_MS
+            duration = GameClock.delay(DURATION_MS)
             interpolator = LinearInterpolator()
             addUpdateListener { view.progress = it.animatedValue as Float }
             addListener(object : android.animation.AnimatorListenerAdapter() {

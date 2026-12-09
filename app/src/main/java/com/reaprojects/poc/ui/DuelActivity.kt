@@ -1,5 +1,9 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameText.tr
+import com.reaprojects.poc.data.PortSettings
+import com.reaprojects.poc.data.GameClock
+import com.reaprojects.poc.data.GameText.tr
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
@@ -13,7 +17,6 @@ import android.graphics.drawable.BitmapDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
@@ -402,7 +405,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             val st = state
             val rival = minOf(st?.hand?.get(1)?.size ?: 0, DuelFrame.MAX_OPP_HAND_CARDS)
             val own = minOf(st?.hand?.get(0)?.size ?: 0, DuelFrame.MAX_HAND_CARDS)
-            val ms = android.os.SystemClock.uptimeMillis() - begun
+            val ms = GameClock.now() - begun
             duelView.oppDealLanded = DealTimeline.landed(ms, rival)
             duelView.oppDealFlight = DealTimeline.flight(ms, rival)
             val ownMs = DealTimeline.ownClock(ms, rival)
@@ -417,7 +420,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             if (ms >= DealTimeline.totalMs(rival, own)) {
                 endDeal()
             } else {
-                mainHandler.postDelayed(this, 16L)
+                mainHandler.postDelayed(this, GameClock.delay(16L))
             }
         }
     }
@@ -433,9 +436,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         dealOwnFlight = -1f
         applyDealToHandStrip()
         mainHandler.postDelayed({
-            dealStart = android.os.SystemClock.uptimeMillis()
+            dealStart = GameClock.now()
             mainHandler.post(dealTick)
-        }, DealTimeline.START_AFTER_BLINDS_MS)
+        }, GameClock.delay(DealTimeline.START_AFTER_BLINDS_MS))
     }
 
     private fun endDeal() {
@@ -531,14 +534,13 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         if (lanRole != null && lanDeal == null) {
             networkMode = true
             AlertDialog.Builder(this)
-                .setTitle("Conexión perdida")
+                .setTitle(tr("Conexión perdida"))
                 .setMessage(
-                    "El duelo en red ya no está disponible. Volvé a crearlo desde " +
-                        "Modo Duelo > Duelo LAN.",
+                    tr("El duelo en red ya no está disponible. Volvé a crearlo desde Modo Duelo > Duelo LAN."),
                 )
-                .setPositiveButton("Salir") { _, _ -> finish() }
+                .setPositiveButton(tr("Salir")) { _, _ -> finish() }
                 .setCancelable(false)
-                .show()
+                .showThemed(this, intent.getStringExtra(EXTRA_GAME) ?: "yugi")
             return
         }
         networkMode = lanDeal != null
@@ -563,11 +565,11 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             repo.load(game)
         } catch (e: PackMissingException) {
             AlertDialog.Builder(this)
-                .setTitle("Content pack faltante")
+                .setTitle(tr("Content pack faltante"))
                 .setMessage(e.message)
-                .setPositiveButton("Salir") { _, _ -> finish() }
+                .setPositiveButton(tr("Salir")) { _, _ -> finish() }
                 .setCancelable(false)
-                .show()
+                .showThemed(this, intent.getStringExtra(EXTRA_GAME) ?: "yugi")
             return
         }
         catalogById = pack.catalog.associateBy { it.id }
@@ -659,7 +661,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                     listener = this,
                 )
             }
-            Toast.makeText(this, "Duelo en red contra $peerName", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, tr("Duelo en red contra %s", peerName), Toast.LENGTH_LONG).show()
         } else {
             // T24 (S12.2): the game's own starter deck ships as the pack's
             // player.ydc (validated for this pool at load time); only packs
@@ -709,8 +711,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 },
                 demoGame = game,
                 waitBeforeRival = {
-                    val begun = android.os.SystemClock.uptimeMillis()
-                    while (!dealDone && android.os.SystemClock.uptimeMillis() - begun < 12000L) {
+                    val begun = GameClock.now()
+                    while (!dealDone && GameClock.now() - begun < 12000L) {
                         Thread.sleep(16L)
                     }
                 },
@@ -733,10 +735,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                     // answers "NO" so the run is deterministic.
                     mainHandler.postDelayed(
                         { if (victoryFx.replayPending) onReplayAnswer(false) },
-                        VictoryFxPresenter.LETTERING_MS + 400L,
+                        GameClock.delay(VictoryFxPresenter.LETTERING_MS + 400L),
                     )
                 },
-                VICTORY_START_DELAY_MS,
+                GameClock.delay(VICTORY_START_DELAY_MS),
             )
         }
     }
@@ -1768,7 +1770,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         if (st.mon.getOrNull(0)?.getOrNull(zone)?.id in CoinPresenter.CALL_IDS) {
             // Time Wizard / Goddess of Whim: call Heads or Tails before the toss.
             popupMonsterZone = -1
-            originalDialog.showMessage("Elige Cara o Cruz.") {
+            originalDialog.showMessage(tr("Elige Cara o Cruz.")) {
                 showPopup(FrameRect(300f, 240f, 480f, 360f), CoinPresenter.rows(zone))
             }
             return
@@ -1945,7 +1947,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             val rows = ActivationOptionPresenter.rows(cardId)
             if (rows.isNotEmpty()) {
                 popupMonsterZone = -1
-                originalDialog.showMessage("${catalogById[cardId]?.name ?: "#$cardId"}: elige") {
+                originalDialog.showMessage(tr("%s: elige", catalogById[cardId]?.name ?: "#$cardId")) {
                     showPopup(FrameRect(300f, 240f, 480f, 360f), rows)
                 }
                 return
@@ -2039,8 +2041,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         showPopup(
             FrameRect(300f, 240f, 500f, 372f),
             listOf(
-                PopupItem(FUSION_EXEC, "Fusionar", true),
-                PopupItem(FUSION_CANCEL, "Cancelar", true),
+                PopupItem(FUSION_EXEC, tr("Fusionar"), true),
+                PopupItem(FUSION_CANCEL, tr("Cancelar"), true),
             ),
         )
     }
@@ -2223,7 +2225,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         if (zone >= 0 && current.mon[1].all { it == null }) {
             showPopup(
                 DuelFrame.zoneRect(0, zone, monsterRow = true),
-                listOf(PopupItem("direct", "Directo", true)),
+                listOf(PopupItem("direct", tr("Directo"), true)),
                 bubbleStyle = true,
             )
         }
@@ -2304,7 +2306,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                     if (state.mon[1].all { it == null }) {
                         showPopup(
                             DuelFrame.zoneRect(0, attackFromZone, monsterRow = true),
-                            listOf(PopupItem("direct", "Directo", true)),
+                            listOf(PopupItem("direct", tr("Directo"), true)),
                             bubbleStyle = true,
                         )
                     } else {
@@ -2326,7 +2328,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 updateDetail(state.st[0].getOrNull(zone)?.let { catalogById[it.id] })
                 showPopup(
                     DuelFrame.zoneRect(0, zone, monsterRow = false),
-                    listOf(PopupItem("$ACTION_ACTIVATE_SET:$zone", "Activar", true)),
+                    listOf(PopupItem("$ACTION_ACTIVATE_SET:$zone", tr("Activar"), true)),
                     bubbleStyle = true,
                 )
             }
@@ -2738,10 +2740,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 // names are shown. The other chooser keeps its random pick.
                 val victimHand = state.hand.getOrElse(1) { emptyList() }
                 val rows = if (victimHand.isEmpty()) {
-                    listOf(PopupItem(PopupPresenter.ACTION_RESOLVE_WINDOW, "Omitir", true))
+                    listOf(PopupItem(PopupPresenter.ACTION_RESOLVE_WINDOW, tr("Omitir"), true))
                 } else {
                     victimHand.indices.map { index ->
-                        PopupItem("$RIGRAS_HAND_PICK_PREFIX$index", "Carta boca abajo", true)
+                        PopupItem("$RIGRAS_HAND_PICK_PREFIX$index", tr("Carta boca abajo"), true)
                     }
                 }
                 showPopup(FrameRect(300f, 240f, 480f, 360f), rows)
@@ -2773,7 +2775,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         }
         val items = if (state.window.kind == DuelController.KIND_SELF_WINDOW) {
             // T120: destroyed-card trigger (Sangan, Witch): name the card.
-            PopupPresenter.forSelfWindow(catalogById[state.window.card]?.name ?: "Efecto")
+            PopupPresenter.forSelfWindow(catalogById[state.window.card]?.name ?: tr("Efecto"))
         } else if (state.window.kind == DuelController.KIND_RESPONSE_WINDOW) {
             // S23: the candidates are HAND indices with their ids (never
             // set zones); each Activar names its own counter. B1: only the
@@ -2785,11 +2787,11 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 state.window.cards,
                 answerable = controller is DuelController,
             ) { id ->
-                catalogById[id]?.name ?: "Carta"
+                catalogById[id]?.name ?: tr("Carta")
             }
         } else {
             PopupPresenter.forWindow(state.window.zones) { zone ->
-                state.st[0].getOrNull(zone)?.let { catalogById[it.id]?.name } ?: "Trampa"
+                state.st[0].getOrNull(zone)?.let { catalogById[it.id]?.name } ?: tr("Trampa")
             }
         }
         if (state.window.kind == KIND_SUMMON_WINDOW) {
@@ -3019,7 +3021,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             releaseHeldStates()
             // A harmless attack produces no event: do not let the next one inherit it.
             if (landed) fxAttackFrom = -1
-        }, BattleFxPresenter.SWORD_MS)
+        }, GameClock.delay(BattleFxPresenter.SWORD_MS))
     }
 
     /** The tosses of one batch (Time Wizard, Goddess of Whim, Barrel Dragon): one animation, one message, then the rest. */
@@ -3037,10 +3039,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         mainHandler.removeCallbacks(coinFxTick)
         mainHandler.post(coinFxTick)
         // The exe plays the toss sound when the coin leaves the card; the message waits for the landing.
-        mainHandler.postDelayed({ audioDirector.playCue("internal/coin.wav") }, CoinFxModel.SOUND_TICK * CoinFxModel.TICK_MS)
+        mainHandler.postDelayed({ audioDirector.playCue("internal/coin.wav") }, GameClock.delay(CoinFxModel.SOUND_TICK * CoinFxModel.TICK_MS))
         mainHandler.postDelayed({
             originalDialog.showMessage(text) { releaseHeldStates() }
-        }, CoinFxModel.durationMs(faces.size))
+        }, GameClock.delay(CoinFxModel.durationMs(faces.size)))
     }
 
     private fun releaseHeldStates() {
@@ -3159,8 +3161,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 mainHandler.post { showRewardDialog() }
             } else {
                 showEndDialog(
-                    "Derrota",
-                    if (state.winner == 1) "El oponente ganó el duelo." else "Sin mazo: perdiste por robo.",
+                    tr("Derrota"),
+                    if (state.winner == 1) tr("El oponente ganó el duelo.") else tr("Sin mazo: perdiste por robo."),
                 )
             }
         } else if (state.over && !dialogShown) {
@@ -3173,12 +3175,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             if (state.exodia && ::chromeArt.isInitialized) {
                 // Exodia: its own scene first, then the regular end sequence.
                 ExodiaScene.play(this, chromeArt, { id -> fullArt(id) }, onCue = { audioDirector.playExodiaCue(it) }) {
-                    mainHandler.postDelayed({ startVictorySequence() }, VICTORY_START_DELAY_MS)
+                    mainHandler.postDelayed({ startVictorySequence() }, GameClock.delay(VICTORY_START_DELAY_MS))
                 }
             } else {
                 mainHandler.postDelayed(
                     { startVictorySequence() },
-                    VICTORY_START_DELAY_MS,
+                    GameClock.delay(VICTORY_START_DELAY_MS),
                 )
             }
         }
@@ -3186,7 +3188,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         // player's turn, with a small delay so the duel is watchable.
         if (replayMode && !state.over && state.current == 0 && replayIndex < replayActions.size) {
             mainHandler.removeCallbacks(replayTick)
-            mainHandler.postDelayed(replayTick, 600L)
+            mainHandler.postDelayed(replayTick, GameClock.delay(600L))
         }
         // Safety net: the recorded actions ran out while a response window for
         // the player is still open (a mismatch can leave it dangling). In
@@ -3208,9 +3210,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             // S18/T55: a LAN duel grants no collection cards (user decision);
             // the result is the whole payoff.
             when (winner) {
-                0 -> showEndDialog("¡Ganaste!", "Le ganaste el duelo en red a $peerName.")
-                1 -> showEndDialog("Derrota", "Te ganó $peerName en el duelo en red.")
-                else -> showEndDialog("Empate", "El duelo en red terminó sin ganador.")
+                0 -> showEndDialog(tr("¡Ganaste!"), tr("Le ganaste el duelo en red a %s.", peerName))
+                1 -> showEndDialog(tr("Derrota"), tr("Te ganó %s en el duelo en red.", peerName))
+                else -> showEndDialog(tr("Empate"), tr("El duelo en red terminó sin ganador."))
             }
             return
         }
@@ -3219,8 +3221,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             mainHandler.post { showRewardDialog() }
         } else {
             showEndDialog(
-                "Derrota",
-                if (winner == 1) "El oponente ganó el duelo." else "Sin dazo: perdiste por robo.",
+                tr("Derrota"),
+                if (winner == 1) tr("El oponente ganó el duelo.") else tr("Sin mazo: perdiste por robo."),
             )
         }
     }
@@ -3267,7 +3269,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val rewardId = (pendingReward ?: intArrayOf()).firstOrNull()
         if (rewardId != null) {
             prizeCard.setImageBitmap(fullArt(rewardId))
-            prizeName.text = catalogById[rewardId]?.name ?: "Carta #$rewardId"
+            prizeName.text = catalogById[rewardId]?.name ?: tr("Carta #%s", rewardId)
         }
         victoryFx.start()
         mainHandler.removeCallbacks(victoryTick)
@@ -3520,7 +3522,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         }
         if (frame.phase == VictoryFxPresenter.Phase.DONE) return
         val due = victoryFx.dueInMs()
-        mainHandler.postDelayed(victoryTick, if (due != null) due.coerceAtMost(16L) else 16L)
+        mainHandler.postDelayed(victoryTick, GameClock.delay(if (due != null) due.coerceAtMost(16L) else 16L))
     }
 
     /** Hides every S22 victory-screen layer and restores its alpha. */
@@ -3645,11 +3647,11 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         }
         bannerPhase = state.phase
         bannerTurn = state.current == 0
-        bannerStartMs = SystemClock.uptimeMillis()
+        bannerStartMs = GameClock.now()
         bannerShown = ""
         banner.visibility = View.VISIBLE
         runBannerTick()
-        mainHandler.postDelayed(bannerHider, PhaseBannerPresenter.SHOW_MS)
+        mainHandler.postDelayed(bannerHider, GameClock.delay(PhaseBannerPresenter.SHOW_MS))
     }
 
     /**
@@ -3661,7 +3663,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private fun runBannerTick() {
         if (!::banner.isInitialized) return
         val frame = PhaseBannerPresenter.frame(
-            elapsedMs = SystemClock.uptimeMillis() - bannerStartMs,
+            elapsedMs = GameClock.now() - bannerStartMs,
             phase = bannerPhase,
             playerTurn = bannerTurn,
         )
@@ -3678,7 +3680,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             banner.setImageBitmap(art)
             bannerShown = frame.asset
         }
-        mainHandler.postDelayed(bannerTick, 16L)
+        mainHandler.postDelayed(bannerTick, GameClock.delay(16L))
     }
 
     /**
@@ -3725,7 +3727,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val f = flip.tick()
         if (f != null) {
             renderPillFlip(f)
-            flip.dueInMs()?.let { mainHandler.postDelayed(flipTick, it) }
+            flip.dueInMs()?.let { mainHandler.postDelayed(flipTick, GameClock.delay(it)) }
         } else {
             state?.let { renderPhasePills(it) }
         }
@@ -3771,7 +3773,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             }
         } ?: run { turnWordmark.visibility = View.GONE }
         if (more) {
-            turnBanner.dueInMs()?.let { mainHandler.postDelayed(turnBannerTick, it) }
+            turnBanner.dueInMs()?.let { mainHandler.postDelayed(turnBannerTick, GameClock.delay(it)) }
         }
     }
 
@@ -3989,18 +3991,18 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         mainHandler.removeCallbacks(specialSummonTick)
             duelView.setCardFlips(emptyList())
         }
-        Toast.makeText(this, "Acción no válida: $kind (${ActionErrors.name(error)})", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, tr("Acción no válida: %s (%s)", kind, ActionErrors.name(error)), Toast.LENGTH_SHORT).show()
     }
 
     override fun onFatal(message: String) {
         if (dialogShown) return
         dialogShown = true
         AlertDialog.Builder(this)
-            .setTitle(if (networkMode) "Conexión" else "Error")
+            .setTitle(if (networkMode) tr("Conexión") else tr("Error"))
             .setMessage(message)
-            .setPositiveButton("Salir") { _, _ -> finish() }
+            .setPositiveButton(tr("Salir")) { _, _ -> finish() }
             .setCancelable(false)
-            .show()
+            .showThemed(this, intent.getStringExtra(EXTRA_GAME) ?: "yugi")
     }
 
     private fun refreshField() {
@@ -4023,7 +4025,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         if (cutInModel != null && events.any { it is com.reaprojects.poc.audio.PocEvent.Damage }) {
             // The rival's reaction comes after the strike has landed and the
             // number has held a while (footage: ~1.5 s after the number shows).
-            mainHandler.postDelayed({ showCutIn(cutInModel) }, CUTIN_REACTION_DELAY_MS)
+            mainHandler.postDelayed({ showCutIn(cutInModel) }, GameClock.delay(CUTIN_REACTION_DELAY_MS))
         } else {
             showCutIn(cutInModel)
         }
@@ -4128,7 +4130,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
      * hide timer (replacing any previous one - one cut-in at a time).
      */
     private fun showCutIn(model: CutInPresenter.CutInModel?) {
-        if (model == null) return
+        if (model == null || PortSettings.quickPlay) return
         if (model.artPath == null && model.scene == null && model.text == null) {
             // A voice line with no picture (the rival's activation of most cards).
             model.voice?.let { audioDirector.playCue(it) }
@@ -4143,7 +4145,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         mainHandler.removeCallbacks(battleFxTick)
         cutInOverlay.show(model)
         model.voice?.let { audioDirector.playCue(it) }  // the rival's line from the exe's sound table
-        mainHandler.postDelayed(cutInHider, model.durationMs)
+        mainHandler.postDelayed(cutInHider, GameClock.delay(model.durationMs))
         // A cut-in that shows up mid-battle (the flip of the defender, the damage reaction) must not
         // stop the battle timeline: its clock keeps running, so the next tick draws the right frame
         // and the last one clears the field. Without this the number stayed on the target forever.
@@ -4167,7 +4169,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             showCutIn(next)
             return
         }
-        cutIn.pendingDueInMs()?.let { delay -> mainHandler.postDelayed(cutInTick, delay) }
+        cutIn.pendingDueInMs()?.let { delay -> mainHandler.postDelayed(cutInTick, GameClock.delay(delay)) }
     }
 
     // -------------------------------------------------- battle motion (T32)
@@ -4233,7 +4235,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                     Log.i("PocFxDemo", "$name ${index + 1}")
                     play()
                 },
-                FX_DEMO_FIRST_MS + index * FX_DEMO_GAP_MS,
+                GameClock.delay(FX_DEMO_FIRST_MS + index * FX_DEMO_GAP_MS),
             )
         }
     }
@@ -4248,7 +4250,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val frame = shuffleFx.tick()
         duelView.setShuffleFx(frame)
         if (frame?.sound == true) audioDirector.playCue("internal/card_move.wav")
-        shuffleFx.dueInMs()?.let { mainHandler.postDelayed(shuffleFxTick, it) }
+        shuffleFx.dueInMs()?.let { mainHandler.postDelayed(shuffleFxTick, GameClock.delay(it)) }
     }
 
     private fun demoCutIn(event: com.reaprojects.poc.audio.PocEvent) {
@@ -4263,7 +4265,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
     private fun runBattleFxTick() {
         duelView.setFx(battleFx.tick())
-        battleFx.dueInMs()?.let { delay -> mainHandler.postDelayed(battleFxTick, delay) }
+        battleFx.dueInMs()?.let { delay -> mainHandler.postDelayed(battleFxTick, GameClock.delay(delay)) }
     }
 
     // ------------------------------------------------ summon shine (T45/T52)
@@ -4289,7 +4291,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
     private fun runSummonFxTick() {
         duelView.setSummonFx(summonFx.tick())
-        summonFx.dueInMs()?.let { delay -> mainHandler.postDelayed(summonFxTick, delay) }
+        summonFx.dueInMs()?.let { delay -> mainHandler.postDelayed(summonFxTick, GameClock.delay(delay)) }
     }
 
     /**
@@ -4332,7 +4334,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         audioDirector.playCue("internal/fusion1.wav")
         val rect = DuelFrame.zoneRect(0, zone, monsterRow = true)
         fusionFx.start(
-            SystemClock.uptimeMillis(),
+            GameClock.now(),
             zone,
             (rect.left + rect.right) / 2f,
             (rect.top + rect.bottom) / 2f,
@@ -4349,14 +4351,14 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
     /** One animation frame; stops by itself once the timeline is over. */
     private fun runFusionFxTick() {
-        val frame = fusionFx.frame(SystemClock.uptimeMillis())
+        val frame = fusionFx.frame(GameClock.now())
         duelView.setFusionFx(frame)
-        if (frame != null) mainHandler.postDelayed(fusionFxTick, 33L)
+        if (frame != null) mainHandler.postDelayed(fusionFxTick, GameClock.delay(33L))
     }
 
     private fun runCardFlipTick() {
         duelView.setCardFlips(cardFlips.tick())
-        cardFlips.dueInMs()?.let { delay -> mainHandler.postDelayed(cardFlipTick, delay) }
+        cardFlips.dueInMs()?.let { delay -> mainHandler.postDelayed(cardFlipTick, GameClock.delay(delay)) }
     }
 
     /** First zone of [side] that was empty before the publish and holds a monster now. */
@@ -4450,42 +4452,42 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     /** S15.4/T48: one frame of every running destruction explosion. */
     private fun runDestroyFxTick() {
         duelView.setDestroyFx(destroyFx.frames())
-        destroyFx.dueInMs()?.let { mainHandler.postDelayed(destroyFxTick, it) }
+        destroyFx.dueInMs()?.let { mainHandler.postDelayed(destroyFxTick, GameClock.delay(it)) }
     }
 
     /** S15.3/T47: one frame of the activation rays. */
     private fun runActivateFxTick() {
         duelView.setActivateFx(activateFx.frame())
-        activateFx.dueInMs()?.let { mainHandler.postDelayed(activateFxTick, it) }
+        activateFx.dueInMs()?.let { mainHandler.postDelayed(activateFxTick, GameClock.delay(it)) }
     }
 
     /** One frame of the coin toss. */
     private fun runCoinFxTick() {
         duelView.setCoinFx(coinFx.frame())
-        coinFx.dueInMs()?.let { mainHandler.postDelayed(coinFxTick, it) }
+        coinFx.dueInMs()?.let { mainHandler.postDelayed(coinFxTick, GameClock.delay(it)) }
     }
 
     /** S15.2/T75: one frame of the set flash. */
     private fun runSetFxTick() {
         duelView.setSetFx(setFx.frame())
-        setFx.dueInMs()?.let { mainHandler.postDelayed(setFxTick, it) }
+        setFx.dueInMs()?.let { mainHandler.postDelayed(setFxTick, GameClock.delay(it)) }
     }
 
     /** S24: one frame of the tribute sacrifice flash. */
     private fun runTributeFxTick() {
         duelView.setTributeFx(tributeFx.frame())
-        tributeFx.dueInMs()?.let { mainHandler.postDelayed(tributeFxTick, it) }
+        tributeFx.dueInMs()?.let { mainHandler.postDelayed(tributeFxTick, GameClock.delay(it)) }
     }
 
     /** Approximate dice / vija frames (real art, inferred timing). */
     private fun runDiceFxTick() {
         duelView.setDiceFx(diceFxPresenter.frame()?.ops.orEmpty())
-        diceFxPresenter.dueInMs()?.let { mainHandler.postDelayed(diceFxTick, it) }
+        diceFxPresenter.dueInMs()?.let { mainHandler.postDelayed(diceFxTick, GameClock.delay(it)) }
     }
 
     private fun runVijaFxTick() {
         duelView.setVijaFx(vijaFxPresenter.frame()?.ops.orEmpty())
-        vijaFxPresenter.dueInMs()?.let { mainHandler.postDelayed(vijaFxTick, it) }
+        vijaFxPresenter.dueInMs()?.let { mainHandler.postDelayed(vijaFxTick, GameClock.delay(it)) }
     }
 
     /**
@@ -4496,13 +4498,13 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val marks = affectIcons.marks(current) { id -> catalogById[id]?.spellTrapType ?: "" }
         mainHandler.removeCallbacks(affectTick)
         duelView.setAffectIcons(marks, affectIcons.alpha())
-        if (marks.isNotEmpty()) mainHandler.postDelayed(affectTick, AffectIconPresenter.FRAME_MS)
+        if (marks.isNotEmpty()) mainHandler.postDelayed(affectTick, GameClock.delay(AffectIconPresenter.FRAME_MS))
     }
 
     /** S15.5/T78: one frame of the special summon swirl. */
     private fun runSpecialSummonTick() {
         duelView.setSpecialSummonFx(specialSummonFx.frame())
-        specialSummonFx.dueInMs()?.let { mainHandler.postDelayed(specialSummonTick, it) }
+        specialSummonFx.dueInMs()?.let { mainHandler.postDelayed(specialSummonTick, GameClock.delay(it)) }
     }
 
     private fun runAffectTick() {
@@ -4513,7 +4515,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             return
         }
         duelView.setAffectIcons(marks, affectIcons.alpha())
-        mainHandler.postDelayed(affectTick, AffectIconPresenter.FRAME_MS)
+        mainHandler.postDelayed(affectTick, GameClock.delay(AffectIconPresenter.FRAME_MS))
     }
 
     /** First zone of [side] that held a monster before the publish and does not anymore. */
@@ -4539,12 +4541,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             pickRequest != null -> pickRequest!!.message
             fusionSelection != null -> fusionSelection!!.hint()
             tributeNeeded >= 0 ->
-                "Sacrifica $tributeNeeded monstruo(s): toca los tuyos para marcar (toca de nuevo para quitar). Quedan ${tributeNeeded - tributeMarks.size}."
-            attackMode && attackFromZone < 0 -> "Toca tu monstruo para atacar."
-            attackMode -> "Toca el monstruo enemigo objetivo."
-            changeMode -> "Toca tu monstruo para cambiar su posición."
+                tr("Sacrifica %s monstruo(s): toca los tuyos para marcar (toca de nuevo para quitar). Quedan %s.", tributeNeeded, tributeNeeded - tributeMarks.size)
+            attackMode && attackFromZone < 0 -> tr("Toca tu monstruo para atacar.")
+            attackMode -> tr("Toca el monstruo enemigo objetivo.")
+            changeMode -> tr("Toca tu monstruo para cambiar su posición.")
             responseCounterIndex >= 0 ->
-                "Magic Jammer: toca una carta de tu mano para descartarla."
+                tr("Magic Jammer: toca una carta de tu mano para descartarla.")
             else -> null
         }
         if (text == null) {
@@ -4571,31 +4573,31 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 setImageBitmap(fullArt(id))
             })
             content.addView(TextView(this@DuelActivity).apply {
-                text = catalogById[id]?.name ?: "Carta #$id"
+                text = catalogById[id]?.name ?: tr("Carta #%s", id)
                 textSize = 18f
                 gravity = Gravity.CENTER
             })
         }
         content.addView(TextView(this@DuelActivity).apply {
-            text = "¡Victoria! Ganaste ${cards.size} carta(s).\nColección: $total cartas"
+            text = tr("¡Victoria! Ganaste %s carta(s).\nColección: %s cartas", cards.size, total)
             textSize = 15f
             gravity = Gravity.CENTER
         })
         AlertDialog.Builder(this)
-            .setTitle("Recompensa")
+            .setTitle(tr("Recompensa"))
             .setView(content)
-            .setPositiveButton("Continuar") { _, _ -> finish() }
+            .setPositiveButton(tr("Continuar")) { _, _ -> finish() }
             .setCancelable(false)
-            .show()
+            .showThemed(this, intent.getStringExtra(EXTRA_GAME) ?: "yugi")
     }
 
     private fun showEndDialog(title: String, message: String) {
         AlertDialog.Builder(this)
             .setTitle(title)
             .setMessage(message)
-            .setPositiveButton("Continuar") { _, _ -> finish() }
+            .setPositiveButton(tr("Continuar")) { _, _ -> finish() }
             .setCancelable(false)
-            .show()
+            .showThemed(this, intent.getStringExtra(EXTRA_GAME) ?: "yugi")
     }
 
     // ------------------------------------------------------------- art
@@ -4676,7 +4678,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
          * renders a runtime glyph run tinted per-cycle. The port draws it
          * with the measured string and per-cycle palette.
          */
-        const val TURN_WORDMARK = "TURNO DEL SIGUIENTE JUGADOR"
+        val TURN_WORDMARK: String get() = tr("TURNO DEL SIGUIENTE JUGADOR")
         const val TURN_WORDMARK_SIZE_PX = 34f
 
         /** T38 (S14.1): selection staple colors/geometry (measured hv201). */

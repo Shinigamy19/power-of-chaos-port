@@ -196,7 +196,7 @@ def _read_description(desc: bytes, offset: int, card_no: int) -> str:
     return desc[offset:end].decode("utf-8")
 
 
-def _load_spa_descriptions(bin_dir: Path, count: int) -> list[str]:
+def _load_spa_descriptions(bin_dir: Path, count: int, lang: str = "spa") -> list[str]:
     """Spanish descriptions from ``card_indxspa.bin``/``card_descspa.bin``.
 
     The pair is optional: when either file is missing the whole Spanish
@@ -205,14 +205,14 @@ def _load_spa_descriptions(bin_dir: Path, count: int) -> list[str]:
     each record is decoded UTF-8 first (synthetic/toolset-style data),
     then CP1252, then Latin-1 as the never-failing last resort.
     """
-    index_path = bin_dir / "card_indxspa.bin"
-    desc_path = bin_dir / "card_descspa.bin"
+    index_path = bin_dir / f"card_indx{lang}.bin"
+    desc_path = bin_dir / f"card_desc{lang}.bin"
     if not (index_path.is_file() and desc_path.is_file()):
         return [""] * count
     index_blob = index_path.read_bytes()
     if len(index_blob) < count * 4:
         raise ValueError(
-            f"card_indxspa.bin: {len(index_blob)} bytes too small for {count} records"
+            f"card_indx{lang}.bin: {len(index_blob)} bytes too small for {count} records"
         )
     offsets = struct.unpack(f"<{count}I", index_blob[: count * 4])
     desc = desc_path.read_bytes()
@@ -220,13 +220,13 @@ def _load_spa_descriptions(bin_dir: Path, count: int) -> list[str]:
     for i, offset in enumerate(offsets):
         if offset >= len(desc):
             raise ValueError(
-                f"card_indxspa.bin: offset {offset} beyond description blob "
+                f"card_indx{lang}.bin: offset {offset} beyond description blob "
                 f"({len(desc)} bytes) at card {i}"
             )
         end = desc.find(b"\x00", offset)
         if end < 0:
             raise ValueError(
-                f"card_descspa.bin: unterminated description at card {i}"
+                f"card_desc{lang}.bin: unterminated description at card {i}"
             )
         raw = desc[offset:end]
         try:
@@ -240,7 +240,7 @@ def _load_spa_descriptions(bin_dir: Path, count: int) -> list[str]:
     return descriptions
 
 
-def _load_spa_names(bin_dir: Path, count: int) -> list[str]:
+def _load_spa_names(bin_dir: Path, count: int, lang: str = "spa") -> list[str]:
     """Spanish names from ``card_namespa.bin`` (64-byte fixed records).
 
     Optional like the spa description pair: when absent every record
@@ -249,13 +249,13 @@ def _load_spa_names(bin_dir: Path, count: int) -> list[str]:
     descriptions applies. Records are space-padded, so trailing
     whitespace is stripped; only the bytes before the first NUL count.
     """
-    names_path = bin_dir / "card_namespa.bin"
+    names_path = bin_dir / f"card_name{lang}.bin"
     if not names_path.is_file():
         return [""] * count
     blob = names_path.read_bytes()
     if len(blob) < count * NAME_SIZE:
         raise ValueError(
-            f"card_namespa.bin: {len(blob)} bytes too small for "
+            f"card_name{lang}.bin: {len(blob)} bytes too small for "
             f"{count} records of {NAME_SIZE}"
         )
     names: list[str] = []
@@ -270,6 +270,27 @@ def _load_spa_names(bin_dir: Path, count: int) -> list[str]:
                 text = raw.decode("latin-1")
         names.append(text.strip())
     return names
+
+
+# App language code -> table suffix of the original.
+LANGUAGES = {"es": "spa", "en": "eng", "fr": "fra", "de": "ger", "it": "ita"}
+
+
+def load_translations(extracted_bin_dir: str | Path) -> dict[str, dict[int, list[str]]]:
+    """``{language: {card id: [name, description]}}`` for every shipped language."""
+    bin_dir = Path(extracted_bin_dir)
+    if not (bin_dir / "card_id.bin").is_file():
+        bin_dir = bin_dir / "bin#"
+    id_blob = (bin_dir / "card_id.bin").read_bytes()
+    ids = struct.unpack(f"<{len(id_blob) // 2}H", id_blob)
+    translations = {}
+    for code, table in LANGUAGES.items():
+        names = _load_spa_names(bin_dir, len(ids), table)
+        descriptions = _load_spa_descriptions(bin_dir, len(ids), table)
+        translations[code] = {
+            card: [name, text] for card, name, text in zip(ids, names, descriptions) if name
+        }
+    return translations
 
 
 def load_catalog(extracted_bin_dir: str | Path) -> list[Card]:

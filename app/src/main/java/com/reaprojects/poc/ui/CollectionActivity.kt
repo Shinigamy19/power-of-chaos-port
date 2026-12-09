@@ -1,5 +1,7 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.GameClock
+import com.reaprojects.poc.data.GameText.tr
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
@@ -149,7 +151,7 @@ class CollectionActivity : PortActivity() {
         override fun run() {
             showPercent = !showPercent
             renderCounter(if (showPercent) counterTexts.second else counterTexts.first)
-            mainHandler.postDelayed(this, CollectionPresenter.COUNTER_SWAP_MS)
+            mainHandler.postDelayed(this, GameClock.delay(CollectionPresenter.COUNTER_SWAP_MS))
         }
     }
     private var pageStrip: Bitmap? = null
@@ -175,11 +177,11 @@ class CollectionActivity : PortActivity() {
             repo.load(game)
         } catch (e: PackMissingException) {
             AlertDialog.Builder(this)
-                .setTitle("Content pack faltante")
+                .setTitle(tr("Content pack faltante"))
                 .setMessage(e.message)
-                .setPositiveButton("Salir") { _, _ -> finish() }
+                .setPositiveButton(tr("Salir")) { _, _ -> finish() }
                 .setCancelable(false)
-                .show()
+                .showThemed(this, game)
             return
         }
 
@@ -212,7 +214,7 @@ class CollectionActivity : PortActivity() {
 
         render()
         executor.execute { loadChromeArt() }
-        mainHandler.postDelayed(counterSwap, CollectionPresenter.COUNTER_SWAP_MS)
+        mainHandler.postDelayed(counterSwap, GameClock.delay(CollectionPresenter.COUNTER_SWAP_MS))
     }
 
     override fun onDestroy() {
@@ -317,7 +319,7 @@ class CollectionActivity : PortActivity() {
             setImageBitmap(CardMagnifier.icon())
             visibility = View.GONE
             isClickable = true
-            contentDescription = "Ver la carta en grande"
+            contentDescription = tr("Ver la carta en grande")
             setOnClickListener { showBigCard() }
         }
         frameContainer.addView(
@@ -489,7 +491,7 @@ class CollectionActivity : PortActivity() {
         pageIndex = pageIndex.coerceIn(0, pages - 1)
         val pageRows = CollectionPresenter.pageSlice(all, pageIndex, CollectionPresenter.PAGE_SIZE)
         renderPageDigits(pageIndex + 1, pages)
-        foreignToggle.text = "Otros juegos: ${if (foreignOn) "sí" else "no"}"
+        foreignToggle.text = tr("Otros juegos: %s", if (foreignOn) "sí" else "no")
 
         // Grid cells on the painted list_bg slots.
         pruneLocks(gridHost)
@@ -521,7 +523,7 @@ class CollectionActivity : PortActivity() {
             layoutParams = frameLayoutParams(rect)
             // L172: unowned slots are plain card backs, like the original.
             isClickable = true
-            contentDescription = if (row.owned) row.name else "Carta no obtenida"
+            contentDescription = if (row.owned) row.name else tr("Carta no obtenida")
             setOnClickListener {
                 // Owned: show it in the left panel; unowned: back to the card back.
                 if (row.owned) NewCardBadge.seen(row.id)
@@ -630,7 +632,7 @@ class CollectionActivity : PortActivity() {
             // Text fallback carries the whole "Página X / Y" label.
             pageTotalRow.visibility = View.GONE
             pageCurRow.visibility = View.VISIBLE
-            pageCurFallback.text = "Página $current / $pages"
+            pageCurFallback.text = tr("Página %s / %s", current, pages)
             val lp = frameLayoutParams(
                 chrome.pageCurrentX.toFloat(), chrome.pageY.toFloat(),
                 40f, 20f,
@@ -718,9 +720,9 @@ class CollectionActivity : PortActivity() {
     private fun foreignNote(rows: List<CollectionRow>): String {
         val foreign = rows.any { it.owned && !it.availableHere }
         return if (foreign) {
-            "${CollectionPresenter.FOREIGN_SECTION} (poseídas fuera de ${Games.label(game)})"
+            tr("%s (poseídas fuera de %s)", CollectionPresenter.FOREIGN_SECTION, Games.label(game))
         } else {
-            "${CollectionPresenter.FOREIGN_SECTION}: ninguna poseída"
+            tr("%s: ninguna poseída", CollectionPresenter.FOREIGN_SECTION)
         }
     }
 
@@ -915,11 +917,11 @@ class CollectionActivity : PortActivity() {
             id, names, typeById, subTypeById, atkById, defById, levelById, descById,
         )
         val monster = typeById[id].let { it != "Spell" && it != "Trap" }
-        val usable = if (row.usableGames.isEmpty()) "Ningún juego conocido" else row.usableGames.joinToString(", ")
-        val unavailable = if (!row.availableHere) " · No disponible en ${Games.label(game)}" else ""
+        val usable = if (row.usableGames.isEmpty()) tr("Ningún juego conocido") else row.usableGames.joinToString(", ")
+        val unavailable = if (!row.availableHere) tr(" · No disponible en %s", Games.label(game)) else ""
         CardMagnifier.show(
             this, cardArt.full(id), info, monster,
-            "Poseídas: ${row.copies}$unavailable · Disponible en: $usable",
+            tr("Poseídas: %s%s · Disponible en: %s", row.copies, unavailable, usable),
         )
     }
 
