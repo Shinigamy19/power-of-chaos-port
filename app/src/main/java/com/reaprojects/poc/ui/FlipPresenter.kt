@@ -14,6 +14,9 @@ import com.reaprojects.poc.data.GameClock
  */
 class FlipPresenter(
     private val clock: () -> Long = { GameClock.now() },
+    /** Ms per frame and frame count: Yugi plays nine pill frames; Joey/Kaiba play a 30 Hz tick timeline. */
+    private val frameMs: Long = FRAME_MS,
+    private val frames: Int = FRAMES,
 ) {
 
     /** One visible flip frame: sheet direction + index into the nine. */
@@ -37,8 +40,8 @@ class FlipPresenter(
     fun tick(): Flip? {
         if (!active) return null
         val elapsed = clock() - startAt
-        val frame = (elapsed / FRAME_MS).toInt()
-        if (frame >= FRAMES) {
+        val frame = (elapsed / frameMs).toInt()
+        if (frame >= frames) {
             active = false
             return null
         }
@@ -49,7 +52,7 @@ class FlipPresenter(
     fun dueInMs(): Long? {
         if (!active) return null
         val elapsed = clock() - startAt
-        val next = ((elapsed / FRAME_MS) + 1) * FRAME_MS
+        val next = ((elapsed / frameMs) + 1) * frameMs
         return (next - elapsed).coerceAtLeast(1L)
     }
 

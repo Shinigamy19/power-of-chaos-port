@@ -625,7 +625,13 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         affectIcons = AffectIconPresenter()
         specialSummonFx = SpecialSummonFxPresenter()
         turnBanner = TurnBannerPresenter()
-        flip = FlipPresenter()
+        // Joey/Kaiba flip on the native 30 Hz timeline (REA phase panel: 8 intro units per tick,
+        // 24 units of stagger per pill): Joey's last strip ends at tick 31, Kaiba's at tick 55.
+        flip = when (pack.game) {
+            "joey" -> FlipPresenter(frameMs = 33L, frames = 32)
+            "kaiba" -> FlipPresenter(frameMs = 33L, frames = 56)
+            else -> FlipPresenter()
+        }
         victoryFx = VictoryFxPresenter()
 
         duelSeed = System.nanoTime()
@@ -3422,7 +3428,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         // The whole replay-prompt window (question + framed labels) is one
         // bitmap; its magenta outline matte is keyed out.
         replayDialog.setImageBitmap(
-            chromeArt.loadKeyed("deck_c/replay_s/w_replay_q", REPLAY_MATTE),
+            chromeArt.loadAutoKeyed("deck_c/replay_s/w_replay_q"),
         )
         // The reward card is the revealed prize card.
         val rewardId = (pendingReward ?: intArrayOf()).firstOrNull()
@@ -3448,7 +3454,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
     private fun openReplaySave() {
         replaySaveOpen = true
-        replaySaveWindow.setImageBitmap(chromeArt.loadKeyed("deck_c/replay_s/w_replay_s", REPLAY_MATTE))
+        replaySaveWindow.setImageBitmap(chromeArt.loadAutoKeyed("deck_c/replay_s/w_replay_s"))
         val names = replayDir().listFiles { f -> f.name.startsWith(ReplayName.PREFIX) && f.name.endsWith(ReplayName.SUFFIX) }
             ?.sortedBy { it.name }?.map { ReplayName.label(it.name) }.orEmpty()
         replaySaveRows.removeAllViews()
@@ -3903,6 +3909,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
     /** One 40x90 frame of `pha_{b|r}_<code>` over every pill slot. */
     private fun renderPillFlip(f: FlipPresenter.Flip) {
+        if (pack.game == "joey" || pack.game == "kaiba") { renderTickFlip(f); return }
         val dir = if (f.toRed) "b" else "r"
         for ((i, phase) in DuelFrame.PHASE_ORDER.withIndex()) {
             val code = DuelFrame.PHASE_CODES.getValue(phase)
@@ -3912,6 +3919,49 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             val cell = ChromeArt.chromaGreen(
                 Bitmap.createBitmap(sheet, f.frame * 40, 0, 40, ch),
             )
+            phasePills[i].setImageBitmap(cell)
+            phasePills[i].visibility = View.VISIBLE
+            phasePillLabels[i].visibility = View.GONE
+        }
+    }
+
+    /**
+     * REA normal_duel `_draw_phase_panel` (Joey) and `_draw_phase_panel_kaiba`: each pill starts
+     * t = intro - 24k - 64 with intro = 8 per tick. Joey shows the previous owner's idle cell until
+     * t >= 0, then its strip backwards (cell 8 - min(t,64)/8). Kaiba swaps strip colour at t = 0x80
+     * while the cell is peeled from the left by up to 17 px behind `ph_mask`.
+     */
+    private fun renderTickFlip(f: FlipPresenter.Flip) {
+        val joey = pack.game == "joey"
+        val newOwner = if (f.toRed) 1 else 0
+        val ch = DuelFrame.pillCellHeight(pack.game).toInt()
+        val mask = if (joey) null else chromeArt.load("duel/phase/ph_mask")?.let { ChromeArt.chromaGreen(it) }
+        for ((i, phase) in DuelFrame.PHASE_ORDER.withIndex()) {
+            val code = DuelFrame.PHASE_CODES.getValue(phase)
+            val t = f.frame * 8 - i * 24 - 0x40
+            val cell: Bitmap? = if (joey) {
+                if (t < 0) {
+                    pillCell(code, if (newOwner == 0) ch else 0, false)
+                } else {
+                    val c = 8 - (minOf(t, 64) shr 3)
+                    chromeArt.load("duel/phase/pha_${if (newOwner == 0) "b" else "r"}_$code")
+                        ?.takeIf { it.width >= c * 40 + 40 && it.height >= ch }
+                        ?.let { ChromeArt.chromaGreen(Bitmap.createBitmap(it, c * 40, 0, 40, ch)) }
+                }
+            } else {
+                val blue = ((if (t < 0x80) 1 else 0) xor newOwner) == 0
+                chromeArt.load("duel/phase/ph_${if (blue) "b" else "r"}_$code")?.let { strip ->
+                    val cw = strip.width / 8
+                    val left = if (t in 1..0xff) ((0x80 - maxOf(kotlin.math.abs(t - 0x80), 0x40)) * 17) / 64 else 0
+                    val out = Bitmap.createBitmap(cw, strip.height, Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(out)
+                    val first = ChromeArt.chromaGreen(Bitmap.createBitmap(strip, 0, 0, cw, strip.height))
+                    canvas.drawBitmap(first, Rect(left, 0, cw, strip.height), Rect(0, 0, cw - left, strip.height), null)
+                    if (left > 0 && mask != null) canvas.drawBitmap(mask, 0f, -1f, null)
+                    out
+                }
+            }
+            if (cell == null) continue
             phasePills[i].setImageBitmap(cell)
             phasePills[i].visibility = View.VISIBLE
             phasePillLabels[i].visibility = View.GONE
@@ -4921,7 +4971,6 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
          * sampled from its four corners (181,65,255) - not one of the two
          * canonical keys, so it is passed explicitly.
          */
-        private const val REPLAY_MATTE = 0xFFB541FF.toInt()
 
         const val EXTRA_AI_LEVEL = "ai_level"
         private const val KIND_SUMMON_WINDOW = "summon"
