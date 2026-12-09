@@ -161,6 +161,12 @@ const TITLE_GAMES = [
   { id: Game.Joey, name: 'Joey the Passion', y: 400 },
 ] as const;
 const TITLE_DUELAR = { x: 287.5, w: 300, y: 462, h: 42 } as const;
+/** Botones de utilidad del select (esquina superior derecha, px de pantalla). */
+const SELECT_TOOLS = [
+  { x: 888, y: 14, w: 120, h: 30 }, // Opciones
+  { x: 1016, y: 14, w: 120, h: 30 }, // Sonido
+  { x: 1144, y: 14, w: 120, h: 30 }, // Sincronizar
+] as const;
 
 export interface UI {
   canvas: HTMLCanvasElement;
@@ -1218,6 +1224,12 @@ function renderSelect(ui: UI): void {
   }
   const duelar = ui.selectedGame === null ? 'disabled' : ui.hoveredDuelar ? 'hover' : 'idle';
   titleButton(ctx, SX(TITLE_DUELAR.x), SY(TITLE_DUELAR.y), SS(TITLE_DUELAR.w), SS(TITLE_DUELAR.h), ui.selectedGame !== null ? 'ENTRAR' : 'ELEGÍ UN JUEGO', duelar);
+  // Utilidades de la esquina (fusión con el reference sin copiarlo): opciones,
+  // sonido y sincronización, en el estilo de botón que ya usamos.
+  titleButton(ctx, SELECT_TOOLS[0].x, SELECT_TOOLS[0].y, SELECT_TOOLS[0].w, SELECT_TOOLS[0].h, 'Opciones', 'idle');
+  titleButton(ctx, SELECT_TOOLS[1].x, SELECT_TOOLS[1].y, SELECT_TOOLS[1].w, SELECT_TOOLS[1].h, ui.audio.muted ? 'Sonido OFF' : 'Sonido ON', 'idle');
+  titleButton(ctx, SELECT_TOOLS[2].x, SELECT_TOOLS[2].y, SELECT_TOOLS[2].w, SELECT_TOOLS[2].h, 'Sincronizar', 'idle');
+  if (ui.soonMsg) drawSoon(ui, ui.soonMsg);
 }
 
 // --- Menú por juego (TitleActivity: título + bloque menu_s_ani0 + glow) ---
@@ -5472,6 +5484,21 @@ export function handleClick(ui: UI, x: number, y: number): void {
       ui.menuGame = ui.selectedGame;
       ui.screen = 'menu';
       ui.soonMsg = null;
+      return;
+    }
+    // Botones de utilidad de la esquina.
+    if (inRect(x, y, SELECT_TOOLS[0].x, SELECT_TOOLS[0].y, SELECT_TOOLS[0].w, SELECT_TOOLS[0].h)) {
+      ui.menuGame = ui.selectedGame ?? ui.menuGame ?? Game.Yugi;
+      ui.screen = 'options';
+      return;
+    }
+    if (inRect(x, y, SELECT_TOOLS[1].x, SELECT_TOOLS[1].y, SELECT_TOOLS[1].w, SELECT_TOOLS[1].h)) {
+      ui.audio.setMuted(!ui.audio.muted);
+      return;
+    }
+    if (inRect(x, y, SELECT_TOOLS[2].x, SELECT_TOOLS[2].y, SELECT_TOOLS[2].w, SELECT_TOOLS[2].h)) {
+      ui.soonMsg = 'Sincronización en la nube: pendiente (T5 de reference-adoption).';
+      return;
     }
     return;
   }
