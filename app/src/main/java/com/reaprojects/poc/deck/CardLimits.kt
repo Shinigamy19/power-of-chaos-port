@@ -28,4 +28,37 @@ object CardLimits {
         in TWO_COPIES -> 2
         else -> DeckValidator.MAX_COPIES
     }
+
+    // --- Reglas completas del editor original (reference native_card_limits.gd,
+    // de Y53fd30 / Ka542400 / Jo5be190): además de la tabla hay cartas
+    // PROHIBIDAS, un override por flags nativos y reglas propias de Joey.
+
+    /** Prohibidas en el mazo (0 copias). */
+    val FORBIDDEN: Set<Int> = setOf(1902, 1903, 1910, 1911, 1912, 1920, 1921, 1922, 1923)
+
+    /** Prohibidas para Joey: con el byte nativo +0x10ee distinto de 0 quedan en 0; si no, 1. */
+    val JOEY_FORBIDDEN: Set<Int> = setOf(1106, 1071, 1081, 1027, 336, 671, 1154)
+
+    /** Limitadas a 1 en el mazo de Joey. */
+    val JOEY_LIMITED: Set<Int> = setOf(
+        474, 47, 573, 751, 20, 17, 19, 16, 18, 1070, 1061, 1077, 1068, 1010, 1008, 1449,
+        1221, 968, 1065, 1160, 347, 335, 1450, 1056, 1150, 939, 1214, 1095,
+    )
+
+    /**
+     * Copias máximas por juego, igual que el editor del original.
+     * [limitFlags]: bit 0 fuerza el tope general sobre la tabla.
+     * [joeyBlockByte]: byte +0x10ee del bloque de Joey (null = no disponible).
+     */
+    fun maxCopiesForGame(game: String, id: Int, limitFlags: Int = 0, joeyBlockByte: Int? = null): Int {
+        if (game == "joey") {
+            if (id in JOEY_FORBIDDEN) return if (joeyBlockByte != null && joeyBlockByte != 0) 0 else 1
+            if (id in JOEY_LIMITED) return 1
+            return if (id == 1163 || id == 590 || id == 1157) 2 else DeckValidator.MAX_COPIES
+        }
+        if (id in FORBIDDEN) return 0
+        if (limitFlags and 1 != 0) return DeckValidator.MAX_COPIES
+        if (id in ONE_COPY) return 1
+        return if (id in TWO_COPIES) 2 else DeckValidator.MAX_COPIES
+    }
 }
