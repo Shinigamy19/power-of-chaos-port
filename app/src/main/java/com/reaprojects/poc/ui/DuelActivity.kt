@@ -626,12 +626,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         specialSummonFx = SpecialSummonFxPresenter()
         turnBanner = TurnBannerPresenter()
         // Joey/Kaiba flip on the native 30 Hz timeline (REA phase panel: 8 intro units per tick,
-        // 24 units of stagger per pill): Joey's last strip ends at tick 31, Kaiba's at tick 55.
+        // intro runs to 0x200 = 64 ticks, 24 units of stagger per pill).
         flip = when (pack.game) {
-            "joey" -> FlipPresenter(frameMs = 33L, frames = 32)
-            "kaiba" -> FlipPresenter(frameMs = 33L, frames = 56)
+            "joey", "kaiba" -> FlipPresenter(frameMs = 33L, frames = 64)
             else -> FlipPresenter()
         }
+        mainHandler.postDelayed(phaseAnimTick, GameClock.delay(33L))
         victoryFx = VictoryFxPresenter()
 
         duelSeed = System.nanoTime()
@@ -761,6 +761,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         mainHandler.removeCallbacks(bannerHider)
         mainHandler.removeCallbacks(bannerTick)
         mainHandler.removeCallbacks(cutInHider)
+        mainHandler.removeCallbacks(phaseAnimTick)
         mainHandler.removeCallbacks(cutInTick)
         mainHandler.removeCallbacks(battleFxTick)
         mainHandler.removeCallbacks(cardFlipTick)
@@ -3806,11 +3807,13 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         // T36: while the flip plays it owns the column - a state
         // publish mid-flip must not swap the static cells underneath.
         if (::flip.isInitialized && flip.isActive) return
+        val animKey = state.current * 16 + DuelFrame.PHASE_ORDER.indexOf(state.phase)
+        if (animKey != phaseAnimKey) { phaseAnimKey = animKey; phaseFade = 0 }
         val ownerRow = if (state.current == 0) 0 else DuelFrame.pillCellHeight(pack.game).toInt()
         for ((i, phase) in DuelFrame.PHASE_ORDER.withIndex()) {
             val code = DuelFrame.PHASE_CODES.getValue(phase)
             val lit = state.phase == phase
-            val cell = pillCell(code, ownerRow, lit)
+            val cell = if (lit) currentPillCell(code, ownerRow) else pillCell(code, ownerRow, false)
             val image = phasePills[i]
             if (cell != null) {
                 image.setImageBitmap(cell)
@@ -3824,6 +3827,55 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 }
             }
         }
+    }
+
+    // Rest-state animation of the current phase (REA 0x460bb0 / 0x4631e0, one step per 30 Hz tick).
+    private var phaseFade = 0
+    private var phaseAnimKey = -1
+    private var phaseAnimTicks = 0
+    private val phaseAnimTick = Runnable { runPhaseAnimTick() }
+
+    private fun runPhaseAnimTick() {
+        mainHandler.postDelayed(phaseAnimTick, GameClock.delay(33L))
+        phaseAnimTicks++
+        if (phaseFade < 0x100) phaseFade += if (phaseAnimKey and 15 == 3 && phaseFade in 0x40 until 0x80) 4 else 8
+        else if (pack.game == "joey") { phaseFade += 8; if (phaseFade > 0x3ff) phaseFade = 0x100 }
+        val st = state ?: return
+        if (::flip.isInitialized && flip.isActive) return
+        val i = DuelFrame.PHASE_ORDER.indexOf(st.phase)
+        if (i < 0 || pack.game == "yugi" && phaseFade > 0x80) return
+        val code = DuelFrame.PHASE_CODES.getValue(st.phase)
+        val ownerRow = if (st.current == 0) 0 else DuelFrame.pillCellHeight(pack.game).toInt()
+        currentPillCell(code, ownerRow)?.let { phasePills[i].setImageBitmap(it) }
+    }
+
+    /**
+     * The lit cell of the current phase: Yugi/Joey fade it in over the idle cell during the first
+     * 0x80 units (alpha 2 * fade), Joey then pulses it (127 + |cos| >> 9) from 0x100 to 0x300;
+     * Kaiba steps through its strip cells 1..7 with (tick >> 2) & 15 < 7.
+     */
+    private fun currentPillCell(code: String, ownerRow: Int): Bitmap? {
+        if (pack.game == "kaiba") {
+            val strip = chromeArt.load("duel/phase/ph_${if (ownerRow == 0) "b" else "r"}_$code") ?: return null
+            val cw = strip.width / 8
+            val step = (phaseAnimTicks shr 2) and 15
+            val cell = if (step < 7) step + 1 else 1
+            return ChromeArt.chromaGreen(Bitmap.createBitmap(strip, cell * cw, 0, cw, strip.height))
+        }
+        val alpha = when {
+            phaseFade < 0x80 -> (phaseFade shl 1) and 0xff
+            pack.game == "joey" && phaseFade in 0x100 until 0x300 ->
+                127 + kotlin.math.abs(TutorialMath.cosFx((phaseFade - 256) / 2) shr 9)
+            else -> 255
+        }
+        val full = pillCell(code, ownerRow, true) ?: return null
+        if (alpha >= 255) return full
+        val idle = pillCell(code, ownerRow, false) ?: return full
+        val out = Bitmap.createBitmap(full.width, full.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawBitmap(idle, 0f, 0f, null)
+        canvas.drawBitmap(full, 0f, 0f, android.graphics.Paint().apply { this.alpha = alpha })
+        return out
     }
 
     /** One 40x90 cell of `pha_s_<code>`, green-keyed, cached. */
