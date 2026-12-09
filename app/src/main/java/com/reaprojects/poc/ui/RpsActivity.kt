@@ -273,6 +273,23 @@ class RpsActivity : PortActivity() {
                 }
             }
         }
+        // Joey's `bg_plus1/2` ("hole filler") tile the slot behind each plate, which the faded-out plate uncovers.
+        if (game == "joey") {
+            val fills = listOfNotNull(chrome.load("janken/bg_plus1"), chrome.load("janken/bg_plus2"))
+            if (fills.size == 2) {
+                choiceExtras = choiceExtras + listOf(50f, 350f).flatMap { y0 ->
+                    (0 until 6).flatMap { col ->
+                        (0 until 2).map { row ->
+                            ImageView(this).apply {
+                                scaleType = ImageView.ScaleType.FIT_XY
+                                setImageBitmap(fills[(col + row) % 2])
+                                frameContainer.addView(this, frameParams(250f + col * 50f, y0 + row * 100f, 50f, 100f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
         choiceExtras.forEach { it.visibility = android.view.View.INVISIBLE }
 
         firstChoice = choicePanel(
