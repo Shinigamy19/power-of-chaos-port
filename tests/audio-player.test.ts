@@ -8,6 +8,7 @@ class FakeCtx {
   async resume() { this.state = 'running'; }
   async decodeAudioData(_buf: ArrayBuffer) { this.buffers++; return {} as AudioBuffer; }
   createBufferSource() { return { buffer: null, connect: () => {}, start: () => {} } as unknown as AudioBufferSourceNode; }
+  createGain() { return { gain: { value: 1 }, connect: () => {} } as unknown as GainNode; }
   get destination() { return {} as AudioDestinationNode; }
 }
 
@@ -133,5 +134,16 @@ describe('AudioPlayer duel soundtrack', () => {
     p.syncDuel(true, 'joey', 'ongoing');
     p.setMuted(true);
     expect(paused()).toBe(1);
+  });
+});
+
+describe('AudioPlayer channels (original mixer)', () => {
+  it('drops a sound when the six effect channels are busy', async () => {
+    const player = new AudioPlayer(() => new FakeCtx() as unknown as AudioContext);
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(8) })));
+    player.unlock();
+    for (let i = 0; i < 8; i++) player.playClip('damage', 'yugi');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(player.playedCount).toBe(6);
   });
 });

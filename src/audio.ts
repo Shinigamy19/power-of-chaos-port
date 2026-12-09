@@ -3,7 +3,7 @@
 // del original extraídos de Voice.dat (assets/<game>/audio/...), regenerables.
 import { DUEL_MUSIC, jingleClip, rewardClip, selectClip, type SelectOpts } from './audio-clips.js';
 import type { FxKind } from './fx.js';
-import { SfxRateLimiter } from './sfx-rate-limiter.js';
+import { isQueuedSpeech, nativeGain, SFX_CHANNELS } from './audio-mix.js';
 
 type CtxFactory = () => AudioContext;
 
@@ -19,17 +19,14 @@ export class AudioPlayer {
   lastError: string | null = null;
 
   private readonly musicFactory: (url: string) => HTMLAudioElement;
-  /** Android AudioDirector: tope de 4 SFX cortos por segundo (ventana deslizante). */
-  private readonly sfxLimiter: SfxRateLimiter;
+  /** Sound effect channels in use, and Kaiba's pending lines. */
+  private sfxBusy = 0;
+  private speaking = false;
+  private speechQueue: Array<[string, string]> = [];
 
-  constructor(
-    factory?: CtxFactory,
-    musicFactory?: (url: string) => HTMLAudioElement,
-    clock: () => number = () => performance.now(),
-  ) {
+  constructor(factory?: CtxFactory, musicFactory?: (url: string) => HTMLAudioElement) {
     this.factory = factory ?? (() => new AudioContext());
     this.musicFactory = musicFactory ?? ((url) => new Audio(url));
-    this.sfxLimiter = new SfxRateLimiter(4, 1000, clock);
   }
 
   /** Debe llamarse desde un gesto del usuario para desbloquear el audio. */
@@ -66,12 +63,7 @@ export class AudioPlayer {
     void this.loadClip(gameKey, name, 'stream').then((buf) => {
       if (!buf) return;
       if (loop && this.loopSource) return; // ya arrancó otro mientras cargaba
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      src.loop = loop;
-      src.connect(ctx.destination);
-      src.start();
-      this.playedCount++;
+      const src = this.start(ctx, buf, nativeGain(gameKey, name), loop);
       if (loop) this.loopSource = src;
     });
     return null;
@@ -89,7 +81,7 @@ export class AudioPlayer {
    */
   setMuted(muted: boolean): void {
     this.muted = muted;
-    if (muted) { this.stopJankenLoop(); this.stopMusic(); }
+    if (muted) { this.stopJankenLoop(); this.stopMusic(); this.speechQueue = []; }
   }
 
   private loopSource?: AudioBufferSourceNode;
@@ -132,6 +124,7 @@ export class AudioPlayer {
     if (this.muted) return;
     const el = this.musicFactory(`assets/${gameKey}/audio/${gameKey}/spanish/stream/${name}.wav`);
     el.loop = true;
+    el.volume = nativeGain(gameKey, name);
     this.music = el;
     void el.play().catch((e: unknown) => { this.lastError = String(e); });
   }
@@ -144,13 +137,21 @@ export class AudioPlayer {
     if (this.muted || !this.ctx) return;
     const ctx = this.ctx;
     void this.loadClip(gameKey, name, folder).then((buf) => {
-      if (!buf) return;
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      src.connect(ctx.destination);
-      src.start();
-      this.playedCount++;
+      if (buf) this.start(ctx, buf, nativeGain(gameKey, name));
     });
+  }
+
+  private start(ctx: AudioContext, buf: AudioBuffer, gain: number, loop = false): AudioBufferSourceNode {
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = loop;
+    const volume = ctx.createGain();
+    volume.gain.value = gain;
+    src.connect(volume);
+    volume.connect(ctx.destination);
+    src.start();
+    this.playedCount++;
+    return src;
   }
 
   /** Reproduce el clip correspondiente a un FxKind. No-op si mute/sin contexto. */
@@ -163,15 +164,29 @@ export class AudioPlayer {
   playClip(name: string, gameKey: string): void {
     if (this.muted) return;
     if (!this.ctx) return; // aún no desbloqueado por un gesto
-    if (!this.sfxLimiter.tryAcquire()) return; // AudioDirector: 4 SFX/s
+    if (isQueuedSpeech(gameKey, name)) {
+      this.speechQueue.push([name, gameKey]);
+      if (!this.speaking) this.nextLine();
+      return;
+    }
+    if (this.sfxBusy >= SFX_CHANNELS) return; // the original drops it too
+    this.sfxBusy++;
     const ctx = this.ctx;
     void this.loadClip(gameKey, name).then((buf) => {
-      if (!buf) return;
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      src.connect(ctx.destination);
-      src.start();
-      this.playedCount++;
+      if (!buf) { this.sfxBusy--; return; }
+      this.start(ctx, buf, nativeGain(gameKey, name)).onended = () => { this.sfxBusy--; };
+    });
+  }
+
+  private nextLine(): void {
+    const next = this.speechQueue.shift();
+    this.speaking = next !== undefined;
+    if (!next || !this.ctx) return;
+    const ctx = this.ctx;
+    const [name, gameKey] = next;
+    void this.loadClip(gameKey, name).then((buf) => {
+      if (!buf) { this.nextLine(); return; }
+      this.start(ctx, buf, nativeGain(gameKey, name)).onended = () => this.nextLine();
     });
   }
 
