@@ -2971,14 +2971,14 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         }
     }
 
-    /** A coin toss is playing: later states wait so the whole animation (and its message) comes first. */
-    private var coinHold = false
+    /** An animation must finish first (coin toss, flying sword): later states wait for it. */
+    private var stateHold = false
     private var coinCarrier: DuelState? = null
     private val heldStates = ArrayDeque<DuelState>()
 
     /** True when [state] was parked behind a coin toss; the toss starts from the board as it still is. */
     private fun holdForCoin(state: DuelState): Boolean {
-        if (coinHold) {
+        if (stateHold) {
             heldStates.addLast(state)
             return true
         }
@@ -2987,7 +2987,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val coins = com.reaprojects.poc.audio.StateDiffDetector.detect(before, state)
             .filterIsInstance<com.reaprojects.poc.audio.PocEvent.CardActivated>().filter { it.kind == "coin" }
         if (coins.isEmpty()) return false
-        coinHold = true
+        stateHold = true
         coinCarrier = state
         heldStates.addFirst(state)
         startCoinToss(coins, before)
@@ -3016,8 +3016,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     }
 
     private fun releaseHeldStates() {
-        coinHold = false
-        while (!coinHold && heldStates.isNotEmpty()) onState(heldStates.removeFirst())
+        stateHold = false
+        while (!stateHold && heldStates.isNotEmpty()) onState(heldStates.removeFirst())
     }
 
     override fun onState(state: DuelState) {
@@ -4234,6 +4234,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         battleFx.onAttack(0, fromZone, toZone, id)
         mainHandler.removeCallbacks(battleFxTick)
         mainHandler.post(battleFxTick)
+        // The board changes (victim gone, explosion, life points) when the sword lands.
+        stateHold = true
+        mainHandler.postDelayed({ releaseHeldStates() }, BattleFxPresenter.SWORD_MS)
     }
 
     private fun runBattleFxTick() {
