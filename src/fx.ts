@@ -17,6 +17,7 @@ import {
 import { explosionLayers, EXPLOSION_TICKS } from './explosion-fx.js';
 import { diceFrame, dieSheet, DICE_TICKS, DICE_TICK_MS } from './dice-fx.js';
 import { vijaFrame, VIJA_TICKS, VIJA_TICK_MS } from './vija-fx.js';
+import { cosFx } from './cos-fx.js';
 // Sonido: sin audio system en web ⇒ visual-only (documentado).
 
 export type FxKind =
@@ -274,10 +275,6 @@ function lpAnchor(ev: FxEvent): FxAnchor {
 function mk(op: FxDraw['op'], ev: FxEvent, anchor: FxAnchor, over: Partial<FxDraw> = {}): FxDraw {
   return { op, anchor, dx: 0, dy: 0, w: 0, h: 0, alpha: 1, z: 0, cardId: ev.cardId, ...over };
 }
-
-/** Tabla de coseno del original (5325a0): int(cos(i*pi/256) * 65536), truncada por 585f5c. */
-const COS_FX: readonly number[] = Array.from({ length: 512 }, (_, i) => Math.trunc(Math.cos((i * Math.PI) / 256) * 65536));
-const cosFx = (angle: number): number => COS_FX[angle & 511];
 
 /** Native sizes of expl1..7, the same in the three games. */
 const EXPL_SIZES = [164, 90, 114, 140, 160, 162, 196];
