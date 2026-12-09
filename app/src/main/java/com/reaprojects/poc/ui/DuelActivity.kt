@@ -12,6 +12,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.os.Bundle
@@ -845,7 +846,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val pillViews = mutableListOf<ImageView>()
         val pillLabels = mutableListOf<TextView>()
         for ((i, phase) in DuelFrame.PHASE_ORDER.withIndex()) {
-            val rect = DuelFrame.phasePillRect(i)
+            val rect = DuelFrame.phasePillRect(i, intent.getStringExtra(EXTRA_GAME) ?: "yugi")
             val cx = (rect.left + rect.right) / 2f
             val cy = (rect.top + rect.bottom) / 2f
             val label = TextView(this).apply {
@@ -2129,7 +2130,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         dismissPopup()
         // T36 (S13.5): the canister column is the original's phase
         // control - a tap on any pill advances through it first.
-        val pillIndex = DuelFrame.hitPhasePill(frameTapX, frameTapY)
+        val pillIndex = DuelFrame.hitPhasePill(frameTapX, frameTapY, pack.game)
         if (pillIndex != null) {
             onPillTap(pillIndex)
             return
@@ -2906,7 +2907,14 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val maxScroll = maxOf(0, ids.size - 5)
         graveScroll = graveScroll.coerceIn(0, maxScroll)
         val density = resources.displayMetrics.density
-        val frame = graveFrames.getOrElse(player) { null }
+        // Joey's fusion list has its own window (`fusionlist*.txt`): list_fusion0/1, cards centred at y 136,
+        // and a 336 px bar whose box is `fusi_box` (the bar itself is part of the window art).
+        val joeyFusion = fusion && pack.game == "joey"
+        val frame = (if (joeyFusion) {
+            chromeArt.loadAutoKeyed(if (ids.size > 5) "duel/list/list_fusion1" else "duel/list/list_fusion0")
+        } else {
+            null
+        }) ?: graveFrames.getOrElse(player) { null }
         // Each game's frame has its own native size (duel/list scripts);
         // the decoded center (525,300) and the 397+64i / 300 thumbnail
         // grid stay fixed, so the frame-local offsets are derived.
@@ -2914,68 +2922,67 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val fh = frame?.height?.toFloat() ?: 186f
         val left = 525f - fw / 2f
         val top = 300f - fh / 2f
-        val rowTop = 271f - top
-        val graveBar = graveScrollBars.getOrElse(player) { null }
-        val graveBox = graveScrollBoxes.getOrElse(player) { null }
-        val barW = graveBar?.width?.toFloat() ?: 328f
-        val barH = graveBar?.height?.toFloat() ?: 16f
-        val barY = fh - 26f
+        // Card centre Y inside the window (REA gravelist/fusionlist: 102, 93 with a bar; fusion 136).
+        val cardY = when {
+            joeyFusion -> 136f
+            pack.game == "joey" && ids.size > 5 -> 93f
+            else -> 300f - top
+        }
+        val rowTop = cardY - 29f
+        val rowLeft = fw / 2f - 160f
+        val graveBar = if (joeyFusion) null else graveScrollBars.getOrElse(player) { null }
+        val graveBox = if (joeyFusion) chromeArt.loadAutoKeyed("duel/list/fusi_box") else graveScrollBoxes.getOrElse(player) { null }
+        val barW = if (joeyFusion) 336f else graveBar?.width?.toFloat() ?: 328f
+        val barH = if (joeyFusion) 32f else graveBar?.height?.toFloat() ?: 16f
+        val barY = if (joeyFusion) 194f - 16f else fh - 26f
+        val barX0 = if (joeyFusion) (fw - 336f) / 2f else 20f
         val boxW = graveBox?.width?.toFloat() ?: 16f
         val panelView = FrameLayout(this).apply {
             if (frame != null) background = BitmapDrawable(resources, frame)
             else setBackgroundColor(0xEE202838.toInt())
-            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            // REA 0x42d760 / 0x42e2c0: each slot is a 50x72 mini card centred at fw/2 + (i-2)*64, the
+            // owner bar sits 8 px above it and the ATK/DEF digits (duel_fonts, 6x8) 4 px below.
+            val digitFont = chromeArt.loadKeyed("duel/font/duel_fonts", 0xFF8DB328.toInt())
             for (i in 0 until 5) {
                 val index = graveScroll + i
-                val cell = LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = android.view.Gravity.CENTER_HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams((64 * density).toInt(), (112 * density).toInt())
+                if (index >= ids.size) continue
+                val id = ids[index]
+                val cx = fw / 2f + (i - 2) * 64f
+                val art = miniArt(id) ?: fullArt(id)
+                if (art != null) {
+                    addView(ImageView(context).apply { setImageBitmap(art); scaleType = ImageView.ScaleType.FIT_XY },
+                        frameLayout(cx - 25f, cardY - 36f, 50f, 72f))
                 }
-                if (index < ids.size) {
-                    val id = ids[index]
-                    val art = miniArt(id) ?: fullArt(id)
-                    if (art != null) {
-                        cell.addView(ImageView(context).apply {
-                            setImageBitmap(art)
-                            scaleType = ImageView.ScaleType.FIT_CENTER
-                            layoutParams = LinearLayout.LayoutParams((40 * density).toInt(), (58 * density).toInt())
-                        })
-                    }
-                    val card = catalogById[id]
-                    // REA 0x42e2c0: plain ATK/DEF digits, no level value and
-                    // no prefixes; the card name is the top row, ATK/DEF below.
-                    val rows = listRowText(card?.name, card?.atk, card?.def, "#$id")
-                    cell.addView(TextView(context).apply {
-                        text = rows[0]
-                        setTextColor(0xFFFFE9B0.toInt())
-                        setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
-                        gravity = android.view.Gravity.CENTER
-                        isSingleLine = true
-                    })
-                    cell.addView(TextView(context).apply {
-                        text = rows[1]
-                        setTextColor(0xFFFFE9B0.toInt())
-                        setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
-                        gravity = android.view.Gravity.CENTER
-                    })
-                    cell.addView(TextView(context).apply {
-                        text = rows[2]
-                        setTextColor(0xFFFFE9B0.toInt())
-                        setTextSize(TypedValue.COMPLEX_UNIT_PX, 8f)
-                        gravity = android.view.Gravity.CENTER
-                    })
+                val card = catalogById[id]
+                val atk = card?.atk
+                val def = card?.def
+                if (digitFont != null && atk != null && def != null) {
+                    addView(object : View(context) {
+                        override fun onDraw(canvas: Canvas) {
+                            val gw = digitFont.width / 11
+                            val gh = digitFont.height
+                            fun glyph(g: Int, x: Int) = canvas.drawBitmap(
+                                digitFont, Rect(g * gw, 0, g * gw + gw, gh), Rect(x, 0, x + gw, gh), null,
+                            )
+                            fun number(value: Int, right: Int) {
+                                var x = right
+                                var v = kotlin.math.abs(value)
+                                do { x -= gw; glyph(v % 10, x); v /= 10 } while (v != 0)
+                            }
+                            glyph(10, 37)
+                            number(atk, 37)
+                            number(def, 67)
+                        }
+                    }, frameLayout(cx - 40f, cardY + 40f, 70f, 8f))
                 }
-                row.addView(cell)
             }
-            addView(row, frameLayout(62f, rowTop, 320f, 112f))
             if (ids.size > 5) {
                 graveBar?.let { bar ->
                     addView(ImageView(context).apply { setImageBitmap(bar); scaleType = ImageView.ScaleType.FIT_XY },
-                        frameLayout(20f, barY, barW, barH))
+                        frameLayout(barX0, barY, barW, barH))
                 }
                 val box = graveBox
-                val boxX = 20f + (barW - boxW) * (graveScroll.toFloat() / maxScroll)
+                val boxX = barX0 + (barW - boxW) * (graveScroll.toFloat() / maxScroll)
                 if (box != null) {
                     addView(ImageView(context).apply { setImageBitmap(box); scaleType = ImageView.ScaleType.FIT_XY },
                         frameLayout(boxX, barY, boxW, barH))
@@ -2990,7 +2997,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 for (i in 0 until 5) {
                     if (graveScroll + i >= ids.size) continue
                     addView(ImageView(context).apply { setImageBitmap(ownerBar); scaleType = ImageView.ScaleType.FIT_XY },
-                        frameLayout(62f + i * 64f + 32f - ownerBar.width / 2f, rowTop + 29f - 44f - ownerBar.height / 2f,
+                        frameLayout(rowLeft + i * 64f + 32f - ownerBar.width / 2f, cardY - 44f - ownerBar.height / 2f,
                             ownerBar.width.toFloat(), ownerBar.height.toFloat()))
                 }
             }
@@ -3011,7 +3018,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                         downRawX = event.rawX; downRawY = event.rawY
                         startOffX = graveOffX; startOffY = graveOffY
                         moved = false
-                        onBar = ids.size > 5 && event.y / k in (barY - 4f)..(barY + barH + 4f) && event.x / k in 4f..(barW + 36f)
+                        onBar = ids.size > 5 && event.y / k in (barY - 4f)..(barY + barH + 4f) && event.x / k in (barX0 - 16f)..(barX0 + barW + 16f)
                     }
                     android.view.MotionEvent.ACTION_MOVE -> if (!onBar) {
                         val scale = popupHost.width.coerceAtLeast(1) / FrameMapper.FRAME_WIDTH.toFloat()
@@ -3028,7 +3035,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                     }
                     android.view.MotionEvent.ACTION_UP -> {
                         if (onBar) {
-                            val frac = ((event.x / k - 20f - boxW / 2f) / (barW - boxW)).coerceIn(0f, 1f)
+                            val frac = ((event.x / k - barX0 - boxW / 2f) / (barW - boxW)).coerceIn(0f, 1f)
                             val target = Math.round(frac * maxScroll)
                             if (target != graveScroll) {
                                 graveScroll = target
@@ -3036,9 +3043,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                             }
                         } else if (!moved) {
                             // A tap on a card previews it in the detail panel (the reference's hover preview).
-                            val slot = ((event.x / k - 62f) / 64f).toInt()
+                            val slot = ((event.x / k - rowLeft) / 64f).toInt()
                             val shown = ids.getOrNull(graveScroll + slot)
-                            if (event.x / k >= 62f && slot in 0..4 && shown != null) updateDetail(catalogById[shown])
+                            if (event.x / k >= rowLeft && slot in 0..4 && shown != null) updateDetail(catalogById[shown])
                         }
                     }
                 }
@@ -3748,7 +3755,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         // T36: while the flip plays it owns the column - a state
         // publish mid-flip must not swap the static cells underneath.
         if (::flip.isInitialized && flip.isActive) return
-        val ownerRow = if (state.current == 0) 0 else 90
+        val ownerRow = if (state.current == 0) 0 else DuelFrame.pillCellHeight(pack.game).toInt()
         for ((i, phase) in DuelFrame.PHASE_ORDER.withIndex()) {
             val code = DuelFrame.PHASE_CODES.getValue(phase)
             val lit = state.phase == phase
@@ -3773,9 +3780,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val key = "$code|$ownerRow|$lit"
         pillCells[key]?.let { return it }
         val sheet = chromeArt.load("duel/phase/pha_s_$code") ?: return null
-        if (sheet.width < 80 || sheet.height < 180) return null
+        val ch = DuelFrame.pillCellHeight(pack.game).toInt()
+        if (sheet.width < 80 || sheet.height < 2 * ch) return null
         val x = if (lit) 40 else 0
-        val cell = Bitmap.createBitmap(sheet, x, ownerRow, 40, 90)
+        val cell = Bitmap.createBitmap(sheet, x, ownerRow, 40, ch)
         val keyed = ChromeArt.chromaGreen(cell)
         pillCells[key] = keyed
         return keyed
@@ -3891,9 +3899,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         for ((i, phase) in DuelFrame.PHASE_ORDER.withIndex()) {
             val code = DuelFrame.PHASE_CODES.getValue(phase)
             val sheet = chromeArt.load("duel/phase/pha_${dir}_$code") ?: continue
-            if (sheet.width < f.frame * 40 + 40 || sheet.height < 90) continue
+            val ch = DuelFrame.pillCellHeight(pack.game).toInt()
+            if (sheet.width < f.frame * 40 + 40 || sheet.height < ch) continue
             val cell = ChromeArt.chromaGreen(
-                Bitmap.createBitmap(sheet, f.frame * 40, 0, 40, 90),
+                Bitmap.createBitmap(sheet, f.frame * 40, 0, 40, ch),
             )
             phasePills[i].setImageBitmap(cell)
             phasePills[i].visibility = View.VISIBLE

@@ -327,16 +327,21 @@ object DuelFrame {
     const val PILL_CELL_WIDTH = 40f
     const val PILL_CELL_HEIGHT = 90f
 
-    fun pillTop(index: Int): Float = PILL_TOP + PILL_STEP * index
+    /** Joey's `phase.txt` puts 40x75 cells at (221, 82 + 75n); the other games use [PILL_TOP]/[PILL_STEP]. */
+    fun pillCellHeight(game: String = ""): Float = if (game == "joey") 75f else PILL_CELL_HEIGHT
 
-    fun phasePillRect(index: Int): FrameRect {
-        val top = pillTop(index)
-        return FrameRect(PILL_LEFT, top, PILL_RIGHT, top + PILL_CELL_HEIGHT)
+    fun pillTop(index: Int, game: String = ""): Float =
+        if (game == "joey") 82f + 75f * index else PILL_TOP + PILL_STEP * index
+
+    fun phasePillRect(index: Int, game: String = ""): FrameRect {
+        val top = pillTop(index, game)
+        val left = if (game == "joey") 221f else PILL_LEFT
+        return FrameRect(left, top, left + PILL_CELL_WIDTH, top + pillCellHeight(game))
     }
 
-    fun hitPhasePill(x: Float, y: Float): Int? {
+    fun hitPhasePill(x: Float, y: Float, game: String = ""): Int? {
         for (i in PHASE_ORDER.indices) {
-            if (phasePillRect(i).contains(x, y)) return i
+            if (phasePillRect(i, game).contains(x, y)) return i
         }
         return null
     }
