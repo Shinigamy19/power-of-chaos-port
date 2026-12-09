@@ -164,6 +164,73 @@ TEST(duel_battle_destroys_and_deals_difference_in_attack_position) {
     CHECK_EQ(duel.player(1).graveyard.size(), 1u);
 }
 
+namespace {
+// Player 0 holds `mine` in Battle Phase against `theirs` (attack position).
+Duel face_off(CardInstance mine, CardInstance theirs) {
+    Duel duel = make_duel(deck_with(uniform_deck(1, 39, 1000, 1000), {mine}),
+                          deck_with(uniform_deck(2, 39, 1000, 1000), {theirs}));
+    duel.end_turn();
+    duel.normal_summon(hand_index(duel, 1, theirs.id), Position::Attack, {});
+    duel.end_turn();
+    duel.normal_summon(hand_index(duel, 0, mine.id), Position::Attack, {});
+    duel.enter_battle();
+    return duel;
+}
+}  // namespace
+
+TEST(duel_dark_elf_pays_1000_to_attack) {
+    Duel duel = face_off(vanilla(550, 2000, 800), vanilla(9040, 1500, 1000));
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK_EQ(duel.player(0).life_points, 7000);
+    CHECK_EQ(duel.player(1).life_points, 7500);
+}
+
+TEST(duel_panther_warrior_needs_a_tribute_to_attack) {
+    Duel duel = face_off(vanilla(744, 2000, 1600), vanilla(9041, 1500, 1000));
+    CHECK_EQ(duel.attack(0, 0), ActionError::AttackLocked);
+}
+
+TEST(duel_hayabusa_knight_attacks_twice) {
+    Duel duel = face_off(vanilla(1336, 1000, 700), vanilla(9042, 500, 500));
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::None);
+    CHECK_EQ(duel.attack(0, -1), ActionError::AlreadyAttacked);
+    CHECK_EQ(duel.player(1).life_points, 8000 - 500 - 1000);
+}
+
+TEST(duel_masked_sorcerer_draws_when_it_deals_damage) {
+    Duel duel = face_off(vanilla(219, 1000, 900), vanilla(9043, 500, 500));
+    const std::size_t before = duel.player(0).hand.size();
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK_EQ(duel.player(0).hand.size(), before + 1);
+}
+
+TEST(duel_steel_scorpion_destroys_its_attacker_on_the_third_end_phase) {
+    Duel duel = face_off(vanilla(9044, 1000, 1000), vanilla(393, 250, 300));
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    for (int turn = 0; turn < 4; ++turn) duel.end_turn();
+    CHECK(duel.monster_slot(0, 0).has_value());
+    duel.end_turn();
+    CHECK(!duel.monster_slot(0, 0).has_value());
+}
+
+TEST(duel_electric_lizard_stops_the_next_attack) {
+    Duel duel = face_off(vanilla(9045, 2000, 1000), vanilla(609, 850, 800));
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    duel.end_turn();
+    duel.end_turn();
+    duel.enter_battle();
+    CHECK_EQ(duel.attack(0, -1), ActionError::AttackLocked);
+}
+
+TEST(duel_dimensional_warrior_removes_both_from_play) {
+    Duel duel = face_off(vanilla(9046, 2000, 1000), vanilla(255, 1200, 1000));
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK(!duel.monster_slot(0, 0).has_value());
+    CHECK(duel.player(0).graveyard.empty());
+    CHECK(duel.player(1).graveyard.empty());
+}
+
 TEST(duel_zombyra_loses_200_atk_per_battle_kill) {
     // Card 1523 (Zombyra the Dark, 2100/500): each monster destroyed in battle
     // permanently reduces its ATK by 200 while it stays on the field.

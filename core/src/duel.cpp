@@ -199,6 +199,7 @@ void Duel::clear_turn_flags(PlayerState &state) {
         slot->summoned_this_turn = false;
         slot->position_changed_this_turn = false;
         slot->attacked_this_turn = false;
+        slot->first_strike_spent = false;
         slot->set_this_turn = false;
         slot->flip_summoned_this_turn = false;
         slot->effect_used_this_turn = false;
@@ -345,6 +346,9 @@ void Duel::clear_field_marks(CardInstance &card) {
     card.flip_boosted = false;
     card.slayer_debuff = 0;
     card.zombyra_debuff = 0;
+    card.first_strike_spent = false;
+    card.sting_turns = 0;
+    card.stun_turns = 0;
     card.flipped_up = false;
     card.effect_used_this_turn = false;
     card.attack_locked = false;
@@ -1217,8 +1221,8 @@ std::vector<int> Duel::set_activatable(int player) const {
     return zones;
 }
 
-void Duel::lose_battle_life(int player, int amount) {
-    if (battle_damage_shield_[player]) return;  // Waboku
+bool Duel::lose_battle_life(int player, int amount) {
+    if (battle_damage_shield_[player]) return false;  // Waboku
     players_[player].life_points -= amount;
     // Robbin' Goblin: battle damage makes the damaged player discard at random.
     if (amount > 0 && continuous_active_for(Continuous::RobbinGoblin, 1 - player) &&
@@ -1227,6 +1231,85 @@ void Duel::lose_battle_life(int player, int amount) {
         const std::size_t index = pick(rng_);
         players_[player].graveyard.push_back(players_[player].hand[index]);
         players_[player].hand.erase(players_[player].hand.begin() + static_cast<long>(index));
+    }
+    return amount > 0;
+}
+
+namespace {
+bool is_toon_monster(std::uint16_t id) {
+    return id == 726 || id == 727 || id == 728 || id == 766;
+}
+}  // namespace
+
+bool Duel::attack_cost_payable(int player, int zone) const {
+    const CardInstance &card = *players_[player].monster_zones[zone];
+    const int life = players_[player].life_points;
+    if (card.id == 550) return life >= 1000;            // Dark Elf
+    if (is_toon_monster(card.id)) return life >= 500;
+    if (card.id == 744 || card.id == 761) {             // Panther Warrior, Insect Queen
+        for (int z = 0; z < 5; ++z) {
+            if (z != zone && players_[player].monster_zones[z].has_value()) return true;
+        }
+        return false;
+    }
+    return true;
+}
+
+void Duel::pay_attack_cost(int player, int zone) {
+    const std::uint16_t id = players_[player].monster_zones[zone]->id;
+    if (id == 550) players_[player].life_points -= 1000;
+    if (is_toon_monster(id)) players_[player].life_points -= 500;
+    if (id == 744 || id == 761) {
+        // shortcut: the weakest other monster is tributed, add a chooser when the UI has one.
+        int weakest = -1;
+        for (int z = 0; z < 5; ++z) {
+            const auto &slot = players_[player].monster_zones[z];
+            if (z == zone || !slot.has_value()) continue;
+            if (weakest < 0 || slot->props.atk() < players_[player].monster_zones[weakest]->props.atk()) {
+                weakest = z;
+            }
+        }
+        if (weakest >= 0) destroy_monster(player, weakest);
+    }
+    check_life_points(player);
+}
+
+void Duel::mark_attacked(CardInstance &card) {
+    if (card.id == 1336 && !card.first_strike_spent) {  // Hayabusa Knight
+        card.first_strike_spent = true;
+        return;
+    }
+    card.attacked_this_turn = true;
+}
+
+void Duel::on_battle_damage_dealt(int source_side, std::uint16_t source_id) {
+    PlayerState &victim = players_[1 - source_side];
+    if (source_id == 113 && !victim.hand.empty()) {  // White Magical Hat
+        std::uniform_int_distribution<std::size_t> pick(0, victim.hand.size() - 1);
+        const std::size_t index = pick(rng_);
+        victim.graveyard.push_back(victim.hand[index]);
+        victim.hand.erase(victim.hand.begin() + static_cast<long>(index));
+        thorn_discard(1 - source_side, 1);
+    }
+    if (over_ || victim.life_points <= 0) return;
+    if (source_id == 219) draw_or_lose(source_side, true);  // Masked Sorcerer
+    if (source_id == 522) {                                 // The Bistro Butcher
+        for (int i = 0; i < 2 && !over_; ++i) draw_or_lose(1 - source_side, true);
+    }
+}
+
+void Duel::remove_from_play(int side, int zone, std::uint16_t id) {
+    auto &slot = players_[side].monster_zones[zone];
+    if (slot.has_value() && slot->id == id) {
+        slot.reset();
+        sweep_circles();
+        return;
+    }
+    auto &graveyard = players_[side].graveyard;
+    for (std::size_t i = graveyard.size(); i-- > 0;) {
+        if (graveyard[i].id != id) continue;
+        graveyard.erase(graveyard.begin() + static_cast<long>(i));
+        return;
     }
 }
 
@@ -1320,6 +1403,12 @@ ActionError Duel::end_turn() {
         if (slot.has_value() && !slot->face_down && slot->id == 1112 && slot->effect_used_this_turn) {
             destroy_monster(current_, z);
         }
+    }
+    for (int z = 0; z < 5; ++z) {  // Electric Lizard and Steel Scorpion count down
+        auto &slot = players_[current_].monster_zones[z];
+        if (!slot.has_value()) continue;
+        if (slot->stun_turns > 0) --slot->stun_turns;
+        if (slot->sting_turns > 0 && --slot->sting_turns == 0) destroy_monster(current_, z);
     }
     for (auto &side : players_) {  // Reinforcements / Castle Walls end here
         for (auto &slot : side.monster_zones) {
@@ -4244,8 +4333,8 @@ ActionError Duel::activate_set_trap(int zone, int choice) {
             PlayerState &attacker_side = players_[attack_player];
             auto &attacker_slot = attacker_side.monster_zones[attack_zone];
             if (attacker_slot.has_value() && !attacker_slot->face_down &&
-                attacker_slot->position == Position::Attack) {
-                attacker_slot->attacked_this_turn = true;
+                (attacker_slot->position == Position::Attack || attacker_slot->id == 796)) {
+                mark_attacked(*attacker_slot);
             }
         } else {
             resume_pending_attack(attack_player, attack_zone, attack_target);
@@ -4523,10 +4612,10 @@ void Duel::resume_pending_attack(int attacker_player, int my_zone,
     PlayerState &attacker_side = players_[attacker_player];
     auto &slot = attacker_side.monster_zones[my_zone];
     const bool attacker_intact = slot.has_value() && !slot->face_down &&
-                                 slot->position == Position::Attack;
+                                 (slot->position == Position::Attack || slot->id == 796);
     // The attack was declared, so an intact attacker has used its attack
     // even though the window delayed the damage (documented choice).
-    if (attacker_intact) slot->attacked_this_turn = true;
+    if (attacker_intact) mark_attacked(*slot);
     if (!attacker_intact) return;  // attacker destroyed/changed: fizzles
     if (opponent_zone >= 0 &&
         !players_[1 - attacker_player]
@@ -4544,7 +4633,7 @@ void Duel::resolve_attack_damage(int attacker, int my_zone, int opponent_zone) {
     const int attacker_atk = attacker_slot->props.atk();
 
     if (opponent_zone == -1) {
-        lose_battle_life(target_player, attacker_atk);
+        if (lose_battle_life(target_player, attacker_atk)) on_battle_damage_dealt(attacker, attacker_slot->id);
         check_life_points(target_player);
         return;
     }
@@ -4654,7 +4743,29 @@ void Duel::battle_after_flip(int attacker, int my_zone, int opponent_zone,
                !effect->ops.empty() &&
                effect->ops.front().kind == OpKind::ReturnAttackerToHand;
     }
+    const auto &attacking = players_[attacker].monster_zones[my_zone];
+    const std::uint16_t attacker_id = attacking.has_value() ? attacking->id : 0;
+    const std::uint8_t attacker_race = attacking.has_value() ? effective_race(*attacking) : 0;
+    const std::uint16_t defender_id = defender.has_value() ? defender->id : 0;
+    const bool defended = defender.has_value() && defender->position == Position::Defense;
     battle_after_flip_core(attacker, my_zone, opponent_zone, attacker_atk, flipped);
+    if (over_) return;
+    auto &survivor = players_[attacker].monster_zones[my_zone];
+    if (survivor.has_value() && survivor->id == attacker_id) {
+        if (defender_id == 393 && attacker_race != 7 && survivor->sting_turns == 0) {
+            survivor->sting_turns = 3;  // Steel Scorpion, non-Machine attacker
+        }
+        if (defender_id == 609 && attacker_race != 2) survivor->stun_turns = 2;  // Electric Lizard
+    }
+    auto &held_ground = players_[1 - attacker].monster_zones[opponent_zone];
+    if (defender_id == 1201 && defended && held_ground.has_value() && held_ground->id == 1201) {
+        held_ground->position = Position::Attack;  // Big Shield Gardna
+        recompute_terrain();
+    }
+    if (attacker_id == 255 || defender_id == 255) {  // Dimensional Warrior
+        remove_from_play(attacker, my_zone, attacker_id);
+        remove_from_play(1 - attacker, opponent_zone, defender_id);
+    }
     if (wall && !over_ && players_[attacker].monster_zones[my_zone].has_value()) {
         return_monster_to_hand(attacker, my_zone);
     }
@@ -4684,6 +4795,16 @@ void Duel::battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
 
     const bool target_defense =
         target_slot->face_down || target_slot->position == Position::Defense;
+    const std::uint16_t target_id = target_slot->id;
+    std::uint16_t attacker_id = 0;
+    int target_bonus = 0;
+    if (!attacker_gone) {
+        const CardInstance &attacking = *attacker_side.monster_zones[my_zone];
+        attacker_id = attacking.id;
+        // Kinetic Soldier: +2000 ATK/DEF while battling a Warrior.
+        if (attacking.id == 1253 && effective_race(*target_slot) == 15) attacker_atk += 2000;
+        if (target_id == 1253 && effective_race(attacking) == 15) target_bonus = 2000;
+    }
     if (target_defense) {
         // Mirror Wall 1099: ATK halving - when defender has Mirror Wall equipped,
         // the attacker's ATK is halved for battle damage comparison.
@@ -4696,7 +4817,7 @@ void Duel::battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
         // 0x547c60 getter with no halving step. An earlier attempt invented a
         // halving keyed on the defender monster's id (1099 is a trap and can
         // never be a monster) and was reverted.
-        const int target_def = target_slot->props.def();
+        const int target_def = target_slot->props.def() + target_bonus;
         if (attacker_atk > target_def) {
             // Fairy Meteor Crush 1313 / Cyclon Laser 1540 PIERCING is NOT
             // ported: the read point is not located in the binary yet. An
@@ -4717,12 +4838,14 @@ void Duel::battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
             // side, with no 0x808 damage-to-defender flag. This matches
             // the 1500-into-2000 = 500 rule; the earlier label as a
             // "user rule" is now binary-backed.
-            lose_battle_life(attacker, target_def - attacker_atk);
+            if (lose_battle_life(attacker, target_def - attacker_atk)) {
+                on_battle_damage_dealt(target_player, target_id);
+            }
             check_life_points(attacker);
         }
         // Equal: the defender survives and no damage is dealt.
     } else {
-        const int target_atk = target_slot->props.atk();
+        const int target_atk = target_slot->props.atk() + target_bonus;
         if (attacker_atk > target_atk) {
             // Relinquished holding a monster: that monster dies instead and the damage is also
             // inflicted on the attacker's controller (text; the exe routine was not read).
@@ -4737,7 +4860,9 @@ void Duel::battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
                 if (slayed) apply_slayer_debuff(attacker, my_zone);
                 apply_zombyra_debuff(attacker, my_zone);
             }
-            lose_battle_life(target_player, attacker_atk - target_atk);
+            if (lose_battle_life(target_player, attacker_atk - target_atk)) {
+                on_battle_damage_dealt(attacker, attacker_id);
+            }
             if (reflects) {
                 players_[attacker].life_points -= attacker_atk - target_atk;
                 check_life_points(attacker);
@@ -4747,7 +4872,9 @@ void Duel::battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
             const bool slayed = is_slate_family(attacker_side.monster_zones[my_zone]->id);
             destroy_monster(attacker, my_zone, true);
             if (slayed) apply_slayer_debuff(target_player, opponent_zone);
-            lose_battle_life(attacker, target_atk - attacker_atk);
+            if (lose_battle_life(attacker, target_atk - attacker_atk)) {
+                on_battle_damage_dealt(target_player, target_id);
+            }
             check_life_points(attacker);
         } else {
             destroy_monster(target_player, opponent_zone, true);
@@ -4779,10 +4906,14 @@ ActionError Duel::attack(int my_zone, int opponent_zone) {
     if (equip_attack_locked(current_, my_zone)) return ActionError::AttackLocked;  // D11 (L101) 1047/1419/1548
     if (restrict_blocks(*attacker_slot)) return ActionError::AttackLocked;  // Thousand-Eyes Restrict
     if (attacker_slot->face_down) return ActionError::CannotAttackFaceDown;
-    if (attacker_slot->position == Position::Defense) {
+    if (attacker_slot->position == Position::Defense && attacker_slot->id != 796) {  // Total Defense Shogun
         return ActionError::CannotAttackDefense;
     }
     if (attacker_slot->attacked_this_turn) return ActionError::AlreadyAttacked;
+    if (attacker_slot->stun_turns == 1) return ActionError::AttackLocked;  // Electric Lizard
+    if (!attack_cost_payable(current_, my_zone)) return ActionError::AttackLocked;
+    // Zombyra the Dark cannot attack the Life Points directly.
+    if (attacker_slot->id == 1523 && opponent_zone == -1) return ActionError::AttackLocked;
 
     // Validate the target up front so an invalid attack can neither open a
     // trigger window nor (T4a deviation, deliberate) burn the attack.
@@ -4806,6 +4937,8 @@ ActionError Duel::attack(int my_zone, int opponent_zone) {
     // Vengeful Bog Spirit, The Dark Door and Toll restrict the attack...
     if (attack_blocked_by_continuous(current_, *attacker_slot)) return ActionError::AttackLocked;
     ++attacks_this_turn_[current_];
+    pay_attack_cost(current_, my_zone);
+    if (over_) return ActionError::None;
     // ...Toll charges it and Gravekeeper's Servant mills the attacker's deck.
     if (continuous_active(Continuous::Toll)) players_[current_].life_points -= 500;
     // Jirai Gumo: "when you attack with this card, toss a coin and call it": a wrong call halves
@@ -4862,7 +4995,7 @@ ActionError Duel::attack(int my_zone, int opponent_zone) {
         }
     }
 
-    attacker_slot->attacked_this_turn = true;
+    mark_attacked(*attacker_slot);
     resolve_attack_damage(current_, my_zone, opponent_zone);
     // T4b-2: the destruction this battle caused may have queued self
     // triggers (the defender's/attacker's Sangan style effects); with no

@@ -113,6 +113,12 @@ struct CardInstance {
     int slayer_debuff{0};
     // Zombyra the Dark (1523): -200 ATK for each monster destroyed in battle.
     int zombyra_debuff{0};
+    // Hayabusa Knight: the first of its two attacks this turn is spent.
+    bool first_strike_spent{false};
+    // Steel Scorpion: destroyed when this reaches 0 at its controller's End Phase.
+    int sting_turns{0};
+    // Electric Lizard: 2 after attacking it, 1 during the turn it cannot attack.
+    int stun_turns{0};
     // The monster was flipped face-up (Spear Cretin's trigger needs it).
     bool flipped_up{false};
     // D11 (L100) Dragonic Attack 1550: while the equip is bound to a
@@ -774,6 +780,15 @@ private:
     // (Paralyzing Potion 1047 / Mask of the Accursed 1419 / Ekibyo Drakmord
     // 1548). Checked by FUN_00571810 next to the Circle / Shadow Spell binds.
     bool equip_attack_locked(int side, int zone) const;
+    // Cards that demand something before attacking (FUN_00571810 / FUN_00572b00).
+    bool attack_cost_payable(int player, int zone) const;
+    void pay_attack_cost(int player, int zone);
+    // Spends one attack of a monster (Hayabusa Knight has two).
+    static void mark_attacked(CardInstance &card);
+    // Effects of the card that just inflicted battle damage on the opponent.
+    void on_battle_damage_dealt(int source_side, std::uint16_t source_id);
+    // Dimensional Warrior: removed from play, whether it survived the battle or not.
+    void remove_from_play(int side, int zone, std::uint16_t id);
     void check_life_points(int player);
     // Megamorph (FUN_00546bf1) compares the two LIFE POINTS every time the
     // stats are rebuilt: any change of LP rebuilds them, because the monster
@@ -883,7 +898,7 @@ private:
     int active_field_player_{-1};
     void battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
                                 int attacker_atk, bool flipped);
-    void lose_battle_life(int player, int amount);
+    bool lose_battle_life(int player, int amount);  // false when prevented
     std::mt19937 rng_;
     const EffectTable *effects_{nullptr};
     // S21.2: the fusion recipes (non-owning, same contract as effects_).
