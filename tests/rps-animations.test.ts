@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { handleHover, handleClick, handleKey, tickRps } from '../src/ui';
 import { RpsCarousel } from '../src/rps';
 import { Game } from '../src/catalog';
+import { seedShared } from '../src/ui-random';
 
 /**
  * RPS animation timing/state, ported from RpsActivity.kt:
@@ -49,7 +50,7 @@ describe('RPS animations (RpsActivity.kt)', () => {
   });
 
   it('a pick holds the lit hand and one lit eye for 800ms before reveal', () => {
-    vi.spyOn(Math, 'random').mockReturnValue(0.1); // cpu = ROCK(0)
+    seedShared(2); // MT sembrado: cpu = ROCK(0)
     const ui = rpsUI();
     ui.rpsAt = 1000;
     handleClick(ui, 700, 550); // slot 2 -> SCISSORS(2) beats ROCK(0)
@@ -72,7 +73,7 @@ describe('RPS animations (RpsActivity.kt)', () => {
   });
 
   it('reveal starts after the single 800ms pickHold, not a second one', () => {
-    vi.spyOn(Math, 'random').mockReturnValue(0.1); // cpu = ROCK(0), pick = SCISSORS(2)
+    seedShared(2); // MT sembrado: cpu = ROCK(0), pick = SCISSORS(2)
     const ui = rpsUI();
     handleClick(ui, 700, 550);
     ui.rpsAt = 1000; // timestamps enteros: sin (a+800)-a = 799.999...
@@ -91,7 +92,7 @@ describe('RPS animations (RpsActivity.kt)', () => {
   });
 
   it('a human win waits for the tap; a loss auto-picks first after 1200ms', () => {
-    vi.spyOn(Math, 'random').mockReturnValue(0.1); // cpu ROCK(0)
+    seedShared(2); // MT sembrado: cpu ROCK(0)
     const win = rpsUI();
     handleClick(win, 700, 550);
     win.rpsHumanWins = true; // forzamos el path de victoria del humano
@@ -128,7 +129,7 @@ describe('RPS animations (RpsActivity.kt)', () => {
   });
 
   it('a tie clears the pick and resumes the carousel without a lit eye', () => {
-    vi.spyOn(Math, 'random').mockReturnValue(2 / 3 + 0.01); // cpu = SCISSORS(2)
+    seedShared(4); // MT sembrado: cpu = SCISSORS(2)
     const ui = rpsUI();
     handleHover(ui, 700, 550);
     handleClick(ui, 700, 550); // SCISSORS -> tie
