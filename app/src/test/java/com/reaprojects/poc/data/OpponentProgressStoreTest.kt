@@ -19,7 +19,15 @@ class OpponentProgressStoreTest {
         store.record("yugi", won = true, fullDeck = false)
         store.record("yugi", won = true, fullDeck = false)
         assertEquals(Progress(1, 2, 1), store.load("yugi"))
-        assertEquals("other games are untouched", Progress(0, 0, 1), store.load("kaiba"))
+        assertEquals("joey is untouched", Progress(0, 0, 1), store.load("joey"))
+    }
+
+    @Test
+    fun `yugi and kaiba share the last result and streak`() {
+        repeat(3) { store.record("yugi", won = true, fullDeck = false) }
+        assertEquals(Progress(1, 3, 1), store.load("kaiba"))
+        store.record("kaiba", won = false, fullDeck = false)
+        assertEquals(Progress(2, 1, 1), store.load("yugi"))
     }
 
     @Test
