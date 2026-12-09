@@ -83,20 +83,7 @@ data class MenuRow(val top: Float, val bottom: Float)
  */
 data class DuelGlowRect(val left: Float, val top: Float, val right: Float, val bottom: Float)
 
-/**
- * Tick rate of the title-background `ti_ef_*` effect families, in frames
- * per second. DECLARED ASSUMPTION (see [TitleEffect]): no footage of the
- * original kaiba title screen exists to measure it (all 20 clips in
- * `E:/Port` were scanned - only the YUGI title appears, and yugi ships no
- * `ti_ef_*`), `title.txt` carries no timing, and the bounded
- * `Kaiba_Pc.exe` probe did not reach the timer (imports + `title.txt`
- * xrefs at VA 0x4692F0/0x469340, no `timeGetTime`/`GetTickCount` call in
- * the title code window 0x466000..0x46D000, no vtable pointer into it).
- * 30 fps is the effect tick measured elsewhere in this engine
- * (`ActivateFxPresenter` "once per rendered 30 fps frame",
- * `SummonFxPresenter` "the original runs these effects at 30 fps",
- * `AffectIconPresenter` "per 30 fps frame").
- */
+/** Native clock of the title effects: one tick per frame of the original, 30 Hz. */
 const val TITLE_EFFECT_FPS = 30
 
 /**
@@ -135,13 +122,27 @@ data class TitleEffect(
     }
 
     /**
-     * Frame to show [elapsedMs] after the layer started: the time-based
-     * index `(ms * fps / 1000) % frames` (so a 6-frame family loops every
-     * 200 ms at [TITLE_EFFECT_FPS]), floored to 0 before the start.
+     * Frame to draw [elapsedMs] after the layer started, or null while the
+     * family is hidden (draw routine 0x4687c0). `a`..`g` step every 2 ticks
+     * and take turns in three groups, 12 ticks each; `h`..`j` step every 4
+     * ticks and are always on; `k` is a single pulsing frame.
      */
-    fun frameAt(elapsedMs: Long): Int {
-        if (elapsedMs <= 0 || frames <= 0) return 0
-        return ((elapsedMs * TITLE_EFFECT_FPS / 1000) % frames).toInt()
+    fun frameAt(elapsedMs: Long): Int? {
+        if (frames <= 1) return 0
+        val tick = maxOf(0L, elapsedMs) * TITLE_EFFECT_FPS / 1000
+        val order = family.last() - 'a'
+        if (order >= 7) return ((tick / 4) % 6).toInt()
+        if (order % 3 != ((tick / 12) % 3).toInt()) return null
+        val frame = ((tick / 2) % 6).toInt()
+        return frame.takeIf { it < frames } // `d` ships five: its sixth step is blank
+    }
+
+    /** `k` fades in and out every 64 ticks; every other family is opaque. */
+    fun alphaAt(elapsedMs: Long): Int {
+        if (frames > 1) return 255
+        val tick = maxOf(0L, elapsedMs) * TITLE_EFFECT_FPS / 1000
+        val angle = ((tick * 4 and 255) - 128) * Math.PI / 256
+        return minOf(255, (Math.cos(angle) * 256).toInt()).coerceAtLeast(0)
     }
 }
 
@@ -431,8 +432,7 @@ class TitlePresenter(private val game: String) {
      * BMP headers); yugi and joey ship no `ti_ef_*` files at all, so their
      * lists are empty and no effect layer is drawn - matching the user's
      * report that only kaiba plays animations in its title background.
-     * See [TitleEffect] for the frame model and [TITLE_EFFECT_FPS] for the
-     * declared cadence assumption.
+     * See [TitleEffect.frameAt] for the cadence of each family.
      */
     fun titleEffects(): List<TitleEffect> = when (game) {
         "kaiba" -> KAIBA_TITLE_EFFECTS

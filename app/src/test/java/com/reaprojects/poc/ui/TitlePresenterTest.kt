@@ -506,18 +506,19 @@ class TitlePresenterTest {
         val a = effects.first { it.family == "ti_ef_a" } // 6 frames
         val d = effects.first { it.family == "ti_ef_d" } // 5 frames
         val k = effects.first { it.family == "ti_ef_k" } // 1 frame
-        // TITLE_EFFECT_FPS = 30 (declared assumption, see [TitleEffect]):
-        // index = (ms * fps / 1000) % frames, so a 6-frame family loops
-        // every 200 ms and a 5-frame family every 166.67 ms.
+        // 30 Hz ticks: `a` steps every 2 and shows for 12, then waits 24.
         assertEquals(0, a.frameAt(0))
-        assertEquals(1, a.frameAt(34))
-        assertEquals(5, a.frameAt(199))
-        assertEquals(0, a.frameAt(200))
-        assertEquals(0, a.frameAt(400)) // two full cycles
-        assertEquals(4, d.frameAt(166))
-        assertEquals(0, d.frameAt(167))
-        assertEquals(0, k.frameAt(10_000)) // one frame: always frame 0
-        assertEquals(0, a.frameAt(-1)) // clock-skew guard
+        assertEquals(1, a.frameAt(67)) // tick 2
+        assertEquals(5, a.frameAt(367)) // tick 11
+        assertNull(a.frameAt(400)) // tick 12: group b's turn
+        assertEquals(0, a.frameAt(1200)) // tick 36: back
+        assertNull(d.frameAt(334)) // tick 10: `d`'s missing sixth frame
+        val h = a.copy(family = "ti_ef_h")
+        assertEquals(3, h.frameAt(400)) // tick 12, every 4 ticks, never hidden
+        assertEquals(0, k.frameAt(10_000))
+        assertEquals(0, k.alphaAt(0))
+        assertEquals(255, k.alphaAt(1067)) // tick 32 of 64
+        assertEquals(255, a.alphaAt(0))
     }
 
     // ------------------------------------- whole-square block placement

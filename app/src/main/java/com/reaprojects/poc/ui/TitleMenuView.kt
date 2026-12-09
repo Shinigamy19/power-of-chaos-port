@@ -21,8 +21,7 @@ import android.view.View
  * light, green panel lights, circuit arcs, ...). Yugi/Joey ship no
  * `ti_ef_*` files, so [TitleActivity] never attaches this view for them.
  *
- * The frame index is time-based (`TitleEffect.frameAt`, [TITLE_EFFECT_FPS]
- * declared assumption - see that KDoc for the missing-evidence list), and
+ * The frame index is time-based (`TitleEffect.frameAt`, 30 Hz native ticks), and
  * the ticker only samples it every `FRAME_DELAY_MS`, so the cadence does
  * not drift with the display refresh rate. The ticker runs only while the
  * view is attached to a window.
@@ -70,9 +69,10 @@ class TitleMenuView(
         effects.forEachIndexed { index, effect ->
             val family = frames[index]
             if (family.isEmpty()) return@forEachIndexed
-            // frameAt already wraps into 0 until frames; the extra mod
-            // keeps a partially shipped family (missing file) in range.
-            val bitmap = family[effect.frameAt(elapsed) % family.size]
+            val frame = effect.frameAt(elapsed) ?: return@forEachIndexed
+            // The mod keeps a partially shipped family (missing file) in range.
+            val bitmap = family[frame % family.size]
+            paint.alpha = effect.alphaAt(elapsed)
             val rect = presenter.canvasRect(
                 effect.x, effect.y, effect.width, effect.height, viewWidth, viewHeight,
             )
