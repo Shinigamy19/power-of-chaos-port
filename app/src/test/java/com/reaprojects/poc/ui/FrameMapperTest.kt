@@ -231,28 +231,27 @@ class FrameMapperTest {
     }
 
     @Test
-    fun `the graveyard piles are hittable on their drawn chassis`() {
-        // S20.1: the piles are drawn as a 60x82 chassis whose 50x72 opening
-        // lands on the slot; player piles extend LEFT of it (pages) and the
-        // mirrored opponent pile extends right. The tap target is the drawn
-        // body, so the piles open even when the count label is under the
-        // finger.
-        val mySlot = DuelFrame.MY_GY
-        val oppSlot = DuelFrame.OPP_GY
-        assertEquals(DuelFrame.PileRef(0), DuelFrame.hitPile(mySlot.left + 2f, mySlot.top + 2f))
+    fun `graveyards and fusion decks are hittable on their drawn pile`() {
+        // A pile grows PILE_DEPTH_MAX toward the screen edge and up (ClassicPile.plan).
+        val myGrave = DuelFrame.MY_GY // right-hand: pages to the right
+        val oppGrave = DuelFrame.OPP_GY // left-hand: pages to the left
+        assertEquals(DuelFrame.PileRef(0), DuelFrame.hitPile(myGrave.left + 2f, myGrave.top + 2f))
+        assertEquals(DuelFrame.PileRef(0), DuelFrame.hitPile(myGrave.right + 5f, myGrave.top - 5f))
+        assertEquals(DuelFrame.PileRef(1), DuelFrame.hitPile(oppGrave.left + 2f, oppGrave.top + 2f))
+        assertEquals(DuelFrame.PileRef(1), DuelFrame.hitPile(oppGrave.left - 5f, oppGrave.top - 5f))
         assertEquals(
-            DuelFrame.PileRef(0),
-            DuelFrame.hitPile(mySlot.left - DuelFrame.PILE_PAGES_W + 1f, mySlot.top + 1f),
+            DuelFrame.PileRef(0, fusion = true),
+            DuelFrame.hitPile(DuelFrame.MY_FUSION.left + 2f, DuelFrame.MY_FUSION.top + 2f),
         )
-        assertEquals(DuelFrame.PileRef(1), DuelFrame.hitPile(oppSlot.left + 2f, oppSlot.top + 2f))
         assertEquals(
-            DuelFrame.PileRef(1),
-            DuelFrame.hitPile(oppSlot.left + DuelFrame.PILE_CHASSIS_W - 1f, oppSlot.top + 1f),
+            DuelFrame.PileRef(1, fusion = true),
+            DuelFrame.hitPile(DuelFrame.OPP_FUSION.right + 5f, DuelFrame.OPP_FUSION.top + 2f),
         )
-        // A zone tap must keep resolving to its ZONE: the piles sit outside
-        // the 330..717 grid, so no pile swallows a zone and vice versa.
+        // The decks and the field zones are not viewers.
+        assertNull(DuelFrame.hitPile(DuelFrame.MY_DECK.centerX, DuelFrame.MY_DECK.centerY))
+        assertNull(DuelFrame.hitPile(DuelFrame.OPP_FIELD.centerX, DuelFrame.OPP_FIELD.centerY))
+        // A zone tap must keep resolving to its ZONE.
         assertNull("the grid is not a pile", DuelFrame.hitPile(380f, 340f))
-        assertNull("the empty field is not a pile", DuelFrame.hitPile(410f, 290f))
         assertEquals(DuelFrame.ZoneRef(0, 0, true), DuelFrame.hitZone(380f, 340f))
     }
 

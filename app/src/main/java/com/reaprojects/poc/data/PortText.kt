@@ -3,6 +3,8 @@ package com.reaprojects.poc.data
 /** The port's own copy (not in the game's tables): Spanish to English, French, German, Italian. */
 object PortText {
     private val LINES: Map<String, Array<String>> = mapOf(
+        "Elige el nuevo objetivo del ataque." to arrayOf("Choose the new attack target.", "Choisissez la nouvelle cible de l'attaque.", "Wähle das neue Angriffsziel.", "Scegli il nuovo bersaglio dell'attacco."),
+        "¿Activar el efecto de %s?" to arrayOf("Activate the effect of %s?", "Activer l'effet de %s ?", "Den Effekt von %s aktivieren?", "Attivare l'effetto di %s?"),
         "Monstruos" to arrayOf("Monsters", "Monstres", "Monster", "Mostri"),
         "Hechizos" to arrayOf("Spells", "Magies", "Zauber", "Magie"),
         "Trampas" to arrayOf("Traps", "Pièges", "Fallen", "Trappole"),

@@ -56,10 +56,10 @@ class DuelView(
 
     var slotTapListener: SlotTapListener? = null
 
-    /** S20.1: a tap on a graveyard pile opens its contents. */
+    /** A tap on a graveyard or on a Fusion Deck opens its contents. */
     interface PileTapListener {
         /** player 1 = opponent, 0 = human. */
-        fun onGraveTap(player: Int)
+        fun onPileTap(player: Int, fusion: Boolean)
     }
 
     var pileTapListener: PileTapListener? = null
@@ -339,6 +339,7 @@ class DuelView(
     private val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val backPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glyphPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val pilePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 3f
@@ -360,6 +361,13 @@ class DuelView(
         val statsDef: Bitmap?,
         val statsSlash: Bitmap?,
         val counts: Bitmap?,
+        /** Removed-from-play pile art `[own, rival]` (Kaiba and Joey only; empty elsewhere). */
+        val excluded: List<Bitmap?> = emptyList(),
+        /** Joey seats its Fusion Deck and graveyard a few pixels off the classic spots (REA `JoeyPile`). */
+        val joeyPiles: Boolean = false,
+        /** Pile centres `[own, rival]`, and the sprite's anchor inside its image (null = centred). */
+        val excludedCenter: List<Pair<Int, Int>> = emptyList(),
+        val excludedAnchor: List<Pair<Int, Int>?> = emptyList(),
         /** T32: red damage digits (`font/damage00`, green matte). */
         val damageDigits: Bitmap? = null,
         /** T32: impact sprite (`effect/atk_eff`, 80x80 with alpha). */
@@ -382,7 +390,6 @@ class DuelView(
 
     fun setSheetArt(art: SheetArt?) {
         sheetArt = art
-        composedPiles.clear()
         invalidate()
     }
 
@@ -394,43 +401,6 @@ class DuelView(
      * mirrors the whole composition for the far pile (pages on the
      * right, measured, s10/orig_c_frame.png).
      */
-    private val composedPiles = HashMap<Pair<String, Boolean>, Bitmap?>()
-
-    private fun composedPile(kind: String, mirrored: Boolean): Bitmap? {
-        val key = kind to mirrored
-        composedPiles[key]?.let { return it }
-        val art = sheetArt
-        val source = when (kind) {
-            "deck" -> art?.deck
-            "grave" -> art?.grave
-            else -> null
-        } ?: return null.also { composedPiles[key] = null }
-        val w = DuelFrame.PILE_CHASSIS_W
-        val h = DuelFrame.PILE_CHASSIS_H
-        val comp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(comp)
-        // Cast shadow sheet underneath (white matte, locked to the chassis).
-        art?.shadow?.let { canvas.drawBitmap(it, 0f, 0f, Paint()) }
-        val page = Rect(0, 0, DuelFrame.PILE_PAGES_W, h)
-        val shelf = Rect(DuelFrame.PILE_PAGES_W, h - DuelFrame.PILE_SHELF_H, DuelFrame.PILE_CHASSIS_W, h)
-        canvas.drawBitmap(source, page, Rect(0, 0, DuelFrame.PILE_PAGES_W, h), backPaint)
-        canvas.drawBitmap(source, shelf, Rect(DuelFrame.PILE_PAGES_W, h - DuelFrame.PILE_SHELF_H, DuelFrame.PILE_CHASSIS_W, h), backPaint)
-        // The back fills the 50x72 opening left of the shelf.
-        val back = backFor(FrameRect(0f, 0f, DuelFrame.ZONE_CARD_WIDTH, DuelFrame.ZONE_CARD_HEIGHT))
-        canvas.drawBitmap(
-            back, null,
-            RectF(DuelFrame.PILE_PAGES_W.toFloat(), 0f, DuelFrame.PILE_CHASSIS_W.toFloat(), DuelFrame.ZONE_CARD_HEIGHT),
-            backPaint,
-        )
-        val composed = if (mirrored) {
-            val flip = Matrix().apply { postScale(-1f, 1f) }
-            Bitmap.createBitmap(comp, 0, 0, w, h, flip, true)
-        } else {
-            comp
-        }
-        composedPiles[key] = composed
-        return composed
-    }
 
     /**
      * T11e real-back loader, self-contained because this view's only
@@ -474,7 +444,7 @@ class DuelView(
             // S20.1: the graveyard piles are bodies OUTSIDE the 330..717 zone
             // grid, so they are hit first and never shadow a zone.
             DuelFrame.hitPile(event.x, event.y)?.let { ref ->
-                pileTapListener?.onGraveTap(ref.player)
+                pileTapListener?.onPileTap(ref.player, ref.fusion)
                 return true
             }
             DuelFrame.hitZone(event.x, event.y)?.let { ref ->
@@ -530,10 +500,20 @@ class DuelView(
         // glyph tops at slot.bottom + 7 - per-pile dx/dy anchors are
         // GONE with the old text drawing. Fallback: bare back + no
         // count when the pack does not ship the chassis art.
-        drawPile(canvas, DuelFrame.OPP_DECK, "deck", mirrored = true, state.deck[1])
-        drawPile(canvas, DuelFrame.OPP_GY, "grave", mirrored = true, state.gy[1].size)
-        drawPile(canvas, DuelFrame.MY_DECK, "deck", mirrored = false, state.deck[0])
-        drawPile(canvas, DuelFrame.MY_GY, "grave", mirrored = false, state.gy[0].size)
+        for (side in 0..1) {
+            val own = side == 0
+            val deckBase = if (own) 760 to 460 else 290 to 140
+            val fusionSlot = if (own) DuelFrame.MY_FUSION else DuelFrame.OPP_FUSION
+            val graveSlot = if (own) DuelFrame.MY_GY else DuelFrame.OPP_GY
+            val joey = sheetArt?.joeyPiles == true
+            val fusionX = if (joey) (if (own) 284f else 766f) else fusionSlot.centerX
+            val graveY = if (joey) (if (own) 366f else 234f) else graveSlot.centerY
+            drawClassicPile(canvas, fusionX, fusionSlot.centerY, false, state.fusion.getOrElse(side) { 0 }, 0, false, false)
+            drawClassicPile(canvas, deckBase.first.toFloat(), deckBase.second.toFloat(), false, state.deck[side], 0, false, true)
+            val dead = state.gy[side]
+            drawClassicPile(canvas, graveSlot.centerX, graveY, true, dead.size, dead.lastOrNull() ?: 0, true, true)
+            drawExcludedPile(canvas, side, state.banished.getOrNull(side)?.size ?: 0)
+        }
         // Zone cards, opponent rows first. T28: the sprite is the
         // measured native 50x72 placement (zoneCardRect), not a fit of
         // the whole slot. T30: the ATK/DEF digits keep the aspect lock,
@@ -1351,48 +1331,84 @@ class DuelView(
      * when cards remain (T11c rule). Fallback (no chassis art in the
      * pack): bare back for the slot, no count.
      */
-    private fun drawPile(canvas: Canvas, rect: FrameRect, kind: String, mirrored: Boolean, count: Int) {
-        val comp = composedPile(kind, mirrored)
-        if (comp == null) {
-            if (count > 0) drawBack(canvas, rect)
-            return
+    /**
+     * `ClassicPile.plan` (Yugi 42f0e0): a shadow strip and the pile's wall, both as deep as
+     * the pile is tall (one step per four cards, 10 at forty), then the top card shifted
+     * by that depth toward the screen edge and up. The graveyard wall is its own sheet and
+     * shows its top card face up; the deck and the Fusion Deck show a back. Only the deck
+     * and the graveyard print their count (`FUN_0042f0e0`).
+     */
+    private fun drawClassicPile(
+        canvas: Canvas, cx: Float, cy: Float, grave: Boolean, count: Int, topId: Int, faceUp: Boolean, counter: Boolean,
+    ) {
+        if (count <= 0) return
+        val art = sheetArt
+        val depth = if (count >= 40) 10 else (count - 1) / 4
+        val right = cx > 400f
+        val left = cx.toInt() - 25
+        val upper = cy.toInt() - 36
+        art?.shadow?.let { shadow ->
+            val src = if (right) Rect(0, 72 - depth, 50 + depth, 72 + depth) else Rect(0, 0, 50 + depth, 72 + depth)
+            val y = if (right) upper + 72 - depth else upper
+            pilePaint.alpha = 128
+            canvas.drawBitmap(shadow, src, Rect(left, y, left + src.width(), y + src.height()), pilePaint)
         }
-        // Chassis placement: the back opening must land on the slot.
-        // Player piles: pages extend left of the back (comp left =
-        // slot.left - 10); mirrored (opponent side flipped): pages right
-        // (comp left = slot.left).
-        val left = if (mirrored) rect.left else rect.left - DuelFrame.PILE_PAGES_W
-        if (count > 0) {
-            canvas.drawBitmap(
-                comp, null,
-                RectF(left, rect.top, left + DuelFrame.PILE_CHASSIS_W, rect.top + DuelFrame.PILE_CHASSIS_H),
-                backPaint,
-            )
+        (if (grave) art?.grave else art?.deck)?.let { wall ->
+            val src = if (right) Rect(10 - depth, 0, 60, 72 + depth) else Rect(60, 0, 110 + depth, 72 + depth)
+            val x = if (right) left else left - depth
+            val y = upper - depth
+            pilePaint.alpha = 255
+            canvas.drawBitmap(wall, src, Rect(x, y, x + src.width(), y + src.height()), pilePaint)
         }
-        drawCountLabel(canvas, count, mirrored, rect)
+        val tx = cx + if (right) depth else -depth
+        val ty = cy - depth
+        drawCard(canvas, FrameRect(tx - 25f, ty - 36f, tx + 25f, ty + 36f), topId, !faceUp, rotate = false)
+        if (counter) drawPileCount(canvas, cx.toInt(), cy.toInt(), count)
     }
 
     /**
-     * T31: count label from the duel_fonts glyph sheet (6x8 per digit,
-     * white core + baked outline). The run is centred on the 60-wide
-     * composition (rect centre - 5 for the plain side, + 5 mirrored)
-     * and the glyph tops sit at slot.bottom + 7; the run keeps the
-     * text aspect lock around its centre (L60).     */
-    private fun drawCountLabel(canvas: Canvas, count: Int, mirrored: Boolean, rect: FrameRect) {
+     * `FUN_004604f0`: the digits of `duel_fonts` (11 glyphs of 6x8), right to left in steps
+     * of 7 from the pile centre + 7, tops on the card's bottom edge.
+     */
+    /** Kaiba/Joey removed-from-play pile: one sprite, the count centred on it (REA `_excluded_pile`). */
+    private fun drawExcludedPile(canvas: Canvas, side: Int, count: Int) {
+        val art = sheetArt ?: return
+        val image = art.excluded.getOrNull(side) ?: return
+        val center = art.excludedCenter.getOrNull(side) ?: return
+        if (count <= 0) return
+        val anchor = art.excludedAnchor.getOrNull(side)
+        val x = center.first - (anchor?.first ?: (image.width / 2))
+        val y = center.second - (anchor?.second ?: (image.height / 2))
+        pilePaint.alpha = 255
+        canvas.drawBitmap(image, x.toFloat(), y.toFloat(), pilePaint)
+        drawPileCount(canvas, center.first, center.second, count, centered = true)
+    }
+
+    private fun drawPileCount(canvas: Canvas, cx: Int, cy: Int, count: Int, centered: Boolean = false) {
         val sheet = sheetArt?.counts ?: return
-        val str = count.toString()
+        if (centered) {
+            val gw = DuelFrame.COUNT_GLYPH_W
+            val gh = DuelFrame.COUNT_GLYPH_H
+            val digits = count.toString()
+            withAspect(canvas, cx.toFloat(), cy - 1f) {
+                for (i in digits.indices) {
+                    val d = digits[i] - '0'
+                    val x = -digits.length * 7 / 2f + i * 7
+                    drawBitmap(sheet, Rect(d * gw, 0, d * gw + gw, gh), RectF(x, -gh / 2f, x + gw, gh / 2f), glyphPaint)
+                }
+            }
+            return
+        }
         val gw = DuelFrame.COUNT_GLYPH_W
         val gh = DuelFrame.COUNT_GLYPH_H
-        val centre = if (mirrored) rect.left + DuelFrame.PILE_CHASSIS_W / 2f
-        else rect.left - DuelFrame.PILE_PAGES_W + DuelFrame.PILE_CHASSIS_W / 2f
-        val top = rect.bottom + DuelFrame.PILE_COUNT_TOP_GAP
-        withAspect(canvas, centre, top + gh / 2f) {
-            var x = -str.length * gw / 2f
-            for (i in str.indices) {
-                val d = str[i] - '0'
-                val slice = Rect(d * gw, 0, d * gw + gw, gh)
-                drawBitmap(sheet, slice, RectF(x, -gh / 2f, x + gw, gh / 2f), glyphPaint)
-                x += gw
+        val digits = count.toString()
+        val run = (digits.length - 1) * 7 + gw
+        val right = cx + gw
+        withAspect(canvas, right - run / 2f, cy + 36f + gh / 2f) {
+            for (i in digits.indices) {
+                val d = digits[i] - '0'
+                val x = -run / 2f + i * 7
+                drawBitmap(sheet, Rect(d * gw, 0, d * gw + gw, gh), RectF(x, -gh / 2f, x + gw, gh / 2f), glyphPaint)
             }
         }
     }

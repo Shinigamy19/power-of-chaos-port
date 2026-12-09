@@ -35,6 +35,7 @@ import com.reaprojects.poc.data.CatalogCard
 import com.reaprojects.poc.data.CollectionStore
 import com.reaprojects.poc.data.PackMissingException
 import com.reaprojects.poc.data.OpponentProgressStore
+import com.reaprojects.poc.data.GameLanguage
 import com.reaprojects.poc.data.PackRepository
 import com.reaprojects.poc.duel.OpponentPicker
 import com.reaprojects.poc.deck.DeckStore
@@ -475,6 +476,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         }
     }
     private lateinit var hintBar: TextView
+
+    /** `duel/help/help01_?`: "a tribute is required", shown over the prompt for a single tribute. */
+    private lateinit var tributeBanner: ImageView
     private lateinit var muteButton: TextView
 
     private var currentPopup: View? = null
@@ -1028,6 +1032,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         }
         lockAspect(hintBar)
         frameContainer.addView(hintBar, frameLayout(140f, 436f, 656f, 38f))
+        tributeBanner = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_START
+            visibility = View.GONE
+        }
+        lockAspect(tributeBanner)
+        frameContainer.addView(tributeBanner, frameLayout(140f, 398f, 656f, 38f))
 
         // T36: the canister column DP/SP/M1/BP/M2/EP IS the original's
         // phase control (S13.5) - the old Principal 2 / Fin de turno
@@ -1439,6 +1449,18 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             statsDef = chromeArt.loadKeyed(FONT_WHITE, FONT_MATTE),
             statsSlash = chromeArt.loadKeyed(FONT_WHITE, FONT_MATTE),
             counts = chromeArt.loadKeyed("duel/font/duel_fonts", FONT_MATTE),
+            joeyPiles = pack.game == "joey",
+            excluded = when (pack.game) {
+                "kaiba" -> listOf("duel/card/jyogai_ji1", "duel/card/jyogai_ai1").map { chromeArt.loadColorKey(it) }
+                "joey" -> listOf("duel/card/jyogai_ji1", "duel/card/jyogai_ai1").map { chromeArt.load(it) }
+                else -> emptyList()
+            },
+            excludedCenter = when (pack.game) {
+                "kaiba" -> listOf(760 to 298, 290 to 302)
+                "joey" -> listOf(762 to 308, 292 to 292)
+                else -> emptyList()
+            },
+            excludedAnchor = if (pack.game == "joey") listOf(34 to 13, 39 to 13) else emptyList(),
             // T32 (S13.1): battle motion art - red damage digits (green
             // matte), the impact sprite and the shipped 7-frame
             // explosion (alpha PNGs). The explosion ships complete or
@@ -2231,9 +2253,11 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         }
     }
 
-    override fun onGraveTap(player: Int) {
-        // S20.1: the viewer is read-only, so it works in demo mode too.
-        showGrave(player)
+    override fun onPileTap(player: Int, fusion: Boolean) {
+        // The viewer is read-only, so it works in demo mode too. The rival's Fusion Deck is
+        // face down (the snapshot masks it), so only ours opens.
+        if (fusion && player != 0) return
+        showGrave(player, fusion)
     }
 
     override fun onSlotTap(player: Int, zone: Int, monsterRow: Boolean) {
@@ -2732,6 +2756,13 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private var summonPrompt = false
 
     private fun showWindowPopup(state: DuelState) {
+        if (state.window.kind == DuelController.KIND_BATTLE_WINDOW) {
+            if (!flipPrompt) {
+                flipPrompt = true
+                askBattlePrompt(state)
+            }
+            return
+        }
         if (state.window.kind == DuelController.KIND_FLIP_WINDOW) {
             if (flipPrompt) return  // already asking: states republish while it is open
             flipPrompt = true
@@ -2808,6 +2839,31 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         showPopup(FrameRect(300f, 240f, 480f, 360f), items)
     }
 
+    /** Kuriboh and the Gate Guardian pieces ask yes/no; Dreamsprite and Ancient Lamp a monster. */
+    private fun askBattlePrompt(state: DuelState) {
+        val card = state.window.card
+        val choices = state.window.zones
+        val pick = {
+            val targets = FieldPick.monsters(state)
+                .filter { PickPresenter.sideZoneChoice(it.player, it.zone) in choices }
+            startFieldPick(
+                FieldPick.Request(
+                    tr("Elige el nuevo objetivo del ataque."), targets,
+                    cancelable = false, windowBound = true,
+                ) { ref -> controller.chooseFlipTarget(PickPresenter.sideZoneChoice(ref.player, ref.zone)) },
+            )
+        }
+        if (card == DREAMSPRITE_ID) {
+            pick()
+            return
+        }
+        originalDialog.showConfirm(
+            tr("¿Activar el efecto de %s?", catalogById[card]?.name ?: tr("Carta")),
+            onYes = { if (card == ANCIENT_LAMP_ID) pick() else controller.chooseFlipTarget(choices.first()) },
+            onNo = { controller.chooseFlipTarget(0) },
+        )
+    }
+
     /**
      * S20.1: the graveyard viewer. A tap on either grave pile lists its cards
      * with the game's own labels (`GravePresenter`), in the ENGINE's order.
@@ -2824,10 +2880,20 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
      *  and the decoded scroll range `count - 5`. */
     private var graveScroll = 0
 
-    private fun showGrave(player: Int) {
+    /** The viewer window is draggable (REA 0x42fe40); its offset from the start centre, in frame px. */
+    private var graveOffX = 0f
+    private var graveOffY = 0f
+
+    private fun showGrave(player: Int, fusion: Boolean = false, reopen: Boolean = true) {
         dismissPopup()
+        if (reopen) {
+            graveScroll = 0
+            graveOffX = 0f
+            graveOffY = 0f
+        }
         val st = state ?: return
-        val ids = st.gy.getOrElse(player) { emptyList() }
+        val ids = (if (fusion) st.fusionIds else st.gy).getOrElse(player) { emptyList() }
+        if (ids.isEmpty()) return
         val maxScroll = maxOf(0, ids.size - 5)
         graveScroll = graveScroll.coerceIn(0, maxScroll)
         val density = resources.displayMetrics.density
@@ -2909,15 +2975,62 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                         frameLayout(boxX, barY, boxW, barH))
                 }
             }
-            var touchDownX = 0f
-            setOnTouchListener { _, event ->
-                if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) touchDownX = event.x
-                if (event.actionMasked == android.view.MotionEvent.ACTION_UP) {
-                    val dx = event.x - touchDownX
-                    if (kotlin.math.abs(dx) > 40f) {
-                        graveScroll = (graveScroll + if (dx < 0) 1 else -1).coerceIn(0, maxScroll)
-                        dismissPopup()
-                        showGrave(player)
+            // Owner bar over each card (list_myself / list_oppo, centred 8 px above the card).
+            val ownerBar = chromeArt.load(if (player == 1) "duel/list_icon/list_oppo" else "duel/list_icon/list_myself")
+            if (ownerBar != null) {
+                for (i in 0 until 5) {
+                    if (graveScroll + i >= ids.size) continue
+                    addView(ImageView(context).apply { setImageBitmap(ownerBar); scaleType = ImageView.ScaleType.FIT_XY },
+                        frameLayout(62f + i * 64f + 32f - ownerBar.width / 2f, rowTop + 29f - 44f - ownerBar.height / 2f,
+                            ownerBar.width.toFloat(), ownerBar.height.toFloat()))
+                }
+            }
+            // Touch: drag the bar to scroll, drag elsewhere to move the window, tap a card to preview it.
+            var downX = 0f
+            var downY = 0f
+            var downRawX = 0f
+            var downRawY = 0f
+            var startOffX = 0f
+            var startOffY = 0f
+            var moved = false
+            var onBar = false
+            setOnTouchListener { v, event ->
+                val k = v.width.coerceAtLeast(1) / fw
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        downX = event.x; downY = event.y
+                        downRawX = event.rawX; downRawY = event.rawY
+                        startOffX = graveOffX; startOffY = graveOffY
+                        moved = false
+                        onBar = ids.size > 5 && event.y / k in (barY - 4f)..(barY + barH + 4f) && event.x / k in 4f..(barW + 36f)
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> if (!onBar) {
+                        val scale = popupHost.width.coerceAtLeast(1) / FrameMapper.FRAME_WIDTH.toFloat()
+                        val dx = (event.rawX - downRawX) / scale
+                        val dy = (event.rawY - downRawY) / scale
+                        if (moved || kotlin.math.abs(dx) + kotlin.math.abs(dy) > 6f) {
+                            moved = true
+                            // Up to a quarter of the window may leave the 800x600 frame.
+                            graveOffX = (startOffX + dx).coerceIn(-fw / 4f - 525f + fw / 2f, 800f + fw / 4f - 525f - fw / 2f)
+                            graveOffY = (startOffY + dy).coerceIn(-fh / 4f - 300f + fh / 2f, 600f + fh / 4f - 300f - fh / 2f)
+                            v.translationX = graveOffX * scale
+                            v.translationY = graveOffY * scale
+                        }
+                    }
+                    android.view.MotionEvent.ACTION_UP -> {
+                        if (onBar) {
+                            val frac = ((event.x / k - 20f - boxW / 2f) / (barW - boxW)).coerceIn(0f, 1f)
+                            val target = Math.round(frac * maxScroll)
+                            if (target != graveScroll) {
+                                graveScroll = target
+                                showGrave(player, fusion, reopen = false)
+                            }
+                        } else if (!moved) {
+                            // A tap on a card previews it in the detail panel (the reference's hover preview).
+                            val slot = ((event.x / k - 62f) / 64f).toInt()
+                            val shown = ids.getOrNull(graveScroll + slot)
+                            if (event.x / k >= 62f && slot in 0..4 && shown != null) updateDetail(catalogById[shown])
+                        }
                     }
                 }
                 true
@@ -2926,6 +3039,35 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         lockAspect(panelView, register = false)
         popupHost.addView(panelView, frameLayout(left, top, fw, fh))
         currentPopup = panelView
+        val hostScale = popupHost.width.coerceAtLeast(1) / FrameMapper.FRAME_WIDTH.toFloat()
+        panelView.translationX = graveOffX * hostScale
+        panelView.translationY = graveOffY * hostScale
+        if (reopen) {
+            // REA 0x42e2c0: the window grows out of its pile (8 ticks at 30 Hz, cosine easing).
+            val pile = if (fusion) {
+                if (player == 1) DuelFrame.OPP_FUSION else DuelFrame.MY_FUSION
+            } else {
+                if (player == 1) DuelFrame.OPP_GY else DuelFrame.MY_GY
+            }
+            val dx = (pile.centerX - 525f) * hostScale
+            val dy = (pile.centerY - 300f) * hostScale
+            panelView.scaleY = 0.02f
+            panelView.scaleX = aspectCounter * 0.02f
+            panelView.translationX = dx
+            panelView.translationY = dy
+            android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 8 * 1000L / 30
+                addUpdateListener {
+                    val f = it.animatedValue as Float
+                    val g = ((1.0 - kotlin.math.cos(Math.PI * f)) / 2.0).toFloat().coerceAtLeast(0.02f)
+                    panelView.scaleY = g
+                    panelView.scaleX = aspectCounter * g
+                    panelView.translationX = dx * (1f - g)
+                    panelView.translationY = dy * (1f - g)
+                }
+                start()
+            }
+        }
     }
 
     /**
@@ -3109,7 +3251,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 startFusionFx(zone, pendingFusion)
             }
         }
-        if (!(state.window.open && state.window.kind == DuelController.KIND_FLIP_WINDOW)) {
+        if (!(state.window.open && (state.window.kind == DuelController.KIND_FLIP_WINDOW ||
+                state.window.kind == DuelController.KIND_BATTLE_WINDOW))) {
             flipPrompt = false
         }
         if (!(state.window.open && state.window.kind == KIND_SUMMON_WINDOW)) {
@@ -3991,7 +4134,36 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         mainHandler.removeCallbacks(specialSummonTick)
             duelView.setCardFlips(emptyList())
         }
-        Toast.makeText(this, tr("Acción no válida: %s (%s)", kind, ActionErrors.name(error)), Toast.LENGTH_SHORT).show()
+        if (!showHelpNotice(error)) {
+            Toast.makeText(this, tr("Acción no válida: %s (%s)", kind, ActionErrors.name(error)), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /**
+     * The original's `duel/help/helpNN` notice: why the card cannot act (REA `DuelHelp`).
+     * Our engine reports the reason as an error code, so the notice appears on rejection
+     * instead of on a hover click. Returns false when the pack ships no art for it.
+     */
+    private fun showHelpNotice(error: Int): Boolean {
+        val index = when (error) {
+            ActionErrors.NO_MONSTERS_TO_TRIBUTE, ActionErrors.INVALID_TRIBUTES -> 1
+            ActionErrors.CANNOT_CHANGE_YET -> 2
+            ActionErrors.ALREADY_SUMMONED -> 3
+            ActionErrors.ALREADY_CHANGED -> 4
+            ActionErrors.ALREADY_ATTACKED -> 9
+            ActionErrors.ZONE_FULL -> 12
+            ActionErrors.WRONG_PHASE, ActionErrors.INVALID_CARD_TYPE, ActionErrors.NO_EFFECT -> 5
+            else -> return false
+        }
+        val art = chromeArt.load("duel/help/help%02d_%s".format(index, GameLanguage.current.art)) ?: return false
+        val notice = ImageView(this).apply {
+            setImageBitmap(art)
+            scaleType = ImageView.ScaleType.FIT_XY
+        }
+        lockAspect(notice, register = false)
+        popupHost.addView(notice, frameLayout(525f - art.width / 2f, 420f, art.width.toFloat(), art.height.toFloat()))
+        mainHandler.postDelayed({ popupHost.removeView(notice) }, 1500)
+        return true
     }
 
     override fun onFatal(message: String) {
@@ -4540,8 +4712,12 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         val text = when {
             pickRequest != null -> pickRequest!!.message
             fusionSelection != null -> fusionSelection!!.hint()
-            tributeNeeded >= 0 ->
-                tr("Sacrifica %s monstruo(s): toca los tuyos para marcar (toca de nuevo para quitar). Quedan %s.", tributeNeeded, tributeNeeded - tributeMarks.size)
+            // The reference's tribute hint (mobile_pointer): dlg 5 for a single tribute, else dlg 3 for the first and dlg 4 for the next.
+            tributeNeeded >= 0 -> when {
+                tributeNeeded == 1 -> DialogText.ONE_TRIBUTE
+                tributeMarks.isEmpty() -> DialogText.FIRST_TRIBUTE
+                else -> DialogText.SECOND_TRIBUTE
+            }
             attackMode && attackFromZone < 0 -> tr("Toca tu monstruo para atacar.")
             attackMode -> tr("Toca el monstruo enemigo objetivo.")
             changeMode -> tr("Toca tu monstruo para cambiar su posición.")
@@ -4549,6 +4725,13 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 tr("Magic Jammer: toca una carta de tu mano para descartarla.")
             else -> null
         }
+        val banner = if (tributeNeeded == 1) {
+            chromeArt.load("duel/help/help01_" + GameLanguage.current.art)
+        } else {
+            null
+        }
+        tributeBanner.setImageBitmap(banner)
+        tributeBanner.visibility = if (banner != null && text != null) View.VISIBLE else View.GONE
         if (text == null) {
             hintBar.visibility = View.GONE
         } else {
@@ -4644,6 +4827,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         // D12: Rigras Leever's OnFlipSelf window (handler 0x560880): the
         // answering player picks a card of the OTHER hand, shown face-down.
         private const val RIGRAS_LEEVER_ID = 1256
+        private const val DREAMSPRITE_ID = 1522
+        private const val ANCIENT_LAMP_ID = 1243
         internal const val RIGRAS_HAND_PICK_PREFIX = "rigras_hand:"
         /** Same shape as the Jammer hand-discard choice: 1 + hand index. */
         internal fun rigrasHandChoice(index: Int): Int = index + 1

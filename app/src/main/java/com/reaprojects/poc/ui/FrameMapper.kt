@@ -65,6 +65,8 @@ object FrameMapper {
 data class FrameRect(val left: Float, val top: Float, val right: Float, val bottom: Float) {
     val width: Float get() = right - left
     val height: Float get() = bottom - top
+    val centerX: Float get() = (left + right) / 2f
+    val centerY: Float get() = (top + bottom) / 2f
     fun contains(x: Float, y: Float): Boolean = x >= left && x < right && y >= top && y < bottom
 }
 
@@ -460,31 +462,40 @@ object DuelFrame {
     data class ZoneRef(val player: Int, val zone: Int, val monsterRow: Boolean)
 
     /**
-     * S20.1: the pile a tap landed on. Only the graveyard is hittable for
-     * now - the deck piles stay decorative until their viewer is specified.
+     * The pile a tap landed on: a graveyard or, with [fusion], the Fusion Deck
+     * (`DuelCardTable.PILES`: fusion, deck, graveyard, banished; the deck and
+     * the banished pile have no viewer here).
      */
-    data class PileRef(val player: Int)
+    data class PileRef(val player: Int, val fusion: Boolean = false)
 
     /**
-     * S20.1: the drawn BODY of a graveyard pile, not its slot. [DuelView]
-     * draws a 60x82 chassis whose 50x72 opening lands on the slot; the
-     * player's piles keep their pages to the LEFT of the opening and the
-     * mirrored opponent pile to the right (see `DuelView.drawPile`), so the
-     * hit target follows the same rule.
+     * Where a pile's tap lands: its slot plus the 10 px the pile grows toward the
+     * screen edge and up (`ClassicPile.plan`: pages go right of a right-hand pile,
+     * left of a left-hand one, and every pile rises by its depth).
      */
-    fun gyHitRect(player: Int): FrameRect {
-        val slot = if (player == 1) OPP_GY else MY_GY
-        val left = if (player == 1) slot.left else slot.left - PILE_PAGES_W
-        return FrameRect(left, slot.top, left + PILE_CHASSIS_W, slot.top + PILE_CHASSIS_H)
+    fun pileHitRect(slot: FrameRect): FrameRect {
+        val right = (slot.left + slot.right) / 2f > 400f
+        return FrameRect(
+            if (right) slot.left else slot.left - PILE_DEPTH_MAX,
+            slot.top - PILE_DEPTH_MAX,
+            if (right) slot.right + PILE_DEPTH_MAX else slot.right,
+            slot.bottom,
+        )
     }
 
-    /** S20.1: opponent first, like [hitZone]. */
+    /** Opponent first, like [hitZone]; graveyard before fusion deck. */
     fun hitPile(x: Float, y: Float): PileRef? {
         for (player in intArrayOf(1, 0)) {
-            if (gyHitRect(player).contains(x, y)) return PileRef(player)
+            val grave = if (player == 1) OPP_GY else MY_GY
+            if (pileHitRect(grave).contains(x, y)) return PileRef(player)
+            val fusion = if (player == 1) OPP_FUSION else MY_FUSION
+            if (pileHitRect(fusion).contains(x, y)) return PileRef(player, fusion = true)
         }
         return null
     }
+
+    /** `ClassicPile.plan`: a pile of 40 cards or more is this deep. */
+    const val PILE_DEPTH_MAX = 10f
 
     /**
      * S20.1: the graveyard viewer's panel box in frame px. The original's
@@ -524,17 +535,20 @@ object DuelFrame {
     }
 
     val OPP_DECK = FrameRect(257f, 96f, 307f, 168f)
-    val OPP_GY = FrameRect(735f, 104f, 785f, 176f)
+    /** Pile and field slots: `DuelGeometry` (59ba98..59bbb8) centres, 50x72 around them. */
+    val OPP_GY = FrameRect(265f, 204f, 315f, 276f)
+    val MY_GY = FrameRect(735f, 324f, 785f, 396f)
+    val OPP_FUSION = FrameRect(735f, 104f, 785f, 176f)
+    val MY_FUSION = FrameRect(265f, 424f, 315f, 496f)
     val MY_DECK = FrameRect(743f, 416f, 793f, 488f)
-    val MY_GY = FrameRect(265f, 424f, 315f, 496f)
 
     /**
      * The field zones (slot 10 of the original's board), measured on the empty
      * squares of the playmat: the rival's left of its monster row, ours right
      * of ours.
      */
-    val OPP_FIELD = FrameRect(266f, 203f, 316f, 275f)
-    val MY_FIELD = FrameRect(735f, 325f, 785f, 397f)
+    val OPP_FIELD = FrameRect(735f, 204f, 785f, 276f)
+    val MY_FIELD = FrameRect(265f, 324f, 315f, 396f)
 
     /**
      * T31: the old per-pile text anchors are GONE - the count labels now

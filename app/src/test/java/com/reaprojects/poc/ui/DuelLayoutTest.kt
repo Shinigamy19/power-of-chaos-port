@@ -175,15 +175,19 @@ class DuelLayoutTest {
         // Re-measured on s9/orig_title.png (T11c-cal2, salmon-border
         // bbox): four 50x72 backs arranged DIAGONALLY.
         assertRect("oppDeck", FrameRect(257f, 96f, 307f, 168f), DuelFrame.OPP_DECK)
-        assertRect("oppGy", FrameRect(735f, 104f, 785f, 176f), DuelFrame.OPP_GY)
+        // The graveyards sit on the mat's squares (DuelGeometry.GRAVE: (290,240), (760,360)); the
+        // spirals the old build drew them on are the Fusion Deck spots (loc 12: (760,140), (290,460)).
+        assertRect("oppGy", FrameRect(265f, 204f, 315f, 276f), DuelFrame.OPP_GY)
+        assertRect("oppFusion", FrameRect(735f, 104f, 785f, 176f), DuelFrame.OPP_FUSION)
         assertRect("myDeck", FrameRect(743f, 416f, 793f, 488f), DuelFrame.MY_DECK)
-        assertRect("myGy", FrameRect(265f, 424f, 315f, 496f), DuelFrame.MY_GY)
+        assertRect("myGy", FrameRect(735f, 324f, 785f, 396f), DuelFrame.MY_GY)
+        assertRect("myFusion", FrameRect(265f, 424f, 315f, 496f), DuelFrame.MY_FUSION)
         // And on screen under full-bleed per-axis mapping (x*3.0, y*1.8).
         val r = DuelLayout.screenRects(2400, 1080)
         assertRect("oppDeckScreen", FrameRect(771f, 172.8f, 921f, 302.4f), r.oppDeck)
-        assertRect("oppGyScreen", FrameRect(2205f, 187.2f, 2355f, 316.8f), r.oppGy)
+        assertRect("oppGyScreen", FrameRect(795f, 367.2f, 945f, 496.8f), r.oppGy)
         assertRect("myDeckScreen", FrameRect(2229f, 748.8f, 2379f, 878.4f), r.myDeck)
-        assertRect("myGyScreen", FrameRect(795f, 763.2f, 945f, 892.8f), r.myGy)
+        assertRect("myGyScreen", FrameRect(2205f, 583.2f, 2355f, 712.8f), r.myGy)
     }
 
     @Test
