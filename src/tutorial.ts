@@ -196,6 +196,8 @@ export interface TutorialPresenter {
   clear(): void;
   panel(ref: number, param: number): void;
   finish(): void;
+  /** Verbos de motor del guion (re-drive del duelo); opcional. */
+  duel?(record: TutorialRecord): void;
 }
 
 /**
@@ -279,7 +281,9 @@ export class TutorialPlayer {
         this.index = this.records.length; // sale
         break;
       default:
-        break; // verbos sin efecto visual en el port
+        // Verbos de motor del guion: se re-drivean al tablero de fondo.
+        this.presenter.duel?.(r);
+        break; // sin efecto visual en el port
     }
   }
 

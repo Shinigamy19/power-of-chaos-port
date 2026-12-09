@@ -9,6 +9,7 @@
 import { Game } from './catalog.js';
 import { gameKey } from './content.js';
 import { newDuel, type DuelState } from './duel.js';
+import { applyTutorialDuelRecord } from './tutorial-duel.js';
 import {
   DlgTable, TutorialPlayer, parseTutorialHeader, parseTutorialYdr, tutorialMenuItems,
   tutorialMenuPos, TUTORIAL_MENU_POS, type TutorialPresenter,
@@ -72,10 +73,12 @@ export interface TutorialUiState {
    * juega la IA: solo se presenta.
    */
   duel: DuelState | null;
+  /** Contadores del re-drive (aplicados/salteados) para diagnóstico. */
+  duelStats: { applied: number; skipped: number };
 }
 
 export function newTutorialState(game: Game): TutorialUiState {
-  return { game, sel: 0, count: tutorialCount(game), play: null, loading: false, error: null, duel: null };
+  return { game, sel: 0, count: tutorialCount(game), play: null, loading: false, error: null, duel: null, duelStats: { applied: 0, skipped: 0 } };
 }
 
 // ------------------------------------------------ carga de guion y textos
@@ -174,6 +177,10 @@ function makePresenter(state: TutorialUiState): TutorialPresenter {
     clear() { const p = play(); if (p) { p.text = null; p.bust = null; } },
     panel() { /* estado de panel sin arte decodificado: sin efecto visual */ },
     finish() { const p = play(); if (p) p.done = true; },
+    duel(record) {
+      // Re-drive de los verbos de motor probados sobre el tablero de fondo.
+      if (state.duel) applyTutorialDuelRecord(state.duel, record, state.game, state.duelStats);
+    },
   };
 }
 
