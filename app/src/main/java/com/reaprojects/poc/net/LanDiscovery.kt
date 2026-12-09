@@ -35,6 +35,8 @@ data class LanHostInfo(
     val name: String,
     val game: String,
     val port: Int,
+    /** Set when the entry is a room on a relay server: join with `?role=guest&code=`. */
+    val code: String? = null,
 ) {
     val label: String get() = "$name · $game · $address:$port"
 }
@@ -159,11 +161,21 @@ object DiscoveryScanner {
         return found.values.sortedBy { it.address }
     }
 
-    private fun defaultTargets(): List<InetAddress> {
+    internal fun defaultTargets(): List<InetAddress> {
         val targets = mutableListOf<InetAddress>()
         runCatching { targets += InetAddress.getByName("255.255.255.255") }
         // Loopback keeps the scan useful on an emulator/hotspot-less device.
         runCatching { targets += InetAddress.getLoopbackAddress() }
+        // Some systems do not send 255.255.255.255 out of every interface (the reference aims at each
+        // private network's own broadcast address too).
+        runCatching {
+            for (nic in java.net.NetworkInterface.getNetworkInterfaces()) {
+                if (!nic.isUp || nic.isLoopback) continue
+                for (address in nic.interfaceAddresses) {
+                    address.broadcast?.let { if (it !in targets) targets += it }
+                }
+            }
+        }
         return targets
     }
 }

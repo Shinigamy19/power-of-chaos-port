@@ -45,6 +45,19 @@ object LanLobby {
             throw LanLobbyException("No se pudo aceptar la conexión: ${e.message}")
         }
 
+        return negotiateHost(socket, game, localName, localDeck, seed, startingPlayer, validatePeerDeck)
+    }
+
+    /** The host's half of the handshake over an already connected [socket] (TCP or a relay room). */
+    fun negotiateHost(
+        socket: Socket,
+        game: String,
+        localName: String,
+        localDeck: IntArray,
+        seed: Long,
+        startingPlayer: Int,
+        validatePeerDeck: (List<Int>) -> String?,
+    ): LanHandoff.Deal {
         configure(socket)
         val channel = JsonLineChannel(socket)
         try {
@@ -123,6 +136,11 @@ object LanLobby {
             runCatching { socket.close() }
             throw LanLobbyException("No se pudo conectar a $host:$port (${e.message}).")
         }
+        return negotiateGuest(socket, game, localName, localDeck)
+    }
+
+    /** The guest's half of the handshake over an already connected [socket] (TCP or a relay room). */
+    fun negotiateGuest(socket: Socket, game: String, localName: String, localDeck: IntArray): LanHandoff.Deal {
         configure(socket)
         val channel = JsonLineChannel(socket)
         try {

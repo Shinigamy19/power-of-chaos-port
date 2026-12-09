@@ -93,6 +93,11 @@ class SoundBank(
 
     fun titleTrack(): File? = resolve(Mapping.titleTrack(game))
 
+    fun tutorialTrack(): File? = Mapping.tutorialTrack(game)?.let { resolve(it) }
+
+    /** The LAN screen plays Joey's `m_kaban` whatever game opened it (`lan_connect.gd`). */
+    fun lanTrack(): File? = resolve("stream/m_kaban.wav")
+
     /** A random duel BGM track that exists in this bundle, or null. */
     fun bgmTrack(): File? {
         val tracks = Mapping.bgmTracks(game).mapNotNull { resolve(it) }
@@ -170,6 +175,12 @@ class SoundBank(
             if (game == "yugi") "stream/j_get.wav" else "stream/m_get.wav"
 
         /** Music of the game select and title screens. */
+        fun tutorialTrack(game: String): String? = when (game) {
+            "yugi" -> "stream/tutomenu.wav"
+            "kaiba" -> "stream/m_tutome.wav"
+            else -> null
+        }
+
         fun titleTrack(game: String): String = when (game) {
             "kaiba" -> "stream/m_title.wav"
             "joey" -> "stream/m_menu.wav"

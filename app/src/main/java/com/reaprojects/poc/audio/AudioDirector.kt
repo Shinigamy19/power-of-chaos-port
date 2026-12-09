@@ -87,6 +87,15 @@ class AudioDirector(private val bank: SoundBank) {
         startBgm(bank.titleTrack())
     }
 
+    /** Tutorial menu: its own looping track, silent when the pack has none. */
+    fun onTutorialMenu() {
+        startBgm(bank.tutorialTrack())
+    }
+
+    fun onLanMenu() {
+        startBgm(bank.lanTrack())
+    }
+
     /** Duel end: stop the music; the win/lose jingle plays through its own player. */
     fun onDuelEnd() {
         stopBgm()
