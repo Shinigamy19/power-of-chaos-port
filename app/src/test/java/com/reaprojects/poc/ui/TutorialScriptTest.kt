@@ -1,17 +1,17 @@
 package com.reaprojects.poc.ui
 
+import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Modo Tutorial: parser .ydr, tabla DLG y player, con fixtures sintéticos
- * (no son assets del original; los guiones reales se leen del content pack).
+ * Tutorial mode: .ydr parser, DLG table, layout and text parsing, and the stage/runner,
+ * with synthetic fixtures (the real scripts and art come from the user's content pack).
  */
 class TutorialScriptTest {
 
-    /** Guion .ydr sintético: header + records desde 0xcc. */
     private fun ydr(vararg records: IntArray): ByteArray {
         val out = ByteArray(0xcc + records.size * 8)
         out[0] = 0x59; out[1] = 0x47; out[2] = 0x52; out[3] = 0x00
@@ -26,32 +26,22 @@ class TutorialScriptTest {
         return out
     }
 
-    /** Tabla DLG sintética (text con NULs, indx con offsets u32). */
     private fun dlg(vararg lines: String): DlgTable {
         val text = ArrayList<Byte>()
         val index = ByteArray(lines.size * 4)
         lines.forEachIndexed { i, s ->
             val off = text.size
-            index[i * 4] = (off and 0xff).toByte()
-            index[i * 4 + 1] = ((off shr 8) and 0xff).toByte()
-            index[i * 4 + 2] = ((off shr 16) and 0xff).toByte()
-            index[i * 4 + 3] = ((off shr 24) and 0xff).toByte()
+            for (b in 0..3) index[i * 4 + b] = ((off shr (8 * b)) and 0xff).toByte()
             text.addAll(s.toByteArray(Charsets.ISO_8859_1).toList())
             text.add(0)
         }
         return DlgTable(text.toByteArray(), index)
     }
 
-    private class Spy : TutorialPresenter {
-        val events = ArrayList<String>()
-        override fun showBust(side: Int) { events.add("bust:$side") }
-        override fun showText(id: Int, row: Int, line: String) { events.add("text:$id:$row:$line") }
-        override fun moveCursor(x: Int, y: Int, ticks: Int, side: Int) { events.add("move:$x,$y:$ticks") }
-        override fun stopCursor() { events.add("stop") }
-        override fun clear() { events.add("clear") }
-        override fun panel(ref: Int, param: Int) { events.add("panel:$ref:$param") }
-        override fun finish() { events.add("finish") }
-    }
+    private fun stage() = TutorialStage(random = Random(1))
+
+    private fun rec(code: Int, a: Int = 0, b: Int = 0, c: Int = 0, side: Int = 0) =
+        TutorialRecord(code, side, a, b, c)
 
     @Test
     fun `parser reads records and strips the side bit`() {
@@ -79,10 +69,10 @@ class TutorialScriptTest {
     }
 
     @Test
-    fun `verbs are named`() {
-        assertEquals("BustWait", tutorialVerbName(0xeb))
-        assertEquals("TutorialText", tutorialVerbName(0xed))
-        assertEquals("MoveTo", tutorialVerbName(0xef))
+    fun `verbs are named as the original handlers`() {
+        assertEquals("ShowPortrait", tutorialVerbName(0xeb))
+        assertEquals("Bubble", tutorialVerbName(0xed))
+        assertEquals("OpenSpotlight", tutorialVerbName(0xef))
         assertEquals("EndScript", tutorialVerbName(0x0004))
         assertEquals("?1234", tutorialVerbName(0x1234))
     }
@@ -97,58 +87,165 @@ class TutorialScriptTest {
     }
 
     @Test
-    fun `player presents bust then waits for a click before the text`() {
-        val spy = Spy()
-        val p = TutorialPlayer(
-            listOf(
-                TutorialRecord(0xeb, 0, 0, 0, 0),
-                TutorialRecord(0xed, 0, 0, 1, 0),
-            ),
-            dlg("linea"),
-            spy,
-        )
-        p.next()
-        assertEquals(listOf("bust:0"), spy.events)
-        assertTrue(p.waitingForInput)
-        p.advance()
-        assertEquals(listOf("bust:0", "text:0:1:linea"), spy.events)
-    }
-
-    @Test
-    fun `wait ticks block the following step until consumed`() {
-        val spy = Spy()
-        val p = TutorialPlayer(
-            listOf(
-                TutorialRecord(0xf1, 0, 10, 0, 0),
-                TutorialRecord(0xf0, 0, 0, 0, 0),
-                TutorialRecord(0x0004, 0, 9, 0, 0),
-            ),
-            dlg(),
-            spy,
-        )
-        p.next()
-        p.tick(TutorialPlayer.TICK_MS * 5)
-        assertEquals(emptyList<String>(), spy.events)
-        p.tick(TutorialPlayer.TICK_MS * 5)
-        assertEquals(listOf("stop", "finish"), spy.events)
-        assertTrue(p.finished)
-    }
-
-    @Test
-    fun `menu lists one item per tutorial plus Fin`() {
-        assertEquals(listOf("Tutorial 1", "Tutorial 2", "Fin"), tutorialMenuItems(2))
-        assertEquals(5, tutorialMenuItems(4).size)
+    fun `tutorial counts per game`() {
         assertEquals(0, tutorialCount("joey"))
         assertEquals(4, tutorialCount("yugi"))
         assertEquals(6, tutorialCount("kaiba"))
     }
 
     @Test
-    fun `advance without a pending step is a no-op`() {
-        val spy = Spy()
-        val p = TutorialPlayer(listOf(TutorialRecord(0xf0, 0, 0, 0, 0)), dlg(), spy)
-        p.advance()
-        assertFalse(p.waitingForInput)
-        assertEquals(emptyList<String>(), spy.events)
+    fun `layout skips blanks and comments and reads x y`() {
+        val l = TutorialLayout.parse(
+            "menu_?/t_menu00.bmp\t\t// bg\n\nmenu_?/t_menu01_a.bmp\t\t300187\t// one\nfuki/win.yga\t116\n".toByteArray(),
+        )
+        assertEquals(3, l.size)
+        assertEquals("menu_s/t_menu01_a", l.resource(1, "s"))
+        assertEquals(300, l.x(1))
+        assertEquals(187, l.y(1))
+        assertEquals(116, l.value(2))
+        assertEquals("fuki/win", l.resource(2, "s"))
+    }
+
+    @Test
+    fun `layout reads a leading zero position`() {
+        val l = TutorialLayout.parse("bustup/yugi_t_l01.bmp\t000075\n".toByteArray())
+        assertEquals(0, l.x(0))
+        assertEquals(75, l.y(0))
+    }
+
+    @Test
+    fun `text pages split on HR and drop voice markers`() {
+        assertEquals(listOf("one", "two"), TutorialMath.pages("one<HR>two"))
+        assertEquals(listOf("hi"), TutorialMath.pages("@1hi"))
+        assertEquals(listOf(""), TutorialMath.pages(""))
+    }
+
+    @Test
+    fun `text parse handles breaks bold and colour`() {
+        val t = TutorialMath.parse("a<BR><B>bold</B> <FONT color=#ff0000>red</FONT>")
+        assertEquals("a\nbold red", t.plain)
+        assertEquals(listOf(2..5), t.bold)
+        assertEquals(listOf((7..9) to (0xFFFF0000.toInt())), t.colors)
+    }
+
+    @Test
+    fun `portrait slides in from its edge and rests at its layout x`() {
+        assertEquals(16, TutorialMath.portraitX(16, 300, 256, 0))
+        assertTrue(TutorialMath.portraitX(16, 300, 32, 0) < 16)
+        assertEquals(500, TutorialMath.portraitX(500, 300, 256, 1))
+        assertTrue(TutorialMath.portraitX(500, 300, 32, 1) > 500)
+    }
+
+    @Test
+    fun `bubble grows past the thresholds`() {
+        assertEquals(0, TutorialMath.bubbleIndex(116, 116, 142))
+        assertEquals(1, TutorialMath.bubbleIndex(117, 116, 142))
+        assertEquals(2, TutorialMath.bubbleIndex(143, 116, 142))
+    }
+
+    @Test
+    fun `a manual bubble waits for a click after the text is typed`() {
+        val s = stage()
+        s.showBubble("0123456789", 0, manual = true)
+        assertTrue(s.busy())
+        s.accept() // still typing: ignored
+        assertTrue(s.bubbleVisible)
+        repeat(3) { s.tick() } // 4 characters per tick
+        assertTrue(s.textDone)
+        assertTrue(s.busy())
+        s.accept()
+        assertFalse(s.bubbleVisible)
+        assertFalse(s.busy())
+    }
+
+    @Test
+    fun `a bubble with several pages turns the page on each click`() {
+        val s = stage()
+        s.showBubble("aaaa<HR>bbbb", 0, manual = false)
+        s.tick()
+        assertTrue(s.busy())
+        s.accept()
+        assertEquals("bbbb", s.current.plain)
+        s.tick()
+        assertFalse(s.busy())
+        assertTrue(s.bubbleVisible)
+    }
+
+    @Test
+    fun `portrait entrance blocks until it is fully in`() {
+        val s = stage()
+        s.showPortrait(0)
+        repeat(15) { s.tick() }
+        assertTrue(s.busy())
+        s.tick()
+        assertEquals(256, s.counter)
+        assertFalse(s.busy())
+    }
+
+    @Test
+    fun `spotlight rectangle decodes the packed rectangle`() {
+        val s = stage()
+        // left 123, top 405, right 556; the half size truncates, so the right edge reads 555
+        s.openSpotlight(rectangle = true, a = 1234, b = 510, c = 456789)
+        assertEquals(1234 / 10, s.spotCenterX - s.spotHalfX)
+        assertEquals(4 * 100 + 5, s.spotCenterY - s.spotHalfY)
+        assertEquals(555, s.spotCenterX + s.spotHalfX)
+        assertEquals(789, s.spotCenterY + s.spotHalfY)
+    }
+
+    @Test
+    fun `spotlight opens in 16 then 32 steps and closes back`() {
+        val s = stage()
+        s.openSpotlight(rectangle = false, a = 200, b = 150, c = 60)
+        s.tick()
+        assertEquals(16, s.spotlightCounter)
+        repeat(8) { s.tick() }
+        assertEquals(256, s.spotlightCounter)
+        assertEquals(120, s.spotDiameter())
+        s.closeSpotlight()
+        repeat(9) { s.tick() }
+        assertEquals(0, s.spotlightCounter)
+    }
+
+    @Test
+    fun `runner presents the portrait, waits for the text and finishes`() {
+        val s = stage()
+        val r = TutorialRunner(
+            listOf(rec(0xeb), rec(0xed, 0, 1, 0), rec(0xec), rec(0x0004, 9)),
+            dlg("hello"),
+            s,
+        )
+        repeat(40) { r.tick() }
+        assertFalse(r.finished) // manual bubble owes a click
+        assertTrue(s.bubbleVisible)
+        s.accept()
+        repeat(40) { r.tick() }
+        assertTrue(r.finished)
+        assertFalse(s.portraitVisible)
+    }
+
+    @Test
+    fun `wait ticks hold the next record`() {
+        val s = stage()
+        val r = TutorialRunner(listOf(rec(0xf1, 5), rec(0x0004)), dlg(), s)
+        r.tick() // runs the wait
+        repeat(5) { r.tick(); assertFalse(r.finished) }
+        r.tick() // runs the end record
+        assertTrue(r.finished)
+    }
+
+    @Test
+    fun `board verbs are skipped without stopping the script`() {
+        val r = TutorialRunner(listOf(rec(0x61, 0, 5), rec(0xc4, 1051, 256), rec(0x0004)), dlg(), stage())
+        repeat(4) { r.tick() }
+        assertTrue(r.finished)
+    }
+
+    @Test
+    fun `background verb reports its index`() {
+        var seen = -1
+        val r = TutorialRunner(listOf(rec(0x100, 2), rec(0x0004)), dlg(), stage()) { seen = it }
+        repeat(3) { r.tick() }
+        assertEquals(2, seen)
     }
 }

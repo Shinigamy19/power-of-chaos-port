@@ -1,60 +1,100 @@
 package com.reaprojects.poc.ui
 
-import com.reaprojects.poc.data.GameClock
-import com.reaprojects.poc.data.GameText.tr
 import android.content.Context
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.ViewGroup
-import android.widget.Button
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
+import com.reaprojects.poc.audio.AudioDirector
+import com.reaprojects.poc.audio.SoundBank
+import com.reaprojects.poc.data.GameClock
+import com.reaprojects.poc.data.GameLanguage
+import com.reaprojects.poc.data.GameText.tr
+import com.reaprojects.poc.data.PackRepository
+import com.reaprojects.poc.engine.NativeEngine
 import java.io.File
 
 /**
- * Modo Tutorial: menú de guiones + reproducción guiada.
- *
- * Los guiones y textos son assets originales del juego: se leen del content
- * pack del usuario en `<pack>/chrome/<y|k|j>/tutorial/` (packbuild.py incluye
- * todo el árbol del tutorial bajo chrome/). Sin pack, mensaje honesto.
+ * Tutorial mode: the original's menu (art, help bubble, portrait, music) and its lessons,
+ * played one record per native tick. The lesson texts, art and scripts are the user's own
+ * content pack (`<pack>/chrome/<y|k>/tutorial` and `file/tutorialN.ydr`); without them the
+ * screen says so. The lessons that move cards on the board are not drawn yet: their records
+ * are skipped, the narration still plays.
  */
-class TutorialActivity : PortActivity() {
+class TutorialActivity : PortActivity(), TutorialView.Listener {
 
     companion object {
         const val EXTRA_GAME = "game"
         fun start(context: Context, game: String) {
-            val i = Intent(context, TutorialActivity::class.java)
-            i.putExtra(EXTRA_GAME, game)
-            context.startActivity(i)
+            context.startActivity(Intent(context, TutorialActivity::class.java).putExtra(EXTRA_GAME, game))
         }
     }
 
     private lateinit var game: String
-    private lateinit var root: LinearLayout
-    private var playIndex = -1
-    private var player: TutorialPlayer? = null
-    private var bustView: ImageView? = null
-    private var textView: TextView? = null
+    private var art: TutorialArt? = null
+    private var view: TutorialView? = null
+    private var runner: TutorialRunner? = null
+    private var music: AudioDirector? = null
     private val handler = Handler(Looper.getMainLooper())
+
     private val tick = object : Runnable {
         override fun run() {
-            val p = player ?: return
-            p.tick(100.0)
-            if (!p.finished) handler.postDelayed(this, GameClock.delay(100L))
+            val v = view ?: return
+            val r = runner
+            if (r == null) {
+                v.tickMenu()
+            } else {
+                r.tick()
+                v.tickLesson()
+                if (r.finished) {
+                    showMenu()
+                    return
+                }
+            }
+            handler.postDelayed(this, GameClock.delay(TICK_MS))
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         game = intent.getStringExtra(EXTRA_GAME) ?: "yugi"
-        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        setContentView(root)
+        art = loadArt()
+        if (art == null) {
+            setContentView(
+                TextView(this).apply {
+                    text = if (tutorialCount(game) == 0) {
+                        tr("El modo Tutorial no está disponible para este juego: falta el guion del original.")
+                    } else {
+                        tr("Falta el guion del tutorial en el content pack.")
+                    }
+                    textSize = 18f
+                    setPadding(48, 48, 48, 48)
+                    setOnClickListener { finish() }
+                },
+            )
+            return
+        }
         showMenu()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (art == null) return
+        val repo = PackRepository(listOfNotNull(getExternalFilesDir(null), filesDir), NativeEngine)
+        val director = AudioDirector(SoundBank(File(repo.packDir(game), "audio/$game"), game))
+        director.setMuted(getSharedPreferences(DuelActivity.PREFS_AUDIO, MODE_PRIVATE).getBoolean(DuelActivity.KEY_MUTED, false))
+        director.onTutorialMenu()
+        music = director
+        handler.removeCallbacks(tick)
+        handler.post(tick)
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(tick)
+        music?.release()
+        music = null
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -62,141 +102,67 @@ class TutorialActivity : PortActivity() {
         super.onDestroy()
     }
 
-    /** Raíz del pack del juego (`<files>/<game>`). */
-    private fun packDir(): File = File(getExternalFilesDir(null) ?: filesDir, game)
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (runner != null) showMenu() else super.onBackPressed()
+    }
 
-    /** Directorio de arte del tutorial en el pack (`chrome/<y|k|j>/tutorial`). */
-    private fun tutorialDir(): File = File(packDir(), "chrome/${game.first()}/tutorial")
+    // ------------------------------------------------------------------ pack
 
-    /** Guion .ydr: el pack conserva `y\\file\\tutorialN.ydr`. */
-    private fun scriptFile(n: Int): File = File(packDir(), "chrome/${game.first()}/file/tutorial$n.ydr")
+    private fun packDir(): File =
+        PackRepository(listOfNotNull(getExternalFilesDir(null), filesDir), NativeEngine).packDir(game)
 
-    /** Tablas DLG en español: `bin#\\dlg_{text,indx}spa.bin` bajo chrome/. */
-    private fun dlgTextFile(): File = File(packDir(), "chrome/bin#/dlg_text${com.reaprojects.poc.data.GameLanguage.current.table}.bin")
-    private fun dlgIndexFile(): File = File(packDir(), "chrome/bin#/dlg_indx${com.reaprojects.poc.data.GameLanguage.current.table}.bin")
+    private fun chromeDir(): File = File(packDir(), "chrome/${Games.chromeDir(game)}")
+
+    private fun layout(name: String): TutorialLayout? =
+        File(chromeDir(), "tutorial/$name").takeIf { it.isFile }?.let { TutorialLayout.parse(it.readBytes()) }
+
+    private fun dlgTable(): DlgTable? {
+        val bin = File(packDir(), "chrome/bin#")
+        val text = File(bin, "dlg_text${GameLanguage.current.table}.bin")
+        val index = File(bin, "dlg_indx${GameLanguage.current.table}.bin")
+        return if (text.isFile && index.isFile) DlgTable(text.readBytes(), index.readBytes()) else null
+    }
+
+    private fun loadArt(): TutorialArt? {
+        if (tutorialCount(game) == 0) return null
+        val menu = layout("menu.txt") ?: return null
+        val popup = layout("popup.txt") ?: return null
+        val table = dlgTable() ?: return null
+        val chrome = ChromeArt(listOf(packDir()), Games.chromeDir(game))
+        return TutorialArt(chrome, menu, popup, layout("bustup_l.txt"), layout("bustup_r.txt")) { table.line(it) }
+    }
+
+    // ------------------------------------------------------------------ screens
 
     private fun showMenu() {
-        handler.removeCallbacksAndMessages(null)
-        player = null
-        playIndex = -1
-        root.removeAllViews()
-        val title = TextView(this).apply {
-            text = tr("Modo Tutorial - %s", game)
-            textSize = 20f
-            setPadding(16, 16, 16, 8)
+        val a = art ?: return
+        handler.removeCallbacks(tick)
+        runner = null
+        view = TutorialView(this, a, game).also {
+            it.listener = this
+            setContentView(it)
         }
-        root.addView(title)
-        val count = tutorialCount(game)
-        if (count == 0) {
-            root.addView(TextView(this).apply {
-                text = tr("El modo Tutorial no está disponible para este juego: falta el guion del original.")
-                setPadding(16, 8, 16, 8)
-            })
-        }
-        for (i in 1..count) {
-            root.addView(Button(this).apply {
-                text = "Tutorial $i"
-                setOnClickListener { startTutorial(i) }
-            })
-        }
-        root.addView(Button(this).apply {
-            text = tr("Atrás")
-            setOnClickListener { finish() }
-        })
+        handler.post(tick)
     }
 
-    private fun startTutorial(n: Int) {
-        val ydr = scriptFile(n)
-        val textFile = dlgTextFile()
-        val indexFile = dlgIndexFile()
-        if (!ydr.isFile || !textFile.isFile || !indexFile.isFile) {
-            showMenu()
-            root.addView(TextView(this).apply {
-                text = tr("Falta el guion del tutorial en el content pack.")
-                setPadding(16, 8, 16, 8)
-            })
+    override fun onChoose(index: Int) {
+        val a = art ?: return
+        if (index == view?.endIndex) {
+            finish()
             return
         }
-        val records = parseTutorialYdr(ydr.readBytes())
-        val table = DlgTable(textFile.readBytes(), indexFile.readBytes())
-        playIndex = n
-        root.removeAllViews()
-
-        val header = TextView(this).apply {
-            text = "Tutorial $n"
-            textSize = 18f
-            setPadding(16, 12, 16, 4)
+        val ydr = File(chromeDir(), "file/tutorial${index + 1}.ydr")
+        val table = dlgTable()
+        if (!ydr.isFile || table == null) return
+        val lesson = TutorialView(this, a, game, lessonMode = true)
+        val back = layout("back.txt")
+        runner = TutorialRunner(parseTutorialYdr(ydr.readBytes()), table, lesson.stage) { n ->
+            lesson.lessonBackground = if (back != null && n in 1..back.size) a.background(back, n - 1) else null
         }
-        root.addView(header)
-        bustView = ImageView(this).apply {
-            adjustViewBounds = true
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 2f,
-            )
-        }
-        root.addView(bustView)
-        textView = TextView(this).apply {
-            textSize = 14f
-            setPadding(16, 8, 16, 8)
-        }
-        val scroll = ScrollView(this).apply { addView(textView) }
-        root.addView(scroll, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 2f,
-        ))
-        val advance = Button(this).apply {
-            text = tr("Continuar")
-            setOnClickListener {
-                player?.advance()
-                refresh()
-            }
-        }
-        root.addView(advance)
-        root.addView(Button(this).apply {
-            text = tr("Atrás")
-            setOnClickListener { showMenu() }
-        })
-
-        player = TutorialPlayer(records, table, object : TutorialPresenter {
-            override fun showBust(side: Int) {
-                val rel = if (side == 0) "tutorial/bustup/yugi_t_l01" else "tutorial/bustup/yugi_t_r01"
-                bustView?.setImageBitmap(loadChromeBmp(rel))
-            }
-
-            override fun showText(id: Int, row: Int, line: String) {
-                textView?.text = line.replace(Regex("@."), "").replace("<HR>", "\n\n")
-            }
-
-            override fun moveCursor(x: Int, y: Int, ticks: Int, side: Int) = Unit
-            override fun stopCursor() = Unit
-
-            override fun clear() {
-                bustView?.setImageBitmap(null)
-                textView?.text = ""
-            }
-
-            override fun panel(ref: Int, param: Int) = Unit
-
-            override fun finish() {
-                textView?.text = tr("Fin del tutorial.")
-            }
-        })
-        player?.next()
-        refresh()
-        handler.postDelayed(tick, GameClock.delay(100L))
-    }
-
-    /** Empuja al texto el estado tras cada avance (la vista la dibuja el player). */
-    private fun refresh() {
-        val p = player ?: return
-        if (p.finished) handler.removeCallbacks(tick)
-    }
-
-    private fun loadChromeBmp(rel: String): android.graphics.Bitmap? {
-        for (ext in listOf("bmp", "png")) {
-            val f = File(tutorialDir().parentFile?.parentFile, "$rel.$ext")
-            if (f.isFile) return BitmapFactory.decodeFile(f.absolutePath)
-        }
-        return null
+        view = lesson
+        setContentView(lesson)
     }
 }
+
+private const val TICK_MS = 1000L / 30
