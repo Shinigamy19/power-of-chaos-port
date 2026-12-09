@@ -32,6 +32,20 @@ class RivalPacingTest {
     private fun slot(first: ZoneMonster?) = List(5) { if (it == 0) first else null }
 
     @Test
+    fun `a rival attack is read from the board change`() {
+        val attack = com.reaprojects.poc.ui.BattleFxPresenter::rivalAttack
+        val ready = state(phase = "battle", mine = slot(mon()), rival = slot(mon()))
+        val kill = state(phase = "battle", rival = slot(mon(attacked = true)))
+        assertEquals(0 to 0, attack(ready, kill))
+        // Direct attack: nothing on my side.
+        val open = state(phase = "battle", rival = slot(mon()))
+        assertEquals(0 to -1, attack(open, kill))
+        // The attacker dies on my monster.
+        assertEquals(0 to 0, attack(ready, state(phase = "battle", mine = slot(mon()))))
+        assertEquals(null, attack(ready, ready))
+    }
+
+    @Test
     fun `an idle rival turn plays the opening banners then the End Phase`() {
         val start = state()
         val end = state(current = 0)

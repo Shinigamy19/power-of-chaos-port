@@ -1,5 +1,6 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.engine.DuelState
 import kotlin.math.PI
 import kotlin.math.cos
 
@@ -218,6 +219,28 @@ class BattleFxPresenter(
     }
 
     companion object {
+        /**
+         * Attacker and target zones of the rival attack that took the board from
+         * [prev] to [next], or null when none happened; target -1 is a direct attack.
+         */
+        fun rivalAttack(prev: DuelState, next: DuelState): Pair<Int, Int>? {
+            if (next.window.open) return null
+            val before = prev.mon[1]
+            val after = next.mon[1]
+            val from = (0..4).firstOrNull { after.getOrNull(it)?.attacked == true && before.getOrNull(it)?.attacked != true }
+                // An attacker that dies in its own attack never shows the flag.
+                ?: (0..4).firstOrNull { next.phase == "battle" && before.getOrNull(it) != null && after.getOrNull(it) == null }
+                ?: return null
+            val mine = (0..4).filter { prev.mon[0].getOrNull(it) != null }
+            // shortcut: a target that survives face up is guessed (defence first); use an engine attack log if one appears.
+            val to = mine.firstOrNull { next.mon[0].getOrNull(it) == null }
+                ?: mine.firstOrNull { prev.mon[0][it]?.down == true && next.mon[0][it]?.down == false }
+                ?: mine.firstOrNull { prev.mon[0][it]?.pos == "def" }
+                ?: mine.firstOrNull()
+                ?: -1
+            return from to to
+        }
+
         /** The original runs the attack at 30 fps. */
         const val TICK_MS = 33L
         /** Turn plus flight of the `atk_icon` sword: 16 ticks. */

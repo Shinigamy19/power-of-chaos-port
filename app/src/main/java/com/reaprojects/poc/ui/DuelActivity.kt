@@ -2973,7 +2973,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
     /** An animation must finish first (coin toss, flying sword): later states wait for it. */
     private var stateHold = false
-    private var coinCarrier: DuelState? = null
+    private var holdCarrier: DuelState? = null
+    private var fxAttackSide = 0
     private val heldStates = ArrayDeque<DuelState>()
 
     /** True when [state] was parked behind a coin toss; the toss starts from the board as it still is. */
@@ -2983,15 +2984,42 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             return true
         }
         val before = this.state ?: return false
-        if (state === coinCarrier) return false
+        if (state === holdCarrier) return false
+        if (holdForRivalAttack(before, state)) return true
         val coins = com.reaprojects.poc.audio.StateDiffDetector.detect(before, state)
             .filterIsInstance<com.reaprojects.poc.audio.PocEvent.CardActivated>().filter { it.kind == "coin" }
         if (coins.isEmpty()) return false
         stateHold = true
-        coinCarrier = state
+        holdCarrier = state
         heldStates.addFirst(state)
         startCoinToss(coins, before)
         return true
+    }
+
+    /** The rival's sword flies over the board as it still is, then the outcome applies. */
+    private fun holdForRivalAttack(before: DuelState, next: DuelState): Boolean {
+        val (from, to) = BattleFxPresenter.rivalAttack(before, next) ?: return false
+        val id = before.mon[1].getOrNull(from)?.id ?: return false
+        holdCarrier = next
+        heldStates.addFirst(next)
+        armSword(1, from, to, id)
+        return true
+    }
+
+    private fun armSword(side: Int, fromZone: Int, toZone: Int, attackerId: Int) {
+        fxAttackSide = side
+        fxAttackFrom = fromZone
+        battleFx.onAttack(side, fromZone, toZone, attackerId)
+        mainHandler.removeCallbacks(battleFxTick)
+        mainHandler.post(battleFxTick)
+        // The board changes (victim gone, explosion, life points) when the sword lands.
+        stateHold = true
+        mainHandler.postDelayed({
+            val landed = heldStates.isNotEmpty()
+            releaseHeldStates()
+            // A harmless attack produces no event: do not let the next one inherit it.
+            if (landed) fxAttackFrom = -1
+        }, BattleFxPresenter.SWORD_MS)
     }
 
     /** The tosses of one batch (Time Wizard, Goddess of Whim, Barrel Dragon): one animation, one message, then the rest. */
@@ -4230,13 +4258,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     /** Arms the human attack's motion and starts its ticker. */
     private fun armBattleFx(fromZone: Int, toZone: Int) {
         val id = state?.mon?.get(0)?.getOrNull(fromZone)?.id ?: return
-        fxAttackFrom = fromZone
-        battleFx.onAttack(0, fromZone, toZone, id)
-        mainHandler.removeCallbacks(battleFxTick)
-        mainHandler.post(battleFxTick)
-        // The board changes (victim gone, explosion, life points) when the sword lands.
-        stateHold = true
-        mainHandler.postDelayed({ releaseHeldStates() }, BattleFxPresenter.SWORD_MS)
+        armSword(0, fromZone, toZone, id)
     }
 
     private fun runBattleFxTick() {
@@ -4366,15 +4388,16 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         if (damage.isEmpty() && destroyed.isEmpty()) return
 
         if (fxAttackFrom >= 0) {
-            val victimDamage = damage.firstOrNull { it.side == 1 }
+            val victimSide = 1 - fxAttackSide
+            val victimDamage = damage.firstOrNull { it.side == victimSide }
             // The attacker's controller pays when its ATK is below the target's: the original
             // (`06-06-53`, Summoned Skull) still drops the number on the TARGET zone, sword first,
             // number ~1.4 s later, the cut-in 1.5 s after that.
-            val attackerDamage = damage.firstOrNull { it.side == 0 }
-            val victimGone = destroyed.any { it.side == 1 }
-            val attackerGone = destroyed.any { it.side == 0 }
+            val attackerDamage = damage.firstOrNull { it.side == fxAttackSide }
+            val victimGone = destroyed.any { it.side == victimSide }
+            val attackerGone = destroyed.any { it.side == fxAttackSide }
             if (victimDamage == null && attackerDamage == null && !victimGone && !attackerGone) return
-            val alive = state?.mon?.get(0)?.getOrNull(fxAttackFrom) != null
+            val alive = state?.mon?.get(fxAttackSide)?.getOrNull(fxAttackFrom) != null
             fxAttackFrom = -1
             battleFx.resolve(victimDamage?.amount ?: attackerDamage?.amount ?: 0, victimGone, alive)
             mainHandler.removeCallbacks(battleFxTick)
