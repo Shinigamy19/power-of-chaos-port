@@ -1163,26 +1163,8 @@ function centerText(ctx: CanvasRenderingContext2D, text: string, cx: number, y: 
 }
 
 // Placa tipo menú del original: relleno bronce translúcido, doble filete dorado.
-interface TitlePlate { img: HTMLImageElement; sy: number; sh: number; }
-
-function titleButton(
-  ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number,
-  label: string, state: 'idle' | 'hover' | 'selected' | 'disabled',
-  plate: TitlePlate | null = null, pressPlate: TitlePlate | null = null,
-) {
+function titleButton(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, label: string, state: 'idle' | 'hover' | 'selected' | 'disabled') {
   const cx = x + w / 2;
-  if (plate) {
-    // Arte original: una fila del bloque de menú del juego SELECCIONADO como
-    // placa del botón (se adapta al juego elegido, como el fondo), más el
-    // frame de press original en hover/selección.
-    ctx.drawImage(plate.img, 0, plate.sy, plate.img.naturalWidth, plate.sh, x, y, w, h);
-    if (pressPlate) ctx.drawImage(pressPlate.img, 0, pressPlate.sy, pressPlate.img.naturalWidth, pressPlate.sh, x, y, w, h);
-    if (state === 'selected' || state === 'hover') {
-      drawRect(ctx, x, y, w, h, state === 'selected' ? '#fff2b8' : 'rgba(255,242,184,0.55)', false, 2);
-    }
-    centerText(ctx, label, cx, y + h / 2 + 5, state === 'disabled' ? '#8a7a45' : state === 'idle' ? '#ffd700' : '#fff2b8', 16, state !== 'idle');
-    return;
-  }
   if (state === 'selected') {
     const grad = ctx.createLinearGradient(x, y, x, y + h);
     grad.addColorStop(0, '#f5d76e');
@@ -1230,27 +1212,10 @@ function renderSelect(ui: UI): void {
   shade.addColorStop(1, 'rgba(0,0,0,0)');
   drawRect(ctx, shadeX, SY(250), shadeW, SS(260), shade);
 
-  const key = gameKey(game);
-  const block = getImage(ui, game, 'chrome/menu_main.png');
-  const press = getImage(ui, game, 'chrome/menu_main_press.png');
-  const rows = menuRowsFor(key, false);
-  const glow = MENU_GLOW[key] ?? MENU_GLOW.yugi;
-  const plateFor = (row: MenuRow): TitlePlate | null => block
-    ? { img: block, sy: row.top * block.naturalHeight, sh: (row.bottom - row.top) * block.naturalHeight }
-    : null;
-  const pressFor = (row: MenuRow): TitlePlate | null => {
-    if (!press) return null;
-    const span = Math.max(1e-6, glow.bottom - glow.top);
-    const s0 = Math.max(0, Math.min(1, (row.top - glow.top) / span));
-    const s1 = Math.max(s0, Math.min(1, (row.bottom - glow.top) / span));
-    return { img: press, sy: s0 * press.naturalHeight, sh: Math.max(1, (s1 - s0) * press.naturalHeight) };
-  };
-  TITLE_GAMES.forEach((g, i) => {
+  for (const g of TITLE_GAMES) {
     const state = ui.selectedGame === g.id ? 'selected' : ui.hoveredGame === g.id ? 'hover' : 'idle';
-    const row = rows[i % rows.length];
-    titleButton(ctx, SX(TITLE_BTN.x), SY(g.y), SS(TITLE_BTN.w), SS(TITLE_BTN.h), g.name, state,
-      plateFor(row), state === 'hover' || state === 'selected' ? pressFor(row) : null);
-  });
+    titleButton(ctx, SX(TITLE_BTN.x), SY(g.y), SS(TITLE_BTN.w), SS(TITLE_BTN.h), g.name, state);
+  }
   const duelar = ui.selectedGame === null ? 'disabled' : ui.hoveredDuelar ? 'hover' : 'idle';
   titleButton(ctx, SX(TITLE_DUELAR.x), SY(TITLE_DUELAR.y), SS(TITLE_DUELAR.w), SS(TITLE_DUELAR.h), ui.selectedGame !== null ? 'ENTRAR' : 'ELEGÍ UN JUEGO', duelar);
 }
