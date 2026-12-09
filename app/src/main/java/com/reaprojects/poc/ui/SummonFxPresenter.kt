@@ -1,41 +1,40 @@
 package com.reaprojects.poc.ui
 
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.roundToInt
+
 /**
- * T45 (S15.1): normal-summon effect of the original, pure Kotlin
- * (JVM-tested by [SummonFxPresenterTest]).
+ * The normal summon of the original, pure Kotlin (JVM-tested by [SummonFxPresenterTest]).
  *
- * Decoded from the shipped `Yugi_Pc.exe` (L82,
- * `odd/analysis/duel-effects-re.md`) instead of estimated from pixels:
- *
- * - update `0x438c40`: the instance keeps a counter at `[this+0x10]`,
- *   starts it at 0, adds 8 every frame and stays alive while it is
- *   `<= 0x100` (256). That is [TOTAL_FRAMES] = 33 frames.
- * - draw `0x4392d0`: returns immediately once the counter exceeds 64,
- *   so only [DRAW_FRAMES] = 9 frames render. Both width and height are
- *   `(counter + 64)` in 16.8 fixed point, pushed twice: a square that
- *   grows from [SIZE_BASE] to 128 px in [SIZE_STEP] steps.
- * - the counter/8 relationship makes the drawn window 264 ms at the
- *   original's 30 fps, which is the window measured from the capture
- *   corpus (`rival1.mkv`, shine burst growing t=0.70 s to t=0.97 s).
- *
- * S14.7: the original animates rival actions only, so [onSummon] with
- * [PLAYER] never produces a frame.
+ * `Yugi_Pc.exe`: update `0x438c40` adds 8 to a counter every tick while it is `<= 256`
+ * (33 ticks). Draw `0x4392d0` has two phases (`jg 0x439345` at counter > 64):
+ * the summoned card zooms by `(counter + 64) / 256` fading with `cos(counter + 56)`,
+ * then a card-sized window of `eff_rainbow` scrolls down `(counter * 5 / 8) % height`
+ * with alpha `min(255, cos(counter - 160) * 3 >> 10)`.
  */
 class SummonFxPresenter(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
 
-    /** One rendered frame of the summon shine; null when not drawing. */
-    data class Fx(
-        val player: Int,
-        val zone: Int,
-        /** 0-based draw frame, `0..DRAW_FRAMES-1`. */
-        val frame: Int,
-        /** Square size in the original's 800x600 field pixels. */
-        val size: Float,
-        /** `eff_rainbow` + `eff_star0/1_y` layer stack, present every frame. */
-        val shine: Boolean,
-    )
+    /** One tick of the effect: [counter] runs 0..256. */
+    data class Fx(val player: Int, val zone: Int, val counter: Int) {
+        /** True while the card itself is zooming; the rainbow comes after. */
+        val cardPhase: Boolean get() = counter <= 64
+
+        /** Scale of the 200x290 card art in [cardPhase]. */
+        val scale: Float get() = (counter + 64) / 256f
+
+        /** Layer opacity, 0..255. */
+        val alpha: Int
+            get() = (if (cardPhase) cos(counter + 56) shr 8 else (cos(counter - 160) * 3) shr 10).coerceIn(0, 255)
+
+        /** First row of the rainbow window inside an image [height] rows tall. */
+        fun scrollY(height: Int): Int = (counter * 5 / 8) % height
+
+        /** The original's table at 0xa0f2c0: one turn is 512 steps, 16.16 fixed point. */
+        private fun cos(angle: Int): Int = (cos((angle and 511) * 2 * PI / 512) * 65536).roundToInt()
+    }
 
     private var startAt = 0L
     private var active = false
@@ -44,11 +43,6 @@ class SummonFxPresenter(
 
     /** Starts the shine for a summon of [player] into [zone]. */
     fun onSummon(player: Int, zone: Int) {
-        if (player != RIVAL) {
-            // S14.7: only the rival's summons are animated.
-            active = false
-            return
-        }
         this.player = player
         this.zone = zone
         startAt = clock()
@@ -67,15 +61,7 @@ class SummonFxPresenter(
             active = false
             return null
         }
-        val frame = (elapsed / FRAME_MS).toInt()
-        if (frame >= DRAW_FRAMES) return null
-        return Fx(
-            player = player,
-            zone = zone,
-            frame = frame,
-            size = SIZE_BASE + frame * SIZE_STEP,
-            shine = true,
-        )
+        return Fx(player, zone, (elapsed / FRAME_MS).toInt() * 8)
     }
 
     /** Ms until the next frame boundary (for the Activity ticker); null when idle. */
@@ -99,11 +85,5 @@ class SummonFxPresenter(
         const val FRAME_MS = 33L
         /** Counter 0..256 in steps of 8: the instance's whole lifetime. */
         const val TOTAL_FRAMES = 33
-        /** Counter 0..64 in steps of 8: the frames that actually render. */
-        const val DRAW_FRAMES = 9
-        /** `(counter + 64)`: first drawn square. */
-        const val SIZE_BASE = 64f
-        /** `+8` per frame, from the counter step. */
-        const val SIZE_STEP = 8f
     }
 }

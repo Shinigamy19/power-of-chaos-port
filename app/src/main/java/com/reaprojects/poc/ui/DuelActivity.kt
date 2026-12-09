@@ -1447,11 +1447,8 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             expl = (1..7).map { chromeArt.load("duel/effect/expl$it") }
                 .filterNotNull()
                 .takeIf { frames -> frames.size == 7 },
-            // T45 (S15.1): the three summon.txt layers, in manifest order.
+            // The rainbow the normal summon scrolls over the card.
             summonRainbow = chromeArt.load("duel/effect/eff_rainbow"),
-            summonStars = listOf("duel/effect/eff_star0_y", "duel/effect/eff_star1_y")
-                .mapNotNull { chromeArt.load(it) }
-                .takeIf { it.isNotEmpty() },
         )
         // S21.7 (L101/L103): the fusion animation art - the violet spiral,
         // the white ring and the six sparkle frames, in manifest order.
@@ -4257,7 +4254,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
      */
     private fun resolveSummonFx(events: List<com.reaprojects.poc.audio.PocEvent>) {
         val summon = events.filterIsInstance<com.reaprojects.poc.audio.PocEvent.MonsterSummoned>()
-            .firstOrNull { it.side != 0 && it.special } ?: return
+            .firstOrNull { !it.special } ?: return
         val zone = summonedZone(prevState, state, summon.side) ?: return
         summonFx.onSummon(summon.side, zone)
         mainHandler.removeCallbacks(summonFxTick)

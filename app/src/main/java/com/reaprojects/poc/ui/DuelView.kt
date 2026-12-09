@@ -164,7 +164,7 @@ class DuelView(
         invalidate()
     }
 
-    /** T45 (S15.1): the rival's summon shine, null when not drawing. */
+    /** The normal summon effect, null when not drawing. */
     fun setSummonFx(frame: SummonFxPresenter.Fx?) {
         summonFx = frame
         invalidate()
@@ -373,7 +373,6 @@ class DuelView(
          * `eff_rainbow` then `eff_star0_y`, `eff_star1_y`.
          */
         val summonRainbow: Bitmap? = null,
-        val summonStars: List<Bitmap>? = null,
     )
 
     @Volatile
@@ -700,31 +699,36 @@ class DuelView(
         }
     }
 
-    /**
-     * T45 (S15.1): the rival's normal-summon shine. The original stacks
-     * the three `duel/effect/summon.txt` layers over the just-landed card
-     * and grows a square that runs 64 -> 128 px across its 9 drawn frames
-     * (decoded from `0x4392d0`, see [SummonFxPresenter]).
-     */
+    /** The normal summon: the card zooms over its zone, then the rainbow scrolls (see [SummonFxPresenter]). */
     private fun drawSummonFx(canvas: Canvas) {
         val f = summonFx ?: return
         val slot = DuelFrame.zoneRect(f.player, f.zone, monsterRow = true)
         val cx = (slot.left + slot.right) / 2f
         val cy = (slot.top + slot.bottom) / 2f
-        val art = sheetArt
-        val size = f.size
-        art?.summonRainbow?.let { bmp ->
-            withAspect(canvas, cx, cy) {
-                drawBitmap(
-                    bmp, null,
-                    RectF(-size / 2f, -size / 2f, size / 2f, size / 2f),
-                    glyphPaint,
-                )
+        spritePaint.alpha = f.alpha
+        if (f.cardPhase) {
+            val id = state?.mon?.getOrNull(f.player)?.getOrNull(f.zone)?.id
+            id?.let(art)?.let { bmp ->
+                withAspect(canvas, cx, cy) {
+                    drawBitmap(bmp, null, RectF(-100f * f.scale, -145f * f.scale, 100f * f.scale, 145f * f.scale), spritePaint)
+                }
+            }
+        } else {
+            sheetArt?.summonRainbow?.let { bmp ->
+                // A card-sized 50x72 window, drawn in two strips when it wraps past the bottom.
+                val top = f.scrollY(bmp.height)
+                val first = minOf(RAINBOW_H, bmp.height - top)
+                withAspect(canvas, cx, cy) {
+                    var y = -RAINBOW_H / 2f
+                    for ((from, rows) in listOf(top to first, 0 to RAINBOW_H - first)) {
+                        if (rows <= 0) continue
+                        drawBitmap(bmp, Rect(0, from, RAINBOW_W, from + rows), RectF(-RAINBOW_W / 2f, y, RAINBOW_W / 2f, y + rows), spritePaint)
+                        y += rows
+                    }
+                }
             }
         }
-        art?.summonStars?.forEach { bmp ->
-            drawCentre(canvas, bmp, cx, cy)
-        }
+        spritePaint.alpha = 255
     }
 
     private fun drawCentre(canvas: Canvas, bmp: Bitmap, cx: Float, cy: Float) {
@@ -768,6 +772,8 @@ class DuelView(
     companion object {
         /** T32: `font/damage00.bmp` is 192x40 = 12 glyphs of 16x40. */
         private const val DAMAGE_GLYPH_W = 16
+        private const val RAINBOW_W = 50
+        private const val RAINBOW_H = 72
 
         /** Frame-space spot of the damage number after a direct attack (footage 2026-11-12_06-05-40). */
         private const val DIRECT_TARGET_X = 512f
