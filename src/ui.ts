@@ -33,6 +33,7 @@ const FIELD_ART: Readonly<Record<number, string>> = {
 import { Game } from './catalog.js';
 import { getCardArtAsset, getCardName, getCardDescription, lookupCard, gameKey, allCards, loadSavedDeck, loadOptions, saveOptions, saveDeck, loadCollection, addToCollection, getRewardPool, type GameOptions, poolMaskById, gameBit, editorMaps, type EditorMaps, loadWorkingDeck, loadCollectionMap, saveCollectionMap, topUpCollection, saveWorkingDeck, decodeImportedDeck, encodeExportDeck, starterDeck, deckPlanNotice, getLastDeckNotice, getCpuDecks, loadOpponentProgress, saveOpponentProgress } from './content.js';
 import { canvasInlineStyle, loadOriginalAspect, saveOriginalAspect } from './aspect.js';
+import { drawMod } from './ui-random.js';
 import { afterDuel, deckName, NEW_PROGRESS } from './opponent-chooser.js';
 import { TRUNK, trunkScroll, trunkThumbTop, trunkRowAt, trunkRowTop, trunkTopZoneItem, trunkMaxFirst } from './trunk.js';
 import { FxSystem, DUEL_FX_ASSETS, type FxDraw, type FxAnchor } from './fx.js';
@@ -5568,7 +5569,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
         if (label === 'Duelo Individual') {
           // T33: el discurso del rival precede al RPS, como en el original.
           preloadStartAssets(ui, ui.menuGame ?? Game.Yugi);
-          ui.start = createStartScene(ui.menuGame ?? Game.Yugi, performance.now());
+          ui.start = createStartScene(ui.menuGame ?? Game.Yugi, performance.now(), (n) => drawMod(n));
           ui.screen = 'start';
         } else if (label === 'Torneo') {
           ui.tournamentOpponents = [];
@@ -5985,7 +5986,7 @@ function playRps(ui: UI, choice: number): void {
   // Game.Yugi === 0: una comprobación de truthiness (`!ui.menuGame`) dejaba
   // muerta la tirada para Yugi. Se compara contra null explícitamente.
   if (ui.menuGame === null) return;
-  const cpu = Math.floor(Math.random() * 3);
+  const cpu = drawMod(3); // MT de interfaz del original (ui_random.gd)
   ui.rpsChoice = choice;
   ui.rpsCpu = cpu;
   if (choice === cpu) {
@@ -6010,7 +6011,7 @@ function playRps(ui: UI, choice: number): void {
   ui.rpsAutoAt = 0;
   ui.rpsMsg = humanWins ? 'GANAS' : 'PERDISTE';
   ui.rpsHeldSlot = -1;
-  ui.rpsLitEye = Math.floor(Math.random() * 4); // lightRandomEye (RpsActivity.kt:353)
+  ui.rpsLitEye = drawMod(4); // lightRandomEye (RpsActivity.kt:353) por el MT de interfaz
   const gk = gameKey(game);
   ui.audio.playJanken('j_get', gk); // sonido de tirada (JankenSound.PICK)
 }
@@ -6197,7 +6198,7 @@ export function maybeAwardReward(ui: UI): void {
   if (result !== ui.duelGame) return;
   const pool = getRewardPool(ui.duelGame);
   if (pool.length === 0) return;
-  const rewardId = pool[Math.floor(Math.random() * pool.length)];
+  const rewardId = pool[drawMod(pool.length)]; // premios: MT de interfaz del original
   addToCollection(rewardId);
   ui.newCards.add(rewardId);
   ui.audio.playReward(gameKey(ui.duelGame)); // SoundBank.rewardJingle (j_get/m_get)
