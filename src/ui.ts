@@ -32,6 +32,7 @@ const FIELD_ART: Readonly<Record<number, string>> = {
 };
 import { Game } from './catalog.js';
 import { getCardArtAsset, getCardName, getCardDescription, lookupCard, gameKey, allCards, loadSavedDeck, loadOptions, saveOptions, saveDeck, loadCollection, addToCollection, getRewardPool, type GameOptions, poolMaskById, gameBit, editorMaps, type EditorMaps, loadWorkingDeck, loadCollectionMap, saveCollectionMap, topUpCollection, saveWorkingDeck, decodeImportedDeck, encodeExportDeck, starterDeck, deckPlanNotice, getLastDeckNotice, getCpuDecks, loadOpponentProgress, saveOpponentProgress } from './content.js';
+import { canvasInlineStyle, loadOriginalAspect, saveOriginalAspect } from './aspect.js';
 import { afterDuel, deckName, NEW_PROGRESS } from './opponent-chooser.js';
 import { TRUNK, trunkScroll, trunkThumbTop, trunkRowAt, trunkRowTop, trunkTopZoneItem, trunkMaxFirst } from './trunk.js';
 import { FxSystem, DUEL_FX_ASSETS, type FxDraw, type FxAnchor } from './fx.js';
@@ -1550,6 +1551,29 @@ const OPT_LEVEL_BTN: Record<number, { x: number; y: number; w: number; h: number
 const OPT_FULL = { x: 290, y: 380, w: 220, h: 40 };
 const OPT_BACK = { x: 250, y: 470, w: 300, h: 42 };
 
+/**
+ * Aplica el modo de ventana original (4:3): canvas con relación 4:3 del juego
+ * y fondo decorativo del juego activo en el resto de la ventana (no negro).
+ * Sin efecto fuera del navegador.
+ */
+export function applyAspectMode(ui: UI): void {
+  if (typeof document === 'undefined') return;
+  const original = loadOriginalAspect();
+  const style = canvasInlineStyle(original, window.innerWidth, window.innerHeight);
+  ui.canvas.style.width = style.width;
+  ui.canvas.style.height = style.height;
+  ui.canvas.style.maxHeight = style.maxHeight;
+  if (original) {
+    const game = ui.menuGame ?? ui.selectedGame ?? Game.Yugi;
+    const img = getImage(ui, game, 'chrome/title_bg.png') ?? getImage(ui, game, 'chrome/title.png');
+    document.body.style.background = img
+      ? `#1a1410 url(${img.src}) center / cover no-repeat`
+      : '#1a1410';
+  } else {
+    document.body.style.background = '#000';
+  }
+}
+
 function renderOptions(ui: UI): void {
   const { ctx } = ui;
   const game = ui.menuGame ?? Game.Yugi;
@@ -1566,6 +1590,7 @@ function renderOptions(ui: UI): void {
   centerText(ctx, String(opt.level), SX(425), SS(322), '#ffd700', SS(20), true);
   const fullLabel = `Full Deck (cartas de los 3 juegos): ${opt.fullDeck ? 'SÍ' : 'NO'}`;
   titleButton(ctx, SX(290), SY(380), SS(220), SS(40), fullLabel, 'idle');
+  titleButton(ctx, SX(560), SY(380), SS(180), SS(40), `Ventana original 4:3: ${loadOriginalAspect() ? 'SÍ' : 'NO'}`, 'idle');
   if (key !== 'joey') centerText(ctx, 'Full Deck es opción de Joey en el original', 640, SS(430), '#aaa', SS(11));
   drawText(ctx, `Silenciar sonido (M): ${ui.audio.muted ? 'SILENCIADO' : 'ACTIVO'}`, SX(240), SY(455), '#888', SS(11));
   titleButton(ctx, SX(250), SY(495), SS(300), SS(42), 'VOLVER', 'idle');
@@ -5583,6 +5608,11 @@ export function handleClick(ui: UI, x: number, y: number): void {
     if (inRect(x, y, SX(290), SY(380), SS(220), SS(40))) {
       opt.fullDeck = !opt.fullDeck;
       saveOptions(options);
+      return;
+    }
+    if (inRect(x, y, SX(560), SY(380), SS(180), SS(40))) {
+      saveOriginalAspect(!loadOriginalAspect());
+      applyAspectMode(ui);
       return;
     }
     if (inRect(x, y, SX(250), SY(495), SS(300), SS(42))) {

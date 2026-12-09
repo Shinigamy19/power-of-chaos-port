@@ -1,7 +1,7 @@
 // Punto de entrada del port web — conecta UI con el motor de duelo.
 // Solo se ejecuta en contexto de navegador (document definido).
 // Superficie disjunta de power-of-chaos-android/ y feat/fusion-deck.
-import { createUI, render, handleClick, handleHover, handleKey, maybeAwardReward, maybeAutoSaveReplay, recordDuelOutcome, tickNotices, tickStart, tickRps, dealLandedTotal, dealRunning, graveWheel, deckGestureDown, deckGestureMove, deckGestureUp, deckWheel, handleDeckLongPress } from './ui.js';
+import { createUI, render, handleClick, handleHover, handleKey, maybeAwardReward, maybeAutoSaveReplay, recordDuelOutcome, tickNotices, tickStart, tickRps, dealLandedTotal, dealRunning, graveWheel, deckGestureDown, deckGestureMove, deckGestureUp, deckWheel, handleDeckLongPress, applyAspectMode } from './ui.js';
 import { duelResult, applyAIAction, setAiLevelProvider, setAiHumanSeat } from './duel.js';
 import { loadOptions, gameKey } from './content.js';
 import { holdAfterFx, RIVAL_TURN_OPEN_MS, RIVAL_TURN_END_MS } from './rival-pacing.js';
@@ -26,6 +26,9 @@ if (typeof document !== 'undefined') {
   const ui = createUI(canvas);
   // Hook de diagnóstico local: `?debug` expone el estado para inspección.
   if (location.search.includes('debug')) (window as unknown as { __poc: unknown }).__poc = ui;
+  // Modo de ventana original 4:3 (opción de Opciones) + fondo decorativo.
+  applyAspectMode(ui);
+  window.addEventListener('resize', () => applyAspectMode(ui));
 
   // Opciones (dificultad 1..9 por juego) alimentan a la IA.
   setAiLevelProvider((game) => loadOptions()[gameKey(game)].level);
