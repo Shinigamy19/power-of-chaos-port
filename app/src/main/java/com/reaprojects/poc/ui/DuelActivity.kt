@@ -746,7 +746,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                     // The prompt blocks the sequence on a real tap; the hook
                     // answers "NO" so the run is deterministic.
                     mainHandler.postDelayed(
-                        { if (victoryFx.replayPending) onReplayAnswer(false) },
+                        { if (victoryFx.replayPending && !intent.getBooleanExtra(EXTRA_VICTORY_HOLD, false)) onReplayAnswer(false) },
                         GameClock.delay(VictoryFxPresenter.LETTERING_MS + 400L),
                     )
                 },
@@ -5016,6 +5016,9 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
 
         /** Verification hook: jumps straight to the S22 victory screen. */
         const val EXTRA_VICTORY_DEMO = "victory_demo"
+
+        /** With [EXTRA_VICTORY_DEMO]: leave the replay prompt open instead of answering NO. */
+        const val EXTRA_VICTORY_HOLD = "victory_hold"
 
         /** S21.6: confirm/cancel the manual fusion material step. */
         const val FUSION_EXEC = "fusion_exec"
