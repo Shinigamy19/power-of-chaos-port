@@ -7,20 +7,23 @@ import org.junit.Test
 class BlindsTransitionTest {
 
     @Test
-    fun `the old screen shrinks from the whole stripe to nothing`() {
-        assertEquals(1f, BlindsTransition.oldShare(0f), 0.001f)
-        assertEquals(0.5f, BlindsTransition.oldShare(0.5f), 0.001f)
-        assertEquals(0f, BlindsTransition.oldShare(1f), 0.001f)
+    fun `rows open from alternating sides and odd rows start half way`() {
+        assertEquals(100 until 800, BlindsTransition.keptSpan(0, 16))
+        assertEquals(0 until 800, BlindsTransition.keptSpan(1, 16))
+        assertEquals(0 until 699, BlindsTransition.keptSpan(2, 16))
+        assertEquals(100 until 800, BlindsTransition.keptSpan(1, 144))
     }
 
     @Test
-    fun `progress outside 0 to 1 is clamped`() {
-        assertEquals(1f, BlindsTransition.oldShare(-3f), 0.001f)
-        assertEquals(0f, BlindsTransition.oldShare(4f), 0.001f)
+    fun `the old screen starts whole and is gone at the end`() {
+        for (y in 0..3) {
+            assertEquals(0 until 800, BlindsTransition.keptSpan(y, 0))
+            assertTrue(BlindsTransition.keptSpan(y, 256).isEmpty())
+        }
     }
 
     @Test
-    fun `the transition lasts about half a second like the footage`() {
-        assertTrue(BlindsTransition.DURATION_MS in 400L..700L)
+    fun `sixteen native ticks`() {
+        assertEquals(528L, BlindsTransition.DURATION_MS)
     }
 }
