@@ -101,7 +101,7 @@ class BattleFxPresenterTest {
         advance((BattleFxPresenter.EXPL_FRAME_MS * 2).toLong())
         assertEquals(2, fx.tick()!!.explFrame)
 
-        advance(BattleFxPresenter.IMPACT_MS)
+        advance(BattleFxPresenter.EXPL_FRAME_MS * BattleFxPresenter.EXPL_FRAMES)
         val done = fx.tick()!!
         assertEquals(-1, done.explFrame)
         assertTrue("impact fades after IMPACT_MS", !done.impact)

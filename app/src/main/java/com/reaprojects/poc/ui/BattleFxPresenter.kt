@@ -49,7 +49,7 @@ class BattleFxPresenter(
         val sword: Boolean,
         /** Red damage digits over the victim (null = none). */
         val number: String?,
-        /** Explosion frame 0..6, -1 = none. */
+        /** Explosion tick ([ExplosionFx]), -1 = none. */
         val explFrame: Int,
         /** 0..1 progress of the number's tumble-in (1 = settled). */
         val numberIn: Float = 1f,
@@ -230,8 +230,8 @@ class BattleFxPresenter(
         const val DIRECT_NUMBER_DELAY_MS = 800L
         /** `atk_eff` grows and fades with `atk_icon2` for 16 more ticks. */
         const val IMPACT_MS = 16 * TICK_MS
-        /** One explosion frame (`expl1..7`). */
-        const val EXPL_FRAME_MS = 60L
-        const val EXPL_FRAMES = 7
+        /** The explosion advances one [ExplosionFx] tick at a time. */
+        const val EXPL_FRAME_MS = TICK_MS
+        const val EXPL_FRAMES = ExplosionFx.TICKS
     }
 }

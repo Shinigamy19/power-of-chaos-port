@@ -690,7 +690,7 @@ class DuelView(
             glyphPaint.alpha = 255
         }
         if (f.explFrame >= 0) {
-            art?.expl?.getOrNull(f.explFrame)?.let { bmp -> drawCentre(canvas, bmp, vcx, vcy) }
+            drawExplosion(canvas, f.explFrame, vcx, vcy)
         }
         f.number?.let { text ->
             if (f.toZone >= 0) {
@@ -1145,17 +1145,25 @@ class DuelView(
      * explosion: centred on the zone slot.
      */
     private fun drawDestroyFx(canvas: Canvas) {
-        if (destroyFx.isEmpty()) return
-        val expl = sheetArt?.expl ?: return
         for (frame in destroyFx) {
-            val bitmap = expl.getOrNull(frame.frame) ?: continue
             val slot = DuelFrame.zoneRect(frame.side, frame.zone, monsterRow = true)
-            drawCentre(
-                canvas, bitmap,
-                (slot.left + slot.right) / 2f,
-                (slot.top + slot.bottom) / 2f,
-            )
+            drawExplosion(canvas, frame.frame, (slot.left + slot.right) / 2f, (slot.top + slot.bottom) / 2f)
         }
+    }
+
+    private fun drawExplosion(canvas: Canvas, tick: Int, cx: Float, cy: Float) {
+        val expl = sheetArt?.expl ?: return
+        for (layer in ExplosionFx.layers(tick)) {
+            val bmp = expl.getOrNull(layer.frame) ?: continue
+            val w = bmp.width * layer.scale / 2f
+            val h = bmp.height * layer.scale / 2f
+            glyphPaint.alpha = layer.alpha
+            withAspect(canvas, cx, cy) {
+                rotate(layer.degrees)
+                drawBitmap(bmp, null, RectF(-w, -h, w, h), glyphPaint)
+            }
+        }
+        glyphPaint.alpha = 255
     }
 
     /** Draws [bitmap] centred at (cx,cy) scaled by [scale] with [alpha]. */
