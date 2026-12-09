@@ -298,6 +298,11 @@ class ChromeArt(private val packDirs: List<File>, private val charDir: String) {
             return mask
         }
 
+        private fun round565(rgb: Int): Int {
+            fun ch(v: Int, bits: Int) = (v shr (8 - bits)).let { (it shl (8 - bits)) or (it shr (2 * bits - 8)) }
+            return (ch(rgb shr 16 and 255, 5) shl 16) or (ch(rgb shr 8 and 255, 6) shl 8) or ch(rgb and 255, 5)
+        }
+
         /**
          * Pure transform used by [chromaKey]: a COPY of [pixels] with every
          * pixel whose RGB equals [keyColor] set to 0 (transparent); the
@@ -311,9 +316,12 @@ class ChromeArt(private val packDirs: List<File>, private val charDir: String) {
             // unkeyed (the deck pile's white wedge through the chassis'
             // green hole).
             val key = keyColor and 0x00FFFFFF
+            // RGB_565 decoding rounds the matte (Joey's 0,255,6 becomes 0,255,0), so accept both.
+            val rounded = round565(key)
             return IntArray(pixels.size) { i ->
                 // Bitmap pixel format is ARGB: mask keeps RGB, drops alpha.
-                if ((pixels[i] and 0x00FFFFFF) == key) 0 else pixels[i]
+                val rgb = pixels[i] and 0x00FFFFFF
+                if (rgb == key || rgb == rounded) 0 else pixels[i]
             }
         }
     }

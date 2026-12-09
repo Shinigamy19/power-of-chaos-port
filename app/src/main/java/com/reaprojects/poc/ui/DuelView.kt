@@ -581,7 +581,16 @@ class DuelView(
         for (side in 0..1) {
             val id = state.field.getOrNull(side) ?: 0
             if (id > 0) {
-                drawCard(canvas, if (side == 0) DuelFrame.MY_FIELD else DuelFrame.OPP_FIELD, id, false, rotate = false)
+                val slot = if (side == 0) DuelFrame.MY_FIELD else DuelFrame.OPP_FIELD
+                // Joey seats the field zone a few pixels off (REA `JOEY_FIELD`: 286,353 / 766,236).
+                val at = if (sheetArt?.joeyPiles == true) {
+                    val cx = if (side == 0) 286f else 766f
+                    val cy = if (side == 0) 353f else 236f
+                    FrameRect(cx - 25f, cy - 36f, cx + 25f, cy + 36f)
+                } else {
+                    slot
+                }
+                drawCard(canvas, at, id, false, rotate = false)
             }
         }
         // T32: battle motion on top of the settled field (displaced

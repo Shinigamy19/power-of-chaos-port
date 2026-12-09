@@ -131,7 +131,8 @@ class StartActivity : PortActivity() {
         // frame (each script frame carries its own coords), so no stale
         // frame layer stays stacked.
         eyeViews = StartFrame.eyes(game).firstOrNull()?.let { listOf(addLayer(it, null)) } ?: emptyList()
-        mouthViews = StartFrame.mouth(game).firstOrNull()?.let { listOf(addLayer(it, null)) } ?: emptyList()
+        mouthViews = StartFrame.mouth(game).firstOrNull()
+            ?.let { listOf(addLayer(it, if (game == "joey") StartFrame.bustKey(game) else null)) } ?: emptyList()
 
         bustGroup = listOf<View>(bustView) + eyeViews + mouthViews
         bubbleView = addLayer(StartFrame.bubble(game, line), ChromeArt.GREEN_KEY)
@@ -174,7 +175,7 @@ class StartActivity : PortActivity() {
         val mouth = StartFrame.mouth(game)
         if (mouth.isNotEmpty()) {
             val layer = mouth[talkStep % mouth.size]
-            val art = chrome.load(layer.path)
+            val art = if (game == "joey") chrome.loadKeyed(layer.path, StartFrame.bustKey(game)) else chrome.load(layer.path)
             val view = mouthViews.firstOrNull() ?: return
             if (art != null) view.setImageBitmap(art)
             view.layoutParams = frameParams(layer.rect)

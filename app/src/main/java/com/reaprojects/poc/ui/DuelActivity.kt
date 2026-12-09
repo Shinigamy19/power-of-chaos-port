@@ -327,6 +327,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private lateinit var turnFlash: View
     /** T42 (S14.5): selected-hand card lifted outside the scroll view. */
     private lateinit var liftedCard: ImageView
+    private lateinit var liftedFrame: ImageView
     /** T36 (S13.5): pill-column flip on turn-owner change. */
     private lateinit var flip: FlipPresenter
     private val flipTick = Runnable { runFlipTick() }
@@ -1020,6 +1021,14 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             isFocusable = false
         }
         frameContainer.addView(liftedCard, frameLayout(0f, 0f, 1f, 1f))
+        // Joey rings the raised card with `card_waku#l` (108x153 around a 100x145 card) instead of the staple.
+        liftedFrame = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+        }
+        frameContainer.addView(liftedFrame, frameLayout(0f, 0f, 1f, 1f))
 
         // Floating hint bar (attack/tribute flows keep their exact texts,
         // styled like the original's small notices).
@@ -1389,7 +1398,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
         // waku_boti_jibu/aite and waku_sentaku_b/r; scroll art is
         // scroll_bar/box, Joey's grave_bar_*/grave_box_* or Kaiba's line_bar.
         fun firstArt(vararg paths: String): Bitmap? =
-            paths.firstNotNullOfOrNull { chromeArt.load(it) }
+            paths.firstNotNullOfOrNull { chromeArt.loadAutoKeyed(it) }
         graveFrames = listOf(
             firstArt("duel/list/list_grave0", "duel/list/waku_boti_jibu"),
             firstArt("duel/list/list_grave1", "duel/list/waku_boti_aite"),
@@ -2532,16 +2541,16 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 optionOn = chromeArt.load(dialogDir + "sentaku_3"),
             )
             "kaiba" -> MenuPopupView.Pieces(
-                top = chromeArt.load(dialogDir + "win_top"),
-                middle = chromeArt.load(dialogDir + "win_mid"),
-                bottom = chromeArt.load(dialogDir + "win_bot_non"),
-                optionOff = chromeArt.load(dialogDir + "3taku_off"),
-                optionOn = chromeArt.load(dialogDir + "3taku_on"),
+                top = chromeArt.loadAutoKeyed(dialogDir + "win_top"),
+                middle = chromeArt.loadAutoKeyed(dialogDir + "win_mid"),
+                bottom = chromeArt.loadAutoKeyed(dialogDir + "win_bot_non"),
+                optionOff = chromeArt.loadAutoKeyed(dialogDir + "3taku_off"),
+                optionOn = chromeArt.loadAutoKeyed(dialogDir + "3taku_on"),
             )
             "joey" -> MenuPopupView.Pieces(
-                middle = chromeArt.load(dialogDir + "dial_base"),
-                bottom = chromeArt.load(dialogDir + "dial_bott"),
-                optionOn = chromeArt.load(dialogDir + "3taku_on2"),
+                middle = chromeArt.loadAutoKeyed(dialogDir + "dial_base"),
+                bottom = chromeArt.loadAutoKeyed(dialogDir + "dial_bott"),
+                optionOn = chromeArt.loadAutoKeyed(dialogDir + "3taku_on2"),
             )
             else -> MenuPopupView.Pieces()
         }
@@ -2976,7 +2985,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                 }
             }
             // Owner bar over each card (list_myself / list_oppo, centred 8 px above the card).
-            val ownerBar = chromeArt.load(if (player == 1) "duel/list_icon/list_oppo" else "duel/list_icon/list_myself")
+            val ownerBar = chromeArt.loadAutoKeyed(if (player == 1) "duel/list_icon/list_oppo" else "duel/list_icon/list_myself")
             if (ownerBar != null) {
                 for (i in 0 until 5) {
                     if (graveScroll + i >= ids.size) continue
@@ -3923,6 +3932,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private fun renderHandStrip(state: DuelState) {
         handStrip.removeAllViews()
         if (::liftedCard.isInitialized) liftedCard.visibility = View.GONE
+        if (::liftedFrame.isInitialized) liftedFrame.visibility = View.GONE
         val cards = state.hand[0]
         // Raw frame px inside the virtual 800x600 frame: dp() here
         // multiplied by density (~2.5 on the emulator) and oversize the
@@ -3974,10 +3984,18 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             val rect = DuelFrame.handCardRect(selected, count)
             liftedCard.layoutParams = frameLayout(rect.left, rect.top, rect.width, rect.height)
             liftedCard.setImageBitmap(fullArt(cards[selected]))
-            liftedCard.foreground = stapleDrawable()
+            val ring = if (pack.game == "joey") chromeArt.loadAutoKeyed("duel/card/card_waku#l") else null
+            liftedCard.foreground = if (ring == null) stapleDrawable() else null
             liftedCard.translationY = -DuelFrame.HAND_SELECTED_LIFT
             liftedCard.alpha = 1f
             liftedCard.visibility = View.VISIBLE
+            if (ring != null) {
+                val pad = 4f * rect.width / 100f
+                liftedFrame.layoutParams = frameLayout(rect.left - pad, rect.top - pad, rect.width + 2 * pad, rect.height + 2 * pad)
+                liftedFrame.setImageBitmap(ring)
+                liftedFrame.translationY = -DuelFrame.HAND_SELECTED_LIFT
+                liftedFrame.visibility = View.VISIBLE
+            }
         }
     }
 
