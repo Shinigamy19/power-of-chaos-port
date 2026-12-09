@@ -3034,6 +3034,17 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                             ownerBar.width.toFloat(), ownerBar.height.toFloat()))
                 }
             }
+            // Origin icon (REA 0x42d760: kind bit 4 = graveyard, 8 = fusion deck) 16x16, centred
+            // above the card in the slot the owner bar uses.
+            val originIcon = chromeArt.loadAutoKeyed(if (fusion) "duel/list_icon/list_fusion" else "duel/list_icon/list_grave")
+            if (originIcon != null) {
+                for (i in 0 until 5) {
+                    if (graveScroll + i >= ids.size) continue
+                    addView(ImageView(context).apply { setImageBitmap(originIcon); scaleType = ImageView.ScaleType.FIT_XY },
+                        frameLayout(rowLeft + i * 64f + 32f - originIcon.width / 2f, cardY - 44f - originIcon.height / 2f,
+                            originIcon.width.toFloat(), originIcon.height.toFloat()))
+                }
+            }
             // Touch: drag the bar to scroll, drag elsewhere to move the window, tap a card to preview it.
             var downX = 0f
             var downY = 0f
