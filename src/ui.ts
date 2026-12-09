@@ -5665,6 +5665,18 @@ export function handleClick(ui: UI, x: number, y: number): void {
   if (ui.revivePick?.mode === 'selfTrigger' && handleRevivePickClick(ui, x, y)) return;
   // Visor de cementerio: clic en la pila propia o del rival abre el panel.
   if (ui.graveViewer) { ui.graveViewer = null; return; }
+  // T38: popup de acciones de carta abierto: una fila decide; un clic fuera
+  // lo cierra y la entrada sigue normal (DuelActivity dismissPopup + re-tap).
+  // Va ANTES de las pilas del tablero: las burbujas del popup se superponen
+  // con el cementerio propio y el clic debe ganarlo la fila visible.
+  if (ui.cardPopup) {
+    const cardAction = cardClickDecision(ui.cardPopup, x, y);
+    if (cardAction) {
+      applyCardAction(ui, cardAction);
+      return;
+    }
+    ui.cardPopup = null;
+  }
   const gyOwn = { x: SX(PILE_MY_GY.x), y: SY(PILE_MY_GY.y), w: SX(PILE_CHASSIS_W), h: SY(PILE_CHASSIS_H) };
   const gyOpp = { x: SX(PILE_OPP_GY.x), y: SY(PILE_OPP_GY.y), w: SX(PILE_CHASSIS_W), h: SY(PILE_CHASSIS_H) };
   const gyMe = duel.players.get(ui.duelGame ?? duel.turnPlayer);
@@ -5695,17 +5707,6 @@ export function handleClick(ui: UI, x: number, y: number): void {
   if (ui.offerPick && handleOfferPickClick(ui, x, y)) return;
   // Selector de opción de activación (1448/962): clic en un botón de opción.
   if (ui.optionPick && handleOptionPickClick(ui, x, y)) return;
-
-  // T38: popup de acciones de carta abierto: una fila decide; un clic fuera
-  // lo cierra y la entrada sigue normal (DuelActivity dismissPopup + re-tap).
-  if (ui.cardPopup) {
-    const cardAction = cardClickDecision(ui.cardPopup, x, y);
-    if (cardAction) {
-      applyCardAction(ui, cardAction);
-      return;
-    }
-    ui.cardPopup = null;
-  }
 
   const playerGame = ui.duelGame ?? duel.turnPlayer;
   const me = duel.players.get(playerGame)!;

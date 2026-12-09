@@ -24,6 +24,8 @@ if (typeof document !== 'undefined') {
   document.body.appendChild(canvas);
 
   const ui = createUI(canvas);
+  // Hook de diagnóstico local: `?debug` expone el estado para inspección.
+  if (location.search.includes('debug')) (window as unknown as { __poc: unknown }).__poc = ui;
 
   // Opciones (dificultad 1..9 por juego) alimentan a la IA.
   setAiLevelProvider((game) => loadOptions()[gameKey(game)].level);
