@@ -1257,7 +1257,14 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             scaleType = ImageView.ScaleType.FIT_XY; visibility = View.GONE
             isClickable = true; isFocusable = false
         }
-        frameContainer.addView(replaySaveWindow, frameLayout(207f, 190f, 386f, 221f))
+        // Per game (reference deck_file_dialog RECTS + dlg_replay_*.txt): window centred on 800x600, then
+        // list, name field, GUARDAR and CANCELAR as x,y,w,h in frame px.
+        val sv = when (intent.getStringExtra(EXTRA_GAME)) {
+            "kaiba" -> floatArrayOf(206f, 189f, 387f, 222f, 282f, 235f, 212f, 100f, 282f, 347f, 224f, 18f, 372f, 377f, 94f, 19f, 451f, 377f, 70f, 19f)
+            "joey" -> floatArrayOf(226f, 158f, 347f, 284f, 278f, 232f, 222f, 96f, 276f, 345f, 232f, 18f, 321f, 377f, 93f, 20f, 421f, 377f, 93f, 20f)
+            else -> floatArrayOf(207f, 190f, 386f, 221f, 280f, 236f, 214f, 100f, 276f, 347f, 227f, 19f, 345f, 377f, 75f, 20f, 430f, 377f, 75f, 20f)
+        }
+        frameContainer.addView(replaySaveWindow, frameLayout(sv[0], sv[1], sv[2], sv[3]))
         // The saved replays: scrollable, a tap copies the name into the field.
         replaySaveRows = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL }
         replaySaveList = android.widget.ScrollView(this).apply {
@@ -1265,10 +1272,10 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             visibility = View.GONE
             addView(replaySaveRows)
         }
-        frameContainer.addView(replaySaveList, frameLayout(280f, 236f, 214f, 100f))
+        frameContainer.addView(replaySaveList, frameLayout(sv[4], sv[5], sv[6], sv[7]))
         replaySaveName = android.widget.EditText(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
-            setTextColor(Color.WHITE)
+            setTextColor(if (intent.getStringExtra(EXTRA_GAME) == "joey") Color.rgb(24, 24, 24) else Color.WHITE)
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 14f)
             setSingleLine(true)
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE or
@@ -1278,11 +1285,11 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             visibility = View.GONE
             setOnEditorActionListener { _, _, _ -> confirmReplaySave(); true }
         }
-        frameContainer.addView(replaySaveName, frameLayout(276f, 347f, 227f, 19f))
+        frameContainer.addView(replaySaveName, frameLayout(sv[8], sv[9], sv[10], sv[11]))
         replaySaveOk = replayChoiceArea { confirmReplaySave() }
-        frameContainer.addView(replaySaveOk, frameLayout(345f, 377f, 75f, 20f))
+        frameContainer.addView(replaySaveOk, frameLayout(sv[12], sv[13], sv[14], sv[15]))
         replaySaveCancel = replayChoiceArea { closeReplaySave(); victoryFx.answer(false) }
-        frameContainer.addView(replaySaveCancel, frameLayout(430f, 377f, 75f, 20f))
+        frameContainer.addView(replaySaveCancel, frameLayout(sv[16], sv[17], sv[18], sv[19]))
         // S22 victory bubble overlay: last in the 800x600 layer order, above
         // the bust. Frame rect (346,35) from `bust_up/win.txt` (`346035`).
         victoryBubble = ImageView(this).apply {
@@ -3470,7 +3477,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             replaySaveRows.addView(
                 android.widget.TextView(this).apply {
                     text = name
-                    setTextColor(Color.rgb(250, 235, 190))
+                    setTextColor(if (pack.game == "joey") Color.rgb(24, 24, 24) else Color.rgb(250, 235, 190))
                     setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 13f)
                     setPadding(2, 3, 2, 3)
                     setOnClickListener { replaySaveName.setText(name) }
