@@ -345,6 +345,9 @@ class DuelController(
         const val KIND_ACTIVATE_SET = "activate_set"
         const val KIND_ACTIVATE_MONSTER = "activate_monster"
         const val KIND_FLIP_WINDOW = "flip"
+
+        /** A question in the middle of an attack; `zones` holds the accepted answers. */
+        const val KIND_BATTLE_WINDOW = "battle"
         const val KIND_FLIP_TARGET = "flip_target"
         const val KIND_END_TURN = "end_turn"
         // S21.2: not an `action()` kind - it labels the fusion rejection for

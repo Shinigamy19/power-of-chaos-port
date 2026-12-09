@@ -37,6 +37,8 @@ enum class Continuous : std::uint8_t {
     // the bound monster cannot attack (FUN_00544100) and is 700 weaker
     // (0x546a83). Appended so every existing value keeps its number.
     ShadowSpell,
+    MirrorWall,   // 1099: the rival's attackers fight with half ATK; 2000 LP per own Standby
+    TornadoWall,  // 1423: no battle damage to its controller while Umi is the field
 };
 
 Continuous continuous_kind(std::uint16_t card_id);

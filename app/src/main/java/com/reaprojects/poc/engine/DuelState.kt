@@ -153,6 +153,8 @@ data class DuelState(
      * pre-S21 snapshots and fakes, hence the default.
      */
     val fusionIds: List<List<Int>> = emptyList(),
+    /** Removed-from-play pile `[mine, rival]`; absent from older snapshots. */
+    val banished: List<List<Int>> = emptyList(),
     /**
      * S21.2: the fusions the player can perform RIGHT NOW, filled by
      * [com.reaprojects.poc.duel.DuelController] from the engine query (the
@@ -220,6 +222,7 @@ data class DuelState(
                 st = arr("st").map { row -> setRow(row as List<*>) },
                 gy = arr("gy").map { row -> idRow(row as List<*>) },
                 fusion = (root["fusion"] as? List<*>)?.map { int(it) } ?: emptyList(),
+                banished = (root["ex"] as? List<*>)?.map { row -> idRow(row as List<*>) } ?: emptyList(),
                 fusionIds = (root["fusion_ids"] as? List<*>)
                     ?.map { row -> idRow(row as List<*>) } ?: emptyList(),
                 activations = (root["activations"] as? List<*>)?.map { entry ->

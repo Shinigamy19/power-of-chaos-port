@@ -229,6 +229,105 @@ TEST(duel_dimensional_warrior_removes_both_from_play) {
     CHECK(!duel.monster_slot(0, 0).has_value());
     CHECK(duel.player(0).graveyard.empty());
     CHECK(duel.player(1).graveyard.empty());
+    CHECK_EQ(duel.player(0).banished.size(), static_cast<std::size_t>(1));
+    CHECK_EQ(duel.player(1).banished.size(), static_cast<std::size_t>(1));
+}
+
+TEST(duel_mad_sword_beast_pierces_defense) {
+    Duel duel = make_duel(deck_with(uniform_deck(1, 39, 1000, 1000), {vanilla(1341, 1400, 1200)}),
+                          deck_with(uniform_deck(2, 39, 1000, 1000), {vanilla(9047, 500, 900)}));
+    duel.end_turn();
+    duel.normal_summon(hand_index(duel, 1, 9047), Position::Defense, {});
+    duel.end_turn();
+    duel.normal_summon(hand_index(duel, 0, 1341), Position::Attack, {});
+    duel.enter_battle();
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK_EQ(duel.player(1).life_points, 7500);
+}
+
+TEST(duel_goblin_attack_force_turns_to_defense_after_attacking) {
+    Duel duel = face_off(vanilla(1344, 2300, 0), vanilla(9048, 500, 500));
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK_EQ(duel.enter_main2(), ActionError::None);
+    CHECK(duel.monster_slot(0, 0)->position == Position::Defense);
+    CHECK_EQ(duel.change_position(0), ActionError::CannotChangeYet);
+}
+
+TEST(duel_rocket_warrior_is_unharmed_and_weakens_its_target) {
+    Duel duel = face_off(vanilla(1231, 1500, 1300), vanilla(9049, 2000, 500));
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK(duel.monster_slot(0, 0).has_value());
+    CHECK_EQ(duel.player(0).life_points, 8000);
+    CHECK_EQ(duel.monster_slot(1, 0)->props.atk(), 1500);
+}
+
+TEST(duel_red_moon_baby_revives_its_victim_after_battle) {
+    Duel duel = face_off(vanilla(1340, 700, 1000), vanilla(9050, 500, 500));
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK_EQ(duel.enter_main2(), ActionError::None);
+    CHECK(duel.monster_slot(0, 1).has_value());
+    CHECK_EQ(duel.monster_slot(0, 1)->id, 9050);
+}
+
+TEST(duel_blast_sphere_climbs_on_its_attacker_and_explodes) {
+    Duel duel = make_duel(deck_with(uniform_deck(1, 39, 1000, 1000), {vanilla(9051, 1800, 1000)}),
+                          deck_with(uniform_deck(2, 39, 1000, 1000), {vanilla(735, 1400, 1400)}));
+    duel.end_turn();
+    duel.set_monster(hand_index(duel, 1, 735), {});
+    duel.end_turn();
+    duel.normal_summon(hand_index(duel, 0, 9051), Position::Attack, {});
+    duel.enter_battle();
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK(!duel.monster_slot(1, 0).has_value());
+    CHECK_EQ(duel.player(0).life_points, 8000);
+    duel.end_turn();
+    duel.end_turn();
+    CHECK(!duel.monster_slot(0, 0).has_value());
+    CHECK_EQ(duel.player(0).life_points, 6200);
+}
+
+TEST(duel_kuriboh_stops_the_battle_damage) {
+    Duel duel = make_duel(deck_with(uniform_deck(1, 39, 1000, 1000), {vanilla(9052, 1800, 1000)}),
+                          deck_with(uniform_deck(2, 39, 1000, 1000), {vanilla(57, 300, 200)}));
+    duel.end_turn();
+    duel.end_turn();
+    duel.normal_summon(hand_index(duel, 0, 9052), Position::Attack, {});
+    duel.enter_battle();
+    CHECK_EQ(duel.attack(0, -1), ActionError::None);
+    CHECK_EQ(duel.player(1).life_points, 8000);
+    CHECK_EQ(duel.player(1).graveyard.size(), 1u);
+}
+
+TEST(duel_sanga_negates_one_attack) {
+    Duel duel = face_off(vanilla(9053, 3000, 1000), vanilla(370, 2600, 2200));
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK(duel.monster_slot(1, 0).has_value());
+}
+
+TEST(duel_a_monster_that_attacked_keeps_its_position) {
+    Duel duel = face_off(vanilla(9054, 2000, 1000), vanilla(9055, 500, 500));
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK_EQ(duel.enter_main2(), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::CannotChangeYet);
+}
+
+TEST(duel_kuriboh_asks_before_it_is_discarded) {
+    DuelConfig config;
+    config.shuffle_decks = false;
+    config.first_player_skips_draw = true;
+    config.choose_flip_targets = true;
+    Duel duel(deck_with(uniform_deck(1, 39, 1000, 1000), {vanilla(9056, 1800, 1000)}),
+              deck_with(uniform_deck(2, 39, 1000, 1000), {vanilla(57, 300, 200)}), config, 1234);
+    duel.start();
+    duel.end_turn();
+    duel.end_turn();
+    duel.normal_summon(hand_index(duel, 0, 9056), Position::Attack, {});
+    duel.enter_battle();
+    CHECK_EQ(duel.attack(0, -1), ActionError::None);
+    CHECK_EQ(duel.battle_prompt_choices().size(), 1u);
+    CHECK_EQ(duel.choose_flip_target(0), ActionError::None);  // declined
+    CHECK_EQ(duel.player(1).life_points, 6200);
+    CHECK(duel.player(1).graveyard.empty());
 }
 
 TEST(duel_zombyra_loses_200_atk_per_battle_kill) {

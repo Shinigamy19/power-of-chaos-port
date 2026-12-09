@@ -119,6 +119,18 @@ struct CardInstance {
     int sting_turns{0};
     // Electric Lizard: 2 after attacking it, 1 during the turn it cannot attack.
     int stun_turns{0};
+    // Goblin Attack Force: its position is frozen while this is above 0.
+    int position_lock_turns{0};
+    // Sword Hunter: monsters taken as equips (+200 ATK each).
+    int trophies{0};
+    // Dragon beaten by Sword of Dragon's Soul: destroyed when the Battle Phase ends.
+    bool doomed_after_battle{false};
+    // Insect Queen destroyed a monster: a token arrives at the end of the turn.
+    bool fed_this_turn{false};
+    // Parasite Paracide travelling inside the rival's deck.
+    bool infesting{false};
+    // Sanga / Kazejin / Suijin: the ATK negation was already used.
+    bool negation_spent{false};
     // The monster was flipped face-up (Spear Cretin's trigger needs it).
     bool flipped_up{false};
     // D11 (L100) Dragonic Attack 1550: while the equip is bound to a
@@ -165,6 +177,7 @@ struct PlayerState {
     std::vector<CardInstance> deck;  // front = top of deck
     std::vector<CardInstance> hand;
     std::vector<CardInstance> graveyard;
+    std::vector<CardInstance> banished;  // removed from play (the original's "excluded" pile)
     std::array<std::optional<CardInstance>, 5> monster_zones;
     std::array<std::optional<CardInstance>, 5> spell_trap_zones;
     // The field zone (slot 10 of the original's board): the active Forest /
@@ -614,6 +627,9 @@ public:
         std::uint16_t flip_card_id{0};
     };
     std::optional<TriggerWindowInfo> trigger_window() const;
+    // Answers accepted by the open BattlePrompt: 1 for yes, or 1 + side * 5 + zone for a
+    // monster (side 0 = the prompt owner). 0 always declines. Empty without a prompt.
+    std::vector<int> battle_prompt_choices() const;
 
     // --- T4b-3: read-only effect-table query (AI + tests) ---
     // True iff the DUEL's effect table defines an entry for `id` whose
@@ -789,6 +805,31 @@ private:
     void on_battle_damage_dealt(int source_side, std::uint16_t source_id);
     // Dimensional Warrior: removed from play, whether it survived the battle or not.
     void remove_from_play(int side, int zone, std::uint16_t id);
+    bool has_equip(int side, int zone, std::uint16_t equip_id) const;
+    // A destruction that its destroyer cashes in when the Battle Phase ends.
+    void note_battle_kill(int side, int zone, int victim_side, std::uint16_t victim_id);
+    void end_battle_phase();
+    // Parasite Paracide's flip: it moves into the rival's deck.
+    void infest(int side, int zone);
+    struct BattleKill {
+        int side;
+        int zone;
+        std::uint16_t killer_id;
+        int victim_side;
+        std::uint16_t victim_id;
+    };
+    std::vector<BattleKill> battle_kills_;
+    // The card that has something to ask about this attack, 0 when none is left.
+    std::uint16_t next_battle_prompt(int attacker, int my_zone, int opponent_zone, bool flipped,
+                                     int attacker_atk, std::vector<int> &choices) const;
+    // Asks every pending question, then resolves the damage.
+    void continue_battle(int attacker, int my_zone, int opponent_zone, int attacker_atk, bool flipped);
+    void apply_battle_prompt(std::uint16_t card, int choice, int attacker, int my_zone,
+                             int opponent_zone, int attacker_atk, bool flipped);
+    void clash_own_monsters(int side, int zone, int other_zone, int attacker_atk);
+    std::vector<std::uint16_t> prompts_asked_;
+    std::vector<int> prompt_choices_;
+    int kuriboh_shield_{-1};
     void check_life_points(int player);
     // Megamorph (FUN_00546bf1) compares the two LIFE POINTS every time the
     // stats are rebuilt: any change of LP rebuilds them, because the monster

@@ -753,6 +753,19 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
         if (p == 1) json += "]";
     }
 
+    // Removed-from-play pile ids, [mine, rival] (the face-down ones come through like the
+    // graveyard's: the original shows only the pile, never its contents).
+    for (int p = 0; p < 2; ++p) {
+        json += p == 0 ? ",\"ex\":[[" : ",[";
+        const PlayerState &player = duel.player(p == 0 ? viewer : other);
+        for (std::size_t i = 0; i < player.banished.size(); ++i) {
+            if (i > 0) json += ",";
+            json += std::to_string(player.banished[i].id);
+        }
+        json += "]";
+        if (p == 1) json += "]";
+    }
+
     json += ",\"window\":{";
     const auto window = duel.trigger_window();
     if (window.has_value()) {
@@ -765,6 +778,8 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
             case poc::duel::EffectTiming::OnDestroyedSelf: kind = "self"; break;
             // A flip effect waiting for its owner to pick the target.
             case poc::duel::EffectTiming::OnFlipSelf: kind = "flip"; break;
+            // A question in the middle of an attack; "zones" holds the accepted answers.
+            case poc::duel::EffectTiming::BattlePrompt: kind = "battle"; break;
             // S23: the response window (Magic Jammer / Seven Tools) - its
             // candidates are HAND cards, serialized below as hand indices.
             case poc::duel::EffectTiming::ResponseWindow: kind = "response"; break;
@@ -772,7 +787,8 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
         }
         json += "\"open\":true,\"owner\":" + std::to_string(window->owner == viewer ? 0 : 1) +
                 ",\"kind\":\"" + kind + "\",\"card\":" +
-                std::to_string(window->timing == poc::duel::EffectTiming::OnFlipSelf
+                std::to_string(window->timing == poc::duel::EffectTiming::OnFlipSelf ||
+                                       window->timing == poc::duel::EffectTiming::BattlePrompt
                                    ? window->flip_card_id
                                    : window->self_card_id);
         if (window->timing == poc::duel::EffectTiming::ResponseWindow) {
@@ -797,6 +813,14 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
                 json += std::to_string(visible
                                            ? hand[static_cast<std::size_t>(index)].id
                                            : 0);
+            }
+            json += "]}";
+        } else if (window->timing == poc::duel::EffectTiming::BattlePrompt) {
+            json += ",\"zones\":[";
+            const std::vector<int> choices = duel.battle_prompt_choices();
+            for (std::size_t i = 0; i < choices.size(); ++i) {
+                if (i > 0) json += ",";
+                json += std::to_string(choices[i]);
             }
             json += "]}";
         } else {

@@ -77,6 +77,9 @@ enum class EffectTiming : std::uint8_t {
     // odd/analysis/duel-effects-re.md, "Response window ... 2026-11-17").
     // Appended; existing values keep their positions.
     ResponseWindow,
+    // A question asked in the middle of an attack (Kuriboh, Sanga, Dreamsprite,
+    // Ancient Lamp), answered through Duel::choose_flip_target.
+    BattlePrompt,
 };
 
 // The small fixed op vocabulary the engine understands. Each op documents

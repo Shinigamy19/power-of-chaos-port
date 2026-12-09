@@ -21,6 +21,8 @@ Continuous continuous_kind(std::uint16_t card_id) {
         case 1151: return Continuous::LightOfIntervention;
         case 1424: return Continuous::FairyBox;
         case 1244: return Continuous::ShadowSpell;
+        case 1099: return Continuous::MirrorWall;
+        case 1423: return Continuous::TornadoWall;
         default: return Continuous::None;
     }
 }

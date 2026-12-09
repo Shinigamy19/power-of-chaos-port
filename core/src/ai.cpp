@@ -804,6 +804,13 @@ int DuelAI::respond_window(Duel &duel) {
     }
     int actions = 0;
 
+    // A mid-attack question: the AI always takes the offer.
+    if (info->timing == EffectTiming::BattlePrompt) {
+        const std::vector<int> choices = duel.battle_prompt_choices();
+        note(duel.choose_flip_target(choices.empty() ? 0 : choices.front()));
+        return 1;
+    }
+
     // A flip effect that needs a target (Hane-Hane, Man-Eater Bug): the AI
     // takes the engine default, the rival's strongest monster.
     if (info->timing == EffectTiming::OnFlipSelf) {
