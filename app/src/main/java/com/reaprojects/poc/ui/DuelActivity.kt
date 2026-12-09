@@ -3012,6 +3012,18 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                         frameLayout(boxX, barY, boxW, barH))
                 }
             }
+            // Joey's fusion window paints both arrows lit; at either end of the list the dark
+            // `fusi_yaji_{l,r}2` variant (what `list_fusion0` ships) covers the dead one.
+            if (joeyFusion && ids.size > 5) {
+                for ((dead, name, x) in listOf(
+                    Triple(graveScroll == 0, "fusi_yaji_l2", 19f),
+                    Triple(graveScroll == maxScroll, "fusi_yaji_r2", 362f),
+                )) {
+                    val art = if (dead) chromeArt.loadAutoKeyed("duel/list/$name") else null
+                    if (art != null) addView(ImageView(context).apply { setImageBitmap(art); scaleType = ImageView.ScaleType.FIT_XY },
+                        frameLayout(x, 168f, art.width.toFloat(), art.height.toFloat()))
+                }
+            }
             // Owner bar over each card (list_myself / list_oppo, centred 8 px above the card).
             val ownerBar = chromeArt.loadAutoKeyed(if (player == 1) "duel/list_icon/list_oppo" else "duel/list_icon/list_myself")
             if (ownerBar != null) {
@@ -3058,6 +3070,13 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
                         if (onBar) {
                             val frac = ((event.x / k - barX0 - boxW / 2f) / (barW - boxW)).coerceIn(0f, 1f)
                             val target = Math.round(frac * maxScroll)
+                            if (target != graveScroll) {
+                                graveScroll = target
+                                showGrave(player, fusion, reopen = false)
+                            }
+                        } else if (!moved && joeyFusion && ids.size > 5 && event.y / k in 168f..206f &&
+                            (event.x / k in 19f..60f || event.x / k in 362f..403f)) {
+                            val target = (graveScroll + if (event.x / k < fw / 2f) -1 else 1).coerceIn(0, maxScroll)
                             if (target != graveScroll) {
                                 graveScroll = target
                                 showGrave(player, fusion, reopen = false)
