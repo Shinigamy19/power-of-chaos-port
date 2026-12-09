@@ -725,6 +725,12 @@ export class FxSystem {
     return this.slots.size > 0 || this.cutIn !== null || this.cutInPending !== null;
   }
 
+  /** The attacker of the battle on screen (the reference skips its idle sword while it attacks). */
+  get battlingZone(): { side: number; zone: number } | null {
+    const ev = this.slots.get('Battle')?.ev;
+    return ev ? { side: ev.side ?? 0, zone: ev.zone ?? 0 } : null;
+  }
+
   enqueue(ev: FxEvent): void {
     if (ev.kind === 'Grave') return; // grave tracking ya vive en el motor
     if (ev.kind === 'PhaseBanner' && ev.prevPhase != null && ev.prevPhase === ev.phase) return;

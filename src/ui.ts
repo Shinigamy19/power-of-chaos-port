@@ -338,7 +338,7 @@ export interface UI {
   noticeConsumed: number;
   /** Index into duel.coinFx already started, and the toss on screen (the exe's coin effect). */
   coinConsumed: number;
-  coin: { start: number; from: { x: number; y: number }; faces: boolean[]; calledHeads: boolean; sound: boolean } | null;
+  coin: { start: number; from: { x: number; y: number }; faces: boolean[]; calledHeads: boolean; sounds: number } | null;
   notice: { text: string; at: number } | null;
   /** T33: escena de discurso previa al RPS (null fuera de esa pantalla). */
   start: StartScene | null;
@@ -5115,16 +5115,21 @@ function renderDuel(ui: UI, duel: DuelState): void {
         // para TODOS los stats en campo (ChromeArt carga una sola fuente).
         if (stats) drawStats(ui, playerGame, slot, cardAtk(duel, card), cardDef(duel, card));
       }
-      // S8: espada sobre cada monstruo que aún puede atacar en Battle Phase
-      // (mismo arte que el FX de ataque; posición según captura 4 del original).
-      if (row.monsterRow && row.player === 0 && duel.phase === 'Battle'
+      // Reference `_render_battle` (FUN_0040ced0): on the turn player's side every monster that can
+      // still attack carries atk_icon at its zone centre, native size, alpha 0xa0; the rival's
+      // swords are turned 180 degrees (rotation p << 8 of 512 units).
+      const attacking = ui.fx.battlingZone;
+      if (row.monsterRow && row.player === duel.turnPlayer && duel.phase === 'Battle'
+          && !(attacking && attacking.side === row.player && attacking.zone === zone)
           && canAttackNow(duel, card)) {
         const sword = fxImage(ui, playerGame, 'effect/atk_icon.png');
         if (sword) {
-          const sx = slot.x + slot.w * 0.18;
-          const sy = slot.y + slot.h * 0.72;
-          // Android uses 0.6x the 35x71 atk_icon; match that exact size.
-          ctx.drawImage(sword, sx - SS(10.5), sy - SS(21.3), SS(21), SS(42.6));
+          ctx.save();
+          ctx.globalAlpha = 0xa0 / 256;
+          ctx.translate(slot.x + slot.w / 2, slot.y + slot.h / 2);
+          if (row.player === 1) ctx.rotate(Math.PI);
+          ctx.drawImage(sword, -SS(35) / 2, -SS(71) / 2, SS(35), SS(71));
+          ctx.restore();
         }
       }
     }
@@ -6138,8 +6143,9 @@ function tickCoin(ui: UI, now: number): void {
   const coin = ui.coin;
   if (coin) {
     const tick = Math.floor((now - coin.start) / COIN_TICK_MS);
-    if (!coin.sound && tick >= COIN_SOUND_TICK && ui.duelGame !== null) {
-      coin.sound = true;
+    // Reference `_play_coin_sounds`: coin.wav once per coin, at ticks 16, 32 and 48.
+    if (coin.sounds < coin.faces.length && tick >= COIN_SOUND_TICK * (coin.sounds + 1) && ui.duelGame !== null) {
+      coin.sounds++;
       ui.audio.playClip('coin', gameKey(ui.duelGame));
     }
     if (tick < coinTicks(coin.faces.length)) return;
@@ -6155,7 +6161,7 @@ function tickCoin(ui: UI, now: number): void {
     from: { x: ZONE_X0 + toss.zone * ZONE_W + ZONE_W / 2, y: row + ZONE_H / 2 },
     faces: toss.faces,
     calledHeads: toss.calledHeads,
-    sound: false,
+    sounds: 0,
   };
 }
 
