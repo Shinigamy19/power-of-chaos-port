@@ -60,7 +60,8 @@ import { TurnBannerPresenter, TURN } from './turn-banner.js';
 import { AudioPlayer } from './audio.js';
 import { coinFrame, coinTicks, COIN_TICK_MS, COIN_SOUND_TICK, type CoinOp } from './coin-fx.js';
 import { createStartScene, nextLine, sceneLayers, elapsedMs, shouldAdvance, TALK_PERIOD_MS, type StartScene } from './start.js';
-import { RpsCarousel, backgroundTiles, HAND_BASE, HAND_SLOTS, EYE_SLOTS, LABEL_SLOT, AI_REVEAL, PLAYER_REVEAL, REVEAL_PANEL, WIN_BANNER, FIRST_CHOICE, SECOND_CHOICE, type Hand } from './rps.js';
+import { SCENE_WIPE_STEP, SCENE_WIPE_TICKS, wipeKeptSpan } from './scene-wipe.js';
+import { RpsCarousel, backgroundTiles, HAND_BASE, HAND_SLOTS, EYE_SLOTS, AI_REVEAL, PLAYER_REVEAL, REVEAL_PANEL, WIN_BANNER, FIRST_CHOICE, SECOND_CHOICE, beltFrame, labelSlot, handsTop, choiceRect, choiceWalls, type Hand } from './rps.js';
 import { DeckEditorPresenter, DeckValidator, DeckStore, DeckBytes, browserStorage, type DeckCategory, type DeckModel, type DetailRow, type LoadResult } from './deck.js';
 import {
   type ReplayStorage, type ReplayEntry, type ReplayData,
@@ -1108,8 +1109,33 @@ export function tickStart(ui: UI, now: number): void {
 
 // --- Render -----------------------------------------------------------------
 
+let wipeFrom: HTMLCanvasElement | null = null;
+let wipeAt = 0;
+
+/** El canvas aún tiene la pantalla anterior: se copia antes de redibujar. */
+function holdWipeSource(ui: UI): void {
+  if (ui.blindsAt === wipeAt || typeof document === 'undefined' || !ui.canvas?.width) return;
+  wipeAt = ui.blindsAt;
+  wipeFrom = document.createElement('canvas');
+  wipeFrom.width = ui.canvas.width;
+  wipeFrom.height = ui.canvas.height;
+  wipeFrom.getContext('2d')?.drawImage(ui.canvas, 0, 0);
+}
+
+function drawSceneWipe(ctx: CanvasRenderingContext2D, ms: number): void {
+  if (!wipeFrom) return;
+  const progress = Math.floor(ms / 33) * SCENE_WIPE_STEP;
+  const kx = wipeFrom.width / SURFACE_WIDTH, ky = wipeFrom.height / SURFACE_HEIGHT;
+  for (let y = 0; y < 600; y++) {
+    const [x, w] = wipeKeptSpan(y, progress);
+    if (w <= 0) continue;
+    ctx.drawImage(wipeFrom, SX(x) * kx, SY(y) * ky, SX(w) * kx, SY(1) * ky, SX(x), SY(y), SX(w), SY(1));
+  }
+}
+
 export function render(ui: UI): void {
   const { ctx, screen, duel } = ui;
+  holdWipeSource(ui);
   if (screen !== 'duel') ui.canvas.style.cursor = '';
   ctx.clearRect(0, 0, SURFACE_WIDTH, SURFACE_HEIGHT);
 
@@ -1401,10 +1427,16 @@ function renderRps(ui: UI): void {
   const now = performance.now();
 
   // Fondo: 22 tiles del reference (RpsFrame.backgroundTiles), no franjas estiradas.
-  for (const tile of backgroundTiles(gk)) {
-    const img = fxImage(ui, game, `${tile.path}.png`);
-    if (img) drawRpsTile(ctx, img, tile.r);
-  }
+  const tiles = backgroundTiles(gk);
+  const drawTiles = (front: boolean) => {
+    for (const tile of tiles) {
+      if (!!tile.front !== front) continue;
+      const path = tile.belt ? `janken/belt${beltFrame(ui.rpsCarousel.position, tile.belt)}` : tile.path;
+      const img = fxImage(ui, game, `${path}.png`);
+      if (img) drawRpsTile(ctx, img, tile.r);
+    }
+  };
+  drawTiles(false);
 
   const drawFit = (rel: string, r: { left: number; top: number; right: number; bottom: number }) => {
     const img = fxImage(ui, game, rel);
@@ -1421,7 +1453,8 @@ function renderRps(ui: UI): void {
       const slot = HAND_SLOTS[0];
       const x = s * 200 - shift;
       const level = s === picked ? 3 : s === held ? 2 : 1;
-      drawFit(handRel(hand, level), { left: x, top: slot.top, right: x + 200, bottom: slot.bottom });
+      const top = handsTop(gk);
+      drawFit(handRel(hand, level), { left: x, top, right: x + 200, bottom: top + slot.bottom - slot.top });
     }
     // RpsActivity.kt:98-105: EYE_LOOP [1,1,2,3,2] cada 280ms en TODOS los ojos
     // del pick. El ojo iluminado por lightRandomEye (pickHold) NO parpadea.
@@ -1435,8 +1468,8 @@ function renderRps(ui: UI): void {
   };
   const drawPickLabel = () => {
     // Header "Selecciona tu mano" (yugi/joey horneado; kaiba PNG transparente).
-    if (gk === 'kaiba') drawFit('janken/jya_select2s.png', LABEL_SLOT);
-    else drawFit('janken/bg_mid_m2_s.png', LABEL_SLOT);
+    if (gk === 'kaiba') drawFit('janken/jya_select2s.png', labelSlot(gk));
+    else drawFit('janken/bg_mid_m2_s.png', labelSlot(gk));
   };
 
   if (ui.rpsPhase === 'choose') {
@@ -1497,20 +1530,32 @@ function renderRps(ui: UI): void {
       ctx.drawImage(img, SX(r.left), SY(r.top), SX(r.right - r.left), SY(r.bottom - r.top));
       ctx.restore();
     };
+    for (const wall of choiceWalls(gk)) drawFit(`${wall.path}.png`, wall.r);
+    const belt = gk === 'joey' ? fxImage(ui, game, 'janken/belt1.png') : null;
+    if (belt) {
+      for (const x of [200, 550]) for (const y of [50, 350]) {
+        ctx.save();
+        ctx.translate(SX(x + 50), SY(y));
+        ctx.rotate(Math.PI / 2);
+        ctx.drawImage(belt, 0, 0, SY(200), SX(50));
+        ctx.restore();
+      }
+    }
     const t = now - ui.rpsAt;
     if (ui.rpsPhase === 'turn') {
       const travel = PLATE_TRAVEL * (1 - easeOut(clamp01(t / PLATE_MS)));
-      drawPlate('janken/start_first_s1.png', FIRST_CHOICE, -travel, 1);
-      drawPlate('janken/start_second_s1.png', SECOND_CHOICE, travel, 1);
+      drawPlate('janken/start_first_s1.png', choiceRect(gk, true), -travel, 1);
+      drawPlate('janken/start_second_s1.png', choiceRect(gk, false), travel, 1);
     } else {
       const chooseFirst = ui.rpsChoiceFirst;
-      const chosen = chooseFirst ? FIRST_CHOICE : SECOND_CHOICE;
-      const other = chooseFirst ? SECOND_CHOICE : FIRST_CHOICE;
+      const chosen = choiceRect(gk, chooseFirst);
+      const other = choiceRect(gk, !chooseFirst);
       drawPlate(chooseFirst ? 'janken/start_second_s1.png' : 'janken/start_first_s1.png', other, 0, 1 - clamp01(t / PLATE_FADE_MS));
       const settle = easeOut(clamp01((t - PLATE_FADE_MS) / PLATE_MS));
       drawPlate(chooseFirst ? 'janken/start_first_s1.png' : 'janken/start_second_s1.png', chosen, (CHOSEN_CENTRE_Y - chosen.top) * settle, 1);
     }
   }
+  drawTiles(true);
 }
 
 function handIndexToHand(i: number): Hand {
@@ -5227,19 +5272,9 @@ function renderDuel(ui: UI, duel: DuelState): void {
   // T31: secuencia de victoria sobre el overlay de resultado (z >= 30).
   drawFx(ui, duel, 30, Infinity);
 
-  // Transición blinds del janken -> tablero (REA 520ms): franjas horizontales
-  // período 6px que se encogen linealmente. Se dibuja al final, sobre todo.
+  // Barrido de escena del original (0x525bf0) del janken al tablero, sobre todo.
   const blindsMs = performance.now() - ui.blindsAt;
-  if (ui.blindsAt > 0 && blindsMs < 520) {
-    const k = 1 - blindsMs / 520;
-    const period = 6;
-    ctx.fillStyle = '#000';
-    for (let vy = 0; vy < 600; vy += period) {
-      const h = period * k;
-      if (h <= 0) break;
-      ctx.fillRect(0, SY(vy), SURFACE_WIDTH, SY(h));
-    }
-  }
+  if (ui.blindsAt > 0 && blindsMs < SCENE_WIPE_TICKS * 33) drawSceneWipe(ctx, blindsMs);
   // Beat "COMENZAR DUELO" (DuelStartOverlay): oscurece y muestra el lettering
   // con zoom 1.4→1.0 tras el blinds, medido desde el mismo blindsAt.
   if (ui.blindsAt > 0 && blindsMs < 2650) {

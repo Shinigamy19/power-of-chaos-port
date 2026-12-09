@@ -30,6 +30,15 @@ export function wipeRevealed(x: number, y: number, progress: number, width = 800
     : x >= Math.max(0, width - extent - 1);
 }
 
+/** Tramo de la fila `y` que todavía muestra la pantalla vieja: [x, ancho]. */
+export function wipeKeptSpan(y: number, progress: number, width = 800): [number, number] {
+  const row = y & 3;
+  const phase = progress >= SCENE_WIPE_END ? SCENE_WIPE_END : row === 0 || row === 2 ? progress : progress - 128;
+  const extent = Math.min(width, (width * Math.max(0, phase)) >> 7);
+  if (extent <= 0) return [0, width];
+  return row < 2 ? [extent, width - extent] : [0, Math.max(0, width - extent - 1)];
+}
+
 /**
  * Visibilidad del pixel (x, y) para `effect` en `progress` (0..256).
  * Modos del original: 0x1e elipse desde el borde, 0x20 doble radio centrado,

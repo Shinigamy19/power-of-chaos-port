@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  SceneWipe, wipeRevealed, wipeRevealedMode,
+  SceneWipe, wipeRevealed, wipeKeptSpan, wipeRevealedMode,
   SCENE_WIPE_END, SCENE_WIPE_RELEASE,
 } from '../src/scene-wipe';
 
@@ -87,5 +87,18 @@ describe('SceneWipe.revealedAt', () => {
     wipe.advance(0.034); // progress 16 -> p >> 4 = 1
     expect(wipe.revealedAt(0, 1)).toBe(true);
     expect(wipe.revealedAt(0, 2)).toBe(false);
+  });
+});
+
+describe('wipeKeptSpan', () => {
+  it('es el complemento de wipeRevealed en cada fila', () => {
+    for (const progress of [0, 16, 128, 144, 240, 256]) {
+      for (let y = 0; y < 4; y++) {
+        const [x, w] = wipeKeptSpan(y, progress);
+        for (const px of [0, 1, 399, 400, 798, 799]) {
+          expect(px >= x && px < x + w).toBe(!wipeRevealed(px, y, progress));
+        }
+      }
+    }
   });
 });
