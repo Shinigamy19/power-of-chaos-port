@@ -3779,6 +3779,14 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
     private fun pillCell(code: String, ownerRow: Int, lit: Boolean): Bitmap? {
         val key = "$code|$ownerRow|$lit"
         pillCells[key]?.let { return it }
+        if (pack.game == "kaiba") {
+            // Strip of eight cells: 0 is the idle plate, 1 the lit one; blue for the player, red for the rival.
+            val strip = chromeArt.load("duel/phase/ph_${if (ownerRow == 0) "b" else "r"}_$code") ?: return null
+            val cw = strip.width / 8
+            val kaibaCell = ChromeArt.chromaGreen(Bitmap.createBitmap(strip, if (lit) cw else 0, 0, cw, strip.height))
+            pillCells[key] = kaibaCell
+            return kaibaCell
+        }
         val sheet = chromeArt.load("duel/phase/pha_s_$code") ?: return null
         val ch = DuelFrame.pillCellHeight(pack.game).toInt()
         if (sheet.width < 80 || sheet.height < 2 * ch) return null

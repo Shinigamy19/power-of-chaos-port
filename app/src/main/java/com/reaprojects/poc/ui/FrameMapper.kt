@@ -328,15 +328,29 @@ object DuelFrame {
     const val PILL_CELL_HEIGHT = 90f
 
     /** Joey's `phase.txt` puts 40x75 cells at (221, 82 + 75n); the other games use [PILL_TOP]/[PILL_STEP]. */
-    fun pillCellHeight(game: String = ""): Float = if (game == "joey") 75f else PILL_CELL_HEIGHT
+    fun pillCellHeight(game: String = ""): Float = when (game) {
+        "joey" -> 75f
+        "kaiba" -> 65f
+        else -> PILL_CELL_HEIGHT
+    }
 
-    fun pillTop(index: Int, game: String = ""): Float =
-        if (game == "joey") 82f + 75f * index else PILL_TOP + PILL_STEP * index
+    /** Kaiba's `ph_{b,r}_*` strips are 232x65: eight 29x65 cells at (220, 69 + 80n). */
+    fun pillCellWidth(game: String = ""): Float = if (game == "kaiba") 29f else PILL_CELL_WIDTH
+
+    fun pillTop(index: Int, game: String = ""): Float = when (game) {
+        "joey" -> 82f + 75f * index
+        "kaiba" -> 69f + 80f * index
+        else -> PILL_TOP + PILL_STEP * index
+    }
 
     fun phasePillRect(index: Int, game: String = ""): FrameRect {
         val top = pillTop(index, game)
-        val left = if (game == "joey") 221f else PILL_LEFT
-        return FrameRect(left, top, left + PILL_CELL_WIDTH, top + pillCellHeight(game))
+        val left = when (game) {
+            "joey" -> 221f
+            "kaiba" -> 220f
+            else -> PILL_LEFT
+        }
+        return FrameRect(left, top, left + pillCellWidth(game), top + pillCellHeight(game))
     }
 
     fun hitPhasePill(x: Float, y: Float, game: String = ""): Int? {
