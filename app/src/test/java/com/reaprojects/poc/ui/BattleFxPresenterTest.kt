@@ -54,11 +54,24 @@ class BattleFxPresenterTest {
     }
 
     @Test
+    fun `the sword turns in place, then flies, then the impact counter runs to 512`() {
+        fx.onAttack(0, 0, 1, 42)
+        advance(BattleFxPresenter.TICK_MS * 8)
+        val turning = fx.tick()!!
+        assertEquals(128, turning.counter)
+        assertEquals(0f, turning.offset, 0.001f)
+        advance(BattleFxPresenter.TICK_MS * 8)
+        assertEquals(256, fx.tick()!!.counter)
+        advance(BattleFxPresenter.TICK_MS * 15)
+        assertEquals(496, fx.tick()!!.counter)
+    }
+
+    @Test
     fun `the sword flies before the impact and carries no number yet`() {
         fx.onAttack(attackerPlayer = 0, fromZone = 0, toZone = 1, attackerId = 42)
         fx.resolve(damage = 300, victimDestroyed = true, attackerAlive = true)
 
-        advance(BattleFxPresenter.SWORD_MS / 2)
+        advance(BattleFxPresenter.SWORD_MS * 3 / 4)
         val mid = fx.tick()
         assertNotNull("mid-flight frame", mid)
         assertTrue("sword progress grows", mid!!.offset > 0f && mid.offset < 1f)
@@ -67,7 +80,7 @@ class BattleFxPresenterTest {
         assertEquals(-1, mid.explFrame)
         assertTrue("no impact during the flight", !mid.impact)
 
-        advance(BattleFxPresenter.SWORD_MS / 2 + 1)
+        advance(BattleFxPresenter.SWORD_MS / 4 + 1)
         val landing = fx.tick()!!
         assertEquals("the sword has arrived", 1f, landing.offset, 0.001f)
     }
@@ -88,7 +101,7 @@ class BattleFxPresenterTest {
         advance((BattleFxPresenter.EXPL_FRAME_MS * 2).toLong())
         assertEquals(2, fx.tick()!!.explFrame)
 
-        advance((BattleFxPresenter.EXPL_FRAME_MS * 5).toLong())
+        advance(BattleFxPresenter.IMPACT_MS)
         val done = fx.tick()!!
         assertEquals(-1, done.explFrame)
         assertTrue("impact fades after IMPACT_MS", !done.impact)
@@ -126,7 +139,7 @@ class BattleFxPresenterTest {
         advance(BattleFxPresenter.SWORD_MS + 5)
         val f = fx.tick()!!
         assertTrue("the ring plays at the landing spot", f.impact)
-        assertTrue("the sword rests there", f.sword)
+        assertTrue("the flying sword is gone once it lands", !f.sword)
         assertNull(f.number)
         assertEquals(-1, f.explFrame)
         assertEquals(-1, f.toZone)
@@ -195,7 +208,7 @@ class BattleFxPresenterTest {
 
         fx.onAttack(0, 0, 1, 5)
         fx.resolve(100, victimDestroyed = false, attackerAlive = true)
-        advance(BattleFxPresenter.SWORD_MS / 4)
+        advance(BattleFxPresenter.SWORD_MS * 3 / 4)
         val restarted = fx.tick()!!
         assertTrue(restarted.offset > 0f && restarted.offset < 1f)
     }

@@ -1444,6 +1444,7 @@ class DuelActivity : PortActivity(), DuelController.Listener, DuelView.SlotTapLi
             damageDigits = chromeArt.loadColorKey("duel/font/damage00"),
             atkEff = chromeArt.load("duel/effect/atk_eff"),
             atkIcon = chromeArt.loadColorKey("duel/effect/atk_icon"),
+            atkIcon2 = chromeArt.loadColorKey("duel/effect/atk_icon2"),
             expl = (1..7).map { chromeArt.load("duel/effect/expl$it") }
                 .filterNotNull()
                 .takeIf { frames -> frames.size == 7 },

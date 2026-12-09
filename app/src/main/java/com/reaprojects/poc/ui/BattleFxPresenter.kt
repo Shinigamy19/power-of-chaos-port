@@ -1,5 +1,8 @@
 package com.reaprojects.poc.ui
 
+import kotlin.math.PI
+import kotlin.math.cos
+
 /**
  * T32 (S13.1): battle motion of the original, pure Kotlin (JVM-tested
  * by [BattleFxPresenterTest]).
@@ -50,6 +53,8 @@ class BattleFxPresenter(
         val explFrame: Int,
         /** 0..1 progress of the number's tumble-in (1 = settled). */
         val numberIn: Float = 1f,
+        /** The original's attack counter, +16 per tick: 0..128 turn, 128..256 flight, 256..512 impact. */
+        val counter: Int = 0,
     )
 
     private var startAt = 0L
@@ -134,13 +139,11 @@ class BattleFxPresenter(
             active = false
             return null
         }
-        // The attacker never moves: its `atk_icon` sword flies to the target.
-        val offset = when {
-            !slide -> 0f
-            elapsed < SWORD_MS -> easeOut(elapsed.toFloat() / SWORD_MS)
-            else -> 1f
-        }
-        val sword = slide && elapsed < SWORD_MS + IMPACT_MS
+        // The attacker never moves: its `atk_icon` sword turns, then flies to the target.
+        // An inferred (AI) attack starts straight at the impact.
+        val counter = (((if (slide) elapsed else elapsed + SWORD_MS) / TICK_MS) * 16).toInt()
+        val offset = if (!slide) 0f else flight(counter)
+        val sword = slide && elapsed < SWORD_MS
         val impactPhase = elapsed >= impactStartMs() && elapsed < impactStartMs() + IMPACT_MS
         val expl = if (victimDestroyed && elapsed >= impactStartMs()) {
             val frame = ((elapsed - impactStartMs()) / EXPL_FRAME_MS).toInt()
@@ -173,6 +176,7 @@ class BattleFxPresenter(
             number = number,
             numberIn = (intoNumber.toFloat() / TUMBLE_MS).coerceIn(0f, 1f),
             explFrame = expl,
+            counter = counter,
         )
     }
 
@@ -191,6 +195,8 @@ class BattleFxPresenter(
         if (victimDestroyed) {
             for (i in 1..EXPL_FRAMES) boundaries.add(impactStartMs() + EXPL_FRAME_MS * i)
         }
+        // The sword and the impact advance every native tick.
+        if (elapsed < impactStartMs() + IMPACT_MS) boundaries.add((elapsed / TICK_MS + 1) * TICK_MS)
         // The number counts down in LpRoll steps once its hold is over.
         if (resolved && damage > 0) {
             // The tumble-in redraws every frame while it lasts.
@@ -204,26 +210,26 @@ class BattleFxPresenter(
         return boundaries.filter { it > elapsed }.minOfOrNull { it - elapsed }
     }
 
-    private fun easeOut(t: Float): Float {
-        val x = t.coerceIn(0f, 1f)
-        return 1f - (1f - x) * (1f - x)
+    /** 0 while turning, then the cosine ease of the original up to 1 at counter 256. */
+    private fun flight(counter: Int): Float = when {
+        counter <= 128 -> 0f
+        counter >= 256 -> 1f
+        else -> (1.0 - cos((counter - 128) * 2 * PI / 512)).toFloat()
     }
 
     companion object {
-        /**
-         * The `atk_icon` sword flies from the attacker to the target (the
-         * card itself stays put; footage `2026-11-12_06-04-17.mp4` at 10 fps:
-         * ~0.45 s of flight, then the `atk_eff` ring).
-         */
-        const val SWORD_MS = 450L
+        /** The original runs the attack at 30 fps. */
+        const val TICK_MS = 33L
+        /** Turn plus flight of the `atk_icon` sword: 16 ticks. */
+        const val SWORD_MS = 16 * TICK_MS
         /** The number tumbles in (drops from above, turning upright) for this long. */
         const val TUMBLE_MS = 400L
         /** REA 0x40ccf0 + animations.md:108: the number lands +1.4s after
          * the sword against a monster, +0.8s on a direct attack. */
         const val NUMBER_DELAY_MS = 1400L
         const val DIRECT_NUMBER_DELAY_MS = 800L
-        /** `atk_eff` impact sprite visible window. */
-        const val IMPACT_MS = 300L
+        /** `atk_eff` grows and fades with `atk_icon2` for 16 more ticks. */
+        const val IMPACT_MS = 16 * TICK_MS
         /** One explosion frame (`expl1..7`). */
         const val EXPL_FRAME_MS = 60L
         const val EXPL_FRAMES = 7

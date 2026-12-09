@@ -366,6 +366,8 @@ class DuelView(
         val atkEff: Bitmap? = null,
         /** The sword that flies from the attacker (`effect/atk_icon`, 35x71, green matte). */
         val atkIcon: Bitmap? = null,
+        /** The blade left on the target while the impact fades (`effect/atk_icon2`). */
+        val atkIcon2: Bitmap? = null,
         /** T32: the shipped 7-frame explosion (`effect/expl1..7`). */
         val expl: List<Bitmap>? = null,
         /**
@@ -662,28 +664,30 @@ class DuelView(
         val vcx = if (f.toZone >= 0) (victimSlot.left + victimSlot.right) / 2f else DIRECT_TARGET_X
         val vcy = if (f.toZone >= 0) (victimSlot.top + victimSlot.bottom) / 2f
         else if (f.victimPlayer == 1) DIRECT_TARGET_Y else 600f - DIRECT_TARGET_Y
-        if (f.slide && f.sword) {
-            val from = DuelFrame.zoneRect(f.attackerPlayer, f.fromZone, monsterRow = true)
-            val fromCx = (from.left + from.right) / 2f
-            val fromCy = (from.top + from.bottom) / 2f
-            val cx = fromCx + (vcx - fromCx) * f.offset
-            val cy = fromCy + (vcy - fromCy) * f.offset
-            // The blade points along the flight (the sprite is drawn blade-up).
-            val angle = Math.toDegrees(Math.atan2((vcy - fromCy).toDouble(), (vcx - fromCx).toDouble())).toFloat() + 90f
-            sheetArt?.atkIcon?.let { bmp ->
-                withAspect(canvas, cx, cy) {
-                    rotate(angle)
-                    drawBitmap(
-                        bmp, null,
-                        RectF(-bmp.width / 2f, -bmp.height / 2f, bmp.width / 2f, bmp.height / 2f),
-                        glyphPaint,
-                    )
-                }
-            }
-        }
         val art = sheetArt
+        val from = DuelFrame.zoneRect(f.attackerPlayer, f.fromZone, monsterRow = true)
+        val fromCx = (from.left + from.right) / 2f
+        val fromCy = (from.top + from.bottom) / 2f
+        // The sprite is drawn blade-up, so 0 degrees points up.
+        val aim = Math.toDegrees(Math.atan2((vcx - fromCx).toDouble(), (fromCy - vcy).toDouble())).toFloat()
+        if (f.sword) {
+            // Turns in place from the attacker's facing toward the target, then flies.
+            val facing = if (f.victimPlayer == 0) 180f else 0f
+            val turn = ((aim - facing + 540f) % 360f) - 180f
+            val angle = if (f.counter <= 128) facing + turn * f.counter / 128f else aim
+            art?.atkIcon?.let { drawTurned(canvas, it, fromCx + (vcx - fromCx) * f.offset, fromCy + (vcy - fromCy) * f.offset, angle) }
+        }
         if (f.impact) {
-            art?.atkEff?.let { bmp -> drawCentre(canvas, bmp, vcx, vcy) }
+            val alpha = ((512 - f.counter) * 2).coerceIn(0, 255)
+            glyphPaint.alpha = alpha
+            art?.atkEff?.let { bmp ->
+                val half = 40f * (f.counter - 256).coerceAtLeast(0) / 128f
+                withAspect(canvas, vcx, vcy) { drawBitmap(bmp, null, RectF(-half, -half, half, half), glyphPaint) }
+            }
+            // An inferred attack has no origin zone, so its blade points at the defender's side.
+            val angle = if (f.slide) aim else if (f.victimPlayer == 0) 180f else 0f
+            art?.atkIcon2?.let { drawTurned(canvas, it, vcx, vcy, angle) }
+            glyphPaint.alpha = 255
         }
         if (f.explFrame >= 0) {
             art?.expl?.getOrNull(f.explFrame)?.let { bmp -> drawCentre(canvas, bmp, vcx, vcy) }
@@ -729,6 +733,13 @@ class DuelView(
             }
         }
         spritePaint.alpha = 255
+    }
+
+    private fun drawTurned(canvas: Canvas, bmp: Bitmap, cx: Float, cy: Float, degrees: Float) {
+        withAspect(canvas, cx, cy) {
+            rotate(degrees)
+            drawBitmap(bmp, null, RectF(-bmp.width / 2f, -bmp.height / 2f, bmp.width / 2f, bmp.height / 2f), glyphPaint)
+        }
     }
 
     private fun drawCentre(canvas: Canvas, bmp: Bitmap, cx: Float, cy: Float) {
