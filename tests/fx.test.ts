@@ -82,8 +82,8 @@ describe('T31 — FxSystem: contrato y cobertura de los 18 FX', () => {
   });
 
   it('constantes portadas de los presenters', () => {
-    expect(FX.BATTLE_EXPL_FRAMES).toBe(7);
-    expect(FX.BATTLE_EXPL_FRAME_MS).toBe(60);
+    expect(FX.BATTLE_EXPL_FRAMES).toBe(26);
+    expect(FX.BATTLE_EXPL_FRAME_MS).toBe(33);
     expect(FX.CUTIN_MIN_BUST_INTERVAL_MS).toBe(1200);
     expect(FX.PHASE_BANNER_MS).toBe(1500);
     expect(FX.CARD_FLIP_FRAMES).toBe(8);
@@ -190,12 +190,12 @@ describe('T31 — políticas de cola', () => {
 });
 
 describe('T31 — cadencia de timelines', () => {
-  it('Destroy: 7 frames × 60 ms y expira a los 420 ms', () => {
+  it('Destroy: 26 ticks de explosión (0x439930) y expira', () => {
     const fx = new FxSystem();
     fx.enqueue({ kind: 'Destroy', side: 0, zone: 0, cardId: 9 });
-    expect(fx.advance(359).some((o) => o.asset?.includes('expl6.png'))).toBe(true);
-    expect(fx.advance(1).some((o) => o.asset?.includes('expl7.png'))).toBe(true);
-    expect(fx.advance(60)).toEqual([]);
+    expect(fx.advance(0).some((o) => o.asset?.includes('expl1.png'))).toBe(true);
+    expect(fx.advance(23 * 33).some((o) => o.asset?.includes('expl7.png'))).toBe(true);
+    expect(fx.advance(3 * 33)).toEqual([]);
     expect(fx.active).toBe(false);
   });
 
@@ -205,9 +205,9 @@ describe('T31 — cadencia de timelines', () => {
     expect(fx.advance(0).some((o) => o.asset?.includes('atk_icon'))).toBe(true);
     // El impacto (atk_eff) arranca en el tick 16 (contador 256), como el original.
     expect(fx.advance(530).some((o) => o.asset?.includes('atk_eff'))).toBe(true);
-    expect(fx.advance(400).some((o) => o.asset?.includes('expl4'))).toBe(true);
-    // REA: el número aparece +1.4s tras la espada (t=450+1400=1850).
-    expect(fx.advance(950).some((o) => o.text === '-800')).toBe(true);
+    expect(fx.advance(400).some((o) => o.asset?.includes('expl1'))).toBe(true);
+    // REA: el número aparece +1.4s tras la espada (t=528+1400=1928).
+    expect(fx.advance(1000).some((o) => o.text === '-800')).toBe(true);
   });
 
   it('Battle directo: giro en la zona propia, vuelo cosenoidal y número arriba', () => {
@@ -222,8 +222,8 @@ describe('T31 — cadencia de timelines', () => {
     if (sword.anchor.kind === 'point') expect(sword.anchor.y).toBeLessThan(355); // sube desde la fila propia
     const impact = fx.advance(150).find((o) => o.asset?.includes('atk_eff'))!;
     expect(impact.anchor).toMatchObject({ kind: 'point', x: 512, y: 62 });
-    // Directo: número +0.8s tras la espada (t=450+800=1250).
-    const number = fx.advance(600).find((o) => o.text === '-700')!;
+    // Directo: número +0.8s tras la espada (t=528+800=1328).
+    const number = fx.advance(700).find((o) => o.text === '-700')!;
     expect(number.anchor).toMatchObject({ kind: 'point', x: 528, y: 135 });
   });
 
@@ -244,8 +244,8 @@ describe('T31 — cadencia de timelines', () => {
     fx.enqueue({ kind: 'Battle', side: 0, zone: 2, toZone: 3, amount: 800, cardId: 1 });
     // animations.md: la cifra aparece +1.4s y sigue mientras el contador
     // baja; desaparece ~+4.7s tras la espada, no a los 2.5s.
-    expect(fx.advance(1900).some((o) => o.text === '-800')).toBe(true);
-    expect(fx.advance(1100).some((o) => o.text === '-800')).toBe(true); // t=3000
+    expect(fx.advance(1950).some((o) => o.text === '-800')).toBe(true);
+    expect(fx.advance(1050).some((o) => o.text === '-800')).toBe(true); // t=3000
   });
 
   it('battle FX duration matches the exe: 64 ticks vs monster, 32 direct', () => {
@@ -261,7 +261,7 @@ describe('T31 — cadencia de timelines', () => {
 
     const direct = new FxSystem();
     direct.enqueue({ kind: 'Battle', side: 0, zone: 2, amount: 800, cardId: 1 });
-    // La ACCIÓN directa termina a 450 + 32*33 = 1506ms: a partir de ahí
+    // La ACCIÓN directa termina a 528 + 32*33 = 1584ms: a partir de ahí
     // sólo queda la cifra acompañando al contador de LP.
     const late = direct.advance(1600);
     expect(late.some((o) => o.asset?.includes('atk_icon'))).toBe(false);

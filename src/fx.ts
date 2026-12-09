@@ -14,6 +14,7 @@ import {
   SET_FLASH_ART_W, SET_FLASH_ART_H, SET_ALIVE_MAX, SET_RADIUS_MIN,
   SET_STAR_W, SET_STAR_H,
 } from './set-fx.js';
+import { explosionLayers, EXPLOSION_TICKS } from './explosion-fx.js';
 import { diceFrame, dieSheet, DICE_TICKS, DICE_TICK_MS } from './dice-fx.js';
 import { vijaFrame, VIJA_TICKS, VIJA_TICK_MS } from './vija-fx.js';
 // Sonido: sin audio system en web ⇒ visual-only (documentado).
@@ -95,7 +96,7 @@ export const FX = {
   SHUFFLE_TICKS: 40,
   SPECIAL_SUMMON_FRAMES: 24,
   SUMMON_FRAMES: 33,
-  BATTLE_SWORD_MS: 450,
+  BATTLE_SWORD_MS: 528, // turn plus flight: counter 256 at +16 per tick
   BATTLE_TUMBLE_MS: 400,
   // animations.md:463 — REA 0x40ccf0: 64 ticks vs monstruo, 32 directo (33ms).
   BATTLE_RESULT_TICKS_MONSTER: 64,
@@ -105,8 +106,8 @@ export const FX = {
   BATTLE_NUMBER_DELAY_MONSTER_MS: 1400,
   BATTLE_NUMBER_DELAY_DIRECT_MS: 800,
   BATTLE_IMPACT_MS: 300,
-  BATTLE_EXPL_FRAME_MS: 60,
-  BATTLE_EXPL_FRAMES: 7,
+  BATTLE_EXPL_FRAME_MS: 33,
+  BATTLE_EXPL_FRAMES: EXPLOSION_TICKS,
   CARD_FLIP_FPS: 30,
   CARD_FLIP_FRAMES: 8,
   CARD_FLIP_DURATION_MS: 267,
@@ -277,6 +278,16 @@ function mk(op: FxDraw['op'], ev: FxEvent, anchor: FxAnchor, over: Partial<FxDra
 /** Tabla de coseno del original (5325a0): int(cos(i*pi/256) * 65536), truncada por 585f5c. */
 const COS_FX: readonly number[] = Array.from({ length: 512 }, (_, i) => Math.trunc(Math.cos((i * Math.PI) / 256) * 65536));
 const cosFx = (angle: number): number => COS_FX[angle & 511];
+
+/** Native sizes of expl1..7, the same in the three games. */
+const EXPL_SIZES = [164, 90, 114, 140, 160, 162, 196];
+
+function explosionOps(ev: FxEvent, anchor: FxAnchor, ms: number, z: number): FxDraw[] {
+  return explosionLayers(Math.floor(ms / FX.BATTLE_EXPL_FRAME_MS)).map((l) => mk('sprite', ev, anchor, {
+    asset: `effect/expl${l.frame + 1}.png`, w: EXPL_SIZES[l.frame] * l.scale, h: EXPL_SIZES[l.frame] * l.scale,
+    rotation: l.angle, alpha: l.alpha, z,
+  }));
+}
 
 function heightAt(frames: number): number {
   const t = Math.max(0, Math.min(FX.CARD_FLIP_FRAMES, frames));
@@ -553,12 +564,7 @@ function emit(tl: Timeline, age: number): FxDraw[] {
         }));
       }
       if (ev.destroyed && p >= explStart) {
-        const f = Math.floor((p - explStart) / FX.BATTLE_EXPL_FRAME_MS);
-        if (f >= 0 && f < FX.BATTLE_EXPL_FRAMES) {
-          ops.push(mk('sprite', ev, targetAnchor, {
-            asset: `effect/expl${f + 1}.png`, w: 164, h: 164, alpha: 1, z: 13,
-          }));
-        }
+        ops.push(...explosionOps(ev, targetAnchor, p - explStart, 13));
       }
       if (ops.length === 0 && p < impactStart) {
         ops.push(mk('sprite', ev, a, { asset: 'effect/atk_icon.png', w: 42, h: 85.2, alpha: 0.6, z: 12 }));
@@ -566,8 +572,7 @@ function emit(tl: Timeline, age: number): FxDraw[] {
       return ops;
     }
     case 'Destroy': {
-      const f = Math.min(FX.BATTLE_EXPL_FRAMES - 1, Math.floor(p / FX.BATTLE_EXPL_FRAME_MS));
-      return [mk('sprite', ev, a, { asset: `effect/expl${f + 1}.png`, w: 164, h: 164, alpha: 1, z: 12 })];
+      return explosionOps(ev, a, p, 12);
     }
     case 'Flip': {
       // Audio-only: el volteo visual ya lo dibuja `CardFlip`, que replica el
