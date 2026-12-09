@@ -10,6 +10,9 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.reaprojects.poc.audio.AudioDirector
+import com.reaprojects.poc.audio.SoundBank
+import com.reaprojects.poc.data.CollectionStore
 import com.reaprojects.poc.data.PackMissingException
 import com.reaprojects.poc.data.PackRepository
 import com.reaprojects.poc.engine.NativeEngine
@@ -27,6 +30,8 @@ class GameSelectActivity : PortActivity() {
     private lateinit var repo: PackRepository
     private val presenter = GameSelectPresenter()
     private var selected: String? = null
+    private var music: AudioDirector? = null
+    private var musicGame: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,6 +49,45 @@ class GameSelectActivity : PortActivity() {
     override fun onResume() {
         super.onResume()
         if (::repo.isInitialized) render()
+    }
+
+    override fun onPause() {
+        stopMusic()
+        super.onPause()
+    }
+
+    private fun playMusic(game: String, muted: Boolean) {
+        if (musicGame != game) {
+            stopMusic()
+            music = AudioDirector(SoundBank(File(repo.packDir(game), "audio/$game"), game))
+            musicGame = game
+        }
+        music?.setMuted(muted)
+        music?.onTitle()
+    }
+
+    private fun stopMusic() {
+        music?.release()
+        music = null
+        musicGame = null
+    }
+
+    /** Where each pack goes, its card pool and which won cards it can use. */
+    private fun showInfo(strings: SelectStrings) {
+        val collection = CollectionStore(NativeEngine, File(filesDir, "collection.bin"))
+        collection.load()
+        val lines = mutableListOf("${strings.collection}: ${collection.count()} ${strings.cards}")
+        collection.close()
+        presenter.columns.forEachIndexed { index, entry ->
+            val pool = runCatching { repo.load(entry.game).catalog.size }.getOrNull()
+            val status = pool?.let { "$it ${strings.cards}" } ?: strings.packMissing.substringBeforeLast(' ')
+            lines += "\n${entry.label} — $status\n${strings.sharing[index]}\n" +
+                "${strings.filesGoIn} ${repo.packDir(entry.game).absolutePath}"
+        }
+        AlertDialog.Builder(this)
+            .setMessage(lines.joinToString("\n"))
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
     }
 
     private val audioPrefs get() = getSharedPreferences(DuelActivity.PREFS_AUDIO, MODE_PRIVATE)
@@ -112,7 +156,9 @@ class GameSelectActivity : PortActivity() {
 
         val muted = audioPrefs.getBoolean(DuelActivity.KEY_MUTED, false)
         val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        playMusic(game, muted)
         listOf(
+            button("Info") { showInfo(strings) },
             button(strings.options) { OptionsActivity.start(this, game) },
             button(if (muted) strings.soundOff else strings.soundOn) {
                 audioPrefs.edit().putBoolean(DuelActivity.KEY_MUTED, !muted).apply()

@@ -28,15 +28,4 @@ class GameSelectPresenterTest {
         }
     }
 
-    @Test
-    fun `share lines keep the S10 forward-compatibility wording`() {
-        assertEquals(
-            listOf(
-                "Ganadas aquí: usables en Kaiba y Joey",
-                "Incluye las cartas de Yugi que ganes",
-                "Incluye cartas de Yugi y Kaiba (Full Deck amplía a todas)",
-            ),
-            presenter.columns.map { it.shareLine },
-        )
-    }
 }

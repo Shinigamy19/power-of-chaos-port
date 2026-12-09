@@ -82,6 +82,11 @@ class AudioDirector(private val bank: SoundBank) {
         startBgm(bank.bgmTrack())
     }
 
+    /** Game select and title screens: their music loops, with no start chime. */
+    fun onTitle() {
+        startBgm(bank.titleTrack())
+    }
+
     /** Duel end: stop the music; the win/lose jingle plays through its own player. */
     fun onDuelEnd() {
         stopBgm()

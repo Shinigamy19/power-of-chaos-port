@@ -12,6 +12,11 @@ class SelectStringsTest {
     }
 
     @Test
+    fun `every language explains the sharing of the three games`() {
+        SelectStrings.ALL.forEach { assertEquals(Games.ALL.size, it.sharing.size) }
+    }
+
+    @Test
     fun `unknown codes fall back to Spanish`() {
         assertEquals("es", SelectStrings.of("xx").code)
         assertEquals("de", SelectStrings.of("de").code)

@@ -1,6 +1,10 @@
 package com.reaprojects.poc.ui
 
 
+import com.reaprojects.poc.engine.NativeEngine
+import com.reaprojects.poc.data.PackRepository
+import com.reaprojects.poc.audio.SoundBank
+import com.reaprojects.poc.audio.AudioDirector
 import java.io.File
 import android.app.Activity
 import android.app.AlertDialog
@@ -145,6 +149,22 @@ class TitleActivity : PortActivity() {
     }
 
     // ----------------------------------------------------------- layout
+
+    private var music: AudioDirector? = null
+
+    override fun onResume() {
+        super.onResume()
+        val director = AudioDirector(SoundBank(File(PackRepository(listOfNotNull(getExternalFilesDir(null), filesDir), NativeEngine).packDir(game), "audio/$game"), game))
+        director.setMuted(getSharedPreferences(DuelActivity.PREFS_AUDIO, MODE_PRIVATE).getBoolean(DuelActivity.KEY_MUTED, false))
+        director.onTitle()
+        music = director
+    }
+
+    override fun onPause() {
+        music?.release()
+        music = null
+        super.onPause()
+    }
 
     private fun buildUi() {
         val root = FrameLayout(this)

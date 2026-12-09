@@ -91,6 +91,8 @@ class SoundBank(
     /** The reward ("card obtained") jingle, or null. */
     fun rewardCue(): File? = resolve(Mapping.rewardJingle(game))
 
+    fun titleTrack(): File? = resolve(Mapping.titleTrack(game))
+
     /** A random duel BGM track that exists in this bundle, or null. */
     fun bgmTrack(): File? {
         val tracks = Mapping.bgmTracks(game).mapNotNull { resolve(it) }
@@ -166,6 +168,13 @@ class SoundBank(
 
         fun rewardJingle(game: String): String =
             if (game == "yugi") "stream/j_get.wav" else "stream/m_get.wav"
+
+        /** Music of the game select and title screens. */
+        fun titleTrack(game: String): String = when (game) {
+            "kaiba" -> "stream/m_title.wav"
+            "joey" -> "stream/m_menu.wav"
+            else -> "stream/menu.wav"
+        }
 
         fun bgmTracks(game: String): List<String> = when (game) {
             "yugi" -> listOf("stream/stage1.wav", "stream/stage2.wav")
