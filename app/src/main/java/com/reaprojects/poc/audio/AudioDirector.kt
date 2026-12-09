@@ -11,8 +11,8 @@ import java.io.File
  * BGM/jingles). Receives [PocEvent] batches on the MAIN thread — the same
  * thread the controller delivers states on — and applies:
  *
- * - a rate limit of at most [MAX_SFX_PER_SECOND] short SFX per second
- *   ([SfxRateLimiter], injected clock for testability of the policy),
+ * - the original's mixer: per-file volume ([nativeGain]), [SFX_CHANNELS] voices
+ *   and one queued speaker for Kaiba's lines,
  * - BGM that starts at duel begin and is only restarted when the chosen
  *   track changes,
  * - a master mute ([muted]) that silences SFX and pauses the music,
@@ -21,12 +21,9 @@ import java.io.File
  *
  * This class is deliberately NOT JVM-tested (it is pure Android glue);
  * every policy it applies (mapping, rate window, event derivation) lives
- * in the JVM-tested SoundBank/SfxRateLimiter/StateDiffDetector.
+ * in the JVM-tested SoundBank/NativeMix/StateDiffDetector.
  */
-class AudioDirector(
-    private val bank: SoundBank,
-    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
-) {
+class AudioDirector(private val bank: SoundBank) {
 
     /** Master mute: silences SFX and pauses/resumes the music. */
     var muted: Boolean = false
@@ -35,7 +32,8 @@ class AudioDirector(
     private var pool: SoundPool? = null
     private val soundIds = HashMap<String, Int>()          // path -> sample id
     private val pendingPlays = HashMap<Int, PlayRequest>() // sample id -> play when loaded
-    private val limiter = SfxRateLimiter(MAX_SFX_PER_SECOND, 1_000L, clock)
+    private val speechQueue = ArrayDeque<File>()
+    private var speech: MediaPlayer? = null
 
     private var bgm: MediaPlayer? = null
     private var bgmTrack: File? = null
@@ -55,12 +53,12 @@ class AudioDirector(
             when (event) {
                 is PocEvent.DuelWon -> playJingle(bank.cueFor(event))
                 is PocEvent.Damage -> {
-                    playSfx(bank.cueFor(event), SoundBank.Mapping.volumeFor(event))
-                    if (event.direct) playSfx(bank.directAttackCue(), 1.0f)
+                    playSfx(bank.cueFor(event))
+                    if (event.direct) playSfx(bank.directAttackCue())
                 }
                 is PocEvent.SpecialSummoned ->
-                    if (fusionInFlight) playCue("internal/fusion2.wav") else playSfx(bank.cueFor(event), 1.0f)
-                else -> playSfx(bank.cueFor(event), SoundBank.Mapping.volumeFor(event))
+                    if (fusionInFlight) playCue("internal/fusion2.wav") else playSfx(bank.cueFor(event))
+                else -> playSfx(bank.cueFor(event))
             }
         }
     }
@@ -68,19 +66,19 @@ class AudioDirector(
     /** True while a fusion is being summoned: its summon sounds fusion2, not reborn. */
     var fusionInFlight: Boolean = false
 
-    /** A bundle cue by relative path (`internal/ikenie.wav`), at full volume. */
+    /** A bundle cue by relative path (`internal/ikenie.wav`). */
     fun playCue(relative: String) {
-        playSfx(bank.cue(relative), 1.0f)
+        playSfx(bank.cue(relative))
     }
 
-    /** One Exodia scene clip (`a`..`e`), at full volume. */
+    /** One Exodia scene clip (`a`..`e`). */
     fun playExodiaCue(letter: Char) {
-        playSfx(bank.exodiaCue(letter), 1.0f)
+        playSfx(bank.exodiaCue(letter))
     }
 
     /** Duel begin: start chime, then the BGM. */
     fun onDuelBegin() {
-        playSfx(bank.startCue(), 1.0f)
+        playSfx(bank.startCue())
         startBgm(bank.bgmTrack())
     }
 
@@ -97,6 +95,7 @@ class AudioDirector(
     fun setMuted(value: Boolean) {
         if (muted == value) return
         muted = value
+        if (value) stopSpeech()
         val player = bgm ?: return
         if (value) {
             if (player.isPlaying) player.pause()
@@ -112,6 +111,7 @@ class AudioDirector(
         pool = null
         soundIds.clear()
         stopBgm()
+        stopSpeech()
         jingle?.runCatching { release() }
         jingle = null
     }
@@ -127,7 +127,8 @@ class AudioDirector(
         try {
             player.setDataSource(track.absolutePath)
             player.isLooping = true
-            player.setVolume(BGM_VOLUME, BGM_VOLUME)
+            val gain = bank.gain(track)
+            player.setVolume(gain, gain)
             player.setOnErrorListener { mp, _, _ -> mp.release(); true }
             player.prepare()
             if (!muted) player.start()
@@ -155,6 +156,7 @@ class AudioDirector(
         try {
             player.setDataSource(file.absolutePath)
             player.setOnCompletionListener { mp -> mp.release() }
+            player.setVolume(bank.gain(file), bank.gain(file))
             player.prepare()
             player.start()
             jingle = player
@@ -165,9 +167,15 @@ class AudioDirector(
 
     // --------------------------------------------------------------- sfx
 
-    private fun playSfx(file: File?, volume: Float) {
+    private fun playSfx(file: File?) {
         if (file == null || muted) return
-        if (!limiter.tryAcquire()) return
+        if (bank.isSpeech(file)) {
+            speechQueue.addLast(file)
+            if (speech == null) nextLine()
+            return
+        }
+        // shortcut: SoundPool steals the oldest voice when all are busy, the original drops the new one.
+        val volume = bank.gain(file)
         val pool = pool ?: newPool()
         val path = file.absolutePath
         val id = soundIds[path]
@@ -181,9 +189,33 @@ class AudioDirector(
         }
     }
 
+    private fun nextLine() {
+        speech?.runCatching { release() }
+        speech = null
+        val file = speechQueue.removeFirstOrNull() ?: return
+        val player = MediaPlayer()
+        try {
+            player.setDataSource(file.absolutePath)
+            player.setOnCompletionListener { nextLine() }
+            player.setVolume(bank.gain(file), bank.gain(file))
+            player.prepare()
+            player.start()
+            speech = player
+        } catch (e: Exception) {
+            player.release()
+            nextLine()
+        }
+    }
+
+    private fun stopSpeech() {
+        speechQueue.clear()
+        speech?.runCatching { release() }
+        speech = null
+    }
+
     private fun newPool(): SoundPool {
         val built = SoundPool.Builder()
-            .setMaxStreams(MAX_CONCURRENT_STREAMS)
+            .setMaxStreams(SFX_CHANNELS)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_GAME)
@@ -198,15 +230,5 @@ class AudioDirector(
         }
         pool = built
         return built
-    }
-
-    companion object {
-        /** Parent rule: at most 4 short SFX per second. */
-        const val MAX_SFX_PER_SECOND = 4
-
-        /** Cap on simultaneous SoundPool voices. */
-        const val MAX_CONCURRENT_STREAMS = 4
-
-        private const val BGM_VOLUME = 0.6f
     }
 }

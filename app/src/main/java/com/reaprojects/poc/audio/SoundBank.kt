@@ -82,6 +82,12 @@ class SoundBank(
     /** One of the five Exodia scene clips (`exodia_a..e`), or null. */
     fun exodiaCue(letter: Char): File? = resolve("internal/exodia_$letter.wav")
 
+    /** The original's volume for [file] in this game. */
+    fun gain(file: File): Float = nativeGain(game, file.name)
+
+    /** True when [file] is a line of the queued speaker. */
+    fun isSpeech(file: File): Boolean = isQueuedSpeech(game, file.name)
+
     /** The reward ("card obtained") jingle, or null. */
     fun rewardCue(): File? = resolve(Mapping.rewardJingle(game))
 
@@ -120,18 +126,11 @@ class SoundBank(
          * effect player sounds `reborn`/`fusion` for such a summon and NOT the
          * normal `card_normal_brake` (Yugi_Pc.exe 0x43e817; the brake is a
          * position-change sound - duel-effects-re.md L232-235). Playing both
-         * masks the reborn cue and burns a permit of the 4/s [SfxRateLimiter],
-         * which can starve it entirely. Suppress the summon brake for effect
+         * masks the reborn cue and takes one of the [SFX_CHANNELS]. Suppress the summon brake for effect
          * summons so [PocEvent.SpecialSummoned] is the sole cue.
          */
         fun isSilent(event: PocEvent): Boolean =
             event is PocEvent.MonsterSummoned && event.special
-
-        /** Relative volume: the player's own summons are louder than the AI's. */
-        fun volumeFor(event: PocEvent): Float = when (event) {
-            is PocEvent.MonsterSummoned -> if (event.side == 0) 1.0f else 0.5f
-            else -> 1.0f
-        }
 
         fun fileFor(event: PocEvent, game: String): Entry? = when (event) {
             is PocEvent.TurnChanged -> Entry("internal/turn_change.wav")

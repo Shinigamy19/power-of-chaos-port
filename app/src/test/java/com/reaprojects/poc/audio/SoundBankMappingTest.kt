@@ -94,19 +94,6 @@ class SoundBankMappingTest {
     }
 
     @Test
-    fun `player side summon is louder than the opponent summon`() {
-        val mine = SoundBank.Mapping.volumeFor(PocEvent.MonsterSummoned(0, 7))
-        val theirs = SoundBank.Mapping.volumeFor(PocEvent.MonsterSummoned(1, 7))
-        assertTrue("player summon ($mine) must be louder than opponent summon ($theirs)", mine > theirs)
-    }
-
-    @Test
-    fun `non-summon events play at full volume`() {
-        assertEquals(1.0f, SoundBank.Mapping.volumeFor(PocEvent.Damage(0, 500, direct = false)), 0.001f)
-        assertEquals(1.0f, SoundBank.Mapping.volumeFor(PocEvent.WindowOpen(0, "summon")), 0.001f)
-    }
-
-    @Test
     fun `an effect summon's MonsterSummoned is silent so reborn is the sole cue (bug 3)`() {
         // RE (Yugi_Pc.exe 0x43e817, duel-effects-re.md L232-235): the original's
         // effect player sounds `reborn` for a summon by effect, NOT the normal
@@ -169,29 +156,6 @@ class SoundBankMappingTest {
         // Exact yugi names pinned (evidence: assets-built/yugi/audio listing).
         assertEquals("stream/j_win.wav", SoundBank.Mapping.fileFor(PocEvent.DuelWon(0), "yugi")!!.file)
         assertEquals("stream/j_lose.wav", SoundBank.Mapping.fileFor(PocEvent.DuelWon(1), "yugi")!!.file)
-    }
-
-    // --------------------------------------------------------- rate limit
-
-    @Test
-    fun `rate limit allows at most four sfx per second`() {
-        val limiter = SfxRateLimiter(maxPerWindow = 4, windowMillis = 1_000L, clock = { 0L })
-        assertTrue(limiter.tryAcquire())
-        assertTrue(limiter.tryAcquire())
-        assertTrue(limiter.tryAcquire())
-        assertTrue(limiter.tryAcquire())
-        assertFalse("5th SFX in the same millisecond must be dropped", limiter.tryAcquire())
-    }
-
-    @Test
-    fun `rate limit window slides with the injected clock`() {
-        var now = 1_000L
-        val limiter = SfxRateLimiter(maxPerWindow = 2, windowMillis = 1_000L, clock = { now })
-        assertTrue(limiter.tryAcquire())
-        assertTrue(limiter.tryAcquire())
-        assertFalse(limiter.tryAcquire())
-        now += 1_001L
-        assertTrue("after the window slides the budget refills", limiter.tryAcquire())
     }
 
     // ------------------------------------------- OPTIONAL bundle checks
