@@ -1,176 +1,176 @@
 package com.reaprojects.poc.ui
 
-import android.app.Activity
 import android.app.AlertDialog
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
-import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.reaprojects.poc.data.CollectionStore
 import com.reaprojects.poc.data.PackMissingException
 import com.reaprojects.poc.data.PackRepository
-import com.reaprojects.poc.deck.DeckStatus
-import com.reaprojects.poc.deck.DeckStore
-import com.reaprojects.poc.deck.DeckValidator
 import com.reaprojects.poc.engine.NativeEngine
 import java.io.File
 
 /**
- * Game / opponent select (S6/T10 -> slimmed for S11.1/T11b): one column
- * per content pack (Yugi, Kaiba, Joey) with the shared collection count,
- * the per-game pool count, the S10 forward-sharing line and the deck
- * status line ("Mazo: 40 cartas ✓" / "Sin mazo…" / "Mazo inválido:
- * <motivo>"), plus ONE "ENTRAR" button per game that opens that game's
- * TITLE/MENU screen ([TitleActivity], S11.1).
- *
- * The per-column JUGAR/EDITAR MAZO/COLECCION buttons and the
- * difficulty/full-deck widgets moved into the title screen (menu entries
- * + the Opciones dialog, persisted through [GameOptions]); the column
- * model and the ENTRAR mapping live in [GameSelectPresenter]
- * (JVM-tested) and this class wires Android to it.
+ * Game select, same layout as the web port's: the chosen game's title art
+ * fills the screen (plus Kaiba's logo, the only art without a painted name),
+ * three game buttons and ENTRAR in a shaded centre column, and options,
+ * sound and language in the top-right corner. ENTRAR opens that game's
+ * [TitleActivity].
  */
 class GameSelectActivity : PortActivity() {
 
-    private lateinit var collection: CollectionStore
     private lateinit var repo: PackRepository
-    private lateinit var deckStore: DeckStore
-    private lateinit var presenter: GameSelectPresenter
-    private lateinit var collectionLine: TextView
-
-    private val statusViews = LinkedHashMap<String, TextView>()
-    private val packOk = LinkedHashMap<String, Boolean>()
-    private val maskCache = LinkedHashMap<String, Map<Int, Int>>()
+    private val presenter = GameSelectPresenter()
+    private var selected: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         NativeEngine.ensureLoaded()
-        collection = CollectionStore(NativeEngine, File(filesDir, "collection.bin")).also { it.load() }
         repo = PackRepository(listOfNotNull(getExternalFilesDir(null), filesDir), NativeEngine)
-        deckStore = DeckStore.forApp(filesDir)
-        presenter = GameSelectPresenter()
-        buildUi()
+        selected = savedInstanceState?.getString(KEY_SELECTED)
+        render()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_SELECTED, selected)
     }
 
     override fun onResume() {
         super.onResume()
-        if (::collection.isInitialized) {
-            collectionLine.text = "Colección compartida: ${collection.count()} cartas"
-            refreshDeckStatuses()
-        }
+        if (::repo.isInitialized) render()
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        if (::collection.isInitialized) collection.close()
-    }
+    private val audioPrefs get() = getSharedPreferences(DuelActivity.PREFS_AUDIO, MODE_PRIVATE)
+    private val uiPrefs get() = getSharedPreferences(GameOptions.PREFS_NAME, MODE_PRIVATE)
 
-    // --------------------------------------------------------------- layout
+    private fun render() {
+        val strings = SelectStrings.of(uiPrefs.getString(KEY_LANGUAGE, null))
+        val screenW = resources.displayMetrics.widthPixels
+        val screenH = resources.displayMetrics.heightPixels
+        val game = selected ?: "yugi"
+        val chrome = ChromeArt(
+            listOfNotNull(getExternalFilesDir(null), filesDir).map { File(it, game) },
+            Games.chromeDir(game),
+        )
+        val root = FrameLayout(this).apply { setBackgroundColor(0xFF2B1A10.toInt()) }
 
-    private fun buildUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(16), dp(8), dp(16), dp(8))
-        }
-        root.addView(TextView(this).apply {
-            text = "Power of Chaos"
-            textSize = 26f
-            gravity = Gravity.CENTER
-        })
-        collectionLine = TextView(this).apply {
-            text = "Colección compartida: ${collection.count()} cartas"
-            textSize = 14f
-            gravity = Gravity.CENTER
-        }
-        root.addView(collectionLine)
-
-        val columns = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f,
+        chrome.load(TitleActivity.TITLE_BACKGROUND[game] ?: "")?.let { art ->
+            root.addView(
+                ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.FIT_XY
+                    setImageBitmap(art)
+                },
+                FrameLayout.LayoutParams(MATCH, MATCH),
             )
         }
-        for (column in presenter.columns) {
-            columns.addView(buildColumn(column))
+        TitlePresenter(game).titleLogoOverlay()?.let(chrome::loadColorKey)?.let { logo ->
+            root.addView(
+                ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setImageBitmap(logo)
+                },
+                FrameLayout.LayoutParams(screenW * 2 / 5, screenH * 2 / 5, Gravity.TOP or Gravity.CENTER_HORIZONTAL),
+            )
         }
-        root.addView(columns)
-        setContentView(root)
-        refreshDeckStatuses()
-    }
 
-    private fun buildColumn(column: GameColumn): android.view.View {
-        val catalogSize = runCatching { repo.load(column.game).catalog.size }.getOrNull()
-        packOk[column.game] = catalogSize != null
-
-        val view = LinearLayout(this).apply {
+        // Positions are the web's, as fractions of its 600-high frame.
+        fun y(value: Int) = screenH * value / 600
+        val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
-            setPadding(dp(6), 0, dp(6), 0)
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.TRANSPARENT, SHADE, SHADE, Color.TRANSPARENT),
+            )
+            setPadding(0, y(10), 0, y(10))
         }
-        view.addView(TextView(this).apply {
-            text = column.label
-            textSize = 16f
-            gravity = Gravity.CENTER
-        })
-        view.addView(TextView(this).apply {
-            text = if (catalogSize != null) {
-                "$catalogSize cartas"
-            } else {
-                "(sin content pack en ${repo.packDir(column.game).absolutePath})"
-            }
-            textSize = 11f
-            gravity = Gravity.CENTER
-        })
-        // S10 forward-sharing wording, owned by GameSelectPresenter.
-        view.addView(TextView(this).apply {
-            text = column.shareLine
-            textSize = 11f
-            gravity = Gravity.CENTER
-            alpha = 0.75f
-        })
+        for (entry in presenter.columns) {
+            column.addView(
+                button(entry.label, selected = entry.game == selected) {
+                    selected = entry.game
+                    render()
+                },
+                LinearLayout.LayoutParams(screenW * 2 / 5, y(44)).apply { bottomMargin = y(11) },
+            )
+        }
+        val enter = button(if (selected == null) strings.choose else strings.enter, enabled = selected != null) {
+            selected?.let(::onEnter)
+        }
+        column.addView(enter, LinearLayout.LayoutParams(screenW * 3 / 8, y(42)))
+        root.addView(
+            column,
+            FrameLayout.LayoutParams(screenW / 2, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = y(280)
+            },
+        )
 
-        val status = TextView(this).apply { textSize = 12f; gravity = Gravity.CENTER }
-        statusViews[column.game] = status
-        view.addView(status)
-
-        // The single per-column action (S11.1): the title menu.
-        view.addView(Button(this).apply {
-            text = "ENTRAR"
-            textSize = 14f
-            minHeight = dp(48)
-            setOnClickListener { onEnter(column.game) }
-        })
-        return view
+        val muted = audioPrefs.getBoolean(DuelActivity.KEY_MUTED, false)
+        val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf(
+            button(strings.options) { OptionsActivity.start(this, game) },
+            button(if (muted) strings.soundOff else strings.soundOn) {
+                audioPrefs.edit().putBoolean(DuelActivity.KEY_MUTED, !muted).apply()
+                render()
+            },
+            button(strings.code.uppercase()) {
+                uiPrefs.edit().putString(KEY_LANGUAGE, strings.next().code).apply()
+                render()
+            },
+        ).forEach { tool ->
+            tool.setPadding(dp(14), 0, dp(14), 0)
+            tools.addView(tool, LinearLayout.LayoutParams(WRAP, dp(36)).apply { marginStart = dp(8) })
+        }
+        root.addView(
+            tools,
+            FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).apply {
+                setMargins(0, dp(10), dp(10), 0)
+            },
+        )
+        setContentView(root)
     }
 
-    private fun refreshDeckStatuses() {
-        for ((game, view) in statusViews) {
-            view.text = if (packOk[game] != true) {
-                DeckStatus.PACK_MISSING_TEXT
-            } else {
-                val masks = maskCache.getOrPut(game) {
-                    runCatching { PackRepository.poolsMasks(repo.load(game).poolsBin) }
-                        .getOrElse { emptyMap() }
-                }
-                DeckValidator.deckStatusText(deckStore.load(game), game, masks, Games.bit(game))
+    /** The web's `titleButton`: dark plate with a gold edge, gold fill when selected. */
+    private fun button(
+        label: String,
+        selected: Boolean = false,
+        enabled: Boolean = true,
+        onClick: () -> Unit,
+    ) = TextView(this).apply {
+        text = label
+        textSize = 16f
+        gravity = Gravity.CENTER
+        typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        setTextColor(if (selected) 0xFF241700.toInt() else if (enabled) GOLD_TEXT else GOLD_OFF)
+        background = if (selected) {
+            GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xFFF5D76E.toInt(), 0xFFD4AF37.toInt(), 0xFFA87F1A.toInt()),
+            ).apply { setStroke(dp(2), 0xFFFFF2B8.toInt()) }
+        } else {
+            GradientDrawable().apply {
+                setColor(0xD1120A04.toInt())
+                setStroke(dp(2), if (enabled) 0xFFD4AF37.toInt() else GOLD_OFF)
             }
         }
+        isEnabled = enabled
+        setOnClickListener { onClick() }
     }
 
-    // ------------------------------------------------------------- launching
-
-    /** ENTRAR -> the game's title menu (S11.1); a missing pack stays here. */
+    /** ENTRAR -> the game's title menu; a missing pack stays here. */
     private fun onEnter(game: String) {
         try {
             repo.load(game)
         } catch (e: PackMissingException) {
+            val strings = SelectStrings.of(uiPrefs.getString(KEY_LANGUAGE, null))
             AlertDialog.Builder(this)
-                .setTitle("Content pack faltante")
-                .setMessage(e.message)
-                .setPositiveButton("Cerrar", null)
+                .setMessage("${strings.packMissing} ${repo.packDir(game).absolutePath}")
+                .setPositiveButton(android.R.string.ok, null)
                 .show()
             return
         }
@@ -178,4 +178,14 @@ class GameSelectActivity : PortActivity() {
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private companion object {
+        const val KEY_SELECTED = "selected"
+        const val KEY_LANGUAGE = "language"
+        const val MATCH = FrameLayout.LayoutParams.MATCH_PARENT
+        const val WRAP = FrameLayout.LayoutParams.WRAP_CONTENT
+        const val SHADE = 0x8C0A0500.toInt()
+        const val GOLD_TEXT = 0xFFFFD700.toInt()
+        const val GOLD_OFF = 0xFF8A7A45.toInt()
+    }
 }
