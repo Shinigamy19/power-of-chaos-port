@@ -359,7 +359,18 @@ class RpsActivity : PortActivity() {
             scaleType = ImageView.ScaleType.FIT_XY
             isClickable = true
             contentDescription = label
-            chrome.load(artPath)?.let(::setImageBitmap)
+            val idle = chrome.load(artPath)
+            val lit = chrome.load(artPath.dropLast(1) + "2")
+            idle?.let(::setImageBitmap)
+            // `*1` is the idle plate, `*2` the highlighted one: lit while the finger is down.
+            setOnTouchListener { v, event ->
+                if (phase == Phase.CHOOSE && lit != null) when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> (v as ImageView).setImageBitmap(lit)
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL ->
+                        if (idle != null) (v as ImageView).setImageBitmap(idle)
+                }
+                false
+            }
             setOnClickListener { onClick() }
         }
         frameContainer.addView(view, frameParams(slot))
