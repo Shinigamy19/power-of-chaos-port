@@ -1903,12 +1903,10 @@ class DeckEditorActivity : PortActivity() {
     private fun localized(base: String): List<String> =
         listOf(base.replace("{l}", "s"), base.replace("{l}", ""), base.replace("{l}", "e"))
 
-    /** Localized art WITHOUT chroma keying (opaque windows/buttons).
-     *  The `w_*` windows are full-bleed paintings (the key color lives
-     *  inside the art); auto-keying punched halo pixels into their edges. */
+    /** Localized windows/panels, keyed only on their own corner matte. */
     private fun chromePlain(base: String): Bitmap? {
         for (candidate in localized(base)) {
-            chromeArt.load(candidate)?.let { return it }
+            chromeArt.loadCornerKeyed(candidate)?.let { return it }
         }
         return null
     }
@@ -1961,7 +1959,7 @@ class DeckEditorActivity : PortActivity() {
         val kabanBm = chromePlain("deck_c/kabegami/kabegami_l_{l}")
         // S19.21: detail row slot (one kaban.bmp oval slot) for the row
         // background, cropped at (0,35,189,92).
-        val kabanRaw = chromeArt.load("deck_c/kabegami/kaban")
+        val kabanRaw = chromeArt.loadKeyed("deck_c/kabegami/kaban", ICON_MATTE)
         // Txx: the kaban sheet itself is the right column's fixed background.
         kabanColumnBm = kabanRaw
         val kabanKageBm = chromeArt.load("deck_c/kabegami/kaban_kage")
@@ -1989,7 +1987,7 @@ class DeckEditorActivity : PortActivity() {
         val starIconBm = chromeArt.loadKeyed("deck_c/icon/icon_star", ICON_MATTE)
         // S19.17: right edge strip = blue `right.bmp` (the left panel's
         // scrollbar is painted in `kabegami_l_?.bmp`, S19.30).
-        val rightScrollbarBm = chromeArt.load("deck_c/kabegami/right")
+        val rightScrollbarBm = chromeArt.loadColorKey("deck_c/kabegami/right")
         val exportIdle = chromeAny("deck_c/kabegami/export_1_{l}")
         val exportPush = chromeAny("deck_c/kabegami/export_2_{l}")
         val importIdle = chromeAny("deck_c/kabegami/import_1_{l}")

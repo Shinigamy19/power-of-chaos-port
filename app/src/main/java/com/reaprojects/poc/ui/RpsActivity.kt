@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Matrix
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -64,6 +65,9 @@ class RpsActivity : PortActivity() {
     private lateinit var frameContainer: FrameLayout
     private var eyeViews: List<ImageView> = emptyList()
     private var labelView: ImageView? = null
+    private val belts = mutableListOf<Pair<ImageView, Int>>()
+    private var beltArt: List<Bitmap> = emptyList()
+    private var choiceExtras: List<ImageView> = emptyList()
     private lateinit var handsRow: List<ImageView>
     private val carousel = RpsCarousel()
     private var handArt: Map<RpsPresenter.Hand, List<Bitmap?>> = emptyMap()
@@ -185,16 +189,12 @@ class RpsActivity : PortActivity() {
         root.addView(frameContainer, frameParams(0f, 0f, 800f, 600f))
 
         // Original wall + stage tiles, each in its own frame slot.
-        for (tile in RpsFrame.backgroundTiles(game)) {
-            val art = chrome.load(tile.path) ?: continue
-            frameContainer.addView(
-                ImageView(this).apply {
-                    scaleType = ImageView.ScaleType.FIT_XY
-                    setImageBitmap(art)
-                },
-                frameParams(tile.rect),
-            )
+        val tiles = RpsFrame.backgroundTiles(game)
+        for (tile in tiles.filterNot { it.front }) {
+            val view = addTile(tile) ?: continue
+            if (tile.belt != 0) belts += view to tile.belt
         }
+        if (belts.isNotEmpty()) beltArt = (1..6).mapNotNull { chrome.load("janken/belt$it") }
         // The prompt strip sits over the stage's own mid tile.
         RpsFrame.labelTile(game)?.let { tile ->
             chrome.load(tile.path)?.let { art ->
@@ -224,7 +224,7 @@ class RpsActivity : PortActivity() {
             RpsPresenter.Hand.SCISSORS to HAND_ART_CYO,
         ).mapValues { (_, base) -> (1..3).map { chrome.load(base + it) } }
         handsRow = (0 until ROW_TILES).map { index ->
-            val view = rowTile(RpsFrame.hands[0])
+            val view = rowTile(RpsFrame.hands[0].let { it.copy(top = RpsFrame.handsTop(game), bottom = RpsFrame.handsTop(game) + it.height) })
             view.isClickable = true
             view.setOnTouchListener { _, ev -> onTileTouch(index, ev) }
             view.setOnHoverListener { _, ev -> onTileHover(index, ev) }
@@ -258,14 +258,30 @@ class RpsActivity : PortActivity() {
         }
         frameContainer.addView(winView, frameParams(RpsFrame.winBanner))
 
+        choiceExtras = RpsFrame.choiceWalls(game).mapNotNull(::addTile)
+        if (game == "joey") chrome.load("janken/belt1")?.let { belt ->
+            val upright = Bitmap.createBitmap(belt, 0, 0, belt.width, belt.height, Matrix().apply { postRotate(90f) }, false)
+            choiceExtras = choiceExtras + listOf(50f, 350f).flatMap { y ->
+                listOf(200f, 550f).map { x ->
+                    ImageView(this).apply {
+                        scaleType = ImageView.ScaleType.FIT_XY
+                        setImageBitmap(upright)
+                        frameContainer.addView(this, frameParams(x, y, 50f, 200f))
+                    }
+                }
+            }
+        }
+        choiceExtras.forEach { it.visibility = android.view.View.INVISIBLE }
+
         firstChoice = choicePanel(
-            RpsFrame.firstChoice, "Primero", "janken/start_first_s1",
+            RpsFrame.choiceRect(game, first = true), "Primero", "janken/start_first_s1",
         ) { chooseFirst() }
         secondChoice = choicePanel(
-            RpsFrame.secondChoice, "Segundo", "janken/start_second_s1",
+            RpsFrame.choiceRect(game, first = false), "Segundo", "janken/start_second_s1",
         ) { chooseSecond() }
         firstChoice.visibility = android.view.View.INVISIBLE
         secondChoice.visibility = android.view.View.INVISIBLE
+        tiles.filter { it.front }.forEach(::addTile)
 
         status = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 22f)
@@ -282,6 +298,16 @@ class RpsActivity : PortActivity() {
         setContentView(root)
         root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             if (v === root) applyFrameTransform(root)
+        }
+    }
+
+    /** A static art piece in its frame slot, `#00FF00` holes keyed out. */
+    private fun addTile(tile: RpsTile): ImageView? {
+        val art = chrome.loadColorKey(tile.path) ?: return null
+        return ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            setImageBitmap(art)
+            frameContainer.addView(this, frameParams(tile.rect))
         }
     }
 
@@ -326,6 +352,10 @@ class RpsActivity : PortActivity() {
     /** Places both scrolling rows and refreshes each tile's art. */
     private fun layoutRows() {
         val shift = carousel.shift()
+        if (beltArt.size == 6) {
+            val step = (carousel.position / BELT_PX).toInt() % 6
+            belts.forEach { (view, way) -> view.setImageBitmap(beltArt[if (way > 0) step else 5 - step]) }
+        }
         handsRow.forEachIndexed { k, view ->
             view.translationX = k * RpsCarousel.TILE - shift
             val hand = carousel.handAt(k)
@@ -501,6 +531,7 @@ class RpsActivity : PortActivity() {
         aiReveal.visibility = android.view.View.INVISIBLE
         winView.visibility = android.view.View.INVISIBLE
         revealPanel.visibility = android.view.View.INVISIBLE
+        choiceExtras.forEach { it.visibility = android.view.View.VISIBLE }
         // The centre column's tiles are gone behind the plates.
         (handsRow + eyeViews).filter {
             it.translationX + RpsCarousel.TILE > RpsFrame.firstChoice.left && it.translationX < RpsFrame.firstChoice.right
@@ -635,6 +666,9 @@ class RpsActivity : PortActivity() {
 
         /** Scroll refresh (~60 fps) and tiles per row (4 visible + 1 wrapping). */
         private const val TICK_MS = 16L
+
+        /** Scrolled pixels per belt frame (0x45e9f0: 24.8 scroll / 768). */
+        private const val BELT_PX = 3f
         private const val ROW_TILES = 5
 
         private const val HAND_ART_PA = "janken/jya_pa_"

@@ -73,6 +73,17 @@ class ChromeArt(private val packDirs: List<File>, private val charDir: String) {
     }
 
     /**
+     * Windows whose matte differs per game (green on Joey/Kaiba, purple on
+     * Yugi): the key is whatever [cornerKey] finds, else the art stays plain.
+     */
+    fun loadCornerKeyed(relative: String): Bitmap? {
+        val plain = load(relative) ?: return null
+        val pixels = IntArray(plain.width * plain.height)
+        plain.getPixels(pixels, 0, plain.width, 0, 0, plain.width, plain.height)
+        return cornerKey(pixels, plain.width, plain.height)?.let { get(relative, it) } ?: plain
+    }
+
+    /**
      * T19: art shipped on a black matte (the RPS throw cut-outs). The
      * border-connected dark region becomes transparent via [floodKey],
      * so the hand survives with its own dark outline intact.
@@ -167,6 +178,24 @@ class ChromeArt(private val packDirs: List<File>, private val charDir: String) {
                 if (key == null) key = rgb else if (key != rgb) return null
             }
             return key
+        }
+
+        /**
+         * The top-left colour when it is saturated (a matte, not paint) and
+         * covers at least 3% of the border; null for opaque art.
+         */
+        fun cornerKey(pixels: IntArray, width: Int, height: Int): Int? {
+            val corner = pixels[0] and 0x00FFFFFF
+            val channels = intArrayOf(corner shr 16, (corner shr 8) and 0xFF, corner and 0xFF)
+            if (channels.max() < 150 || channels.max() - channels.min() < 120) return null
+            var hits = 0
+            for (x in 0 until width) for (y in intArrayOf(0, height - 1)) {
+                if ((pixels[y * width + x] and 0x00FFFFFF) == corner) hits++
+            }
+            for (y in 0 until height) for (x in intArrayOf(0, width - 1)) {
+                if ((pixels[y * width + x] and 0x00FFFFFF) == corner) hits++
+            }
+            return if (hits * 100 >= 3 * 2 * (width + height)) corner else null
         }
 
         /**

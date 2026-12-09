@@ -85,10 +85,10 @@ class RpsFrameTest {
         assertEquals(FrameRect(0f, 0f, 107f, 600f), left.rect)
         val right = tiles.single { it.path == "janken/bg_r1" }
         assertEquals(FrameRect(710f, 0f, 800f, 600f), right.rect)
-        // Joey has no stacked `bg_top_l`/`bg_mid_l`/`bg_bot_l` family at all.
-        assertTrue(tiles.none { it.path.startsWith("janken/bg_top_l") })
-        assertTrue(tiles.none { it.path.startsWith("janken/bg_mid_l") })
-        assertTrue(tiles.none { it.path.startsWith("janken/bg_bot_l") })
+        // Both columns cover the scrolling rows; the belts sit behind them.
+        assertTrue(left.front && right.front)
+        assertTrue(tiles.none { it.belt != 0 && it.front })
+        assertEquals(FrameRect(106f, 0f, 579f, 50f), tiles.single { it.path == "janken/bg_top" }.rect)
     }
 
     // ---------------------------------------------------------------- prompt
@@ -98,7 +98,7 @@ class RpsFrameTest {
         // yugi/joey bake "Selecciona tu mano" into the 400x100 strip.
         // S21.10/T81: measured on the pick screen (400x100 strip at y 265).
         assertEquals(FrameRect(200f, 265f, 600f, 365f), RpsFrame.labelRect("yugi"))
-        assertEquals(FrameRect(200f, 265f, 600f, 365f), RpsFrame.labelRect("joey"))
+        assertEquals(FrameRect(200f, 250f, 600f, 350f), RpsFrame.labelRect("joey"))
         val yugi = RpsFrame.labelTile("yugi")
         assertNotNull(yugi)
         assertEquals("janken/bg_mid_m2_s", yugi!!.path)

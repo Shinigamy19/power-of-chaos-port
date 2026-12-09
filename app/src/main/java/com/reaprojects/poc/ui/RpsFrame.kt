@@ -14,9 +14,7 @@ package com.reaprojects.poc.ui
  * - centre stage: `bg_top_m` 400x200 + the "Selecciona tu mano" strip
  *   400x100 + `bg_mid_m1` 400x100 + `bg_bot_m` 400x200 = 600 tall;
  * - 200 + 400 + 200 = 800 wide.
- * Joey ships no `bg_*_l/r` wall family: `bg_l1` (107x600) and `bg_r1`
- * (90x600) are already full-height columns and its `bg_kabe_l/r` walls
- * (209x200) fill the band between them.
+ * Joey is composed from the coordinates its own `janken.txt` does carry.
  *
  * Sized from the art:
  * - the three `jya_gu/pa/cyo_1` hand tiles are OPAQUE 200x200 images
@@ -32,7 +30,8 @@ package com.reaprojects.poc.ui
  * - `start_first_*` / `start_second_*` are 400x200 panels: side by side
  *   they own the whole bottom band as the winner's turn-order choice.
  */
-data class RpsTile(val path: String, val rect: FrameRect)
+/** [front] is drawn over the rows; [belt] animates `belt1..6`, forwards (1) or backwards (-1). */
+data class RpsTile(val path: String, val rect: FrameRect, val front: Boolean = false, val belt: Int = 0)
 
 object RpsFrame {
 
@@ -103,9 +102,9 @@ object RpsFrame {
     const val KAIBA_LABEL_W = 351f
     const val KAIBA_LABEL_H = 50f
 
-    /** Label slot; joey's kabe walls push the strip down 50px. */
+    /** Label slot; Joey's strip sits at its native y 250. */
     fun labelRect(game: String): FrameRect = when (game) {
-        "joey" -> FrameRect(200f, 265f, 600f, 365f)
+        "joey" -> FrameRect(200f, 250f, 600f, 350f)
         else -> label
     }
 
@@ -160,20 +159,47 @@ object RpsFrame {
     }
 
     /**
-     * Joey's set has no `bg_*_l/r` wall family: two full-height columns
-     * (`bg_l1` 107x600, `bg_r1` 90x600) close the sides and the 107..710
-     * gap is filled with its own horizontal strips. `bg_kabe_l/r` (209x200
-     * each) meet in the middle of the upper band, so every pixel of the
-     * frame is covered with no hole.
+     * Joey, from its `janken.txt` coordinates and draw routine 0x45e9f0: conveyor
+     * belts show through the green holes of the middle pieces, and the corner
+     * columns ([RpsTile.front]) are drawn over the scrolling rows.
      */
-    private fun joeyTiles(): List<RpsTile> = listOf(
-        RpsTile("janken/bg_l1", FrameRect(0f, 0f, 107f, 600f)),
-        RpsTile("janken/bg_r1", FrameRect(710f, 0f, 800f, 600f)),
-        RpsTile("janken/bg_top", FrameRect(107f, 0f, 710f, 50f)),
-        RpsTile("janken/bg_kabe_l", FrameRect(107f, 50f, 408f, 250f)),
-        RpsTile("janken/bg_kabe_r", FrameRect(409f, 50f, 710f, 250f)),
-        RpsTile("janken/bg_mid_m1", FrameRect(107f, 250f, 710f, 350f)),
-        RpsTile("janken/bg_mid_m1", FrameRect(107f, 350f, 710f, 450f)),
-        RpsTile("janken/bg_bot", FrameRect(107f, 450f, 710f, 600f)),
-    )
+    private fun joeyTiles(): List<RpsTile> {
+        fun tile(name: String, x: Int, y: Int, w: Int, h: Int, front: Boolean = false, belt: Int = 0) = RpsTile(
+            "janken/$name", FrameRect(x.toFloat(), y.toFloat(), (x + w).toFloat(), (y + h).toFloat()), front, belt,
+        )
+        val belts = (0..600 step 200).flatMap { x ->
+            listOf(tile("belt1", x, 0, 200, 50, belt = 1), tile("belt1", x, 550, 200, 50, belt = 1))
+        } + listOf(0, 600).flatMap { x ->
+            listOf(tile("belt6", x, 250, 200, 50, belt = -1), tile("belt6", x, 300, 200, 50, belt = -1))
+        }
+        return belts + listOf(
+            tile("bg_top", 106, 0, 473, 50),
+            tile("bg_mid_l", 106, 269, 74, 62),
+            tile("bg_mid_r", 620, 269, 90, 62),
+            tile("bg_bot", 219, 550, 491, 50),
+            tile("bg_mid_m1", 200, 250, 400, 100),
+            tile("bg_l1", 0, 0, 107, 600, front = true),
+            tile("bg_l2", 107, 444, 113, 156, front = true),
+            tile("bg_r1", 710, 0, 90, 600, front = true),
+            tile("bg_r2", 579, 0, 131, 184, front = true),
+        )
+    }
+
+    /** Joey's turn-order plates are 300x200, flanked by upright belts. */
+    fun choiceRect(game: String, first: Boolean): FrameRect {
+        val base = if (first) firstChoice else secondChoice
+        return if (game == "joey") FrameRect(250f, base.top, 550f, base.bottom) else base
+    }
+
+    /** The walls that hide Joey's side tiles on the turn-order screen (0x45e9f0). */
+    fun choiceWalls(game: String): List<RpsTile> = if (game != "joey") emptyList() else
+        listOf(50f, 350f).flatMap { y ->
+            listOf(
+                RpsTile("janken/bg_kabe_l", FrameRect(-1f, y, 208f, y + 200f)),
+                RpsTile("janken/bg_kabe_r", FrameRect(591f, y, 800f, y + 200f)),
+            )
+        }
+
+    /** Top of the hands row: Joey's belts start right under it, at y 550. */
+    fun handsTop(game: String): Float = if (game == "joey") 350f else hands[0].top
 }
