@@ -1,6 +1,7 @@
 package com.reaprojects.poc.ui
 
 import android.app.AlertDialog
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -10,11 +11,14 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import com.reaprojects.poc.audio.AudioDirector
 import com.reaprojects.poc.audio.SoundBank
 import com.reaprojects.poc.data.CollectionStore
+import com.reaprojects.poc.data.OpponentProgressStore
 import com.reaprojects.poc.data.PackMissingException
 import com.reaprojects.poc.data.PackRepository
+import com.reaprojects.poc.data.Transfer
 import com.reaprojects.poc.engine.NativeEngine
 import java.io.File
 
@@ -88,6 +92,87 @@ class GameSelectActivity : PortActivity() {
             .setMessage(lines.joinToString("\n"))
             .setPositiveButton(android.R.string.ok, null)
             .show()
+    }
+
+    private val syncStrings get() = SyncStrings.of(SelectStrings.of(uiPrefs.getString(KEY_LANGUAGE, null)).code)
+
+    private fun showSync() {
+        val strings = syncStrings
+        AlertDialog.Builder(this)
+            .setTitle(strings.sync)
+            .setItems(arrayOf(strings.loadFiles, strings.howTo, strings.save, strings.restore)) { _, item ->
+                when (item) {
+                    0 -> pick(Intent.ACTION_OPEN_DOCUMENT, REQUEST_PACKS) {
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
+                    1 -> AlertDialog.Builder(this)
+                        .setTitle(strings.howTo)
+                        .setMessage(strings.guide)
+                        .setPositiveButton(android.R.string.ok, null)
+                        .show()
+                    2 -> pick(Intent.ACTION_CREATE_DOCUMENT, REQUEST_SAVE) {
+                        putExtra(Intent.EXTRA_TITLE, SAVE_NAME)
+                    }
+                    else -> AlertDialog.Builder(this)
+                        .setMessage(strings.overwrite)
+                        .setPositiveButton(android.R.string.ok) { _, _ -> pick(Intent.ACTION_OPEN_DOCUMENT, REQUEST_RESTORE) {} }
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show()
+                }
+            }
+            .show()
+    }
+
+    /** The system file picker; it lists Google Drive among its locations. */
+    private fun pick(action: String, request: Int, extras: Intent.() -> Unit) {
+        val intent = Intent(action).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").apply(extras)
+        startActivityForResult(intent, request)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data == null) return
+        val clip = data.clipData
+        val uris = if (clip != null) (0 until clip.itemCount).map { clip.getItemAt(it).uri } else listOfNotNull(data.data)
+        val strings = syncStrings
+        val progressPrefs = getSharedPreferences(OpponentProgressStore.PREFS_NAME, MODE_PRIVATE)
+        val busy = AlertDialog.Builder(this).setMessage(strings.working).setCancelable(false).show()
+        // Packs are hundreds of megabytes and Drive is remote: never on the main thread.
+        Thread {
+            val message = runCatching {
+                when (requestCode) {
+                    REQUEST_PACKS -> {
+                        val root = getExternalFilesDir(null) ?: filesDir
+                        val games = uris.flatMap { uri ->
+                            contentResolver.openInputStream(uri)!!.use { Transfer.importPacks(it, root) }
+                        }
+                        check(games.isNotEmpty())
+                        "${strings.installed}: ${games.joinToString()}"
+                    }
+                    REQUEST_SAVE -> {
+                        val counters = progressPrefs.all.mapNotNull { (key, value) -> (value as? Int)?.let { key to it } }
+                        contentResolver.openOutputStream(uris.first(), "wt")!!.use {
+                            Transfer.exportProgress(it, filesDir, counters.toMap())
+                        }
+                        strings.saved
+                    }
+                    else -> {
+                        val counters = contentResolver.openInputStream(uris.first())!!.use {
+                            checkNotNull(Transfer.importProgress(it, filesDir))
+                        }
+                        progressPrefs.edit().clear().apply { counters.forEach { (k, v) -> putInt(k, v) } }.apply()
+                        strings.restored
+                    }
+                }
+            }.getOrElse { strings.failed }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                busy.dismiss()
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                stopMusic()
+                render()
+            }
+        }.start()
     }
 
     private val audioPrefs get() = getSharedPreferences(DuelActivity.PREFS_AUDIO, MODE_PRIVATE)
@@ -178,6 +263,12 @@ class GameSelectActivity : PortActivity() {
                 setMargins(0, dp(10), dp(10), 0)
             },
         )
+        root.addView(
+            button(syncStrings.sync) { showSync() }.apply { setPadding(dp(14), 0, dp(14), 0) },
+            FrameLayout.LayoutParams(WRAP, dp(36), Gravity.BOTTOM or Gravity.START).apply {
+                setMargins(dp(10), 0, 0, dp(10))
+            },
+        )
         setContentView(root)
     }
 
@@ -228,6 +319,10 @@ class GameSelectActivity : PortActivity() {
     private companion object {
         const val KEY_SELECTED = "selected"
         const val KEY_LANGUAGE = "language"
+        const val REQUEST_PACKS = 1
+        const val REQUEST_SAVE = 2
+        const val REQUEST_RESTORE = 3
+        const val SAVE_NAME = "poc-progress.zip"
         const val MATCH = FrameLayout.LayoutParams.MATCH_PARENT
         const val WRAP = FrameLayout.LayoutParams.WRAP_CONTENT
         const val SHADE = 0x8C0A0500.toInt()

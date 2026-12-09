@@ -17,6 +17,11 @@ class SelectStringsTest {
     }
 
     @Test
+    fun `every language has a sync guide with the build command`() {
+        SelectStrings.ALL.forEach { assert(SyncStrings.of(it.code).guide.contains("make_packs.py")) }
+    }
+
+    @Test
     fun `unknown codes fall back to Spanish`() {
         assertEquals("es", SelectStrings.of("xx").code)
         assertEquals("de", SelectStrings.of("de").code)
