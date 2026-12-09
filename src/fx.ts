@@ -506,23 +506,38 @@ function emit(tl: Timeline, age: number): FxDraw[] {
       const targetAnchor: FxAnchor = direct
         ? { kind: 'point', x: targetPoint.x, y: targetPoint.y }
         : { kind: 'zone', side: victimSide, zone: Math.max(0, Math.min(4, ev.toZone ?? 0)), row: 'monster' };
-      if (p < impactStart) {
-        // BattleFxPresenter.kt:138-142 — easeOut, la espada vuela y rota.
-        const t = p / FX.BATTLE_SWORD_MS;
-        const ease = 1 - (1 - t) * (1 - t);
-        const from = zoneCentre(attackerSide, ev.zone ?? 0);
-        const dx = (targetPoint.x - from.x) * ease;
-        const dy = (targetPoint.y - from.y) * ease;
-        ops.push(mk('sprite', ev, a, {
-          asset: 'effect/atk_icon.png', dx, dy,
-          rotation: Math.atan2(dy, dx) + Math.PI / 2,
-          w: 42, h: 85.2, alpha: 1, z: 12, // atk_icon nativo 35x71 * 1.2
-        }));
-      } else if (p < explStart) {
-        ops.push(mk('sprite', ev, targetAnchor, {
-          asset: 'effect/atk_eff.png', w: 80, h: 80, alpha: 1, z: 12,
-        }));
-      }
+      // Réplica del ataque original (reference `_attack`, contador +16/tick):
+      // fase 1 giro en el origen, fase 2 vuelo cosenoidal, fase 3 impacto.
+      const counter = Math.floor(p / FX.TICK_MS) * 16;
+      const toRad = (v: number) => (v * Math.PI * 2) / 512;
+      const from = zoneCentre(attackerSide, ev.zone ?? 0);
+      const direction = { x: targetPoint.x - from.x, y: targetPoint.y - from.y };
+      const angle = Math.trunc((Math.atan2(direction.x, -direction.y) * 256) / Math.PI);
+      if (counter <= 128) {
+          let initial = 0;
+          let difference = angle;
+          if (victimSide === 0) {
+            initial = 256;
+            difference = Math.trunc((-Math.atan2(direction.x, direction.y) * 256) / Math.PI);
+          }
+          ops.push(mk('sprite', ev, a, {
+            asset: 'effect/atk_icon.png', w: 42, h: 85.2, alpha: 1, z: 12,
+            rotation: toRad(initial + Math.trunc((difference * counter) / 128)),
+          }));
+        } else if (counter < 256) {
+          const weight = 256 - (cosFx(counter - 128) >> 8);
+          const px = from.x + Math.trunc(((targetPoint.x - from.x) * weight) / 256);
+          const py = from.y + Math.trunc(((targetPoint.y - from.y) * weight) / 256);
+          ops.push(mk('sprite', ev, { kind: 'point', x: px, y: py }, {
+            asset: 'effect/atk_icon.png', w: 42, h: 85.2, alpha: 1, z: 12, rotation: toRad(angle),
+          }));
+        } else if (counter < 512) {
+          // Fase 3 (contador 256..512): atk_eff crece y el ícono final aparece.
+          const alpha = Math.max(0, (512 - counter) * 2) / 256;
+          const grow = (counter - 256) / 128; // escala 0..2 del tamaño nativo 80x80
+          ops.push(mk('sprite', ev, targetAnchor, { asset: 'effect/atk_eff.png', w: 80 * grow, h: 80 * grow, alpha, z: 12 }));
+          ops.push(mk('sprite', ev, targetAnchor, { asset: 'effect/atk_icon2.png', w: 42, h: 85.2, alpha, rotation: toRad(angle), z: 12 }));
+        }
       const dmg = ev.amount ?? 0;
       const numberDelay = FX.BATTLE_SWORD_MS + (direct
         ? FX.BATTLE_NUMBER_DELAY_DIRECT_MS : FX.BATTLE_NUMBER_DELAY_MONSTER_MS);

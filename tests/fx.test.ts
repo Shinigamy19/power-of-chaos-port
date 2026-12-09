@@ -199,26 +199,31 @@ describe('T31 — cadencia de timelines', () => {
     expect(fx.active).toBe(false);
   });
 
-  it('Battle: espada → impacto → número → explosión con el daño del evento', () => {
+  it('Battle: giro en origen → impacto → número → explosión con el daño del evento', () => {
     const fx = new FxSystem();
     fx.enqueue({ kind: 'Battle', side: 0, zone: 2, toZone: 3, amount: 800, destroyed: true, attackerAlive: true, cardId: 1 });
     expect(fx.advance(0).some((o) => o.asset?.includes('atk_icon'))).toBe(true);
-    expect(fx.advance(500).some((o) => o.asset?.includes('atk_eff'))).toBe(true);
-    expect(fx.advance(400).some((o) => o.asset?.includes('expl3'))).toBe(true);
+    // El impacto (atk_eff) arranca en el tick 16 (contador 256), como el original.
+    expect(fx.advance(530).some((o) => o.asset?.includes('atk_eff'))).toBe(true);
+    expect(fx.advance(400).some((o) => o.asset?.includes('expl4'))).toBe(true);
     // REA: el número aparece +1.4s tras la espada (t=450+1400=1850).
     expect(fx.advance(950).some((o) => o.text === '-800')).toBe(true);
   });
 
-  it('Battle directo: espada vuela al borde rival y el número no queda en la zona propia', () => {
+  it('Battle directo: giro en la zona propia, vuelo cosenoidal y número arriba', () => {
     const fx = new FxSystem();
     fx.enqueue({ kind: 'Battle', side: 0, zone: 2, amount: 700, cardId: 1 });
-    const sword = fx.advance(200).find((o) => o.asset?.includes('atk_icon'))!;
-    expect(sword.dy).toBeLessThan(0); // sube desde la fila propia hacia la rival
-    expect(sword.rotation).toBeDefined();
-    const impact = fx.advance(300).find((o) => o.asset?.includes('atk_eff'))!;
+    const spin = fx.advance(200).find((o) => o.asset?.includes('atk_icon'))!;
+    expect(spin.dx).toBe(0); // fase 1: gira en el origen
+    expect(spin.dy).toBe(0);
+    expect(spin.rotation).toBeDefined();
+    const sword = fx.advance(300).find((o) => o.asset?.includes('atk_icon'))!;
+    expect(sword.anchor.kind).toBe('point');
+    if (sword.anchor.kind === 'point') expect(sword.anchor.y).toBeLessThan(355); // sube desde la fila propia
+    const impact = fx.advance(150).find((o) => o.asset?.includes('atk_eff'))!;
     expect(impact.anchor).toMatchObject({ kind: 'point', x: 512, y: 62 });
     // Directo: número +0.8s tras la espada (t=450+800=1250).
-    const number = fx.advance(750).find((o) => o.text === '-700')!;
+    const number = fx.advance(600).find((o) => o.text === '-700')!;
     expect(number.anchor).toMatchObject({ kind: 'point', x: 528, y: 135 });
   });
 

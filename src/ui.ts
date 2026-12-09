@@ -167,6 +167,8 @@ export interface UI {
   screen: 'select' | 'menu' | 'duelSub' | 'start' | 'rps' | 'duel' | 'options' | 'deck' | 'collection' | 'tournament' | 'replay' | 'tutorial';
   duel: DuelState | null;
   selectedCardId: number | null;
+  /** Índice en la mano de la carta seleccionada (con ids repetidos decide cuál se levanta). */
+  selectedHandIndex: number | null;
   /** Posición del puntero en píxeles del canvas; null si nunca se movió. */
   pointerX: number | null;
   pointerY: number | null;
@@ -354,7 +356,7 @@ export function createUI(canvas: HTMLCanvasElement): UI {
   const ctx = canvas.getContext('2d')!;
   const ui: UI = {
     canvas, ctx, screen: 'select', duel: null,
-    selectedCardId: null, pointerX: null, pointerY: null,
+    selectedCardId: null, selectedHandIndex: null, pointerX: null, pointerY: null,
     hoveredCardId: null, selectedGame: null, hoveredGame: null, hoveredDuelar: false,
     inspectedId: null, inspectedOwner: null, inspectedZone: null,
     images: new Map(), duelGame: null,
@@ -4623,6 +4625,7 @@ function applyCardAction(ui: UI, action: CardAction): void {
   const human = ui.duelGame;
   ui.cardPopup = null;
   ui.selectedCardId = null;
+  ui.selectedHandIndex = null;
   if (!duel || human === null || duelResult(duel) !== 'ongoing') return;
   let ok = true;
   switch (action.type) {
@@ -5051,11 +5054,16 @@ function renderDuel(ui: UI, duel: DuelState): void {
   const inspected = ui.inspectedId ?? ui.selectedCardId;
   drawDetailPanel(ui, playerGame, inspected, ui.inspectedOwner);
 
-  // Mano propia: fila inferior centrada, levantada al seleccionar.
+  // Mano propia: fila inferior centrada, levantada al seleccionar. Con ids
+  // repetidos se levanta UNA sola: la del índice seleccionado si sigue siendo
+  // válido, si no la primera coincidencia.
   const count = me.hand.length;
+  const indexed = ui.selectedHandIndex !== null && me.hand[ui.selectedHandIndex]?.id === ui.selectedCardId;
+  let lifted = false;
   me.hand.forEach((c, i) => {
     const r = handRect(i, count);
-    const selected = ui.selectedCardId === c.id;
+    const selected = ui.selectedCardId === c.id && (indexed ? i === ui.selectedHandIndex : !lifted);
+    if (selected) lifted = true;
     let y = selected ? r.y - SS(HAND_LIFT) : r.y;
     // Reparto: las cartas esperan ocultas y la que va en vuelo sube desde abajo
     // (DuelActivity.kt:421-434).
@@ -5763,6 +5771,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
       if (popup) {
         ui.cardPopup = popup;
         ui.selectedCardId = card.id; // levantada + detalle, como la selección previa
+        ui.selectedHandIndex = i;
         return;
       }
       if (ui.selectedCardId === card.id) {
@@ -5772,8 +5781,10 @@ export function handleClick(ui: UI, x: number, y: number): void {
           else normalSummon(duel, playerGame, card.id);
         }
         ui.selectedCardId = null;
+        ui.selectedHandIndex = null;
       } else {
         ui.selectedCardId = card.id;
+        ui.selectedHandIndex = i;
       }
       return;
     }
@@ -5852,7 +5863,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
         if (attacker && canAttackNow(duel, attacker)) {
           if (!attack(duel, attacker.id, target.id)) rejectAction(ui);
           ui.selectedCardId = null;
-        }
+        } else if (attacker) rejectAction(ui); // no legal: el original avisa (unable)
       }
       return;
     }
@@ -5866,6 +5877,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
       ui.selectedCardId = null;
       return;
     }
+    if (attacker) rejectAction(ui); // no legal: el original avisa (unable)
   }
 
   ui.selectedCardId = null;
