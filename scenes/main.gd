@@ -56,7 +56,8 @@ func _build_ui() -> void:
 	_bg = TextureRect.new()
 	_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	# FIT_XY como el ImageView de Android: el arte 800x600 llena la ventana.
+	_bg.stretch_mode = TextureRect.STRETCH_SCALE
 	add_child(_bg)
 
 	# Logo superpuesto (solo juegos cuyo fondo no lo trae horneado).
@@ -175,10 +176,10 @@ func _plate(lit: bool, enabled := true) -> StyleBoxFlat:
 	sb.content_margin_bottom = 4
 	return sb
 
-func _plate_button(label: String, lit: bool, enabled := true) -> Button:
+func _plate_button(label: String, lit: bool, enabled := true, height := 40) -> Button:
 	var b := Button.new()
 	b.text = label
-	b.custom_minimum_size = Vector2(0, 40)
+	b.custom_minimum_size = Vector2(0, height)
 	b.add_theme_stylebox_override("normal", _plate(lit, enabled))
 	b.add_theme_stylebox_override("hover", _plate(lit, enabled))
 	b.add_theme_stylebox_override("pressed", _plate(true, enabled))
@@ -228,17 +229,17 @@ func _show_select() -> void:
 	_clear(_menu_box)
 	_clear(_corner)
 	_clear(_tools)
-	var info := _plate_button(_t("Info", "Info"), false)
-	info.pressed.connect(func() -> void: _text.text = "Power of Chaos - Godot\nv0.1.0\nRea Projects")
-	_corner.add_child(info)
 	var sync := _plate_button(_t("Sincronizar", "Sync"), false)
-	sync.pressed.connect(func() -> void: _text.text = _t("Sincronización: todavía no está en este port.", "Sync: not in this port yet."))
+	sync.pressed.connect(func() -> void: _message(_t("Sincronización: todavía no está en este port.", "Sync: not in this port yet.")))
 	_corner.add_child(sync)
+	var info := _plate_button(_t("Info", "Info"), false)
+	info.pressed.connect(func() -> void: _message("Power of Chaos - Godot\nv0.1.0\nRea Projects"))
+	_corner.add_child(info)
 	var import := _plate_button(_t("Importar", "Import"), false)
 	import.pressed.connect(_import_resources)
 	_corner.add_child(import)
-	var options := _plate_button(_t("Opciones", "Settings"), false)
-	options.pressed.connect(func() -> void: _text.text = _t("Opciones: todavía no hay ajustes en este port.", "Settings: no options in this port yet."))
+	var options := _plate_button(_t("Ajustes", "Settings"), false)
+	options.pressed.connect(func() -> void: _message(_t("Opciones: todavía no hay ajustes en este port.", "Settings: no options in this port yet.")))
 	_tools.add_child(options)
 	var lang := _plate_button("ES" if _lang == "es" else "EN", false)
 	lang.pressed.connect(_toggle_language)
@@ -257,6 +258,10 @@ func _show_select() -> void:
 	_menu_box.add_child(enter)
 	_select_game(_selected)
 	_update_sound()
+
+func _message(value: String) -> void:
+	_text.text = value
+	_text_panel.visible = value != ""
 
 ## Importa los recursos del juego seleccionado con el extractor del port Android.
 func _import_resources() -> void:
@@ -399,6 +404,7 @@ func _on_continue() -> void:
 		_player.advance()
 
 func _process(delta: float) -> void:
+	_text_panel.visible = _text.text != ""
 	if _player == null or _player.finished():
 		return
 	_timer += delta * 1000.0
