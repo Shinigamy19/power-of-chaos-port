@@ -100,11 +100,11 @@ func _build_ui() -> void:
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(shade)
 
-	# Columna central: en el port Android arranca al 280/600 del alto.
+	# Columna central: en el port Android arranca en y(280) + el padding y(10).
 	_column = VBoxContainer.new()
 	_column.anchor_left = 0.3
 	_column.anchor_right = 0.7
-	_column.anchor_top = 280.0 / 600.0
+	_column.anchor_top = 290.0 / 600.0
 	_column.offset_bottom = 420
 	_column.alignment = BoxContainer.ALIGNMENT_BEGIN
 	_column.add_theme_constant_override("separation", 10)
@@ -154,7 +154,7 @@ func _build_ui() -> void:
 	_tools = HBoxContainer.new()
 	_tools.anchor_left = 1.0
 	_tools.anchor_right = 1.0
-	_tools.offset_left = -340
+	_tools.offset_left = -900 # ancho de sobra: la fila se alinea a la derecha
 	_tools.offset_top = 10
 	_tools.offset_right = -10
 	_tools.alignment = BoxContainer.ALIGNMENT_END
@@ -163,9 +163,11 @@ func _build_ui() -> void:
 	_corner = HBoxContainer.new()
 	_corner.anchor_top = 1.0
 	_corner.anchor_bottom = 1.0
+	_corner.anchor_right = 1.0
 	_corner.offset_top = -46
 	_corner.offset_bottom = -10
 	_corner.offset_left = 10
+	_corner.alignment = BoxContainer.ALIGNMENT_BEGIN
 	_corner.add_theme_constant_override("separation", 8)
 	add_child(_corner)
 
