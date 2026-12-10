@@ -20,6 +20,7 @@ const DIM := Color("#8a7a45")
 
 var _assets_root := ASSETS_ROOT_DEFAULT
 var _selected := 0
+var _lang := "es"
 var _screen := "select" # select | menu | play
 var _player: TutorialScript.TutorialPlayer = null
 var _timer := 0.0
@@ -129,26 +130,24 @@ func _build_ui() -> void:
 	_back_btn.pressed.connect(_on_back)
 	row.add_child(_back_btn)
 
-	# Herramientas arriba a la derecha: sonido (y opciones cuando exista menú).
+	# Herramientas arriba a la derecha y esquina abajo a la izquierda: sus
+	# botones los arma cada pantalla (ver _show_select).
 	_tools = HBoxContainer.new()
 	_tools.anchor_left = 1.0
 	_tools.anchor_right = 1.0
-	_tools.offset_left = -240
+	_tools.offset_left = -340
 	_tools.offset_top = 10
 	_tools.offset_right = -10
 	_tools.alignment = BoxContainer.ALIGNMENT_END
 	add_child(_tools)
-	_sound_btn = _plate_button("", false)
-	_sound_btn.pressed.connect(_toggle_sound)
-	_tools.add_child(_sound_btn)
 
-	# Esquina abajo a la izquierda: Info.
 	_corner = HBoxContainer.new()
 	_corner.anchor_top = 1.0
 	_corner.anchor_bottom = 1.0
 	_corner.offset_top = -46
 	_corner.offset_bottom = -10
 	_corner.offset_left = 10
+	_corner.add_theme_constant_override("separation", 8)
 	add_child(_corner)
 
 # --- placas y botones (titleButton del web / theme.plate de Android) ---
@@ -209,10 +208,13 @@ func _clear(container: Node) -> void:
 		container.remove_child(child)
 		child.queue_free()
 
+func _t(es: String, en: String) -> String:
+	return es if _lang == "es" else en
+
 func _show_select() -> void:
 	_screen = "select"
 	_player = null
-	_bust.texture = null
+	_bust.visible = false
 	_text.text = ""
 	_title.visible = false
 	_continue_btn.visible = false
@@ -221,20 +223,40 @@ func _show_select() -> void:
 	_corner.visible = true
 	_clear(_menu_box)
 	_clear(_corner)
-	var info := _plate_button("Info", false)
-	info.pressed.connect(func() -> void: _text.text = "Power of Chaos - port Godot\nv0.1.0")
+	_clear(_tools)
+	var info := _plate_button(_t("Info", "Info"), false)
+	info.pressed.connect(func() -> void: _text.text = "Power of Chaos - Godot\nv0.1.0\nRea Projects")
 	_corner.add_child(info)
+	var sync := _plate_button(_t("Sincronizar", "Sync"), false)
+	sync.pressed.connect(func() -> void: _text.text = _t("Sincronización: todavía no está en este port.", "Sync: not in this port yet."))
+	_corner.add_child(sync)
+	var options := _plate_button(_t("Opciones", "Settings"), false)
+	options.pressed.connect(func() -> void: _text.text = _t("Opciones: todavía no hay ajustes en este port.", "Settings: no options in this port yet."))
+	_tools.add_child(options)
+	var lang := _plate_button("ES" if _lang == "es" else "EN", false)
+	lang.pressed.connect(_toggle_language)
+	_tools.add_child(lang)
+	_sound_btn = _plate_button("", false)
+	_sound_btn.pressed.connect(_toggle_sound)
+	_tools.add_child(_sound_btn)
 	for i in GAME_KEYS.size():
 		var b := _plate_button(GAME_NAMES[i], _selected == i)
 		b.custom_minimum_size = Vector2(0, 44)
 		b.pressed.connect(_select_game.bind(i))
 		_menu_box.add_child(b)
-	var enter := _plate_button("ENTRAR", false)
+	var enter := _plate_button(_t("ENTRAR", "ENTER"), false)
 	enter.custom_minimum_size = Vector2(0, 42)
 	enter.pressed.connect(func() -> void: _show_menu(GAME_KEYS[_selected]))
 	_menu_box.add_child(enter)
 	_select_game(_selected)
 	_update_sound()
+
+func _toggle_language() -> void:
+	_lang = "en" if _lang == "es" else "es"
+	if _screen == "select":
+		_show_select()
+	elif _screen == "menu":
+		_show_menu(GAME_KEYS[_selected])
 
 func _select_game(index: int) -> void:
 	_selected = index
@@ -270,12 +292,15 @@ func _tutorial_count(game: String) -> int:
 func _show_menu(game: String) -> void:
 	_screen = "menu"
 	_player = null
+	_bust.visible = false
 	_bust.texture = null
 	_text.text = ""
 	_title.visible = true
-	_title.text = "Modo Tutorial - %s" % game.capitalize()
+	_title.text = _t("Modo Tutorial", "Tutorial Mode") + " - %s" % game.capitalize()
 	_continue_btn.visible = false
 	_back_btn.visible = true
+	_continue_btn.text = _t("Continuar", "Continue")
+	_back_btn.text = _t("Atrás", "Back")
 	_tools.visible = false
 	_corner.visible = false
 	_clear(_menu_box)
@@ -293,6 +318,7 @@ func _show_menu(game: String) -> void:
 
 func _start_tutorial(game: String, n: int) -> void:
 	_screen = "play"
+	_bust.visible = true
 	var dir := _game_dir(game)
 	var ydr := FileAccess.get_file_as_bytes("%s/tutorial%d.ydr" % [dir, n])
 	var text_bin := FileAccess.get_file_as_bytes("%s/dlg_text.bin" % dir)
