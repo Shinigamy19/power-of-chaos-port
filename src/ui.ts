@@ -3532,7 +3532,8 @@ function handleSummonPromptClick(ui: UI, x: number, y: number): boolean {
 export type CardPopupContext =
   | { kind: 'hand'; cardId: number }
   | { kind: 'field'; zone: number }
-  | { kind: 'setST'; zone: number };
+  | { kind: 'setST'; zone: number }
+  | { kind: 'directAttack'; cardId: number };
 
 /** Despacho de una fila del popup a una función del motor. */
 export type CardAction =
@@ -3547,6 +3548,8 @@ export type CardAction =
   | { type: 'changePosAt'; cardId: number; choice: number }
   | { type: 'activateSet'; cardId: number }
   | { type: 'fusion'; resultId: number; materials: FusionMaterialRef[] }
+  | { type: 'attack'; cardId: number }
+  | { type: 'attackDirect'; cardId: number }
   | { type: 'cancel' };
 
 export interface CardActionRow { label: string; action: CardAction }
@@ -3697,7 +3700,14 @@ export function cardActions(duel: DuelState | null, human: Game | null, ctx: Car
   if (duelResult(duel) !== 'ongoing') return [];
   if (duel.window) return []; // WindowOpen: solo el prompt T30 responde
   if (duel.turnPlayer !== human) return [];
-  if (duel.phase !== 'Main1' && duel.phase !== 'Main2') return [];
+  // En Batalla solo el popup del monstruo propio tiene acciones (Atacar); la
+  // mano y las S/T no (DuelActivity: armAttackMode / forOwnMonster).
+  if (duel.phase !== 'Main1' && duel.phase !== 'Main2' && ctx.kind !== 'field' && ctx.kind !== 'directAttack') return [];
+  if (ctx.kind === 'directAttack') {
+    // Popup "Directo" sobre el atacante cuando el rival no tiene monstruos
+    // (DuelActivity.armAttackMode, L67c de paridad).
+    return [{ label: 'Directo', action: { type: 'attackDirect', cardId: ctx.cardId } }];
+  }
   const p = duel.players.get(human);
   if (!p) return [];
   const rows: CardActionRow[] = [];
@@ -3753,6 +3763,10 @@ export function cardActions(duel: DuelState | null, human: Game | null, ctx: Car
   if (ctx.kind === 'field') {
     const card = p.field[ctx.zone];
     if (!card) return [];
+    // Android forOwnMonster (PopupPresenter.kt:130-139): Atacar primero.
+    if (duel.phase === 'Battle' && canAttackNow(duel, card)) {
+      rows.push({ label: 'Atacar', action: { type: 'attack', cardId: card.id } });
+    }
     // PopupPresenter.kt:75-85 sin la fila "Atacar": el popup propio solo
     // existe en Main1/Main2 (la entrada a Batalla sigue siendo la píldora y
     // en Batalla manda la selección de atacante de siempre).
@@ -4770,6 +4784,23 @@ function applyCardAction(ui: UI, action: CardAction): void {
       ui.fusionPick = { resultId: action.resultId, need: action.materials.length, chosen: action.materials.map((m) => ({ ...m })), confirm: false };
       ok = true; break;
     }
+    case 'attack': {
+      // Arma al atacante; si el rival no tiene monstruos, el popup Directo
+      // aparece sobre su zona (DuelActivity.armAttackMode).
+      const p = duel.players.get(human);
+      if (!p) { ok = false; break; }
+      ui.selectedCardId = action.cardId;
+      const zone = p.field.findIndex((c) => c && c.id === action.cardId);
+      const opp = [...duel.players.values()].find((q) => q !== p);
+      if (opp && opp.field.every((c) => !c)) {
+        const popup = openCardPopup(duel, human, { kind: 'directAttack', cardId: action.cardId }, zoneRect(0, Math.max(0, zone), true));
+        if (popup) ui.cardPopup = popup;
+      }
+      ok = true; break;
+    }
+    case 'attackDirect':
+      ok = attack(duel, action.cardId);
+      ui.selectedCardId = null; break;
   }
   if (!ok) rejectAction(ui);
 }

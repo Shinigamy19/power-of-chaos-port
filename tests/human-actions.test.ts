@@ -101,8 +101,8 @@ describe('T38 card action popup (pure action model)', () => {
     // Cambiar solo cuando el motor lo aceptaría.
     plain.d.phase = 'Main2';
     expect(labels(cardActions(plain.d, Game.Yugi, { kind: 'field', zone: 0 }))).toContain('Cambiar');
-    plain.d.phase = 'Battle'; // el flujo de Batalla queda como estaba (selección de atacante)
-    expect(cardActions(plain.d, Game.Yugi, { kind: 'field', zone: 0 })).toEqual([]);
+    plain.d.phase = 'Battle'; // en Batalla el popup del monstruo sigue vivo (Atacar/Cambiar)
+    expect(labels(cardActions(plain.d, Game.Yugi, { kind: 'field', zone: 0 }))).toEqual(['Cambiar']);
     plain.d.phase = 'Main1';
     plain.p1.field[0].positionChanged = true; // máx 1 por turno
     expect(cardActions(plain.d, Game.Yugi, { kind: 'field', zone: 0 })).toEqual([]);
@@ -260,5 +260,17 @@ describe('coin notices (CoinPresenter wording)', () => {
     forceCoinResults(d, [1]);
     activateMonsterEffect(d, Game.Yugi, 15, 1); // called Heads, landed Tails
     expect(d.coinFx).toEqual([{ game: Game.Yugi, zone: 0, faces: [false], calledHeads: true }]);
+  });
+
+  it('battle: an own monster offers Atacar and the Directo popup, hand stays silent', () => {
+    const { d } = mainDuel({ hand: [1051], field: [fieldCard(1504, Game.Yugi)], phase: 'Battle' });
+    d.openingTurn = false; // en un duelo real ya pasó el primer turno
+    const rows = cardActions(d, Game.Yugi, { kind: 'field', zone: 0 });
+    expect(rows.some((r) => r.label === 'Atacar')).toBe(true);
+    expect(cardActions(d, Game.Yugi, { kind: 'directAttack', cardId: 1504 })).toEqual([
+      { label: 'Directo', action: { type: 'attackDirect', cardId: 1504 } },
+    ]);
+    // En Batalla la mano no ofrece acciones (solo el popup del monstruo).
+    expect(cardActions(d, Game.Yugi, { kind: 'hand', cardId: 1051 })).toEqual([]);
   });
 });
