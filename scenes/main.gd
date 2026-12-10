@@ -36,6 +36,7 @@ var _tools: HBoxContainer
 var _corner: HBoxContainer
 var _title: Label
 var _text: Label
+var _text_panel: PanelContainer
 var _bust: TextureRect
 var _continue_btn: Button
 var _back_btn: Button
@@ -118,19 +119,25 @@ func _build_ui() -> void:
 	_bust.custom_minimum_size = Vector2(0, 180)
 	_column.add_child(_bust)
 
+	_text_panel = PanelContainer.new()
+	var panel_style := _plate(false)
+	panel_style.bg_color = Color(0.05, 0.03, 0.01, 0.78)
+	_text_panel.add_theme_stylebox_override("panel", panel_style)
+	_text_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_column.add_child(_text_panel)
+
 	_text = Label.new()
 	_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_text.add_theme_color_override("font_color", Color(1, 1, 1))
-	_column.add_child(_text)
+	_text_panel.add_child(_text)
 
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	_column.add_child(row)
-	_continue_btn = _plain_button("Continuar")
+	_continue_btn = _plate_button(_t("Continuar", "Continue"), false)
 	_continue_btn.pressed.connect(_on_continue)
 	row.add_child(_continue_btn)
-	_back_btn = _plain_button("Atrás")
+	_back_btn = _plate_button(_t("Atrás", "Back"), false)
 	_back_btn.pressed.connect(_on_back)
 	row.add_child(_back_btn)
 
@@ -181,13 +188,6 @@ func _plate_button(label: String, lit: bool, enabled := true) -> Button:
 	b.add_theme_font_size_override("font_size", 17)
 	b.disabled = not enabled
 	return b
-
-func _plain_button(label: String) -> Button:
-	var b := Button.new()
-	b.text = label
-	return b
-
-# --- pantallas ---
 
 func _background_texture(game: String) -> Texture2D:
 	if _bg_cache.has(game):
