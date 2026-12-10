@@ -69,4 +69,13 @@ describe('D15 seeded RNG', () => {
     const d = newDuel(Game.Yugi, Game.Kaiba, Game.Yugi, null, 7);
     expect(typeof d.rng).toBe('function');
   });
+
+  it('exposes its 32-bit state so a checkpoint can resume the exact sequence', () => {
+    const a = makeRng(777);
+    a();
+    a();
+    const saved = a.state;
+    const resumed = makeRng(saved);
+    expect([a(), a(), a()]).toEqual([resumed(), resumed(), resumed()]);
+  });
 });

@@ -416,12 +416,20 @@ export function shuffleDeck(deck: number[], rng?: () => number): number[] {
  * dados y descartes al azar. Devuelve [0,1) para los call sites existentes
  * (mapeo de distribucion uniforme aproximado: el original usa el entero).
  */
-export function makeRng(seed: number): () => number {
+/** Generador del duelo: se llama como función y expone su estado de 32 bits (para checkpoints). */
+export interface DuelRng {
+  (): number;
+  readonly state: number;
+}
+
+export function makeRng(seed: number): DuelRng {
   let holdrand = seed >>> 0;
-  return () => {
+  const next = (() => {
     holdrand = (Math.imul(holdrand, 0x343fd) + 0x269ec3) >>> 0;
     return ((holdrand >>> 16) & 0x7fff) / 0x8000;
-  };
+  }) as DuelRng;
+  Object.defineProperty(next, 'state', { get: () => holdrand });
+  return next;
 }
 
 /** D15: el RNG del estado (seed del replay) o Math.random si no hay. */
