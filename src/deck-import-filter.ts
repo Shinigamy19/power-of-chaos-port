@@ -5,6 +5,23 @@
  * resultante depende de ese recorrido y se reproduce igual.
  */
 
+import { maxCopiesForGame, type NativeLimitFlags } from './card-limits.js';
+
+/**
+ * Joey 44a550 -> 5bea80 (reference `native_deck_startup.gd`): poda el mazo
+ * existente con las reglas de importación y los límites de Joey, sin regalar
+ * cartas.
+ */
+export function resolveJoeyDeck(
+  deck: DeckZones,
+  collection: Record<string, number>,
+  native: NativeLimitFlags,
+  variants: readonly (readonly number[])[],
+  cardById: (id: number) => CardInfo | null,
+): FilterResult {
+  return filterDeck(deck, 'joey', collection, (id) => maxCopiesForGame('joey', id, native), variants, cardById);
+}
+
 export interface DeckZones {
   main: number[];
   side: number[];

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { filterDeck, type CardInfo, type DeckZones } from '../src/deck-import-filter';
+import { filterDeck, resolveJoeyDeck, type CardInfo, type DeckZones } from '../src/deck-import-filter';
 
 const zones = (main: number[], fusion: number[] = [], side: number[] = []): DeckZones => ({ main, side, fusion });
 const cards = (map: Record<number, CardInfo>) => (id: number) => map[id] ?? null;
@@ -44,6 +44,14 @@ describe('deck import filter (native_deck_import.gd)', () => {
     // índice 0 desconocido: se reemplaza por la ÚLTIMA carta y se popea
     const res = filterDeck(zones([99, 2, 3]), 'yugi', { '2': 3, '3': 3 }, () => 3, noVariants, byId);
     expect(res.deck.main).toEqual([3, 2]);
+  });
+
+  it('prunes a joey deck with his own limits (native_deck_startup)', () => {
+    const byId = cards({ 1106: { pack: 7 }, 968: { pack: 7 }, 999: { pack: 7 } });
+    const res = resolveJoeyDeck(zones([1106, 1106, 968, 968, 999]), { '1106': 3, '968': 3, '999': 3 }, { joeyBlockByte: 1 }, noVariants, byId);
+    // 1106 prohibida (byte nativo set), 968 limitada a 1, 999 libre
+    expect(res.deck.main).toEqual([999, 968]);
+    expect(res.removed).toEqual({ 1106: 2, 968: 1 });
   });
 
   it('walks main, then fusion, then side', () => {
