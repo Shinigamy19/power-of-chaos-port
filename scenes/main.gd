@@ -17,8 +17,15 @@ const ImporterScript := preload("res://scripts/importer.gd")
 const GAME_KEYS := ["yugi", "kaiba", "joey"]
 const GAME_NAMES := ["Yugi the Destiny", "Kaiba the Revenge", "Joey the Passion"]
 const GOLD := Color("#d4af37")
-const INK := Color("#241700")
-const DIM := Color("#8a7a45")
+
+## Tema por juego, igual que GameTheme.of de Android: acento, borde y placa.
+const THEMES := [
+	{"accent": "#ffe27a", "edge": "#d4af37", "top": "#603812"}, # yugi
+	{"accent": "#9af2ff", "edge": "#3fb8d8", "top": "#124060"}, # kaiba
+	{"accent": "#ffc060", "edge": "#e0662a", "top": "#672416"}, # joey
+]
+const TEXT_ON_LIT := Color("#1a1004")
+const GREY := Color("#77705e")
 
 var _assets_root := ASSETS_ROOT_DEFAULT
 var _selected := 0
@@ -93,11 +100,11 @@ func _build_ui() -> void:
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(shade)
 
-	# Columna central: arranca al 46.7% del alto (280/600) y se centra al 50%.
+	# Columna central: en el port Android arranca al 280/600 del alto.
 	_column = VBoxContainer.new()
 	_column.anchor_left = 0.3
 	_column.anchor_right = 0.7
-	_column.anchor_top = 0.42
+	_column.anchor_top = 280.0 / 600.0
 	_column.offset_bottom = 420
 	_column.alignment = BoxContainer.ALIGNMENT_BEGIN
 	_column.add_theme_constant_override("separation", 10)
@@ -165,9 +172,15 @@ func _build_ui() -> void:
 # --- placas y botones (titleButton del web / theme.plate de Android) ---
 
 func _plate(lit: bool, enabled := true) -> StyleBoxFlat:
+	var theme: Dictionary = THEMES[_selected]
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color("#d4af37") if lit else Color(0.07, 0.045, 0.02, 0.82) if enabled else Color(0.12, 0.1, 0.06, 0.7)
-	sb.border_color = GOLD if enabled else DIM
+	if lit:
+		sb.bg_color = Color(theme["accent"])
+	elif enabled:
+		sb.bg_color = Color(theme["top"]) # placa oscura (el original degrada a más oscuro)
+	else:
+		sb.bg_color = Color(0.12, 0.1, 0.06, 0.7)
+	sb.border_color = Color.WHITE if lit else (Color(theme["edge"]) if enabled else GREY)
 	sb.set_border_width_all(2)
 	sb.set_corner_radius_all(6)
 	sb.content_margin_left = 14
@@ -184,8 +197,8 @@ func _plate_button(label: String, lit: bool, enabled := true, height := 40) -> B
 	b.add_theme_stylebox_override("hover", _plate(lit, enabled))
 	b.add_theme_stylebox_override("pressed", _plate(true, enabled))
 	b.add_theme_stylebox_override("disabled", _plate(false, false))
-	b.add_theme_color_override("font_color", INK if lit else (GOLD if enabled else DIM))
-	b.add_theme_color_override("font_hover_color", INK if lit else Color("#fff2b8"))
+	b.add_theme_color_override("font_color", TEXT_ON_LIT if lit else (Color(THEMES[_selected]["accent"]) if enabled else GREY))
+	b.add_theme_color_override("font_hover_color", TEXT_ON_LIT if lit else Color(THEMES[_selected]["accent"]).lightened(0.2))
 	b.add_theme_font_size_override("font_size", 17)
 	b.disabled = not enabled
 	return b
@@ -297,17 +310,12 @@ func _toggle_language() -> void:
 		_show_menu(GAME_KEYS[_selected])
 
 func _select_game(index: int) -> void:
-	_selected = index
+	if index != _selected:
+		_selected = index
+		_show_select() # reconstruye con el tema del juego elegido, como render() de Android
+		return
 	_bg.texture = _background_texture(GAME_KEYS[index])
 	_logo.texture = _logo_texture(GAME_KEYS[index]) if index == 1 else null # Kaiba no lo trae horneado
-	if _screen == "select":
-		for i in _menu_box.get_child_count():
-			var child := _menu_box.get_child(i)
-			if child is Button and i < GAME_KEYS.size():
-				var lit := i == index
-				child.add_theme_stylebox_override("normal", _plate(lit))
-				child.add_theme_stylebox_override("hover", _plate(lit))
-				child.add_theme_color_override("font_color", INK if lit else GOLD)
 
 func _toggle_sound() -> void:
 	var bus := AudioServer.get_bus_index("Master")
