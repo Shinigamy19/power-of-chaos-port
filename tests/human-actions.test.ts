@@ -4,7 +4,7 @@ import {
   type CardAction, type CardPopupContext, type CardPopupState,
 } from '../src/ui';
 import {
-  newDuel, endTurn, setSpellTrap, normalSummon, activateHandSpell, fusionOptions, activateMonsterEffect, forceCoinResults, coinNotice,
+  newDuel, endTurn, setSpellTrap, normalSummon, activateHandSpell, fusionOptions, activateMonsterEffect, forceCoinResults, coinNotice, surrender, duelResult,
   type CardInstance, type Phase,
 } from '../src/duel';
 import { Game } from '../src/catalog';
@@ -272,5 +272,16 @@ describe('coin notices (CoinPresenter wording)', () => {
     ]);
     // En Batalla la mano no ofrece acciones (solo el popup del monstruo).
     expect(cardActions(d, Game.Yugi, { kind: 'hand', cardId: 1051 })).toEqual([]);
+  });
+
+  it('surrender: the popup offers Rendirse/Cancelar and the engine ends without stats', () => {
+    const { d } = mainDuel({});
+    expect(labels(cardActions(d, Game.Yugi, { kind: 'surrender' }))).toEqual(['Rendirse']);
+    surrender(d, Game.Yugi);
+    expect(d.surrendered).toBe(Game.Yugi);
+    expect(d.winner).toBe(Game.Kaiba);
+    expect(duelResult(d)).toBe(Game.Kaiba);
+    surrender(d, Game.Yugi); // idempotente
+    expect(d.surrendered).toBe(Game.Yugi);
   });
 });

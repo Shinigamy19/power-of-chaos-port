@@ -4,7 +4,7 @@
 // Superficie disjunta de Android.
 import {
   DuelState, newDuel, PHASES, nextPhase, endTurn, enterBattle, enterMain2, attack, cardAtk, cardDef, canAttackNow,
-  normalSummon, setMonster, setSpellTrap,
+  normalSummon, setMonster, setSpellTrap, surrender,
   changeBattlePosition, duelResult, pendingTriggers, resolveTriggerWindow,
   activateSetTrap, activateSelfTrigger, chooseFlipTarget,
   activateHandSpell, activateMonsterEffect, activateContinuousTrap,
@@ -225,6 +225,8 @@ export interface UI {
   lpSumSeen: number;
   /** Última fase dibujada y cuándo cambió — banner con duración (PhaseBannerPresenter). */
   lastDuelPhase: string;
+  /** Último toque en el mazo propio (doble toque = rendirse, como Android). */
+  lastDeckTapAt: number;
   phaseBannerAt: number;
   /** Rótulo de cambio de turno + banda azul (TurnBannerPresenter). */
   turnBanner: TurnBannerPresenter;
@@ -370,7 +372,7 @@ export function createUI(canvas: HTMLCanvasElement): UI {
     inspectedId: null, inspectedOwner: null, inspectedZone: null,
     images: new Map(), duelGame: null,
     menuGame: null, soonMsg: null, pressGlow: null,
-    rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsAt: 0, rpsHumanWins: false, rpsFirstPlayer: undefined, rpsMsg: '', blindsAt: 0, dealSounded: 0, lpSumSeen: 0, lastDuelPhase: '', phaseBannerAt: 0, turnBanner: new TurnBannerPresenter(), rpsCarousel: new RpsCarousel(), rpsHeldSlot: -1, rpsLitEye: -1, rpsChoiceFirst: true, rpsAutoAt: 0, newCards: new Set<number>(),
+    rpsChoice: -1, rpsCpu: -1, rpsPhase: 'choose', rpsAt: 0, rpsHumanWins: false, rpsFirstPlayer: undefined, rpsMsg: '', blindsAt: 0, dealSounded: 0, lpSumSeen: 0, lastDuelPhase: '', lastDeckTapAt: 0, phaseBannerAt: 0, turnBanner: new TurnBannerPresenter(), rpsCarousel: new RpsCarousel(), rpsHeldSlot: -1, rpsLitEye: -1, rpsChoiceFirst: true, rpsAutoAt: 0, newCards: new Set<number>(),
     deckCounts: new Map(), fusionCounts: new Map(), sideCounts: new Map(),
     deckCategory: 'TODAS', deckSideMode: false, deckPage: 0,
     deckAttr: null, deckAbc: true, deckSelected: null, deckDetail: null, deckBig: null,
@@ -3533,7 +3535,8 @@ export type CardPopupContext =
   | { kind: 'hand'; cardId: number }
   | { kind: 'field'; zone: number }
   | { kind: 'setST'; zone: number }
-  | { kind: 'directAttack'; cardId: number };
+  | { kind: 'directAttack'; cardId: number }
+  | { kind: 'surrender' };
 
 /** Despacho de una fila del popup a una función del motor. */
 export type CardAction =
@@ -3550,6 +3553,7 @@ export type CardAction =
   | { type: 'fusion'; resultId: number; materials: FusionMaterialRef[] }
   | { type: 'attack'; cardId: number }
   | { type: 'attackDirect'; cardId: number }
+  | { type: 'surrender' }
   | { type: 'cancel' };
 
 export interface CardActionRow { label: string; action: CardAction }
@@ -3698,6 +3702,11 @@ function handActivatableNow(duel: DuelState, human: Game, cardId: number, p: Pla
 export function cardActions(duel: DuelState | null, human: Game | null, ctx: CardPopupContext): CardActionRow[] {
   if (!duel || human === null) return [];
   if (duelResult(duel) !== 'ongoing') return [];
+  if (ctx.kind === 'surrender') {
+    // DuelActivity.askSurrender: disponible en tu duelo, sin importar turno
+    // ni ventana abierta. openCardPopup agrega el Cancelar.
+    return [{ label: 'Rendirse', action: { type: 'surrender' } }];
+  }
   if (duel.window) return []; // WindowOpen: solo el prompt T30 responde
   if (duel.turnPlayer !== human) return [];
   // En Batalla solo el popup del monstruo propio tiene acciones (Atacar); la
@@ -4801,6 +4810,9 @@ function applyCardAction(ui: UI, action: CardAction): void {
     case 'attackDirect':
       ok = attack(duel, action.cardId);
       ui.selectedCardId = null; break;
+    case 'surrender':
+      surrender(duel, human);
+      ok = true; break;
   }
   if (!ok) rejectAction(ui);
 }
@@ -5819,6 +5831,19 @@ export function handleClick(ui: UI, x: number, y: number): void {
     }
     ui.cardPopup = null;
   }
+  // Mazo propio: doble toque abre el confirm de rendirse (DuelActivity.askSurrender,
+  // doble tap en el mazo). Un solo toque solo arma el primero.
+  const deckSlot = { x: SX(PILE_MY_DECK.x), y: SY(PILE_MY_DECK.y), w: SX(PILE_CHASSIS_W), h: SY(PILE_CHASSIS_H) };
+  if (inRect(x, y, deckSlot.x, deckSlot.y, deckSlot.w, deckSlot.h)) {
+    const now = performance.now();
+    if (now - ui.lastDeckTapAt < 400) {
+      ui.lastDeckTapAt = 0;
+      ui.cardPopup = openCardPopup(duel, ui.duelGame ?? duel.turnPlayer, { kind: 'surrender' }, deckSlot);
+    } else {
+      ui.lastDeckTapAt = now;
+    }
+    return;
+  }
   const gyOwn = { x: SX(PILE_MY_GY.x), y: SY(PILE_MY_GY.y), w: SX(PILE_CHASSIS_W), h: SY(PILE_CHASSIS_H) };
   const gyOpp = { x: SX(PILE_OPP_GY.x), y: SY(PILE_OPP_GY.y), w: SX(PILE_CHASSIS_W), h: SY(PILE_CHASSIS_H) };
   const gyMe = duel.players.get(ui.duelGame ?? duel.turnPlayer);
@@ -6210,6 +6235,7 @@ export function tickNotices(ui: UI, now: number): void {
 export function recordDuelOutcome(ui: UI): void {
   const duel = ui.duel;
   if (!duel || ui.outcomeRecorded || ui.screen !== 'duel' || ui.duelGame === null) return;
+  if (duel.surrendered !== undefined) return; // rendirse no cuenta como victoria ni derrota
   const result = duelResult(duel);
   if (result === 'ongoing') return;
   ui.outcomeRecorded = true;
@@ -6224,6 +6250,7 @@ export function recordDuelOutcome(ui: UI): void {
 export function maybeAwardReward(ui: UI): void {
   const duel = ui.duel;
   if (!duel || ui.awarded || ui.screen !== 'duel') return;
+  if (duel.surrendered !== undefined) return; // sin premio al rendirse
   const result = duelResult(duel);
   if (result === 'ongoing' || result === 'draw' || ui.duelGame === null) return;
   if (result !== ui.duelGame) return;

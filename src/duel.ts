@@ -329,6 +329,11 @@ export interface DuelState {
    * replay guardado con su seed reproduce el duelo. Ausente = Math.random.
    */
   rng?: () => number;
+  /**
+   * Jugador que se rindió (surrender): el duelo termina pero NO cuenta como
+   * victoria ni derrota en el progreso.
+   */
+  surrendered?: Game;
 }
 
 /** Tope del sink: evita crecimiento ilimitado sin correr el Ã­ndice consumido. */
@@ -5310,6 +5315,18 @@ function destinyEndStep(state: DuelState, game: Game): void {
     });
     fxPush(state, { kind: 'Victory', side: fxSide(state, game) });
   }
+}
+
+/**
+ * Rendirse (DuelActivity.askSurrender): el duelo termina sin contar como
+ * victoria ni derrota. El rival queda como ganador para cerrar la escena, y
+ * `surrendered` marca al jugador para que no se registren estadísticas.
+ */
+export function surrender(state: DuelState, game: Game): void {
+  if (state.winner !== undefined || state.surrendered !== undefined) return;
+  state.surrendered = game;
+  state.winner = [...state.players.keys()].find((g) => g !== game) ?? game;
+  state.log.push(`${gameName(game)} surrenders.`);
 }
 
 export function endTurn(state: DuelState): boolean {
