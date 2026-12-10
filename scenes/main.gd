@@ -10,7 +10,9 @@ extends Control
 ## POC_ASSETS_ROOT.
 
 const ASSETS_ROOT_DEFAULT := "../power-of-chaos-web/assets"
+const TOOLS_DIR_DEFAULT := "../power-of-chaos-android/tools"
 const TutorialScript := preload("res://scripts/tutorial.gd")
+const ImporterScript := preload("res://scripts/importer.gd")
 
 const GAME_KEYS := ["yugi", "kaiba", "joey"]
 const GAME_NAMES := ["Yugi the Destiny", "Kaiba the Revenge", "Joey the Passion"]
@@ -24,6 +26,7 @@ var _lang := "es"
 var _screen := "select" # select | menu | play
 var _player: TutorialScript.TutorialPlayer = null
 var _timer := 0.0
+var _importer := ImporterScript.new()
 
 var _bg: TextureRect
 var _logo: TextureRect
@@ -42,6 +45,7 @@ var _bg_cache := {}
 func _ready() -> void:
 	if OS.get_environment("POC_ASSETS_ROOT") != "":
 		_assets_root = OS.get_environment("POC_ASSETS_ROOT")
+	_importer.finished.connect(_on_import_finished)
 	_build_ui()
 	_show_select()
 
@@ -230,6 +234,9 @@ func _show_select() -> void:
 	var sync := _plate_button(_t("Sincronizar", "Sync"), false)
 	sync.pressed.connect(func() -> void: _text.text = _t("Sincronización: todavía no está en este port.", "Sync: not in this port yet."))
 	_corner.add_child(sync)
+	var import := _plate_button(_t("Importar", "Import"), false)
+	import.pressed.connect(_import_resources)
+	_corner.add_child(import)
 	var options := _plate_button(_t("Opciones", "Settings"), false)
 	options.pressed.connect(func() -> void: _text.text = _t("Opciones: todavía no hay ajustes en este port.", "Settings: no options in this port yet."))
 	_tools.add_child(options)
@@ -250,6 +257,32 @@ func _show_select() -> void:
 	_menu_box.add_child(enter)
 	_select_game(_selected)
 	_update_sound()
+
+## Importa los recursos del juego seleccionado con el extractor del port Android.
+func _import_resources() -> void:
+	if _importer.running:
+		return
+	var install := OS.get_environment("POC_INSTALL_DIR")
+	if install == "":
+		install = ImporterScript.INSTALL_DEFAULT
+	var tools := OS.get_environment("POC_TOOLS_DIR")
+	if tools == "":
+		tools = TOOLS_DIR_DEFAULT
+	_text.text = _t(
+		"Importando %s desde:\n%s" % [GAME_KEYS[_selected], install],
+		"Importing %s from:\n%s" % [GAME_KEYS[_selected], install],
+	)
+	if not _importer.run("python", tools, install, _assets_root, GAME_KEYS[_selected]):
+		_text.text = _t("Ya hay una importación en curso.", "An import is already running.")
+
+func _on_import_finished(exit_code: int, output: String) -> void:
+	var tail := output.strip_edges()
+	if tail.length() > 600:
+		tail = tail.substr(tail.length() - 600)
+	_text.text = ("OK (%d)\n" % exit_code if exit_code == 0 else "ERROR (%d)\n" % exit_code) + tail
+	if exit_code == 0:
+		_bg_cache.clear()
+		_select_game(_selected)
 
 func _toggle_language() -> void:
 	_lang = "en" if _lang == "es" else "es"
