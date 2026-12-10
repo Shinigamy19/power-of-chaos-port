@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { newDuel } from '../src/duel';
-import { applyTutorialDuelRecord, type TutorialDuelStats } from '../src/tutorial-duel';
+import { applyTutorialDuelRecord, undoOpeningDeal, type TutorialDuelStats } from '../src/tutorial-duel';
 import { Game } from '../src/catalog';
 import type { TutorialRecord } from '../src/tutorial';
 
@@ -53,5 +53,24 @@ describe('tutorial duel re-drive', () => {
     expect(applyTutorialDuelRecord(d, rec(0xf8, { ref: 2000 }), Game.Yugi, stats)).toBe(false);
     expect(applyTutorialDuelRecord(d, rec(0x6f, { ref: 9999 }), Game.Yugi, stats)).toBe(false); // no está en la mano
     expect(stats).toEqual({ applied: 1, skipped: 2 });
+  });
+
+  it('deals from the script hand refresh (0x61) and can undo the opening deal', () => {
+    const d = newDuel(Game.Yugi, Game.Kaiba, Game.Yugi, null, 7);
+    const p = d.players.get(Game.Yugi)!;
+    const originalHand = p.hand.map((c) => c.id);
+    const deckBefore = p.deck.length;
+    undoOpeningDeal(d);
+    expect(p.hand).toHaveLength(0);
+    expect(p.deck).toHaveLength(deckBefore + originalHand.length);
+    // El re-reparto del guion devuelve exactamente la misma mano y orden.
+    expect(applyTutorialDuelRecord(d, rec(0x61, { param: originalHand.length }), Game.Yugi)).toBe(true);
+    expect(p.hand.map((c) => c.id)).toEqual(originalHand);
+    // El bit de lado reparte al rival.
+    const opp = d.players.get(Game.Kaiba)!;
+    const oppBefore = opp.hand.length;
+    applyTutorialDuelRecord(d, rec(0x61, { param: 2, side: 1 }), Game.Yugi);
+    expect(opp.hand).toHaveLength(oppBefore + 2);
+    expect(applyTutorialDuelRecord(d, rec(0x61, { param: 0 }), Game.Yugi)).toBe(false);
   });
 });

@@ -12,6 +12,7 @@
  * campos: la dirección del daño y el significado de `param` no están probados.
  */
 import type { DuelState } from './duel.js';
+import { drawCards } from './duel.js';
 import type { TutorialRecord } from './tutorial.js';
 import { Game } from './catalog.js';
 import type { CardInstance } from './duel.js';
@@ -66,6 +67,17 @@ function placeFromHand(state: DuelState, game: Game, cardId: number, faceUp: boo
 }
 
 /**
+ * Deshace el reparto inicial del duelo (devuelve las cartas al tope del mazo
+ * en orden inverso, restaurando el orden exacto) para que el reparto y los
+ * robos vengan del guion (records 0x61), como en el original.
+ */
+export function undoOpeningDeal(state: DuelState): void {
+  for (const p of state.players.values()) {
+    while (p.hand.length > 0) p.deck.push(p.hand.pop()!.id);
+  }
+}
+
+/**
  * Aplica un record al duelo. Devuelve true si cambió algo; los verbos no
  * mapeados devuelven false y suman a `stats.skipped`.
  */
@@ -85,6 +97,11 @@ export function applyTutorialDuelRecord(
     applied = placeFromHand(state, game, record.ref, true);
   } else if (record.code === 0xc4) {
     applied = placeFromHand(state, game, record.ref, false);
+  } else if (record.code === 0x61 && record.param > 0) {
+    // HandRefresh: mueve `param` cartas del tope del mazo a la mano (reparto
+    // y robos del guion). `ref` no está decodificado: se ignora.
+    drawCards(state, game, record.param, false);
+    applied = true;
   }
   if (stats) {
     if (applied) stats.applied++;

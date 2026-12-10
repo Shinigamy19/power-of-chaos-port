@@ -9,7 +9,7 @@
 import { Game } from './catalog.js';
 import { gameKey } from './content.js';
 import { newDuel, type DuelState } from './duel.js';
-import { applyTutorialDuelRecord } from './tutorial-duel.js';
+import { applyTutorialDuelRecord, undoOpeningDeal } from './tutorial-duel.js';
 import {
   DlgTable, TutorialPlayer, parseTutorialHeader, parseTutorialYdr, tutorialMenuItems,
   tutorialMenuPos, TUTORIAL_MENU_POS, type TutorialPresenter,
@@ -146,6 +146,15 @@ export async function startTutorial(state: TutorialUiState, id: number): Promise
         header.deck2.length > 0 ? { main: header.deck2, fusion: [] } : null,
         1,
       );
+      // El guion trae su propio reparto (0x61): se deshace el del duelo para
+      // que la mano salga del guion, como el original.
+      if (records.some((r) => r.code === 0x61)) undoOpeningDeal(state.duel);
+      // Y sus mazos son los de la cabecera, en su orden: el duelo los baraja y
+      // al jugador le pone su mazo guardado. Se restauran tal cual.
+      const mine = state.duel.players.get(state.game);
+      if (mine && header.deck1.length > 0) mine.deck = [...header.deck1];
+      const other = [...state.duel.players.values()].find((q) => q !== mine);
+      if (other && header.deck2.length > 0) other.deck = [...header.deck2];
     }
     const presenter = makePresenter(state);
     const player = new TutorialPlayer(records, table, presenter);
