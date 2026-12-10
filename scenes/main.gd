@@ -28,8 +28,8 @@ const TEXT_ON_LIT := Color("#1a1004")
 const GREY := Color("#77705e")
 
 var _assets_root := ASSETS_ROOT_DEFAULT
-var _selected := 0
-var _lang := "es"
+var _selected := -1 # ninguno elegido al inicio (Android: selected == null)
+var _lang_index := 0
 var _screen := "select" # select | menu | play
 var _player: TutorialScript.TutorialPlayer = null
 var _timer := 0.0
@@ -172,7 +172,7 @@ func _build_ui() -> void:
 # --- placas y botones (titleButton del web / theme.plate de Android) ---
 
 func _plate(lit: bool, enabled := true) -> StyleBoxFlat:
-	var theme: Dictionary = THEMES[_selected]
+	var theme: Dictionary = THEMES[max(0, _selected)]
 	var sb := StyleBoxFlat.new()
 	if lit:
 		sb.bg_color = Color(theme["accent"])
@@ -194,11 +194,11 @@ func _plate_button(label: String, lit: bool, enabled := true, height := 40) -> B
 	b.text = label
 	b.custom_minimum_size = Vector2(0, height)
 	b.add_theme_stylebox_override("normal", _plate(lit, enabled))
-	b.add_theme_stylebox_override("hover", _plate(lit, enabled))
+	b.add_theme_stylebox_override("hover", _plate(lit, enabled)) # Android no ilumina al pasar el mouse
 	b.add_theme_stylebox_override("pressed", _plate(true, enabled))
 	b.add_theme_stylebox_override("disabled", _plate(false, false))
-	b.add_theme_color_override("font_color", TEXT_ON_LIT if lit else (Color(THEMES[_selected]["accent"]) if enabled else GREY))
-	b.add_theme_color_override("font_hover_color", TEXT_ON_LIT if lit else Color(THEMES[_selected]["accent"]).lightened(0.2))
+	b.add_theme_color_override("font_color", TEXT_ON_LIT if lit else (Color(THEMES[max(0, _selected)]["accent"]) if enabled else GREY))
+	b.add_theme_color_override("font_hover_color", TEXT_ON_LIT if lit else Color(THEMES[max(0, _selected)]["accent"]).lightened(0.2))
 	b.add_theme_font_size_override("font_size", 17)
 	b.disabled = not enabled
 	return b
@@ -226,8 +226,20 @@ func _clear(container: Node) -> void:
 		container.remove_child(child)
 		child.queue_free()
 
-func _t(es: String, en: String) -> String:
-	return es if _lang == "es" else en
+## Idiomas del original, en su orden de ciclo (SelectStrings.next).
+const LANGS := ["es", "en", "fr", "de", "it"]
+
+func _lang() -> String:
+	return LANGS[_lang_index]
+
+## Texto por idioma; fr/de/it caen al inglés cuando no hay traducción.
+func _t(es: String, en: String, fr := "", de := "", it := "") -> String:
+	match _lang():
+		"es": return es
+		"fr": return fr if fr != "" else en
+		"de": return de if de != "" else en
+		"it": return it if it != "" else en
+	return en
 
 func _show_select() -> void:
 	_screen = "select"
@@ -254,7 +266,7 @@ func _show_select() -> void:
 	var options := _plate_button(_t("Ajustes", "Settings"), false)
 	options.pressed.connect(func() -> void: _message(_t("Opciones: todavía no hay ajustes en este port.", "Settings: no options in this port yet.")))
 	_tools.add_child(options)
-	var lang := _plate_button("ES" if _lang == "es" else "EN", false)
+	var lang := _plate_button(_lang().to_upper(), false)
 	lang.pressed.connect(_toggle_language)
 	_tools.add_child(lang)
 	_sound_btn = _plate_button("", false)
@@ -265,9 +277,15 @@ func _show_select() -> void:
 		b.custom_minimum_size = Vector2(0, 44)
 		b.pressed.connect(_select_game.bind(i))
 		_menu_box.add_child(b)
-	var enter := _plate_button(_t("ENTRAR", "ENTER"), false)
+	var enter := _plate_button(
+		_t("ENTRAR", "ENTER", "ENTRER", "EINTRETEN", "ENTRA"),
+		false,
+		_selected >= 0,
+	)
+	if _selected < 0:
+		enter.text = _t("ELEGÍ UN JUEGO", "CHOOSE A GAME", "CHOISIS UN JEU", "WÄHLE EIN SPIEL", "SCEGLI UN GIOCO")
 	enter.custom_minimum_size = Vector2(0, 42)
-	enter.pressed.connect(func() -> void: _show_menu(GAME_KEYS[_selected]))
+	enter.pressed.connect(func() -> void: _show_menu(GAME_KEYS[max(0, _selected)]))
 	_menu_box.add_child(enter)
 	_select_game(_selected)
 	_update_sound()
@@ -287,10 +305,10 @@ func _import_resources() -> void:
 	if tools == "":
 		tools = TOOLS_DIR_DEFAULT
 	_text.text = _t(
-		"Importando %s desde:\n%s" % [GAME_KEYS[_selected], install],
-		"Importing %s from:\n%s" % [GAME_KEYS[_selected], install],
+		"Importando %s desde:\n%s" % [GAME_KEYS[max(0, _selected)], install],
+		"Importing %s from:\n%s" % [GAME_KEYS[max(0, _selected)], install],
 	)
-	if not _importer.run("python", tools, install, _assets_root, GAME_KEYS[_selected]):
+	if not _importer.run("python", tools, install, _assets_root, GAME_KEYS[max(0, _selected)]):
 		_text.text = _t("Ya hay una importación en curso.", "An import is already running.")
 
 func _on_import_finished(exit_code: int, output: String) -> void:
@@ -303,19 +321,20 @@ func _on_import_finished(exit_code: int, output: String) -> void:
 		_select_game(_selected)
 
 func _toggle_language() -> void:
-	_lang = "en" if _lang == "es" else "es"
+	_lang_index = (_lang_index + 1) % LANGS.size()
 	if _screen == "select":
 		_show_select()
 	elif _screen == "menu":
-		_show_menu(GAME_KEYS[_selected])
+		_show_menu(GAME_KEYS[max(0, _selected)])
 
 func _select_game(index: int) -> void:
 	if index != _selected:
 		_selected = index
 		_show_select() # reconstruye con el tema del juego elegido, como render() de Android
 		return
-	_bg.texture = _background_texture(GAME_KEYS[index])
-	_logo.texture = _logo_texture(GAME_KEYS[index]) if index == 1 else null # Kaiba no lo trae horneado
+	var shown := maxi(0, index)
+	_bg.texture = _background_texture(GAME_KEYS[shown])
+	_logo.texture = _logo_texture(GAME_KEYS[shown]) if shown == 1 else null # Kaiba no lo trae horneado
 
 func _toggle_sound() -> void:
 	var bus := AudioServer.get_bus_index("Master")
@@ -386,7 +405,7 @@ func _start_tutorial(game: String, n: int) -> void:
 
 func _on_back() -> void:
 	if _screen == "play":
-		_show_menu(GAME_KEYS[_selected])
+		_show_menu(GAME_KEYS[max(0, _selected)])
 	else:
 		_show_select()
 
