@@ -34,6 +34,8 @@ var _screen := "select" # select | menu | play
 var _player: TutorialScript.TutorialPlayer = null
 var _timer := 0.0
 var _importer := ImporterScript.new()
+var _import_game := 0
+var _python_edit: LineEdit = null
 
 var _bg: TextureRect
 var _logo: TextureRect
@@ -263,7 +265,7 @@ func _show_select() -> void:
 	info.pressed.connect(func() -> void: _message("Power of Chaos - Godot\nv0.1.0\nRea Projects"))
 	_corner.add_child(info)
 	var import := _plate_button(_t("Importar", "Import"), false)
-	import.pressed.connect(_import_resources)
+	import.pressed.connect(_show_import)
 	_corner.add_child(import)
 	var options := _plate_button(_t("Ajustes", "Settings"), false)
 	options.pressed.connect(func() -> void: _message(_t("Opciones: todavía no hay ajustes en este port.", "Settings: no options in this port yet.")))
@@ -292,6 +294,46 @@ func _show_select() -> void:
 	_select_game(_selected)
 	_update_sound()
 
+## Pantalla de importación (adaptada de content_setup.gd del reference): estado
+## por juego, campo de Python y ejecución real del extractor.
+func _show_import(index := -1) -> void:
+	if index >= 0:
+		_import_game = index
+	_screen = "import"
+	_player = null
+	_bust.visible = false
+	_text.text = ""
+	_title.visible = true
+	_title.text = _t("SUBE TUS RECURSOS", "ADD YOUR RESOURCES")
+	_continue_btn.visible = false
+	_back_btn.visible = true
+	_back_btn.text = _t("Atrás", "Back")
+	_tools.visible = false
+	_corner.visible = false
+	_clear(_menu_box)
+	var missing := 0
+	for i in GAME_KEYS.size():
+		var count := _tutorial_count(GAME_KEYS[i])
+		if count == 0:
+			missing += 1
+		var estado := _t("%d tutoriales" % count, "%d tutorials" % count) if count > 0 else _t("sin pack", "no pack")
+		var b := _plate_button("%s - %s" % [GAME_NAMES[i], estado], _import_game == i)
+		b.pressed.connect(_show_import.bind(i))
+		_menu_box.add_child(b)
+	_python_edit = LineEdit.new()
+	_python_edit.text = "python"
+	_python_edit.placeholder_text = "Python 3.12+"
+	_python_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_menu_box.add_child(_python_edit)
+	var run := _plate_button(_t("Importar más recursos", "Import more resources"), false)
+	run.pressed.connect(_import_resources)
+	_menu_box.add_child(run)
+	if _text.text == "":
+		_message(_t(
+			"Elegí un juego y tocá Importar. Faltan %d pack(s)." % missing,
+			"Pick a game and press Import. %d pack(s) missing." % missing,
+		))
+
 func _message(value: String) -> void:
 	_text.text = value
 	_text_panel.visible = value != ""
@@ -306,21 +348,26 @@ func _import_resources() -> void:
 	var tools := OS.get_environment("POC_TOOLS_DIR")
 	if tools == "":
 		tools = TOOLS_DIR_DEFAULT
+	var python := _python_edit.text.strip_edges() if is_instance_valid(_python_edit) else "python"
+	if python == "":
+		python = "python"
 	_text.text = _t(
-		"Importando %s desde:\n%s" % [GAME_KEYS[max(0, _selected)], install],
-		"Importing %s from:\n%s" % [GAME_KEYS[max(0, _selected)], install],
+		"Importando %s desde:\n%s" % [GAME_KEYS[_import_game], install],
+		"Importing %s from:\n%s" % [GAME_KEYS[_import_game], install],
 	)
-	if not _importer.run("python", tools, install, _assets_root, GAME_KEYS[max(0, _selected)]):
-		_text.text = _t("Ya hay una importación en curso.", "An import is already running.")
+	if not _importer.run(python, tools, install, _assets_root, GAME_KEYS[_import_game]):
+		_message(_t("Ya hay una importación en curso.", "An import is already running."))
 
 func _on_import_finished(exit_code: int, output: String) -> void:
 	var tail := output.strip_edges()
 	if tail.length() > 600:
 		tail = tail.substr(tail.length() - 600)
-	_text.text = ("OK (%d)\n" % exit_code if exit_code == 0 else "ERROR (%d)\n" % exit_code) + tail
+	var msg := ("OK (%d)\n" % exit_code if exit_code == 0 else "ERROR (%d)\n" % exit_code) + tail
 	if exit_code == 0:
 		_bg_cache.clear()
-		_select_game(_selected)
+	if _screen == "import":
+		_show_import()
+	_message(msg)
 
 func _toggle_language() -> void:
 	_lang_index = (_lang_index + 1) % LANGS.size()
@@ -410,7 +457,6 @@ func _on_back() -> void:
 		_show_menu(GAME_KEYS[max(0, _selected)])
 	else:
 		_show_select()
-
 func _on_bust(side: int, game: String) -> void:
 	var rel := "bustup/yugi_t_l01.bmp" if side == 0 else "bustup/yugi_t_r01.bmp"
 	var path := "%s/%s/tutorial/%s" % [_assets_root, game, rel]
