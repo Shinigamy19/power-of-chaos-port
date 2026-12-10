@@ -3,6 +3,7 @@ package com.reaprojects.poc.ui
 import com.reaprojects.poc.data.PortSettings
 import android.os.Bundle
 import com.reaprojects.poc.data.GameLanguage
+import com.reaprojects.poc.data.Match
 import android.app.Activity
 import android.hardware.input.InputManager
 import android.os.SystemClock
@@ -25,6 +26,12 @@ import android.widget.ImageView
  *    ([PcInputPresenter] has the key map); Esc is back.
  */
 open class PortActivity : Activity() {
+
+    private companion object {
+        const val KEY_MATCH_GAME = "match_game"
+        const val KEY_MATCH = "match"
+        const val KEY_MATCH_DECK = "match_deck"
+    }
 
     private var cursor: ImageView? = null
     private var hand: CursorOverlay.Hand? = null
@@ -64,6 +71,15 @@ open class PortActivity : Activity() {
         override fun onInputDeviceChanged(deviceId: Int) = applyPointerMode()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        Match.game?.let {
+            outState.putString(KEY_MATCH_GAME, it)
+            outState.putIntArray(KEY_MATCH, Match.snapshot())
+            outState.putByteArray(KEY_MATCH_DECK, Match.rivalDeck)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Every screen reads its art and text in the language chosen on the game select.
         GameLanguage.current = GameLanguage.of(
@@ -71,7 +87,46 @@ open class PortActivity : Activity() {
         )
         loadPortSettings(this)
         super.onCreate(savedInstanceState)
-        window.attributes = window.attributes.apply { preferredRefreshRate = PortSettings.frameRate.toFloat() }
+        val matchGame = savedInstanceState?.getString(KEY_MATCH_GAME)
+        if (matchGame != null && Match.game == null) {
+            Match.restore(
+                matchGame,
+                savedInstanceState.getIntArray(KEY_MATCH) ?: intArrayOf(),
+                savedInstanceState.getByteArray(KEY_MATCH_DECK),
+            )
+        }
+        window.attributes = window.attributes.apply {
+            preferredRefreshRate = PortSettings.frameRate.toFloat()
+            // Draw under the camera notch instead of leaving a cut-off strip.
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        // Los system bars se ocultan en onWindowChanged: en onCreate el
+        // DecorView todavía no existe y window.insetsController tira NPE.
+    }
+
+    /** Immersive: the navigation and status bars stay hidden (a swipe shows them for a moment). */
+    private fun hideSystemBars() {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            window.insetsController?.let {
+                it.hide(android.view.WindowInsets.Type.systemBars())
+                it.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        }
+    }
+
+    /** The bars come back after a dialog, the keyboard or a swipe: hide them again on focus. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
     }
 
     /** The game select fills the screen; game screens follow the aspect setting. */
@@ -95,8 +150,34 @@ open class PortActivity : Activity() {
         super.setContentView(bars)
     }
 
+    /** Audio of a menu screen: its music and the `cursor`/`decide`/`return`/`unable` cues. */
+    protected var screenAudio: com.reaprojects.poc.audio.AudioDirector? = null
+    private var screenGame: String? = null
+    private var screenTrack: String? = null
+
+    protected fun useScreenAudio(game: String, track: String?) {
+        screenGame = game
+        screenTrack = track
+        openScreenAudio()
+    }
+
+    private fun openScreenAudio() {
+        val game = screenGame ?: return
+        if (screenAudio != null) return
+        screenAudio = runCatching {
+            val repo = com.reaprojects.poc.data.PackRepository(listOfNotNull(getExternalFilesDir(null), filesDir), com.reaprojects.poc.engine.NativeEngine)
+            com.reaprojects.poc.audio.AudioDirector(
+                com.reaprojects.poc.audio.SoundBank(java.io.File(repo.packDir(game), "audio/$game"), game),
+            ).also { director ->
+                director.setMuted(getSharedPreferences(DuelActivity.PREFS_AUDIO, MODE_PRIVATE).getBoolean(DuelActivity.KEY_MUTED, false))
+                screenTrack?.let { director.onMenuTrack(it) }
+            }
+        }.getOrNull()
+    }
+
     override fun onResume() {
         super.onResume()
+        openScreenAudio()
         val decor = window.decorView as? ViewGroup ?: return
         if (cursor == null || cursor?.parent !== decor) {
             hand = CursorOverlay.loadHand(this)
@@ -112,6 +193,8 @@ open class PortActivity : Activity() {
     }
 
     override fun onPause() {
+        screenAudio?.releaseSoon()
+        screenAudio = null
         (getSystemService(INPUT_SERVICE) as? InputManager)?.unregisterInputDeviceListener(deviceListener)
         super.onPause()
     }
