@@ -14,11 +14,6 @@ func _ready() -> void:
 	_language_updated()
 
 
-## Solo los idiomas que soporta la interfaz de Android (s/e, como antes).
-func _language_keys() -> Array:
-	return ["s", "e"]
-
-
 ## La biblioteca instalada segun el inventario del paquete de contenido.
 func _available(index: int) -> bool:
 	var path := Paths.data_dir.path_join("inventory.json")
