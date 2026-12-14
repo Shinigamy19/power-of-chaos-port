@@ -429,8 +429,8 @@ class TitlePresenterTest {
                     continue
                 }
                 assertEquals(
-                    "$game/$entry -> honest coming-soon dialog",
-                    TitleTarget.ComingSoon(game, entry.label),
+                    "$game/$entry -> starts a best-of-3 match",
+                    TitleTarget.StartRps(game, tournament = true),
                     presenter.duelTargetFor(entry),
                 )
             }
@@ -585,10 +585,6 @@ class TitlePresenterTest {
         // ladder, replay recording, scripted tutorial, LAN play); the dialog
         // must say so honestly instead of pretending.
         val presenter = TitlePresenter("yugi")
-        assertEquals(
-            "El modo Torneo aún no está implementado en este port: falta el llavero de torneo.",
-            presenter.soonMessage(DuelEntry.TORNEO),
-        )
         assertEquals(
             "El modo Tutorial aún no está implementado en este port: " +
                 "falta el guion de tutorial del original.",

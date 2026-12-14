@@ -44,7 +44,7 @@ sealed class TitleTarget {
     data class OpenDuelSubmenu(val game: String) : TitleTarget()
 
     /** "Duelo Individual" goes through the RPS first (S11.6), then the duel. */
-    data class StartRps(val game: String) : TitleTarget()
+    data class StartRps(val game: String, val tournament: Boolean = false) : TitleTarget()
 
     data class OpenReplay(val game: String) : TitleTarget()
 
@@ -286,7 +286,7 @@ class TitlePresenter(private val game: String) {
         DuelEntry.LAN -> TitleTarget.OpenLanLobby(game)
         DuelEntry.REPLAY -> TitleTarget.OpenReplay(game)
         DuelEntry.TUTORIAL -> TitleTarget.OpenTutorial(game)
-        else -> TitleTarget.ComingSoon(game, entry.label)
+        DuelEntry.TORNEO -> TitleTarget.StartRps(game, tournament = true)
     }
 
     /**
@@ -295,7 +295,7 @@ class TitlePresenter(private val game: String) {
      */
     fun soonMessage(entry: DuelEntry): String = when (entry) {
         DuelEntry.TORNEO ->
-            tr("El modo Torneo aún no está implementado en este port: falta el llavero de torneo.")
+            error("Torneo navega al RPS, nunca a Próximamente")
         DuelEntry.REPLAY ->
             tr("El modo Repetición aún no está implementado en este port: falta la grabación y reproducción de duelos.")
         DuelEntry.TUTORIAL ->

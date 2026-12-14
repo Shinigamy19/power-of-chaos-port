@@ -67,6 +67,7 @@ class OptionsActivity : PortActivity() {
             listOfNotNull(getExternalFilesDir(null), filesDir).map { File(it, game) },
             Games.chromeDir(game),
         )
+        useScreenAudio(game, TITLE_TRACK[game] ?: "menu")
         buildUi()
         applyImmersive(true)
     }
@@ -105,11 +106,11 @@ class OptionsActivity : PortActivity() {
         // MODO TACTIL / MODO PC: the two plates of the original's pair.
         touchPlateView = PlateView(this, tr("MODO TÁCTIL")).apply {
             contentDescription = tr("Modo táctil")
-            setOnClickListener { selectMode(pc = false) }
+            setOnClickListener { screenAudio?.ui("decide"); selectMode(pc = false) }
         }
         pcPlateView = PlateView(this, tr("MODO PC")).apply {
             contentDescription = tr("Modo PC")
-            setOnClickListener { selectMode(pc = true) }
+            setOnClickListener { screenAudio?.ui("decide"); selectMode(pc = true) }
         }
         frameContainer.addView(touchPlateView, frameParams(geo.touchPlate))
         frameContainer.addView(pcPlateView, frameParams(geo.pcPlate))
@@ -176,7 +177,10 @@ class OptionsActivity : PortActivity() {
             addArt(backRect, "title/op_s_back").apply {
                 isClickable = true
                 contentDescription = tr("Volver")
-                setOnClickListener { finish() }
+                setOnClickListener {
+                    screenAudio?.ui("return")
+                    finish()
+                }
             }
         }
 
@@ -492,6 +496,9 @@ class OptionsActivity : PortActivity() {
         }
 
     companion object {
+        /** The title music the options screen keeps playing (`title_options.gd` MUSIC). */
+        private val TITLE_TRACK = mapOf("yugi" to "menu", "kaiba" to "m_title", "joey" to "m_menu")
+
         const val EXTRA_GAME = "game"
         private const val INK = 0xFF4A2410.toInt()
         private const val PREFS_AUDIO = "poc_audio"

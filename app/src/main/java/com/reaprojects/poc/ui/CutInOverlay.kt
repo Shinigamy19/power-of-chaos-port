@@ -81,6 +81,19 @@ class CutInOverlay(
     private var blinkOn = false
     private val blinkRunnable = Runnable { toggleBlink() }
 
+    /** One script animation: its bitmaps and the slot views that show its poses. */
+    private class AnimGroup(val group: PortraitAnimation.Group, val bitmaps: List<Bitmap?>, val views: List<ImageView>)
+
+    private val animGroups = ArrayList<AnimGroup>()
+    private var animFrame = 0
+    private val animRunnable = object : Runnable {
+        override fun run() {
+            animFrame++
+            applyAnimations()
+            mainHandler.postDelayed(this, GameClock.delay(TICK_MS))
+        }
+    }
+
     /** Locked wrapper (aspect) holding the animatable number (unlocked child). */
     private val numberWrap = FrameLayout(context).apply {
         visibility = View.GONE
@@ -216,8 +229,20 @@ class CutInOverlay(
         layerFrames.clear()
         blinkOn = false
         var slot = 0
+        animGroups.clear()
+        animFrame = 0
         for (layer in sceneModel.layers) {
             if (slot >= MAX_LAYERS) break
+            val anim = layer.anim
+            if (anim != null) {
+                val needed = if (anim.code % 1000 == 5 || anim.code % 1000 == 10) 2 else 1
+                if (slot + needed <= MAX_LAYERS) {
+                    val views = layerViews.subList(slot, slot + needed)
+                    animGroups += AnimGroup(anim, anim.frames.map { artOf(it.path, layer.keyed) }, views)
+                    slot += needed
+                }
+                continue
+            }
             val primary = artOf(layer.artPath, layer.keyed) ?: continue
             val alt = layer.altPath?.let { artOf(it, layer.keyed) }
             val view = layerViews[slot]
@@ -246,6 +271,37 @@ class CutInOverlay(
         if (layerFrames.any { it.second != null }) {
             mainHandler.postDelayed(blinkRunnable, GameClock.delay(BLINK_MS))
         }
+        if (animGroups.isNotEmpty()) {
+            applyAnimations()
+            mainHandler.postDelayed(animRunnable, GameClock.delay(TICK_MS))
+        }
+    }
+
+    /** Draws this tick's poses of every script group over the base portrait. */
+    private fun applyAnimations() {
+        val base = layerViews.firstOrNull()
+        val tick = (GameClock.now() / TICK_MS).toInt()
+        for (entry in animGroups) {
+            val poses = PortraitAnimation.poses(entry.group, animFrame, 0, tick)
+            for ((i, view) in entry.views.withIndex()) {
+                val pose = poses.getOrNull(i)
+                val bitmap = pose?.let { entry.bitmaps.getOrNull(it.frame) }
+                if (pose == null || bitmap == null) {
+                    view.visibility = View.GONE
+                    continue
+                }
+                val w = (bitmap.width * pose.scale).toInt().coerceAtLeast(1)
+                val h = (bitmap.height * pose.scale).toInt().coerceAtLeast(1)
+                view.setImageBitmap(bitmap)
+                view.layoutParams = LayoutParams(w, h).apply {
+                    leftMargin = if (pose.centered) pose.x - w / 2 else pose.x
+                    topMargin = if (pose.centered) pose.y - h / 2 else pose.y
+                }
+                view.translationX = base?.translationX ?: 0f
+                view.alpha = pose.alpha * (base?.alpha ?: 1f)
+                view.visibility = View.VISIBLE
+            }
+        }
     }
 
     /** Mouth/eyes/sparkle frame swap (the original's 2-frame blink). */
@@ -261,6 +317,8 @@ class CutInOverlay(
 
     private fun clearScene() {
         mainHandler.removeCallbacks(blinkRunnable)
+        mainHandler.removeCallbacks(animRunnable)
+        animGroups.clear()
         scene = null
         layerFrames.clear()
         for (view in layerViews) {
@@ -290,6 +348,7 @@ class CutInOverlay(
         val sceneActive = layerFrames.isNotEmpty()
         if (sceneActive) {
             mainHandler.removeCallbacks(blinkRunnable)
+            mainHandler.removeCallbacks(animRunnable)
             for ((i, view) in layerViews.withIndex()) {
                 if (view.visibility != View.VISIBLE) continue
                 view.animate().alpha(0f).setDuration(GameClock.delay(FADE_MS)).withEndAction {
@@ -335,6 +394,9 @@ class CutInOverlay(
 
         /** T33: enough slots for the largest shipped scene (summon = 6). */
         private const val MAX_LAYERS = 8
+
+        /** 30 Hz game tick of the script animations. */
+        private const val TICK_MS = 33L
 
         /** T33: mouth/eye/sparkle frame swap period. */
         private const val BLINK_MS = 170L

@@ -62,7 +62,10 @@ class SoundBank(
     fun resolve(relative: String): File? {
         val lang = langDir ?: return null
         val file = File(lang, relative)
-        return if (file.isFile) file else null
+        if (file.isFile) return file
+        // Compacted packs ship long clips as Ogg Vorbis under the same name.
+        val ogg = File(lang, relative.removeSuffix(".wav") + ".ogg")
+        return if (relative.endsWith(".wav") && ogg.isFile) ogg else null
     }
 
     /** The cue for [event], falling back to the documented default file. */
@@ -80,13 +83,21 @@ class SoundBank(
     fun cue(relative: String): File? = resolve(relative)
 
     /** One of the five Exodia scene clips (`exodia_a..e`), or null. */
-    fun exodiaCue(letter: Char): File? = resolve("internal/exodia_$letter.wav")
+    fun exodiaCue(letter: Char): File? =
+        if (letter in '1'..'5') resolve("internal/exodia_a$letter.wav") ?: resolve("internal/exodia_a.wav")
+        else resolve("internal/exodia_$letter.wav")
 
     /** The original's volume for [file] in this game. */
-    fun gain(file: File): Float = nativeGain(game, file.name)
+    fun gain(file: File): Float = nativeGain(game, wavName(file))
 
     /** True when [file] is a line of the queued speaker. */
-    fun isSpeech(file: File): Boolean = isQueuedSpeech(game, file.name)
+    fun isSpeech(file: File): Boolean = isQueuedSpeech(game, wavName(file))
+
+    /** The tables are keyed by the original `.wav` name even when the pack stores `.ogg`. */
+    private fun wavName(file: File): String = file.name.removeSuffix(".ogg").let { if (it == file.name) it else "$it.wav" }
+
+    /** One `stream/` track by bare name, or null. */
+    fun stream(name: String): File? = resolve("stream/$name.wav")
 
     /** The reward ("card obtained") jingle, or null. */
     fun rewardCue(): File? = resolve(Mapping.rewardJingle(game))
@@ -98,11 +109,9 @@ class SoundBank(
     /** The LAN screen plays Joey's `m_kaban` whatever game opened it (`lan_connect.gd`). */
     fun lanTrack(): File? = resolve("stream/m_kaban.wav")
 
-    /** A random duel BGM track that exists in this bundle, or null. */
-    fun bgmTrack(): File? {
-        val tracks = Mapping.bgmTracks(game).mapNotNull { resolve(it) }
-        return if (tracks.isEmpty()) null else tracks[random.nextInt(tracks.size)]
-    }
+    /** The duel track for the match type and the life totals (`duel_music.gd`), or null. */
+    fun bgmTrack(lan: Boolean, lpMe: Int, lpRival: Int): File? =
+        resolve(Mapping.duelTrack(game, lan, lpMe, lpRival))
 
     /**
      * Pure mapping table: event -> bundle-relative file. Kept free of I/O so
@@ -137,22 +146,21 @@ class SoundBank(
          * summons so [PocEvent.SpecialSummoned] is the sole cue.
          */
         fun isSilent(event: PocEvent): Boolean =
-            event is PocEvent.MonsterSummoned && event.special
+            (event is PocEvent.MonsterSummoned && event.special) ||
+                // Destruction is voiced by its cause (battle or effect) in the duel screen.
+                event is PocEvent.MonsterDestroyed
 
         fun fileFor(event: PocEvent, game: String): Entry? = when (event) {
             is PocEvent.TurnChanged -> Entry("internal/turn_change.wav")
             is PocEvent.PhaseChanged -> Entry("internal/battle_turn.wav")
-            is PocEvent.MonsterSummoned -> Entry("internal/card_normal_brake.wav")
+            // `duel_presentation.gd`: a summon only asks for card_move (the flight from the hand);
+            // card_normal_brake belongs to an effect destruction, never to a summon.
+            is PocEvent.MonsterSummoned -> Entry("internal/card_move.wav")
             is PocEvent.MonsterDestroyed -> Entry("internal/card_attacked_brake.wav")
             is PocEvent.Damage -> Entry("internal/damage.wav")
             is PocEvent.WindowOpen -> Entry("internal/chain.wav")
-            // Graceful Dice 1203 / Skull Dice 1204: the exe plays dice.wav
-            // (0.102 s, duel-effects-re.md:230) instead of the generic
-            // activation cue. Mirrors the web's Dice FxKind.
-            is PocEvent.SpellActivated -> Entry(
-                if (event.cardId == 1203) "internal/dice.wav"
-                else "internal/magic_active.wav",
-            )
+            // The dice cues (two per roll, ticks 64 and 80) are played by the dice effect itself.
+            is PocEvent.SpellActivated -> Entry("internal/magic_active.wav")
             is PocEvent.DuelWon ->
                 Entry(if (event.winner == 0) winJingle(game) else loseJingle(game))
             // S15.2/S15.5/T78: the set and special-summon FX events have no
@@ -165,9 +173,12 @@ class SoundBank(
             // (`Yugi_Pc.exe` 0x43e817); a fusion plays fusion1/fusion2 instead
             // (AudioDirector.fusionInFlight).
             is PocEvent.SpecialSummoned -> Entry("internal/reborn.wav")
+            // `card_effect` -> magic_active for a trap or flip effect; a hand spell already
+            // sounded through SpellActivated and a dice roll through the dice effect.
             is PocEvent.CardActivated ->
-                if (event.cardId == 1204) Entry("internal/dice.wav") else null
-            is PocEvent.MonsterSet, is PocEvent.SpellTrapSet,
+                if (event.kind == "spell" || event.kind == "dice") null else Entry("internal/magic_active.wav")
+            // A set only flies from the hand: card_move (the effect constructor itself is silent).
+            is PocEvent.MonsterSet, is PocEvent.SpellTrapSet -> Entry("internal/card_move.wav")
             is PocEvent.ControlChanged -> null
         }
 
@@ -185,6 +196,23 @@ class SoundBank(
             "kaiba" -> "stream/m_title.wav"
             "joey" -> "stream/m_menu.wav"
             else -> "stream/menu.wav"
+        }
+
+        /**
+         * `duel_music.gd` (Yu437530, Ka437ae0, Jo44c320): a 3000 LP lead for the rival plays the
+         * "furi" track (disadvantage), a 3000 LP lead for the player the "yuri" one; otherwise the
+         * stage track of the match type. The LAN match is the reference's duel mode 3.
+         */
+        fun duelTrack(game: String, lan: Boolean, lpMe: Int, lpRival: Int): String {
+            val diff = lpRival - lpMe
+            val name = when {
+                diff > 2999 -> if (game == "yugi") "lp_furi" else "m_furi"
+                diff < -2999 -> if (game == "yugi") "lp_yuri" else "m_yuri"
+                game == "yugi" -> "stage1"
+                game == "kaiba" -> "m_duel1"
+                else -> if (lan) "m_duel1" else "m_duel2"
+            }
+            return "stream/$name.wav"
         }
 
         fun bgmTracks(game: String): List<String> = when (game) {

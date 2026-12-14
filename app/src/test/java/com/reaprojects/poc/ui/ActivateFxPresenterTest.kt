@@ -2,15 +2,12 @@ package com.reaprojects.poc.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * S15.3/T47: the activation rays, decoded from `Yugi_Pc.exe` (L105), not
- * guessed: 24 ticks from counter -0x80 to 0x100 stepping 0x10, and the
- * scale/alpha sampled from the 512-entry cosine table.
- */
+/** The large activation as the reference draws it: 33 ticks, counter -128 + 16 per tick. */
 class ActivateFxPresenterTest {
 
     private var now = 0L
@@ -21,94 +18,47 @@ class ActivateFxPresenterTest {
     }
 
     @Test
-    fun `the effect is invisible before it is armed`() {
+    fun `nothing is drawn before an activation`() {
         assertNull(presenter().frame())
     }
 
     @Test
-    fun `the negative ticks draw nothing, like the real negative blits`() {
+    fun `the card zooms in first and the rays start at counter 0`() {
         val fx = presenter()
-        fx.onActivated()
-        // Ticks 0..7 use counters -128..-16, whose cosine is negative.
-        for (i in 0..7) {
-            tick(i)
-            val frame = fx.frame()!!
-            assertEquals(0f, frame.scale, 0.0001f)
-            assertEquals(0f, frame.alpha, 0.0001f)
-        }
-        assertTrue(fx.active)
+        fx.onActivated(cardId = 9)
+        tick(4) // counter -64
+        val zoom = fx.frame()!!
+        assertTrue(zoom.cardScale > 0f && zoom.cardScale < 0.5f)
+        assertFalse(zoom.rays)
+        tick(8) // counter 0
+        val start = fx.frame()!!
+        assertEquals(0.5f, start.cardScale, 0.001f)
+        assertEquals(1f, start.cardAlpha, 0.001f)
+        assertTrue(start.rays)
     }
 
     @Test
-    fun `the scale peaks at the middle of the cosine window`() {
+    fun `the rays peak at counter 128 and the card fades after 256`() {
         val fx = presenter()
-        fx.onActivated()
-        // Counter 128 -> index 0 -> cos 0 = 1.0 (tick 16).
-        tick(16)
+        fx.onActivated(cardId = 9)
+        tick(16) // counter 128
         val peak = fx.frame()!!
-        assertEquals(1f, peak.scale, 0.0001f)
-        assertEquals(1f, peak.alpha, 0.0001f)
-
-        // Counter 0 (tick 8) is the rising zero crossing; the counter only
-        // reaches 240 on the last rendered tick (24 would be the die tick),
-        // so the tail is small but never exactly zero.
-        tick(8)
-        assertEquals(0f, fx.frame()!!.scale, 0.0001f)
-        tick(ActivateFxPresenter.TICKS - 1)
-        assertTrue(fx.frame()!!.scale < 0.2f)
+        assertEquals(1f, peak.rayScale, 0.001f)
+        assertEquals(1f, peak.rayAlpha, 0.001f)
+        tick(30) // counter 352
+        val fade = fx.frame()!!
+        assertFalse(fade.rays)
+        assertTrue(fade.cardAlpha < 1f)
     }
 
     @Test
-    fun `the envelope grows then shrinks symmetrically`() {
+    fun `the timeline lasts 33 ticks`() {
         val fx = presenter()
         fx.onActivated()
-        tick(12)
-        val before = fx.frame()!!.scale
-        tick(16)
-        val middle = fx.frame()!!.scale
-        tick(20)
-        val after = fx.frame()!!.scale
-        assertTrue("must grow to the middle", before < middle)
-        assertTrue("must shrink after the middle", after < middle)
-        assertEquals(before, after, 0.02f)
-    }
-
-    @Test
-    fun `the timeline lasts the measured 24 ticks and then stops`() {
-        val fx = presenter()
-        fx.onActivated()
-        tick(ActivateFxPresenter.TICKS - 1)
-        assertTrue(fx.frame() != null)
-        tick(ActivateFxPresenter.TICKS)
+        tick(32)
+        assertNotNull(fx.frame())
+        tick(33)
         assertNull(fx.frame())
         assertFalse(fx.active)
-    }
-
-    @Test
-    fun `a monster effect selects the yellow layers`() {
-        val fx = presenter()
-        fx.onActivated(monsterEffect = true)
-        tick(16)
-        assertTrue(fx.frame()!!.monsterEffect)
-    }
-
-    @Test
-    fun `dueInMs walks the ticks and ends idle`() {
-        val fx = presenter()
-        assertNull(fx.dueInMs())
-        fx.onActivated()
-        now = 10
-        assertEquals(ActivateFxPresenter.TICK_MS - 10, fx.dueInMs())
-        now = ActivateFxPresenter.TICKS * ActivateFxPresenter.TICK_MS
-        assertNull(fx.dueInMs())
-    }
-
-    @Test
-    fun `cancel stops the effect`() {
-        val fx = presenter()
-        fx.onActivated()
-        fx.cancel()
-        assertFalse(fx.active)
-        assertNull(fx.frame())
     }
 }

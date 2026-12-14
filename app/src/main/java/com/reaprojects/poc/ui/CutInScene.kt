@@ -32,6 +32,8 @@ data class CutInLayer(
     /** Native frame-y of the layer's top-left (measured, 800x600). */
     val y: Int,
     val keyed: Key = Key.PLAIN,
+    /** Script animation (reference `animation_index`); the overlay drives it per 30 Hz tick. */
+    val anim: PortraitAnimation.Group? = null,
 ) {
     enum class Key { GREEN, FLOOD, PLAIN }
 }

@@ -11,18 +11,12 @@ package com.reaprojects.poc.ui
  */
 object JankenSound {
 
-    /** Background loop for the pick screen. */
-    const val BGM = "stream/j_bm.wav"
+    /** `janken_scene.gd`: Yugi plays `install`, Kaiba and Joey `m_jyank`. */
+    fun bgm(game: String): String = if (game == "yugi") "stream/install.wav" else "stream/m_jyank.wav"
 
-    /** The hand-pick confirmation cue. */
-    const val PICK = "stream/j_get.wav"
+    /** Picking a hand asks for cursor.wav (0x10000000). */
+    const val PICK = "internal/cursor.wav"
 
-    /** The player won the janken. */
-    const val WIN = "stream/j_win.wav"
-
-    /** The player lost the janken. */
-    const val LOSE = "stream/j_lose.wav"
-
-    /** The reveal cue for [won]. */
-    fun outcome(won: Boolean): String = if (won) WIN else LOSE
+    /** Confirming the result asks for decide.wav (0x10000001). */
+    const val DECIDE = "internal/decide.wav"
 }

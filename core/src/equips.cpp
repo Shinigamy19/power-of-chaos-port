@@ -55,6 +55,7 @@ constexpr EquipRule kEquips[] = {
     // FUN_00546bd3 gives these two their own branch instead of FUN_005460a0.
     {1449, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::PerFaceUpMonster},  // United We Stand
     {1450, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::PerSpellTrapZone},  // Mage Power
+{1068, kAny, kNoAttr, 0, 0, EquipLeave::ReturnControl, EquipBonus::None},  // Snatch Steal (control equip, f54c930)
 {657, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::PerStandbyPhase},    // Metalmorph (trap equip, +500 per own Standby)
 {1060, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::PerStandbyPhase},   // Stim-Pack (trap equip, +500 per own Standby)
 // Cocoon of Evolution: FORCES host stats to 0 ATK / 2000 DEF (FUN_00546eb4).
@@ -90,8 +91,17 @@ constexpr EquipRule kEquips[] = {
 // activation chooser is ported; 0 = no rewrite.
 {1448, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::AttributeRewrite, {0, 0, 0}, 0},
 // Cyclon Laser: only Gradius 1339, +300 ATK (0x5463b2 compares the equipped
-// monster's id). The PIERCING damage it also grants is NOT yet ported.
+// monster's id). Its piercing battle damage is applied in duel.cpp.
 {1540, kAny, kNoAttr, 300, 0, EquipLeave::None, EquipBonus::Static, {1339}},
+// Magical Labyrinth 651: only Labyrinth Wall 365 (Joey filter: host id ==
+// 0x16d). No stat change; tributing the host summons Wall Shadow 368 from the
+// deck (see Duel::maybe_labyrinth_shadow).
+{651, kAny, kNoAttr, 0, 0, EquipLeave::None, EquipBonus::None, {365}},
+// Fairy Meteor Crush 1313: row 338 of the original's handler table uses the
+// shared equip step and the shared filter (any face-up monster of either
+// field) and has NO stat case at all; its whole effect is the piercing battle
+// damage applied in duel.cpp (FUN_00539ac0).
+{1313, kAny, kNoAttr, 0, 0},
 };
 
 }  // namespace

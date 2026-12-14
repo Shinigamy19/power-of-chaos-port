@@ -562,6 +562,19 @@ enum class OpKind : std::uint8_t {
     // 0x545510(side, zone, 0, 0) > 0, i.e. it has at least one Equip Card
     // attached. Same both-sides sweep and the same face-up/targetable tests.
     DestroyAllEquippedMonsters,
+    // Time Seal 1090: the named side (Opponent = the rival) skips the Draw Phase of its next turn.
+    SkipNextDraw,
+    // Cyber Jar 1106 (FLIP): destroy every monster, then both sides lift 5 cards off the Deck;
+    // monsters of Level 4 or less are Special Summoned face-up in Attack Position, the rest go to the hand.
+    CyberJarBlast,
+    // Copycat 1246: the summoned monster adopts the printed ATK/DEF of the rival's strongest monster.
+    CopyStrongestOpponentStats,
+    // Princess of Tsurugi 265 (FLIP): `param` points of direct damage per Spell/Trap card the rival has.
+    DamagePerRivalSpellTrap,
+    // Mesmeric Control 970: the rival cannot change the position of its monsters during its next turn.
+    LockRivalPositions,
+    // Shield & Sword 967: every face-up monster's ATK and DEF swap until the temp bonuses clear.
+    SwapAtkDefAll,
 };
 
 // Which side/subject an op applies to. Mapping is documented per op above;

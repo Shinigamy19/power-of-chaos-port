@@ -37,6 +37,13 @@ object PopupPresenter {
     val SPIRIT_IDS = setOf(1517, 1519)
 
     /**
+     * Monsters that the original plays from the hand as an EQUIP: Cocoon of
+     * Evolution 71 (row 7 of the handler table uses the shared equip step and
+     * filter). They keep their normal Invocar/Set rows and gain Activar.
+     */
+    val MONSTER_EQUIP_IDS = setOf(71)
+
+    /**
      * Card 1074 "Sastre del inconstante" (Kaiba tutorial 4). EXE row 0x5abed8
      * -> handler FUN_0055c080 at 0x55c080-0x55c17e, filter FUN_00550b10:
      * rebind one own equip from its face-up host to a DIFFERENT valid host.
@@ -99,6 +106,13 @@ object PopupPresenter {
             // D11 (L82): Beast of Gilfer 1242 has an Ignition hand effect
             // (approximation of the original's Graveyard activation).
             isMonster(card) && card.id == 1242 -> listOf(
+                PopupItem(ACTION_ACTIVATE, tr("Activar"), canAct.activateSpell),
+                PopupItem(ACTION_SUMMON, tr("Invocar"), canAct.summon),
+                PopupItem(ACTION_SET_MONSTER, tr("Set"), canAct.setMonster),
+            )
+            // A monster that also equips (71): Activar is the equip activation,
+            // gated per card by can_act.hand_activatable in DuelActivity.
+            isMonster(card) && card.id in MONSTER_EQUIP_IDS -> listOf(
                 PopupItem(ACTION_ACTIVATE, tr("Activar"), canAct.activateSpell),
                 PopupItem(ACTION_SUMMON, tr("Invocar"), canAct.summon),
                 PopupItem(ACTION_SET_MONSTER, tr("Set"), canAct.setMonster),

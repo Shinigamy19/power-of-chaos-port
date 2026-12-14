@@ -249,6 +249,12 @@ class FrameMapperTest {
         )
         // The decks and the field zones are not viewers.
         assertNull(DuelFrame.hitPile(DuelFrame.MY_DECK.centerX, DuelFrame.MY_DECK.centerY))
+        // Joey seats its piles 6 px off (REA JoeyPile): the tap follows the drawn pile.
+        val joeyGrave = DuelFrame.graveSlot(0, joey = true)
+        assertEquals(366f, joeyGrave.centerY)
+        assertEquals(DuelFrame.PileRef(0), DuelFrame.hitPile(joeyGrave.left + 2f, joeyGrave.bottom - 2f, joey = true))
+        assertEquals(284f, DuelFrame.fusionSlot(0, joey = true).centerX)
+        assertEquals(766f, DuelFrame.fusionSlot(1, joey = true).centerX)
         assertNull(DuelFrame.hitPile(DuelFrame.OPP_FIELD.centerX, DuelFrame.OPP_FIELD.centerY))
         // A zone tap must keep resolving to its ZONE.
         assertNull("the grid is not a pile", DuelFrame.hitPile(380f, 340f))

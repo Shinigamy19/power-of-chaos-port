@@ -165,6 +165,8 @@ class CollectionActivity : PortActivity() {
         super.onCreate(savedInstanceState)
         game = intent.getStringExtra(EXTRA_GAME) ?: "yugi"
         gameBit = Games.bit(game)
+        // card_list.gd: the deck-bag music (kaban / m_kaban) and decide.wav on a page turn.
+        useScreenAudio(game, if (game == "yugi") "kaban" else "m_kaban")
 
         // L35 rule: the window first - no I/O, no decode before this line.
         buildUi()
@@ -746,6 +748,7 @@ class CollectionActivity : PortActivity() {
         )
         val next = (pageIndex + delta).coerceIn(0, pages - 1)
         if (next != pageIndex) {
+            screenAudio?.ui("decide")
             pageIndex = next
             selectedId = null
             render()

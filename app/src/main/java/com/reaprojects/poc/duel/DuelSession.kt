@@ -71,7 +71,7 @@ interface DuelSession {
     fun activateSelf(choice: Int = 0)
 
     /** Flip a set continuous trap face-up in your own Main Phase. */
-    fun activateSet(zone: Int)
+    fun activateSet(zone: Int, choice: Int = 0)
 
     /** Activate the field effect of the own monster in [zone]; [choice] = 1 + mask of the monsters offered. */
     fun activateMonster(zone: Int, choice: Int = 0)
@@ -80,6 +80,9 @@ interface DuelSession {
     fun chooseFlipTarget(choice: Int)
 
     fun endTurn()
+
+    /** Gives the duel up: the rival wins. Default no-op for sessions that cannot forfeit. */
+    fun surrender() {}
 
     /**
      * S21.2/S21.5: performs the Polymerization special summon of [resultId]

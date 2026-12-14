@@ -1,63 +1,87 @@
 package com.reaprojects.poc.ui
 
 import com.reaprojects.poc.data.GameClock
-import kotlin.math.cos
+import kotlin.random.Random
 
 /**
- * S15.5/T78: the special summon effect (`duel/effect/sp_summon.txt`:
- * `sp_sum_a1..4` / `sp_sum_d1..4`). DECODED from `Yugi_Pc.exe` (L105):
+ * The special summon effect as the reference draws it (duel_basic_effects.gd `_special`,
+ * Yugi 438c60 / 4394a0): the counter climbs 8 per native tick and the effect lives 41 ticks.
  *
- * - update `0x438c60`: `counter += 8`, alive while `counter < 0x140`;
- * - draw `0x4394a0`: while `counter < 0xc0` it cycles the four frames of
- *   the selected set with `frame = (counter >> 4) & 3`, selecting
- *   `sp_sum_a*` or `sp_sum_d*` by the card's battle position, and animates
- *   the alpha with the shared cosine table
- *   (`cosTable[(counter - 0x60) & 0x1ff] >> 8`, capped at 0xff);
- * - a second phase (`0x40..0x140`) blits a near-full-size aura that the
- *   port does NOT draw: its layer object lives at `[this+0x114]` and its
- *   blit (`0x523740`) is not decoded yet. DECLARED LIMIT.
+ * - counter < 192: `sp_sum_[ad]1..4`, frame `(counter / 16) % 4`, cosine alpha;
+ * - 64 < counter < 320: the summoned card drawn row by row, each row shifted by a random
+ *   amount of at most `cos(counter - 192) >> 13` pixels, lightened by 25%;
+ * - counter >= 320: the card itself, undistorted.
+ *
+ * The reference draws the row shifts from the duel's RNG; this port uses a visual-only RNG so a
+ * special summon never changes how the duel's random numbers fall.
  */
 class SpecialSummonFxPresenter(
     private val clock: () -> Long = { GameClock.now() },
+    private val random: Random = Random.Default,
 ) {
 
-    /** [frame] 0..3 selects sp_sum_[ad]1..4. */
-    data class Fx(val side: Int, val zone: Int, val defense: Boolean, val frame: Int, val alpha: Float)
+    /** [frame] 0..3 selects sp_sum_[ad]1..4; -1 once the counter passes the sprite phase. */
+    data class Fx(
+        val side: Int,
+        val zone: Int,
+        val defense: Boolean,
+        val frame: Int,
+        val alpha: Float,
+        val counter: Int = 0,
+        val cardId: Int = 0,
+        /** Horizontal shift of every row of the card, null outside the distortion phase. */
+        val jitter: IntArray? = null,
+    ) {
+        /** The card is drawn whole from this counter on. */
+        val cardWhole: Boolean get() = counter >= CARD_WHOLE
+    }
 
     private var startAt = -1L
     private var side = 0
     private var zone = -1
     private var defense = false
+    private var cardId = 0
+    private var jitters: List<IntArray?> = emptyList()
 
     val active: Boolean get() = startAt >= 0
 
-    fun onSummoned(side: Int, zone: Int, defense: Boolean) {
+    fun onSummoned(side: Int, zone: Int, defense: Boolean, cardId: Int = 0) {
         if (zone < 0 || side !in 0..1) return
         startAt = clock()
         this.side = side
         this.zone = zone
         this.defense = defense
+        this.cardId = cardId
+        val rows = if (defense) ROWS_DEFENSE else ROWS_PORTRAIT
+        jitters = (0 until TICKS).map { tick ->
+            val counter = tick * STEP
+            if (counter <= 63 || counter >= CARD_WHOLE) {
+                null
+            } else {
+                val width = TributeFxPresenter.cosFx(counter - 192) shr 13
+                IntArray(rows) { if (width > 0) random.nextInt(width) - width / 2 else 0 }
+            }
+        }
     }
 
     fun frame(): Fx? {
         if (startAt < 0) return null
         val tick = ((clock() - startAt) / TICK_MS).toInt()
-        val counter = STEP * (tick + 1)
-        if (counter >= FRAME_PHASE_END) {
+        if (tick >= TICKS) {
             startAt = -1L
             return null
         }
-        val frame = (counter shr 4) and 3
-        val index = (counter - 0x60) and 0x1ff
-        val alpha = cos(index * 2.0 * Math.PI / 512.0).toFloat().coerceIn(0f, 1f)
-        return Fx(side, zone, defense, frame, alpha)
+        val counter = STEP * tick
+        val frame = if (counter < SPRITE_END) (counter shr 4) and 3 else -1
+        val alpha = if (frame < 0) 0f else (TributeFxPresenter.cosFx(counter - 96) shr 8).coerceIn(0, 255) / 255f
+        return Fx(side, zone, defense, frame, alpha, counter, cardId, jitters.getOrNull(tick))
     }
 
     /** Ms until the next tick (ticker); null when idle. */
     fun dueInMs(): Long? {
         if (startAt < 0) return null
         val elapsed = clock() - startAt
-        if (STEP * (elapsed / TICK_MS + 1) >= FRAME_PHASE_END) {
+        if (elapsed / TICK_MS + 1 >= TICKS) {
             startAt = -1L
             return null
         }
@@ -74,7 +98,17 @@ class SpecialSummonFxPresenter(
         /** `counter += 8` per rendered frame. */
         const val STEP = 8
 
-        /** The four-frame cycle runs while `counter < 0xc0` (24 ticks). */
-        const val FRAME_PHASE_END = 0xc0
+        /** 438c60: alive while the counter is <= 320, i.e. 41 ticks. */
+        const val TICKS = 41
+
+        /** The `sp_sum` sprites stop at counter 192. */
+        const val SPRITE_END = 192
+
+        /** The undistorted card replaces the distortion at counter 320. */
+        const val CARD_WHOLE = 320
+
+        /** Field-card art rows when upright / turned to defense. */
+        const val ROWS_PORTRAIT = 72
+        const val ROWS_DEFENSE = 50
     }
 }

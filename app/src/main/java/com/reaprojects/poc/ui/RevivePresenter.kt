@@ -74,6 +74,7 @@ object RevivePresenter {
 object PickPresenter {
     const val CHANGE_OF_HEART_ID = 1027
     const val DE_SPELL_ID = 1009
+    const val GROUND_COLLAPSE_ID = 1320
     const val REMOVE_TRAP_ID = 1004
     const val TWO_PRONGED_ID = 1005
     val BOOST_IDS = setOf(1015, 1016)
@@ -96,4 +97,7 @@ object PickPresenter {
     fun rivalMonsterChoice(zone: Int) = 1 + zone
     fun sideZoneChoice(player: Int, zone: Int) = 1 + player * 5 + zone
     fun twoProngedChoice(a: Int, b: Int, c: Int) = 1 + a + 5 * b + 25 * c
+
+    /** Ground Collapse: two different monster zones, each coded side * 5 + zone. */
+    fun groundCollapseChoice(a: Int, b: Int) = 1 + a + 10 * b
 }

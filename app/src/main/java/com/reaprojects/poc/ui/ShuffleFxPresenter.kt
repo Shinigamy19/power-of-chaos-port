@@ -66,7 +66,7 @@ class ShuffleFxPresenter(
         return due
     }
 
-    private fun counterNow(): Int = STEP * ((clock() - startAt) / TICK_MS + 1).toInt()
+    private fun counterNow(): Int = STEP * ((clock() - startAt) / TICK_MS).toInt()
 
     /** Ms until the next tick; null when idle. */
     fun dueInMs(): Long? {
@@ -83,7 +83,7 @@ class ShuffleFxPresenter(
         /** Resting window of the panel at the centre (counter 0x40..0x100). */
         const val REST_START = 0x40
         const val REST_END = 0x100
-        const val TOTAL_TICKS = 40
+        const val TOTAL_TICKS = 41
         const val CENTER_X = 525f
         const val CENTER_Y = 300f
         const val FRAME_CENTER_Y = 326f

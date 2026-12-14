@@ -70,6 +70,7 @@ enum class EquipLeave : std::uint8_t {
     None,
     Burn500,      // Black Pendant: 500 points of direct damage to the opponent
     DeckTop,      // Horn of the Unicorn, Sword of Deep-Seated: back on top of the deck
+    ReturnControl,  // Snatch Steal 1068: the stolen monster goes back to its owner
     ToOwnerHand,  // Ekibyo Drakmord 1548: back in its owner's hand whenever it
                   // leaves (leave case 0x56561c computes the side opposite of
                   // the host = the equip's controller)

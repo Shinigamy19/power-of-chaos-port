@@ -32,6 +32,15 @@ class ChromeArt(private val packDirs: List<File>, private val charDir: String) {
 
     private val cache = HashMap<String, Bitmap?>()
 
+    /** A script file shipped beside the art (CP932 text), or null. */
+    fun readText(relative: String): String? {
+        for (dir in packDirs) {
+            val file = File(File(dir, "chrome/$charDir"), relative)
+            if (file.isFile) return String(file.readBytes(), charset("windows-31j"))
+        }
+        return null
+    }
+
     /** Plain art load; null when no pack ships the path. */
     fun load(relative: String): Bitmap? = get(relative, null)
 
@@ -105,7 +114,7 @@ class ChromeArt(private val packDirs: List<File>, private val charDir: String) {
         var found: Bitmap? = null
         outer@ for (name in GameLanguage.artCandidates(relative)) {
             for (dir in packDirs) {
-                for (ext in arrayOf("bmp", "png")) {
+                for (ext in arrayOf("webp", "bmp", "png")) {
                     val file = File(File(dir, "chrome/$charDir"), "$name.$ext")
                     if (file.isFile) {
                         found = decodeFileSafely(file)

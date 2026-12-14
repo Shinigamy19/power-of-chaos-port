@@ -53,10 +53,16 @@ class BattleFxPresenter(
         val number: String?,
         /** Explosion tick ([ExplosionFx]), -1 = none. */
         val explFrame: Int,
-        /** 0..1 progress of the number's tumble-in (1 = settled). */
-        val numberIn: Float = 1f,
+        /** Reference `_damage_number` progress: +16 per native tick since the number appeared. */
+        val numberProgress: Int = 0,
         /** The original's attack counter, +16 per tick: 0..128 turn, 128..256 flight, 256..512 impact. */
         val counter: Int = 0,
+        /** Reference `dmg_ref` sweep counter (+16 per tick, 0..240) while the damage is reflected, else -1. */
+        val reflectionCounter: Int = -1,
+        /** Horizontal shake in px of the cards that took the hit (reference: +-8 shrinking to 0 over 16 ticks). */
+        val shakeOffset: Int = 0,
+        val shakeAttacker: Boolean = false,
+        val shakeVictim: Boolean = false,
     )
 
     private var startAt = 0L
@@ -70,6 +76,9 @@ class BattleFxPresenter(
     private var damage = 0
     private var victimDestroyed = false
     private var attackerAlive = true
+    private var reflection = false
+    private var shakeAttacker = false
+    private var shakeVictim = false
 
     /** Starts the timeline for an attack the UI submitted itself. */
     fun onAttack(attackerPlayer: Int, fromZone: Int, toZone: Int, attackerId: Int) {
@@ -84,6 +93,9 @@ class BattleFxPresenter(
         damage = 0
         victimDestroyed = false
         attackerAlive = true
+        reflection = false
+        shakeAttacker = false
+        shakeVictim = false
     }
 
     /** Starts an impact-only sequence (attacker already inferred/strike distance). */
@@ -102,8 +114,18 @@ class BattleFxPresenter(
     }
 
     /** Engine outcome of the pending [onAttack] (events + post-state). */
-    fun resolve(damage: Int, victimDestroyed: Boolean, attackerAlive: Boolean) {
+    fun resolve(
+        damage: Int,
+        victimDestroyed: Boolean,
+        attackerAlive: Boolean,
+        reflection: Boolean = false,
+        shakeAttacker: Boolean = false,
+        shakeVictim: Boolean = false,
+    ) {
         if (!active || !slide) return
+        this.reflection = reflection
+        this.shakeAttacker = shakeAttacker
+        this.shakeVictim = shakeVictim
         this.resolved = true
         this.damage = damage
         this.victimDestroyed = victimDestroyed
@@ -120,8 +142,11 @@ class BattleFxPresenter(
     /** The sword lands (and the ring/explosion start) after its flight. */
     private fun impactStartMs(): Long = if (slide) SWORD_MS else 0L
 
-    /** The red number shows up a beat after the sword lands. */
-    private fun numberStartMs(): Long = impactStartMs() + if (toZone < 0) DIRECT_NUMBER_DELAY_MS else NUMBER_DELAY_MS
+    /** The reference's battle_result starts when the 32-tick attack effect ends. */
+    private fun resultStartMs(): Long = impactStartMs() + IMPACT_MS
+
+    /** With a reflected hit the `dmg_ref` sweep takes the first 32 ticks of the result. */
+    private fun numberStartMs(): Long = resultStartMs() + if (reflection) REFLECT_MS else 0L
 
     private fun actionEndMs(): Long {
         val expl = if (victimDestroyed) EXPL_FRAME_MS * EXPL_FRAMES.toLong() else 0L
@@ -154,6 +179,10 @@ class BattleFxPresenter(
             -1
         }
         val intoNumber = elapsed - numberStartMs()
+        val intoResult = elapsed - resultStartMs()
+        val reflectTicks = if (reflection && intoResult >= 0) (intoResult / TICK_MS).toInt() else -1
+        val shakeTick = if (resolved && intoNumber >= 0) (intoNumber / TICK_MS).toInt() else -1
+        val shake = if (shakeTick in 0 until SHAKE_TICKS) shakeStep(shakeTick) else 0
         val number = if (resolved && damage > 0 && intoNumber >= 0 && intoNumber < numberMs()) {
             val ticks = ((intoNumber - LpRoll.HOLD_MS).coerceAtLeast(0L) / LpRoll.TICK_MS).toInt()
             // Bug 2: the original draws a red "-N" (animations.md L76/L108:
@@ -176,9 +205,13 @@ class BattleFxPresenter(
             impact = impactPhase && (slide || resolved),
             sword = sword,
             number = number,
-            numberIn = (intoNumber.toFloat() / TUMBLE_MS).coerceIn(0f, 1f),
+            numberProgress = (intoNumber.coerceAtLeast(0L) / TICK_MS * 16).toInt(),
             explFrame = expl,
             counter = counter,
+            reflectionCounter = if (reflectTicks in 0 until SHAKE_TICKS) reflectTicks * 16 else -1,
+            shakeOffset = shake,
+            shakeAttacker = shake != 0 && shakeAttacker,
+            shakeVictim = shake != 0 && shakeVictim,
         )
     }
 
@@ -200,10 +233,16 @@ class BattleFxPresenter(
         // The sword and the impact advance every native tick.
         if (elapsed < impactStartMs() + IMPACT_MS) boundaries.add((elapsed / TICK_MS + 1) * TICK_MS)
         // The number counts down in LpRoll steps once its hold is over.
+        if (resolved && (reflection || shakeAttacker || shakeVictim)) {
+            val first = if (reflection) resultStartMs() else numberStartMs()
+            val last = numberStartMs() + SHAKE_TICKS * TICK_MS
+            if (elapsed >= first && elapsed < last) boundaries.add((elapsed / TICK_MS + 1) * TICK_MS)
+            boundaries.add(last)
+        }
         if (resolved && damage > 0) {
-            // The tumble-in redraws every frame while it lasts.
-            if (elapsed >= numberStartMs() && elapsed < numberStartMs() + TUMBLE_MS) boundaries.add(elapsed + 16L)
-            boundaries.add(numberStartMs() + TUMBLE_MS)
+            // The digit bounce advances every native tick while it lasts.
+            if (elapsed >= numberStartMs() && elapsed < numberStartMs() + BOUNCE_MS) boundaries.add((elapsed / TICK_MS + 1) * TICK_MS)
+            boundaries.add(numberStartMs() + BOUNCE_MS)
             val countdownStart = numberStartMs() + LpRoll.HOLD_MS
             boundaries.add(countdownStart)
             val into = elapsed - countdownStart
@@ -226,6 +265,11 @@ class BattleFxPresenter(
          */
         fun rivalAttack(prev: DuelState, next: DuelState): Pair<Int, Int>? {
             if (next.window.open) return null
+            // The engine names the attack itself: no guessing of the target from the board delta.
+            val named = next.lastAttack
+            if (named.size >= 4 && named[0] != prev.lastAttack.getOrElse(0) { 0 } && named[1] == 1 && named[2] >= 0) {
+                return named[2] to named[3]
+            }
             val before = prev.mon[1]
             val after = next.mon[1]
             val from = (0..4).firstOrNull { after.getOrNull(it)?.attacked == true && before.getOrNull(it)?.attacked != true }
@@ -246,14 +290,21 @@ class BattleFxPresenter(
         const val TICK_MS = 33L
         /** Turn plus flight of the `atk_icon` sword: 16 ticks. */
         const val SWORD_MS = 16 * TICK_MS
-        /** The number tumbles in (drops from above, turning upright) for this long. */
-        const val TUMBLE_MS = 400L
-        /** REA 0x40ccf0 + animations.md:108: the number lands +1.4s after
-         * the sword against a monster, +0.8s on a direct attack. */
-        const val NUMBER_DELAY_MS = 1400L
-        const val DIRECT_NUMBER_DELAY_MS = 800L
+        /** The digits bounce for at most 256 progress units (16 ticks) in the reference. */
+        const val BOUNCE_MS = 16 * TICK_MS
         /** `atk_eff` grows and fades with `atk_icon2` for 16 more ticks. */
         const val IMPACT_MS = 16 * TICK_MS
+        /** The reflected hit sweeps `dmg_ref` for 32 ticks before the shake and the number. */
+        const val REFLECT_MS = 32 * TICK_MS
+        const val SHAKE_TICKS = 16
+
+        /** Reference `_battle_result`: value 16 - tick, negated when odd, halved toward zero. */
+        fun shakeStep(tick: Int): Int {
+            var v = SHAKE_TICKS - tick
+            if (v and 1 == 1) v = -v
+            return v / 2
+        }
+
         /** The explosion advances one [ExplosionFx] tick at a time. */
         const val EXPL_FRAME_MS = TICK_MS
         const val EXPL_FRAMES = ExplosionFx.TICKS

@@ -1,6 +1,7 @@
 package com.reaprojects.poc.ui
 
 import com.reaprojects.poc.data.GameClock
+import com.reaprojects.poc.data.UiRandom
 import com.reaprojects.poc.audio.PocEvent
 
 /**
@@ -72,7 +73,18 @@ class CutInPresenter(
      */
     private val originalReactions: Boolean = false,
     private val atkOf: (Int) -> Int? = { null },
+    /**
+     * Reference rule tables ([CharacterReactions]) for every game: who speaks and what they say.
+     * Replaces the per-event branches above when on. [infoOf] describes a card, [layoutScene]
+     * builds the scene of a portrait script (null = voice only).
+     */
+    private val characterRules: Boolean = false,
+    private val infoOf: (Int) -> CharacterReactions.Info = { CharacterReactions.Info() },
+    private val layoutScene: (String) -> CutInScene? = { null },
+    rand: () -> Int = { UiRandom.drawMod(32768) },
 ) {
+    private val reactions = CharacterReactions(game, rand)
+    private var turnCount = 0
 
     /**
      * What the view shows for one cut-in: original bust art under
@@ -90,6 +102,10 @@ class CutInPresenter(
         val detailCardId: Int?,
         /** `internal/yugi_NN.wav` played with the cut-in (yugi pack, from the exe's sound table), or null. */
         val voice: String? = null,
+        /** A second line played once [voice] has finished (the original chains two voices on strong summons). */
+        val voiceAfter: String? = null,
+        /** `stream/` track that replaces the duel music for the scene (`music_once`), or null. */
+        val music: String? = null,
     )
 
     /** Card the CURRENT cut-in presents in the detail panel (last emitted). */
@@ -167,6 +183,7 @@ class CutInPresenter(
      *   `duel_won` last, so a win is never displaced by earlier damage).
      */
     private fun select(events: List<PocEvent>): Candidate? {
+        if (characterRules) return selectByRules(events)
         var summon: Candidate? = null
         var latestDamage: PocEvent.Damage? = null
         val others = mutableListOf<Candidate>()
@@ -248,6 +265,96 @@ class CutInPresenter(
         return others.lastOrNull()
     }
 
+    /** Batch -> ONE candidate from the reference's rule tables; a summon scene wins, else the latest. */
+    private fun selectByRules(events: List<PocEvent>): Candidate? {
+        var summon: Candidate? = null
+        var latestDamage: PocEvent.Damage? = null
+        val others = mutableListOf<Candidate>()
+        val hasActivationLog = events.any { it is PocEvent.CardActivated }
+        fun run(trigger: CharacterReactions.Trigger, summonEvent: PocEvent.MonsterSummoned? = null, number: Int? = null) {
+            val reaction = reactions.react(trigger) ?: return
+            if (reaction.signatureSummon && summonEvent != null) {
+                summon = summonCandidate(summonEvent)
+                return
+            }
+            others += reactionCandidate(reaction, number)
+        }
+        for (event in events) {
+            when (event) {
+                is PocEvent.TurnChanged -> turnCount++
+                is PocEvent.CardActivated -> if (event.kind == "spell" || event.kind == "trap") {
+                    val kind = if (event.kind == "trap" && game != "joey") CharacterReactions.Kind.FLIP else CharacterReactions.Kind.CARD
+                    run(CharacterReactions.Trigger(kind, event.side, event.cardId, infoOf(event.cardId), turn = turnCount))
+                }
+                is PocEvent.SpellActivated -> if (!hasActivationLog) {
+                    run(CharacterReactions.Trigger(CharacterReactions.Kind.CARD, event.side, event.cardId, infoOf(event.cardId), turn = turnCount))
+                }
+                is PocEvent.MonsterSummoned -> if (!event.special) {
+                    if (game == "joey" && event.side == 1 && event.cardId in JOEY_SUMMON_SCENES) {
+                        // Jo414a20: the rival's Red-Eyes B. Dragon and Panther Warrior get their own scene.
+                        summon = Candidate(
+                            artPath = "$JOEY_SUMMON_PREFIX${event.cardId}",
+                            scene = null,
+                            text = null,
+                            durationMs = JoeySummonFx.totalTicks(JOEY_VOICE_TICKS) * 33L,
+                            detailCardId = event.cardId,
+                            summon = true,
+                            voice = "internal/gofuken.wav",
+                        )
+                        continue
+                    }
+                    val code = if (tributesForLevel(levelOf(event.cardId)) > 0) 2 else 1
+                    run(CharacterReactions.Trigger(CharacterReactions.Kind.SUMMON, event.side, event.cardId, infoOf(event.cardId), summonCode = code), event)
+                }
+                is PocEvent.MonsterSet -> run(
+                    CharacterReactions.Trigger(CharacterReactions.Kind.SUMMON, event.side, event.cardId, infoOf(event.cardId), summonCode = 3),
+                )
+                is PocEvent.MonsterDestroyed -> run(
+                    CharacterReactions.Trigger(CharacterReactions.Kind.DESTROY, event.side, event.cardId, infoOf(event.cardId)),
+                )
+                is PocEvent.Damage -> {
+                    latestDamage = event
+                    val after = lifeOf(event.side)
+                    run(
+                        CharacterReactions.Trigger(
+                            CharacterReactions.Kind.LP, event.side, delta = -event.amount,
+                            lifeBefore = (after ?: 0) + event.amount, turn = turnCount,
+                        ),
+                        number = event.amount,
+                    )
+                }
+                is PocEvent.DuelWon -> others += winCandidate(event)
+                else -> Unit
+            }
+        }
+        return summon?.withText(latestDamage?.let { "${it.amount}" }) ?: others.lastOrNull()
+    }
+
+    private fun reactionCandidate(reaction: CharacterReactions.Reaction, number: Int?): Candidate {
+        val voice = reaction.voice?.let { "internal/$it" }
+        val scene = when {
+            reaction.gofu -> CutInScenes.activate(game)
+            reaction.layout == null -> null
+            game == "yugi" && reaction.layout.startsWith("reaction_o") ->
+                CutInScenes.opponentReactionAt(game, reaction.layout.last().digitToInt() - 1)
+            game == "yugi" && reaction.layout.startsWith("reaction_d") ->
+                CutInScenes.damageReactionAt(game, reaction.layout.last().digitToInt() - 1)
+            else -> layoutScene(reaction.layout)
+        }
+        return Candidate(
+            artPath = scene?.primaryPath,
+            scene = scene,
+            text = number?.takeIf { scene != null }?.toString(),
+            durationMs = if (scene != null) CutInDurations.forVoice(voice) ?: REACTION_MS else 0L,
+            detailCardId = null,
+            summon = false,
+            voice = voice,
+            voiceAfter = reaction.voiceAfter?.let { "internal/$it" },
+            // `_gofu` (0x40f500): the portrait stops the duel music for j_hg.
+            music = if (reaction.gofu) "stream/j_hg.wav" else null,
+        )
+    }
+
     // ----------------------------------------------------------- accepting
 
     private fun accept(candidate: Candidate): CutInModel? {
@@ -294,6 +401,8 @@ class CutInPresenter(
             durationMs = candidate.durationMs,
             detailCardId = candidate.detailCardId,
             voice = candidate.voice,
+            voiceAfter = candidate.voiceAfter,
+            music = candidate.music,
         )
         if (candidate.artPath != null || candidate.scene != null) {
             // This emission changes the art: it supersedes any older
@@ -335,6 +444,8 @@ class CutInPresenter(
             durationMs = SUMMON_MS,
             detailCardId = event.cardId,
             summon = true,
+            // `_summon` (0x40f250): Yugi's summon portrait stops the duel music for j_bm.
+            music = if (game == "yugi") "stream/j_bm.wav" else null,
         )
     }
 
@@ -353,12 +464,12 @@ class CutInPresenter(
             // (FUN_0040d680: voiceMs/33 ticks, piso 32). Tabla generada de
             // los WAV reales; fallback al valor medido del port.
             durationMs = run {
-                val v = if (rule != null) damageVoice(rule, event.amount, cycle) else null
+                val v = if (rule != null) damageVoice(rule, event.amount, cycle, lifeOf(event.side)) else null
                 CutInDurations.forVoice(v) ?: REACTION_MS
             },
             detailCardId = null,
             summon = false,
-            voice = if (rule != null) damageVoice(rule, event.amount, cycle) else null,
+            voice = if (rule != null) damageVoice(rule, event.amount, cycle, lifeOf(event.side)) else null,
         )
     }
 
@@ -397,6 +508,8 @@ class CutInPresenter(
         val detailCardId: Int?,
         val summon: Boolean,
         val voice: String? = null,
+        val voiceAfter: String? = null,
+        val music: String? = null,
     ) {
         fun withText(text: String?): Candidate = copy(text = text ?: this.text)
     }
@@ -407,6 +520,12 @@ class CutInPresenter(
          * 0x402090): Summoned Skull, Dark Magician, Gaia the Dragon Champion, Curse of Dragon,
          * Magician of Black Chaos, Dark Magician Girl, Buster Blader and the ids 1210 and 2034.
          */
+        const val JOEY_SUMMON_PREFIX = "joey_summon:"
+        val JOEY_SUMMON_SCENES = setOf(JoeySummonFx.RED_EYES, JoeySummonFx.PANTHER_WARRIOR)
+
+        /** Length of the summon voice in ticks while its clip is not measured. */
+        const val JOEY_VOICE_TICKS = 40
+
         val SIGNATURE_SUMMONS = setOf(21, 34, 36, 38, 721, 759, 808, 1210, 2034)
 
         /**
@@ -418,7 +537,8 @@ class CutInPresenter(
          */
         fun damageSceneIndex(damage: Int, life: Int?, cycle: Int): Int? {
             if (life == null) return null
-            if (damage < 2000 && life > 4000) return if (damage < 1500) 0 else 2
+            // Reference `reaction_lp`: the light branch includes exactly 2000 and exactly 1500.
+            if (damage <= 2000 && life > 4000) return if (damage <= 1500) 0 else 2
             val lethal = life <= 0
             return if (lethal) {
                 if (cycle % 2 == 0) 2 else 1
@@ -448,10 +568,11 @@ class CutInPresenter(
          * The voice of a d-series reaction (handler 0x4024c0): d1 -> 0x3e or 0x40, d3 for 1500-1999 ->
          * 0x3f, otherwise d3 -> 0x41 and d2 -> 0x42 or 0x43 (random in the original, alternated here).
          */
-        fun damageVoice(sceneIndex: Int, damage: Int, cycle: Int): String = yugiVoice(
+        fun damageVoice(sceneIndex: Int, damage: Int, cycle: Int, life: Int? = null): String = yugiVoice(
             when (sceneIndex) {
                 0 -> if (cycle % 2 == 0) 0x3e else 0x40
-                else -> if (damage < 2000) 0x3f else if (sceneIndex == 2) 0x41 else 0x42 + cycle % 2
+                // 0x3f only belongs to the light branch (life above 4000), as in the reference.
+                else -> if (damage <= 2000 && (life ?: Int.MAX_VALUE) > 4000) 0x3f else if (sceneIndex == 2) 0x41 else 0x42 + cycle % 2
             },
         )
 

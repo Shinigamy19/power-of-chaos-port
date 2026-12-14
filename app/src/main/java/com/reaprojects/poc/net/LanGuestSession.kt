@@ -68,7 +68,7 @@ class LanGuestSession(
 
     override fun activateSelf(choice: Int) = act(DuelController.KIND_ACTIVATE_SELF, 0, choice)
 
-    override fun activateSet(zone: Int) = act(DuelController.KIND_ACTIVATE_SET, zone, 0)
+    override fun activateSet(zone: Int, choice: Int) = act(DuelController.KIND_ACTIVATE_SET, zone, choice)
 
     override fun activateMonster(zone: Int, choice: Int) =
         act(DuelController.KIND_ACTIVATE_MONSTER, zone, choice)

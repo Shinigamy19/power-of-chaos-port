@@ -320,7 +320,8 @@ CanAct compute_can_act(const Duel &duel, int seat) {
                 hand_spell = true;  // activated from the hand, never normal summoned
                 continue;
             }
-            const int needed = tributes_for(card.props.level);
+            int needed = tributes_for(card.props.level);
+            if (card.id == 1350 && count_monsters(duel.player(1 - seat)) >= count_monsters(me) + 2) needed = 0;
             const bool feasible =
                 needed == 0 ? free_monster_zone(me) : count_monsters(me) >= needed;
             if (feasible) feasible_monster = true;
@@ -644,6 +645,13 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
     json += std::to_string(duel.winner() < 0 ? -1 : (duel.winner() == viewer ? 0 : 1));
     json += ",\"exodia\":";
     json += duel.exodia_victory() ? "true" : "false";
+    {
+        // [seq, attacker's seat in this view (0 = me), from zone, named zone (-1 = direct)]
+        const auto &la = duel.last_attack();
+        json += ",\"last_attack\":[" + std::to_string(la.seq) + "," +
+                std::to_string(la.attacker < 0 ? -1 : (la.attacker == viewer ? 0 : 1)) + "," +
+                std::to_string(la.from) + "," + std::to_string(la.to) + "]";
+    }
 
     json += ",\"lp\":[" + std::to_string(duel.player(viewer).life_points) + "," +
             std::to_string(duel.player(other).life_points) + "]";
@@ -726,7 +734,9 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
                 continue;
             }
             json += "{\"id\":" + std::to_string(mask && slot->face_down ? 0 : slot->id) +
-                    ",\"down\":" + (slot->face_down ? "true" : "false") + "}";
+                    ",\"down\":" + (slot->face_down ? "true" : "false") +
+                    // The Type a face-up DNA Surgery / Regulation of Tribe names (0 = none).
+                    ",\"race\":" + std::to_string(slot->face_down ? 0 : slot->chosen_race) + "}";
         }
         json += "]";
         if (p == 1) json += "]";
@@ -740,6 +750,13 @@ void append_state_json(std::string &json, const Duel &duel, int viewer,
         json += std::to_string(field.has_value() ? field->id : 0);
     }
     json += "]";
+
+    // Ground Collapse: the blocked monster zones as 5-bit masks, [mine, rival].
+    {
+        const int blocked = duel.blocked_zone_mask();
+        json += ",\"blocked\":[" + std::to_string((blocked >> (viewer * 5)) & 31) + "," +
+                std::to_string((blocked >> (other * 5)) & 31) + "]";
+    }
 
     for (int p = 0; p < 2; ++p) {
         json += p == 0 ? ",\"gy\":[" : ",";
@@ -1046,7 +1063,7 @@ Java_com_reaprojects_poc_engine_NativeEngine_action(JNIEnv *env, jobject /* this
         error = duel.activate_monster_effect(a, static_cast<int>(b));
     } else if (k == "activate_set") {
         // A set continuous trap flipped face-up in the owner's Main Phase.
-        error = duel.activate_continuous_trap(a);
+        error = duel.activate_continuous_trap(a, static_cast<int>(b));  // b = the Type DNA Surgery names
     } else if (k == "flip_target") {
         // 1 + side * 5 + zone (side 0 = the window owner's field), 0 = default.
         error = duel.choose_flip_target(a);
@@ -1054,6 +1071,8 @@ Java_com_reaprojects_poc_engine_NativeEngine_action(JNIEnv *env, jobject /* this
         error = duel.resolve_trigger_window();
     } else if (k == "end_turn") {
         error = duel.end_turn();
+    } else if (k == "surrender") {
+        error = duel.surrender(a);
     } else {
         return static_cast<jint>(ActionError::InvalidTarget);
     }

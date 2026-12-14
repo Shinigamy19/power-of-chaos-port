@@ -52,12 +52,9 @@ class AudioDirector(private val bank: SoundBank) {
             if (SoundBank.Mapping.isSilent(event)) continue
             when (event) {
                 is PocEvent.DuelWon -> playJingle(bank.cueFor(event))
-                is PocEvent.Damage -> {
-                    playSfx(bank.cueFor(event))
-                    if (event.direct) playSfx(bank.directAttackCue())
-                }
-                is PocEvent.SpecialSummoned ->
-                    if (fusionInFlight) playCue("internal/fusion2.wav") else playSfx(bank.cueFor(event))
+                is PocEvent.Damage -> playSfx(bank.cueFor(event))
+                // A fusion plays fusion2 on its own timeline (tick 96), never reborn.
+                is PocEvent.SpecialSummoned -> if (!fusionInFlight) playSfx(bank.cueFor(event))
                 else -> playSfx(bank.cueFor(event))
             }
         }
@@ -76,10 +73,73 @@ class AudioDirector(private val bank: SoundBank) {
         playSfx(bank.exodiaCue(letter))
     }
 
-    /** Duel begin: start chime, then the BGM. */
-    fun onDuelBegin() {
+    private var lanDuel = false
+
+    /** Duel begin: start chime, then the BGM for the match type and the starting life. */
+    fun onDuelBegin(lan: Boolean, lpMe: Int, lpRival: Int) {
+        lanDuel = lan
         playSfx(bank.startCue())
-        startBgm(bank.bgmTrack())
+        startBgm(bank.bgmTrack(lan, lpMe, lpRival))
+    }
+
+    /** `music_by_lp`: after each life change the track follows the lead; the same track keeps playing. */
+    fun onLifeChanged(lpMe: Int, lpRival: Int) {
+        startBgm(bank.bgmTrack(lanDuel, lpMe, lpRival))
+    }
+
+    /**
+     * `music_once`: [name] replaces the duel track and plays once; the duel track comes back when
+     * it ends or after [restoreAfterMs] (the scene's end), whichever the caller knows.
+     */
+    fun playMusicOnce(name: String, restoreAfterMs: Long? = null) {
+        val file = bank.stream(name)
+        if (file == null || muted) return
+        val back = bgmTrack
+        stopBgm()
+        val player = MediaPlayer()
+        try {
+            player.setDataSource(file.absolutePath)
+            player.setVolume(bank.gain(file), bank.gain(file))
+            player.prepare()
+            player.start()
+        } catch (e: Exception) {
+            player.release()
+            startBgm(back)
+            return
+        }
+        jingle?.runCatching { release() }
+        jingle = player
+        val restore = Runnable {
+            player.runCatching { release() }
+            if (jingle === player) jingle = null
+            if (bgm == null) startBgm(back)
+        }
+        player.setOnCompletionListener { restore.run() }
+        if (restoreAfterMs != null) mainHandler.postDelayed(restore, restoreAfterMs)
+    }
+
+    private val mainHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+
+    /** A menu screen's looping track by bare name (`menu`, `kaban`, `m_jyank`...). */
+    fun onMenuTrack(name: String) {
+        startBgm(bank.stream(name))
+    }
+
+    /** A menu cue (`cursor`, `decide`, `return`, `unable`...). */
+    fun ui(name: String) {
+        playCue("internal/$name.wav")
+    }
+
+    /** Leaving a screen: the music stops now, the effect pool lives on so a closing click is heard. */
+    fun releaseSoon(delayMs: Long = 1500L) {
+        stopBgm()
+        stopSpeech()
+        mainHandler.postDelayed({ release() }, delayMs)
+    }
+
+    /** The attack cue of the sword leaving its card. */
+    fun playAttack() {
+        playSfx(bank.directAttackCue())
     }
 
     /** Game select and title screens: their music loops, with no start chime. */
@@ -113,9 +173,27 @@ class AudioDirector(private val bank: SoundBank) {
         val player = bgm ?: return
         if (value) {
             if (player.isPlaying) player.pause()
-        } else {
+        } else if (!paused) {
             player.start()
         }
+    }
+
+    private var paused = false
+
+    /** The app left the foreground: silence music, jingle, speech and effects until [resume]. */
+    fun pause() {
+        paused = true
+        for (player in listOf(bgm, jingle, speech)) player?.runCatching { if (isPlaying) pause() }
+        pool?.autoPause()
+    }
+
+    /** Back in the foreground: continue what [pause] stopped (the music stays off when muted). */
+    fun resume() {
+        if (!paused) return
+        paused = false
+        pool?.autoResume()
+        if (muted) return
+        for (player in listOf(bgm, jingle, speech)) player?.runCatching { start() }
     }
 
     /** Frees every native player. Idempotent; call from the activity teardown. */

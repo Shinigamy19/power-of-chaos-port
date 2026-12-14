@@ -183,7 +183,7 @@ void Duel::draw_or_lose(int player, bool check_exodia) {
     state.deck.erase(state.deck.begin());
     int parasite_zone = -1;
     for (int z = 0; drawn.infesting && z < 5 && parasite_zone < 0; ++z) {
-        if (!state.monster_zones[z].has_value()) parasite_zone = z;
+        if (zone_open(player, z)) parasite_zone = z;
     }
     if (parasite_zone >= 0) {
         drawn.infesting = false;
@@ -196,8 +196,13 @@ void Duel::draw_or_lose(int player, bool check_exodia) {
     } else {
         state.hand.push_back(drawn);
     }
-    if (continuous_active_for(Continuous::SolemnWishes, player)) {
-        state.life_points += 500;
+    // FUN_0054f140: 500 LP per face-up copy of Solemn Wishes (0x519), not a flat 500.
+    int wishes = 0;
+    for (const auto &slot : state.spell_trap_zones) {
+        if (slot.has_value() && !slot->face_down && continuous_kind(slot->id) == Continuous::SolemnWishes) ++wishes;
+    }
+    if (wishes > 0) {
+        state.life_points += 500 * wishes;
         life_points_changed();  // Megamorph: an LP gain may cross the rival's
     }
     if (check_exodia && holds_all_exodia(player)) {
@@ -261,6 +266,71 @@ void Duel::strip_temp_bonus(CardInstance &card) {
     }
 }
 
+void Duel::maybe_labyrinth_shadow(int side, int zone, std::uint16_t offered_id) {
+    // The original checks the offered card's id (365) and the equip's own id
+    // (0x28b) inside its state machine (reference f583f40); Wall Shadow 0x170 is
+    // looked up in the deck (0x569300) and summoned only with a free zone
+    // (0x570b40, 0x56a000). Assumptions: face-up Attack Position and the
+    // trigger on ANY tribute of the host (the exact menu action is not
+    // captured); a missing Wall Shadow or a full field does nothing.
+    if (offered_id != 365) return;
+    bool equipped = false;
+    for (const auto &slot : players_[side].spell_trap_zones) {
+        if (slot.has_value() && !slot->face_down && slot->id == 651 &&
+            slot->bind_kind == 2 && slot->bound_side == side && slot->bound_zone == zone) {
+            equipped = true;
+        }
+    }
+    if (!equipped) return;
+    int free_zone = -1;
+    for (int z = 0; z < 5 && free_zone < 0; ++z) {
+        if (zone_open(side, z)) free_zone = z;
+    }
+    if (free_zone < 0) return;
+    auto it = std::find_if(players_[side].deck.begin(), players_[side].deck.end(),
+                           [](const CardInstance &c) { return c.id == 368; });
+    if (it == players_[side].deck.end()) return;
+    CardInstance shadow = *it;
+    players_[side].deck.erase(it);
+    shadow.face_down = false;
+    shadow.position = Position::Attack;
+    shadow.set_this_turn = false;
+    shadow.summoned_this_turn = true;
+    shadow.attacked_this_turn = false;
+    shadow.position_changed_this_turn = false;
+    shadow.special_summoned = true;
+    players_[side].monster_zones[free_zone] = shadow;
+    shuffle_after_effect(side);
+    recompute_terrain();
+}
+
+bool Duel::equip_card_destroyed(CardInstance &card, int side) {
+    if (card.bind_kind != 2 || card.face_down) return true;
+    const int host_side = card.bound_side;
+    const int host_zone = card.bound_zone;
+    card.bound_side = card.bound_zone = -1;
+    card.bind_kind = 0;
+    // Premature Burial 1160: the monster it revived dies with the equip
+    // (reference f54de00 case 0x488 destroys the bound target).
+    if (card.id == 1160 && host_side >= 0 && host_zone >= 0 &&
+        players_[host_side].monster_zones[host_zone].has_value()) {
+        destroy_monster(host_side, host_zone, false);
+    }
+    if (card.id == 310) {  // Black Pendant: 500 direct damage to the opponent
+        players_[1 - side].life_points -= 500;
+        check_life_points(1 - side);
+    }
+    if (card.id == 313 || card.id == 1042) {  // back on top of the owner's deck
+        players_[side].deck.insert(players_[side].deck.begin(), card);
+        return false;
+    }
+    if (card.id == 1548) {  // Ekibyo Drakmord: back to its owner's hand
+        players_[side].hand.push_back(card);
+        return false;
+    }
+    return true;
+}
+
 void Duel::sweep_circles() {
     bool bound[2][5] = {};
     for (int p = 0; p < 2; ++p) {
@@ -269,7 +339,7 @@ void Duel::sweep_circles() {
             if (slot->bind_kind == 2) {
                 // An equip spell leaves with the monster it was attached to.
                 const auto &host = players_[slot->bound_side].monster_zones[slot->bound_zone];
-                if (!host.has_value() || host->face_down) {
+                if (!host.has_value() || host->face_down || host->id == 1351) {  // Gearfried destroys its equips
                     CardInstance gone = *slot;
                     gone.bound_side = gone.bound_zone = -1;
                     gone.bind_kind = 0;
@@ -322,6 +392,39 @@ void Duel::sweep_circles() {
             auto &slot = players_[p].monster_zones[z];
             if (slot.has_value() && slot->circle_locked && !bound[p][z]) {
                 slot->circle_locked = false;
+            }
+        }
+    }
+    // Snatch Steal (f55be00): a monster whose control equip is gone goes back to its owner.
+    for (int p = 0; p < 2; ++p) {
+        for (int z = 0; z < 5; ++z) {
+            auto &slot = players_[p].monster_zones[z];
+            if (!slot.has_value() || !slot->snatched) continue;
+            bool held_by_equip = false;
+            for (int s = 0; s < 2; ++s) {
+                for (const auto &equip : players_[s].spell_trap_zones) {
+                    if (equip.has_value() && !equip->face_down && equip->id == 1068 && equip->bound_side == p &&
+                        equip->bound_zone == z) {
+                        held_by_equip = true;
+                    }
+                }
+            }
+            if (held_by_equip) continue;
+            CardInstance card = *slot;
+            const int owner = card.original_owner >= 0 ? card.original_owner : 1 - p;
+            card.snatched = false;
+            card.original_owner = -1;
+            slot.reset();
+            int free_zone = -1;
+            for (int h = 0; h < 5 && free_zone < 0; ++h) {
+                if (zone_open(owner, h)) free_zone = h;
+            }
+            if (free_zone >= 0) {
+                players_[owner].monster_zones[free_zone] = card;
+                rebind_equips(p, z, owner, free_zone);
+                log_control_change(p, owner, card.id);
+            } else {
+                players_[owner].graveyard.push_back(card);
             }
         }
     }
@@ -730,6 +833,20 @@ void Duel::recompute_equips() {
             }
         }
     }
+    // DNA Surgery 1145: every face-up monster is treated as the chosen Type (last card on the field wins).
+    for (const auto &holder : players_) {
+        for (const auto &card : holder.spell_trap_zones) {
+            if (!card.has_value() || card->face_down || continuous_kind(card->id) != Continuous::DnaSurgery ||
+                card->chosen_race == 0) {
+                continue;
+            }
+            for (auto &side : players_) {
+                for (auto &slot : side.monster_zones) {
+                    if (slot.has_value() && !slot->face_down) slot->race_override = card->chosen_race;
+                }
+            }
+        }
+    }
 }
 
 void Duel::rebind_equips(int from_side, int from_zone, int to_side, int to_zone) {
@@ -852,6 +969,26 @@ bool Duel::continuous_active_for(Continuous kind, int player) const {
     return false;
 }
 
+bool Duel::zone_blocked(int side, int zone) const {
+    return (blocked_zone_mask() & (1u << (side * 5 + zone))) != 0;
+}
+
+std::uint16_t Duel::blocked_zone_mask() const {
+    std::uint16_t mask = 0;
+    for (const auto &side : players_) {
+        for (const auto &slot : side.spell_trap_zones) {
+            if (slot.has_value() && !slot->face_down && continuous_kind(slot->id) == Continuous::GroundCollapse) {
+                mask |= slot->blocked_zones;
+            }
+        }
+    }
+    return mask;
+}
+
+bool Duel::zone_open(int side, int zone) const {
+    return !players_[side].monster_zones[zone].has_value() && !zone_blocked(side, zone);
+}
+
 bool Duel::pay_hand_play_cost(int player) {
     if (!continuous_active(Continuous::ChainEnergy)) return true;
     if (players_[player].life_points <= 500) return false;  // cannot pay
@@ -872,6 +1009,15 @@ bool Duel::attack_blocked_by_continuous(int player, const CardInstance &attacker
     }
     if (continuous_active(Continuous::DarkDoor) && attacks_this_turn_[player] >= 1) return true;
     if (continuous_active(Continuous::Toll) && players_[player].life_points <= 500) return true;
+    // The Regulation of Tribe: monsters of the named Type cannot attack, whoever controls them.
+    for (const auto &holder : players_) {
+        for (const auto &card : holder.spell_trap_zones) {
+            if (card.has_value() && !card->face_down && continuous_kind(card->id) == Continuous::RegulationOfTribe &&
+                card->chosen_race != 0 && effective_race(attacker) == card->chosen_race) {
+                return true;
+            }
+        }
+    }
     return false;
 }
 
@@ -896,8 +1042,57 @@ void Duel::standby_effects(int player) {
             slot.reset();
         }
     }
+    // The Regulation of Tribe: every own Standby Phase one own monster must be offered as a Tribute
+    // (shortcut: the weakest one goes, no prompt) or the card is destroyed.
+    for (int s = 0; s < 5; ++s) {
+        auto &slot = players_[player].spell_trap_zones[s];
+        if (!slot.has_value() || slot->face_down || continuous_kind(slot->id) != Continuous::RegulationOfTribe) continue;
+        int weakest = -1;
+        for (int z = 0; z < 5; ++z) {
+            const auto &m = players_[player].monster_zones[z];
+            if (m.has_value() && (weakest < 0 || m->props.atk() < players_[player].monster_zones[weakest]->props.atk())) {
+                weakest = z;
+            }
+        }
+        if (weakest >= 0) {
+            destroy_monster(player, weakest, false);
+        } else {
+            players_[player].graveyard.push_back(*slot);
+            slot.reset();
+        }
+    }
     for (const auto &slot : players_[player].monster_zones) {  // Mushroom Man #2
         if (slot.has_value() && !slot->face_down && slot->id == 552) players_[player].life_points -= 300;
+    }
+    // f5770d0 (0x5770d0): the gains and losses the reference pays at every Standby Phase.
+    PlayerState &turn_player = players_[player];
+    for (const auto &slot : turn_player.monster_zones) {
+        if (!slot.has_value() || slot->face_down) continue;
+        const bool attack = slot->position == Position::Attack;
+        if ((slot->id == 1437 && attack) || (slot->id == 1438 && !attack)) turn_player.life_points += 1000;  // Spirit of the Breeze / Dancing Fairy
+        else if (slot->id == 1441) turn_player.life_points += 800;                                          // Cure Mermaid
+    }
+    for (const CardInstance &card : turn_player.graveyard) {
+        if (card.id == 1446) turn_player.life_points += 200;                                                // Marie the Fallen One
+    }
+    for (auto it = turn_player.graveyard.begin(); it != turn_player.graveyard.end(); ++it) {
+        if (it->id == 474) {  // Sinister Serpent: one copy returns to the hand each own Standby Phase
+            turn_player.hand.push_back(*it);
+            turn_player.graveyard.erase(it);
+            break;
+        }
+    }
+    for (const auto &slot : turn_player.spell_trap_zones) {
+        if (slot.has_value() && !slot->face_down && slot->id == 1311) turn_player.life_points -= 500;       // Burning Land, own row
+    }
+    for (const auto &slot : players_[1 - player].spell_trap_zones) {  // cards in the rival's row
+        if (!slot.has_value() || slot->face_down) continue;
+        if (slot->id == 1068) turn_player.life_points += 1000;                                              // Snatch Steal
+        else if (slot->id == 1093) {                                                                        // The Eye of Truth
+            for (const CardInstance &card : turn_player.hand) {
+                if (card.props.is_spell()) { turn_player.life_points += 1000; break; }
+            }
+        } else if (slot->id == 1302 || slot->id == 1311) turn_player.life_points -= 500;                    // Minor Goblin Official / Burning Land
     }
     check_life_points(player);
     // Blast Sphere and Kiseitai ride a monster of the player whose Standby this is.
@@ -1141,7 +1336,7 @@ bool Duel::spells_negated() const {
     return false;
 }
 
-ActionError Duel::activate_continuous_trap(int zone) {
+ActionError Duel::activate_continuous_trap(int zone, int choice) {
     if (over_) return ActionError::DuelOver;
     if (window_.open) return ActionError::WindowOpen;
     if (phase_ != Phase::Main1 && phase_ != Phase::Main2) return ActionError::WrongPhase;
@@ -1175,7 +1370,7 @@ ActionError Duel::activate_continuous_trap(int zone) {
         const std::vector<int> ready = set_activatable(current_);
         if (std::find(ready.begin(), ready.end(), zone) != ready.end() &&
             open_response_window(ResponsePending::Source::ContinuousTrap,
-                                 current_, 0, 0, zone, slot->id, false)) {
+                                 current_, 0, choice, zone, slot->id, false)) {
             return ActionError::None;
         }
     }
@@ -1254,10 +1449,29 @@ ActionError Duel::activate_continuous_trap(int zone) {
         open_next_self_trigger();
         return ActionError::None;
     }
+    if (slot->id == 1145 || slot->id == 1146) {
+        // The activator names a monster Type. Auto pick (the AI path): the Type of the first face-up
+        // rival monster, then of an own one, else Warrior. shortcut: no smarter pick, add one if the AI
+        // needs to play these well.
+        int race = choice;
+        if (race == 0) {
+            race = 15;
+            bool found = false;
+            for (const int side : {1 - current_, current_}) {
+                for (const auto &m : players_[side].monster_zones) {
+                    if (found || !m.has_value() || m->face_down) continue;
+                    race = effective_race(*m);
+                    found = true;
+                }
+            }
+        }
+        if (race < 1 || race > 20) return ActionError::InvalidTarget;
+        slot->chosen_race = static_cast<std::uint8_t>(race);
+    }
     slot->face_down = false;
     slot->set_this_turn = false;
     log_activation(current_, slot->id, ActivationKind::Trap, zone);
-    recompute_terrain();  // Aqua Chorus changes stats at once
+    recompute_terrain();  // Aqua Chorus / DNA Surgery change stats and Types at once
     open_next_self_trigger();
     return ActionError::None;
 }
@@ -1430,7 +1644,7 @@ void Duel::end_battle_phase() {
         auto &graveyard = players_[kill.victim_side].graveyard;
         int free = -1;
         for (int z = 0; z < 5 && free < 0; ++z) {
-            if (!players_[kill.side].monster_zones[z].has_value()) free = z;
+            if (zone_open(kill.side, z)) free = z;
         }
         for (std::size_t i = graveyard.size(); free >= 0 && i-- > 0;) {
             if (graveyard[i].id != kill.victim_id) continue;
@@ -1501,6 +1715,8 @@ void Duel::begin_turn() {
         begin_turn();
         return;
     }
+    if (position_lock_[current_] == 2) position_lock_[current_] = 1;
+    else if (position_lock_[current_] == 1) position_lock_[current_] = 0;
     battle_damage_shield_[0] = battle_damage_shield_[1] = false;
     battle_dead_[0].clear();
     battle_dead_[1].clear();
@@ -1518,7 +1734,8 @@ void Duel::begin_turn() {
     clear_turn_flags(players_[current_]);
     attacks_this_turn_[current_] = 0;
     phase_ = Phase::Draw;
-    const bool skip = first_turn_ && config_.first_player_skips_draw;
+    const bool skip = (first_turn_ && config_.first_player_skips_draw) || skip_next_draw_[current_];
+    skip_next_draw_[current_] = false;
     first_turn_ = false;
     if (!skip) {
         draw_or_lose(current_);
@@ -1546,6 +1763,14 @@ void Duel::begin_turn() {
         }
         open_next_self_trigger();
     }
+}
+
+ActionError Duel::surrender(int player) {
+    if (over_) return ActionError::DuelOver;
+    if (player < 0 || player > 1) return ActionError::InvalidTarget;
+    over_ = true;
+    winner_ = 1 - player;
+    return ActionError::None;
 }
 
 ActionError Duel::end_turn() {
@@ -1593,6 +1818,17 @@ ActionError Duel::end_turn() {
             }
         }
         if (slot->sting_turns > 0 && --slot->sting_turns == 0) destroy_monster(current_, z);
+    }
+    // FUN_005761c0: with a face-up Infinite Dismissal (0x52a) on either side, the turn player's
+    // face-up Level 3 or lower monsters (Fusions excepted) that were not Special Summoned die.
+    if (continuous_active_for(Continuous::InfiniteDismissal, 0) ||
+        continuous_active_for(Continuous::InfiniteDismissal, 1)) {
+        for (int z = 0; z < 5; ++z) {
+            const auto &slot = players_[current_].monster_zones[z];
+            if (!slot.has_value() || slot->face_down || slot->special_summoned) continue;
+            if (slot->props.sub_type == SubType::Fusion || slot->props.level > 3) continue;
+            destroy_monster(current_, z);
+        }
     }
     for (auto &side : players_) {  // Reinforcements / Castle Walls end here
         for (auto &slot : side.monster_zones) {
@@ -1662,7 +1898,7 @@ ActionError Duel::end_turn() {
 void Duel::return_borrowed_monsters(int player) {
     for (int z = 0; z < 5; ++z) {
         auto &slot = players_[player].monster_zones[z];
-        if (!slot.has_value() || slot->original_owner < 0) continue;
+        if (!slot.has_value() || slot->original_owner < 0 || slot->snatched) continue;
         CardInstance card = *slot;
         const int owner = card.original_owner;
         card.original_owner = -1;
@@ -1670,7 +1906,7 @@ void Duel::return_borrowed_monsters(int player) {
         PlayerState &home = players_[owner];
         int free_zone = -1;
         for (int h = 0; h < 5; ++h) {
-            if (!home.monster_zones[h].has_value()) {
+            if (zone_open(owner, h)) {
                 free_zone = h;
                 break;
             }
@@ -1732,7 +1968,13 @@ ActionError Duel::tribute_summon(std::size_t hand_index, Position position,
     if (find_spirit(card.id) != nullptr) return ActionError::InvalidCardType;
 
     const int level = card.props.level;
-    const std::size_t required = level <= 4 ? 0u : (level <= 6 ? 1u : 2u);
+    std::size_t required = level <= 4 ? 0u : (level <= 6 ? 1u : 2u);
+    if (card.id == 1350) {  // The Fiend Megacyber: no Tributes when the rival has 2+ more monsters
+        int own = 0, rival = 0;
+        for (const auto &slot : players_[current_].monster_zones) own += slot.has_value() ? 1 : 0;
+        for (const auto &slot : players_[1 - current_].monster_zones) rival += slot.has_value() ? 1 : 0;
+        if (rival >= own + 2 && tribute_zones.empty()) required = 0;  // paying the nominal Tribute stays legal (AI)
+    }
     if (tribute_zones.size() != required) return ActionError::InvalidTributes;
     if (required > 0 && continuous_active(Continuous::MaskOfRestrict)) {
         return ActionError::InvalidTributes;  // nobody can offer a Tribute
@@ -1743,6 +1985,7 @@ ActionError Duel::tribute_summon(std::size_t hand_index, Position position,
         }
     }
 
+    std::vector<std::pair<int, std::uint16_t>> tributed_cards;
     for (int zone : tribute_zones) {
         CardInstance tributed = *state.monster_zones[zone];
         strip_temp_bonus(tributed);
@@ -1752,11 +1995,12 @@ ActionError Duel::tribute_summon(std::size_t hand_index, Position position,
         tributed.original_owner = -1;
         players_[grave_owner].graveyard.push_back(tributed);
         state.monster_zones[zone].reset();
+        tributed_cards.emplace_back(zone, tributed.id);
     }
 
     int empty_zone = -1;
     for (int z = 0; z < 5; ++z) {
-        if (!state.monster_zones[z].has_value()) {
+        if (zone_open(current_, z)) {
             empty_zone = z;
             break;
         }
@@ -1780,6 +2024,12 @@ ActionError Duel::tribute_summon(std::size_t hand_index, Position position,
     state.monster_zones[empty_zone] = card;
     state.normal_summoned_this_turn = true;
     recompute_terrain();  // the new monster feels the terrain before any trap looks at it
+    // 651 Magical Labyrinth resolves after the summon it paid for, then the
+    // equips of the tributed monsters leave with them.
+    for (const auto &tributed_card : tributed_cards) {
+        maybe_labyrinth_shadow(current_, tributed_card.first, tributed_card.second);
+    }
+    sweep_circles();
     // T4b: a face-up summon (normal or tribute) opens the opponent's
     // OnSummon window; a face-down set is not a summon for trap purposes.
     if (!face_down) maybe_open_summon_window(current_, empty_zone);
@@ -1849,7 +2099,7 @@ ActionError Duel::change_position(int zone) {
     sweep_circles();
     auto &slot = state.monster_zones[zone];
     if (!slot.has_value()) return ActionError::InvalidTarget;
-    if (slot->circle_locked) return ActionError::CannotChangeYet;  // Spellbinding Circle
+    if (slot->circle_locked || position_lock_[current_] == 1) return ActionError::CannotChangeYet;  // Spellbinding Circle / Mesmeric Control
     if (slot->position_lock_turns > 0) return ActionError::CannotChangeYet;  // Goblin Attack Force
     // FUN_00544100: a monster that attacked this turn keeps its position.
     if (slot->attacked_this_turn || slot->first_strike_spent) return ActionError::CannotChangeYet;
@@ -2078,6 +2328,8 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
         offered.original_owner = -1;
         players_[grave_owner].graveyard.push_back(offered);
         players_[side].monster_zones[zone].reset();
+        maybe_labyrinth_shadow(side, zone, offered.id);  // 651
+        sweep_circles();  // the equips of the offered monster leave with it
     };
     for (const Operation &op : effect.ops) {
         if (over_) break;  // deck-out or LP loss mid-effect ends resolution
@@ -2149,7 +2401,7 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 if (it == source.graveyard.end()) break;  // no monster: no-op
                 int zone = -1;
                 for (int z = 0; z < 5; ++z) {
-                    if (!state.monster_zones[z].has_value()) {
+                    if (zone_open(owner, z)) {
                         zone = z;
                         break;
                     }
@@ -2233,7 +2485,9 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                                             target.hand.end());
                     target.hand.clear();
                     thorn_discard(side, static_cast<int>(count));
-                    for (std::size_t i = 0; i < count && !over_; ++i) {
+                    // param > 0: a fixed redraw (Morphing Jar draws 5), else the same count.
+                    const std::size_t redraw = op.param > 0 ? static_cast<std::size_t>(op.param) : count;
+                    for (std::size_t i = 0; i < redraw && !over_; ++i) {
                         draw_or_lose(side);
                     }
                 };
@@ -2373,7 +2627,7 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 PlayerState &state = players_[owner];
                 int free_zone = -1;
                 for (int z = 0; z < 5 && free_zone < 0; ++z) {
-                    if (!state.monster_zones[z].has_value()) free_zone = z;
+                    if (zone_open(owner, z)) free_zone = z;
                 }
                 if (free_zone < 0) break;
                 CardInstance token{};
@@ -2399,6 +2653,78 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                     if (hit) players_[p2].life_points += op.param;
                 }
                 life_points_changed();  // Megamorph: a gain may cross the rival's LP
+                break;
+            }
+            case OpKind::CyberJarBlast: {
+                for (int p = 0; p < 2; ++p) {
+                    for (int z = 0; z < 5; ++z) {
+                        if (players_[p].monster_zones[z].has_value()) destroy_monster(p, z);
+                    }
+                }
+                for (int step = 0; step < 2; ++step) {
+                    const int side = step == 0 ? owner : 1 - owner;
+                    PlayerState &state = players_[side];
+                    for (int n = 0; n < 5 && !state.deck.empty(); ++n) {
+                        CardInstance card = state.deck.front();  // front = top
+                        state.deck.erase(state.deck.begin());
+                        int zone = -1;
+                        for (int z = 0; z < 5 && zone < 0; ++z) {
+                            if (zone_open(side, z)) zone = z;
+                        }
+                        if (card.props.is_monster() && card.props.level <= 4 && zone >= 0) {
+                            card.face_down = false;
+                            card.position = Position::Attack;
+                            card.summoned_this_turn = true;
+                            card.attacked_this_turn = false;
+                            card.special_summoned = true;
+                            state.monster_zones[zone] = card;
+                        } else {
+                            state.hand.push_back(card);
+                        }
+                    }
+                }
+                break;
+            }
+            case OpKind::CopyStrongestOpponentStats: {
+                const CardInstance *best = nullptr;
+                for (const auto &slot : players_[1 - owner].monster_zones) {
+                    if (slot.has_value() && (best == nullptr || slot->props.atk() > best->props.atk())) best = &*slot;
+                }
+                if (best == nullptr) break;
+                for (auto &slot : players_[owner].monster_zones) {
+                    if (!slot.has_value() || slot->id != 1246) continue;
+                    slot->props.atk_stored = best->props.atk_stored;
+                    slot->props.def_stored = best->props.def_stored;
+                }
+                break;
+            }
+            case OpKind::DamagePerRivalSpellTrap: {
+                int cards = 0;
+                for (const auto &slot : players_[1 - owner].spell_trap_zones) cards += slot.has_value() ? 1 : 0;
+                if (players_[1 - owner].field_zone.has_value()) ++cards;
+                players_[1 - owner].life_points -= op.param * cards;
+                check_life_points(1 - owner);
+                break;
+            }
+            case OpKind::LockRivalPositions: {
+                position_lock_[1 - owner] = 2;
+                break;
+            }
+            case OpKind::SwapAtkDefAll: {
+                for (auto &side : players_) {
+                    for (auto &slot : side.monster_zones) {
+                        if (!slot.has_value() || slot->face_down) continue;
+                        const int atk = slot->props.atk(), def = slot->props.def();
+                        slot->props.atk_stored = static_cast<std::uint16_t>(def / 10);
+                        slot->props.def_stored = static_cast<std::uint16_t>(atk / 10);
+                        slot->temp_atk += def - atk;  // the existing end-of-turn revert undoes it
+                        slot->temp_def += atk - def;
+                    }
+                }
+                break;
+            }
+            case OpKind::SkipNextDraw: {
+                skip_next_draw_[op.target == EffectTarget::Opponent ? 1 - owner : owner] = true;
                 break;
             }
             case OpKind::DealDamage: {
@@ -2507,7 +2833,7 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 }
                 int free_zone = -1;
                 for (int z = 0; z < 5; ++z) {
-                    if (!players_[owner].monster_zones[z].has_value()) {
+                    if (zone_open(owner, z)) {
                         free_zone = z;
                         break;
                     }
@@ -2542,7 +2868,7 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 }
                 int free_zone = -1;
                 for (int z = 0; z < 5; ++z) {
-                    if (!players_[owner].monster_zones[z].has_value()) {
+                    if (zone_open(owner, z)) {
                         free_zone = z;
                         break;
                     }
@@ -2612,8 +2938,12 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 auto &slot = players_[side].spell_trap_zones[zone];
                 if (!slot.has_value()) break;
                 if ((op.param == 1 ? slot->props.is_trap() : slot->props.is_spell())) {
-                    players_[side].graveyard.push_back(*slot);
+                    CardInstance gone = *slot;
                     slot.reset();
+                    if (equip_card_destroyed(gone, side)) {
+                        players_[side].graveyard.push_back(gone);
+                    }
+                    sweep_circles();
                 } else {
                     slot->face_down = true;
                 }
@@ -2627,7 +2957,7 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 auto place = [&](std::vector<CardInstance>::iterator it, bool face_down) {
                     int zone = -1;
                     for (int z = 0; z < 5; ++z) {
-                        if (!state.monster_zones[z].has_value()) {
+                        if (zone_open(owner, z)) {
                             zone = z;
                             break;
                         }
@@ -2863,7 +3193,7 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                     }
                     int zone = -1;
                     for (int z = 0; z < 5 && zone < 0; ++z) {
-                        if (!state.monster_zones[z].has_value()) zone = z;
+                        if (zone_open(side, z)) zone = z;
                     }
                     if (best == state.graveyard.end() || zone < 0) continue;
                     CardInstance revived = *best;
@@ -3170,10 +3500,10 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 auto &slot = players_[side].spell_trap_zones[zone];
                 if (!slot.has_value() || slot->face_down || !slot->props.is_trap()) break;
                 CardInstance gone = *slot;
-                gone.bound_side = gone.bound_zone = -1;
-                gone.bind_kind = 0;
-                players_[side].graveyard.push_back(gone);
                 slot.reset();
+                if (equip_card_destroyed(gone, side)) {
+                    players_[side].graveyard.push_back(gone);
+                }
                 sweep_circles();
                 break;
             }
@@ -3186,10 +3516,16 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                         CardInstance card = *slot;
                         card.face_down = false;
                         card.set_this_turn = false;
+                        // Detached: a returned equip releases its host. The
+                        // monster is NOT destroyed - only a DESTROYED equip
+                        // runs its going-to-graveyard cases.
+                        card.bind_kind = 0;
+                        card.bound_side = card.bound_zone = -1;
                         players_[p].hand.push_back(card);
                         slot.reset();
                     }
                 }
+                sweep_circles();  // Snatch Steal: the stolen monster goes back
                 break;
             }
             case OpKind::ReturnGraveyardMonstersToHand: {
@@ -3223,10 +3559,14 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                     for (int z = 0; z < 5; ++z) {
                         auto &slot = players_[p].spell_trap_zones[z];
                         if (!slot.has_value()) continue;
-                        players_[p].graveyard.push_back(*slot);
+                        CardInstance gone = *slot;
                         slot.reset();
+                        if (equip_card_destroyed(gone, p)) {
+                            players_[p].graveyard.push_back(gone);
+                        }
                     }
                 }
+                sweep_circles();  // a destroyed Snatch Steal releases its monster
                 break;
             }
             case OpKind::DestroyOwnStrongestAndBurnBoth: {
@@ -3327,9 +3667,13 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
                 for (int z = 0; z < 5; ++z) {
                     auto &slot = players_[side].spell_trap_zones[z];
                     if (!slot.has_value()) continue;
-                    players_[side].graveyard.push_back(*slot);
+                    CardInstance gone = *slot;
                     slot.reset();
+                    if (equip_card_destroyed(gone, side)) {
+                        players_[side].graveyard.push_back(gone);
+                    }
                 }
+                sweep_circles();
                 break;
             }
         }
@@ -3364,6 +3708,14 @@ int Duel::resolve_effect(int owner, const CardEffect &effect) {
             CardInstance gone = *slot;
             players_[side].graveyard.push_back(gone);
             slot.reset();
+        }
+    }
+    for (const PlayerState &side : players_) {  // a removed Snatch Steal releases the monster it held
+        for (const auto &slot : side.monster_zones) {
+            if (slot.has_value() && slot->snatched) {
+                sweep_circles();
+                return revived_zone;
+            }
         }
     }
     return revived_zone;
@@ -3456,7 +3808,7 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice, int op
         if (pool.empty()) return ActionError::NoEffect;
         int free_zone = -1;
         for (int z = 0; z < 5 && free_zone < 0; ++z) {
-            if (!state.monster_zones[z].has_value()) free_zone = z;
+            if (zone_open(current_, z)) free_zone = z;
         }
         if (free_zone < 0) return ActionError::ZoneFull;
         if (choice < 0 || static_cast<std::size_t>(choice) > pool.size()) return ActionError::InvalidTarget;
@@ -3508,7 +3860,13 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice, int op
         open_next_self_trigger();
         return ActionError::None;
     }
-    if (!card.props.is_spell()) return ActionError::InvalidCardType;
+    // A MONSTER that the original's equip pipeline accepts (Cocoon of
+    // Evolution 71: row 7 uses the shared equip step and filter) is played
+    // from the hand as an Equip, so it may continue to the equip branch below.
+    // Traps never take this path (they are Set first: activate_set_trap).
+    const bool monster_equip =
+        card.props.is_monster() && find_equip(card.id) != nullptr;
+    if (!card.props.is_spell() && !monster_equip) return ActionError::InvalidCardType;
     // S23.1 (L188): the NON-activator may counter this SPELL activation with
     // Magic Jammer (1029) before it resolves. The port resolves synchronously
     // below, so the response window is the interruption point: opening it
@@ -3569,6 +3927,25 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice, int op
         placed.bind_kind = 2;
         placed.bound_side = host_side;
         placed.bound_zone = host_zone;
+        if (card.id == 1068) {
+            // The monster crosses to the activator's first free zone and stays while the equip does.
+            int dest = -1;
+            for (int z = 0; z < 5 && dest < 0; ++z) {
+                if (zone_open(current_, z)) dest = z;
+            }
+            CardInstance taken = *players_[host_side].monster_zones[host_zone];
+            taken.original_owner = host_side;  // its graveyard is the real owner's
+            taken.snatched = true;
+            taken.summoned_this_turn = false;
+            taken.attacked_this_turn = false;
+            taken.position_changed_this_turn = false;
+            players_[host_side].monster_zones[host_zone].reset();
+            players_[current_].monster_zones[dest] = taken;
+            rebind_equips(host_side, host_zone, current_, dest);
+            log_control_change(host_side, current_, taken.id);
+            placed.bound_side = current_;
+            placed.bound_zone = dest;
+        }
         // D11: 1448/962 carry their prompt's choice in `option`; an out-of-
         // range value (or the 0 default) keeps the rewrite/bonus inactive.
         if (card.id == 1448) {
@@ -3579,6 +3956,8 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice, int op
                 option == 1 || option == 2 ? static_cast<std::uint8_t>(option) : 0;
         }
         state.spell_trap_zones[free_zone] = placed;
+        const auto &equipped_host = players_[placed.bound_side].monster_zones[placed.bound_zone];
+        if (equipped_host.has_value() && equipped_host->id == 1351) sweep_circles();  // Gearfried destroys it at once
         recompute_terrain();  // also applies the equip
         open_next_self_trigger();
         return ActionError::None;
@@ -3617,7 +3996,7 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice, int op
         }
         int zone = -1;
         for (int z = 0; z < 5; ++z) {
-            if (!state.monster_zones[z].has_value()) {
+            if (zone_open(current_, z)) {
                 zone = z;
                 break;
             }
@@ -3645,12 +4024,39 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice, int op
             }
         }
         if (free_zone < 0) return ActionError::ZoneFull;
+        std::uint16_t blocked = 0;
+        if (continuous_kind(card.id) == Continuous::GroundCollapse) {
+            // choice = 1 + a + 10 * b names two different empty monster zones (side * 5 + zone);
+            // 0 lets the engine pick: the rival's first two, then its own.
+            int a = -1;
+            int b = -1;
+            if (choice == 0) {
+                for (int pass = 0; pass < 2; ++pass) {
+                    const int side = pass == 0 ? 1 - current_ : current_;
+                    for (int z = 0; z < 5; ++z) {
+                        if (!zone_open(side, z)) continue;
+                        (a < 0 ? a : b) = side * 5 + z;
+                        if (b >= 0) break;
+                    }
+                    if (b >= 0) break;
+                }
+                if (b < 0) return ActionError::NoEffect;
+            } else if (choice < 0 || choice > 100) {
+                return ActionError::InvalidTarget;
+            } else {
+                a = (choice - 1) % 10;
+                b = (choice - 1) / 10;
+            }
+            if (a == b || !zone_open(a / 5, a % 5) || !zone_open(b / 5, b % 5)) return ActionError::InvalidTarget;
+            blocked = static_cast<std::uint16_t>((1u << a) | (1u << b));
+        }
         if (!pay_hand_play_cost(current_)) return ActionError::NoEffect;  // Chain Energy
         state.hand.erase(state.hand.begin() + static_cast<long>(hand_index));
         log_activation(current_, card.id, ActivationKind::Spell, -1);
         CardInstance placed = card;
         placed.face_down = false;
         placed.set_this_turn = false;
+        placed.blocked_zones = blocked;
         placed.bind_kind = 0;
         placed.bound_side = placed.bound_zone = -1;
         state.spell_trap_zones[free_zone] = placed;
@@ -3777,7 +4183,24 @@ ActionError Duel::activate_hand_spell(std::size_t hand_index, int choice, int op
     effect_choice_ = 0;
     choice_player_ = -1;
     choice_two_pronged_ = false;
-    state.graveyard.push_back(card);  // the used spell goes to its GY
+    // Premature Burial 1160 keeps itself on the field as the EQUIP that holds
+    // the monster it revived (the original binds with 0x54e730; the reference's
+    // f54de00 destroys the monster when the equip is destroyed).
+    bool kept_as_equip = false;
+    if (card.id == 1160 && revived_zone >= 0) {
+        for (int z = 0; z < 5 && !kept_as_equip; ++z) {
+            if (state.spell_trap_zones[z].has_value()) continue;
+            CardInstance placed = card;
+            placed.face_down = false;
+            placed.set_this_turn = false;
+            placed.bind_kind = 2;
+            placed.bound_side = current_;
+            placed.bound_zone = revived_zone;
+            state.spell_trap_zones[z] = placed;
+            kept_as_equip = true;
+        }
+    }
+    if (!kept_as_equip) state.graveyard.push_back(card);  // the used spell goes to its GY
     // A special summon (e.g. Monster Reborn) can open the opponent's
     // OnSummon window after the activation has fully resolved.
     if (revived_zone >= 0) maybe_open_summon_window(current_, revived_zone);
@@ -4031,7 +4454,14 @@ std::vector<int> Duel::equip_targets(int player, std::uint16_t card_id) const {
     }
     const EquipRule *rule = find_equip(card_id);
     if (rule == nullptr) return codes;
+    // Snatch Steal (f550xxx filter `(effect + 2 & 1) != p`): a face-up RIVAL monster, and a free zone to hold it.
+    bool own_room = true;
+    if (card_id == 1068) {
+        own_room = false;
+        for (int z = 0; z < 5; ++z) own_room = own_room || zone_open(player, z);
+    }
     for (int rel = 0; rel < 2; ++rel) {
+        if (card_id == 1068 && (rel == 0 || !own_room)) continue;
         const int side = rel == 0 ? player : 1 - player;
         for (int z = 0; z < 5; ++z) {
             const auto &slot = players_[side].monster_zones[z];
@@ -4066,10 +4496,18 @@ bool Duel::can_activate_effect(int player, std::uint16_t card_id) const {
     }
     if (find_equip(card_id) != nullptr) return !equip_targets(player, card_id).empty();
     if (is_continuous_spell(card_id)) {
+        bool free_slot = false;
         for (const auto &slot : players_[player].spell_trap_zones) {
-            if (!slot.has_value()) return true;
+            if (!slot.has_value()) free_slot = true;
         }
-        return false;
+        if (continuous_kind(card_id) == Continuous::GroundCollapse) {
+            int open = 0;  // it needs two empty, unblocked monster zones to choose
+            for (int side = 0; side < 2; ++side) {
+                for (int z = 0; z < 5; ++z) open += zone_open(side, z) ? 1 : 0;
+            }
+            return free_slot && open >= 2;
+        }
+        return free_slot;
     }
     if (effects_ == nullptr) return true;
     const CardEffect *effect = effects_->find(card_id);
@@ -4229,7 +4667,7 @@ ActionError Duel::resume_pending_activation(const ResponsePending &pending) {
             error = activate_hand_spell(pending.hand_index, pending.choice);
             break;
         case ResponsePending::Source::ContinuousTrap:
-            error = activate_continuous_trap(pending.zone);
+            error = activate_continuous_trap(pending.zone, pending.choice);
             break;
         case ResponsePending::Source::SetTrap:
             window_ = pending.saved_window;  // the outer window resumes first
@@ -4630,7 +5068,7 @@ ActionError Duel::activate_self_trigger(int choice) {
         const auto &grave = players_[trigger.player].graveyard;
         int free = -1;
         for (int z = 0; z < 5 && free < 0; ++z) {
-            if (!players_[trigger.player].monster_zones[z].has_value()) free = z;
+            if (zone_open(trigger.player, z)) free = z;
         }
         if ((code & 2) != 0 || free < 0 || index >= grave.size() ||
             !grave[index].props.is_monster()) {
@@ -5255,7 +5693,8 @@ void Duel::battle_after_flip_core(int attacker, int my_zone, int opponent_zone,
                 on_battle_damage_dealt(target_player, target_id);
             }
             check_life_points(attacker);
-        } else if (attacker_atk == target_atk) {
+        } else if (attacker_atk == target_atk && attacker_atk != 0) {
+            // FUN_00539ac0 (reference f539ac0): a 0 vs 0 clash destroys nothing.
             destroy_monster(target_player, opponent_zone, true);
             if (!rocket) destroy_monster(attacker, my_zone, true);
         }
@@ -5311,6 +5750,8 @@ ActionError Duel::attack(int my_zone, int opponent_zone) {
             if (defender.has_value()) return ActionError::InvalidTarget;
         }
     }
+
+    last_attack_ = {last_attack_.seq + 1, current_, my_zone, opponent_zone};
 
     // Continuous cards: Gravity Bind, Messenger of Peace, Insect Barrier,
     // Vengeful Bog Spirit, The Dark Door and Toll restrict the attack...

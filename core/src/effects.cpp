@@ -236,6 +236,8 @@ EffectTable EffectTable::builtin() {
         EffectRequirement premature_requirement;
         premature_requirement.own_gy_monsters = 1;
         premature_requirement.own_free_monster_zones = 1;
+        // It stays on the field as an equip, so it needs its own free zone.
+        premature_requirement.own_free_spell_trap_zones = 1;
         premature_requirement.own_lp_min = 801;
         table.define(1160, {EffectTiming::Ignition,    // Premature Burial
                             {{OpKind::PayLife, 800, EffectTarget::Self},
@@ -267,6 +269,8 @@ EffectTable EffectTable::builtin() {
     table.define(1065, {EffectTiming::Ignition,      // Upstart Goblin
                         {{OpKind::Draw, 1, EffectTarget::Self},
                          {OpKind::GainLife, 1000, EffectTarget::Opponent}}});
+    table.define(1090, {EffectTiming::OnMainPhaseTrap,  // Time Seal
+                        {{OpKind::SkipNextDraw, 0, EffectTarget::Opponent}}});
     table.define(1447, {EffectTiming::OnMainPhaseTrap,  // Jar of Greed
                         {{OpKind::Draw, 1, EffectTarget::Self}}});
     // Negate Attack (handler 0x5595f0 under the shared attack precondition
@@ -308,6 +312,21 @@ EffectTable EffectTable::builtin() {
                                             // the original: opponent first)
                         {{OpKind::DiscardRandom, 1, EffectTarget::Opponent},
                          {OpKind::DiscardRandom, 1, EffectTarget::Self}}});
+    table.define(1246, {EffectTiming::OnSummonedSelf,  // Copycat
+                        {{OpKind::CopyStrongestOpponentStats, 0, EffectTarget::Opponent}}});
+    table.define(265, {EffectTiming::OnFlipSelf,  // Princess of Tsurugi
+                       {{OpKind::DamagePerRivalSpellTrap, 500, EffectTarget::Opponent}}});
+    table.define(970, {EffectTiming::Ignition,  // Mesmeric Control
+                       {{OpKind::LockRivalPositions, 0, EffectTarget::Opponent}}});
+    table.define(1451, {EffectTiming::Ignition,  // Offerings to the Doomed (auto-picks the strongest rival monster)
+                         {{OpKind::DestroyStrongestOpponentMonster, 0, EffectTarget::Opponent},
+                          {OpKind::SkipNextDraw, 0, EffectTarget::Self}}});
+    table.define(967, {EffectTiming::Ignition,  // Shield & Sword (monsters summoned later are not swapped)
+                       {{OpKind::SwapAtkDefAll, 0, EffectTarget::Both}}});
+    table.define(1106, {EffectTiming::OnFlipSelf,  // Cyber Jar
+                        {{OpKind::CyberJarBlast, 0, EffectTarget::Both}}});
+    table.define(590, {EffectTiming::OnFlipSelf,  // Morphing Jar: both discard the hand and draw 5
+                       {{OpKind::DiscardHandDraw, 5, EffectTarget::Both}}});
     table.define(1221, {EffectTiming::Ignition,  // Card Destruction
                         {{OpKind::DiscardHandDraw, 0, EffectTarget::Both}}});
     table.define(1070, {EffectTiming::Ignition,  // Confiscation

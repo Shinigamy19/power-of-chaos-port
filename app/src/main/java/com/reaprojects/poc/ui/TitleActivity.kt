@@ -2,6 +2,7 @@ package com.reaprojects.poc.ui
 
 
 import com.reaprojects.poc.data.GameText.tr
+import com.reaprojects.poc.data.Match
 import com.reaprojects.poc.engine.NativeEngine
 import com.reaprojects.poc.data.PackRepository
 import com.reaprojects.poc.audio.SoundBank
@@ -155,6 +156,7 @@ class TitleActivity : PortActivity() {
 
     override fun onResume() {
         super.onResume()
+        Match.clear()  // back on the title: any unfinished match is over
         val director = AudioDirector(SoundBank(File(PackRepository(listOfNotNull(getExternalFilesDir(null), filesDir), NativeEngine).packDir(game), "audio/$game"), game))
         director.setMuted(getSharedPreferences(DuelActivity.PREFS_AUDIO, MODE_PRIVATE).getBoolean(DuelActivity.KEY_MUTED, false))
         director.onTitle()
@@ -162,7 +164,7 @@ class TitleActivity : PortActivity() {
     }
 
     override fun onPause() {
-        music?.release()
+        music?.releaseSoon()
         music = null
         super.onPause()
     }
@@ -524,8 +526,10 @@ class TitleActivity : PortActivity() {
             if (glowView != null) {
                 setOnTouchListener { _, event ->
                     when (event.actionMasked) {
-                        android.view.MotionEvent.ACTION_DOWN ->
+                        android.view.MotionEvent.ACTION_DOWN -> {
+                            music?.ui("cursor")
                             glowView.visibility = android.view.View.VISIBLE
+                        }
                         android.view.MotionEvent.ACTION_UP,
                         android.view.MotionEvent.ACTION_CANCEL,
                         -> glowView.visibility = android.view.View.INVISIBLE
@@ -557,8 +561,10 @@ class TitleActivity : PortActivity() {
             if (glowView != null) {
                 setOnTouchListener { _, event ->
                     when (event.actionMasked) {
-                        android.view.MotionEvent.ACTION_DOWN ->
+                        android.view.MotionEvent.ACTION_DOWN -> {
+                            music?.ui("cursor")
                             glowView.visibility = android.view.View.VISIBLE
+                        }
                         android.view.MotionEvent.ACTION_UP,
                         android.view.MotionEvent.ACTION_CANCEL,
                         -> glowView.visibility = android.view.View.INVISIBLE
@@ -603,7 +609,10 @@ class TitleActivity : PortActivity() {
 
     private fun onEntry(entry: TitleEntry) {
         val launch = options.launchFor(game)
-        when (val target = presenter.targetFor(entry)) {
+        val chosen = presenter.targetFor(entry)
+        // title_screen.gd: Exit asks for return.wav, every other entry decide.wav.
+        music?.ui(if (chosen == TitleTarget.Exit) "return" else "decide")
+        when (val target = chosen) {
             is TitleTarget.OpenDuelSubmenu -> {
                 presenter.openDuelSubmenu()
                 renderStage()
@@ -635,9 +644,12 @@ class TitleActivity : PortActivity() {
      */
     private fun onDuelEntry(entry: DuelEntry) {
         val launch = options.launchFor(game)
+        music?.ui(if (presenter.duelTargetFor(entry) is TitleTarget.ComingSoon) "unable" else "decide")
         when (val target = presenter.duelTargetFor(entry)) {
-            is TitleTarget.StartRps ->
+            is TitleTarget.StartRps -> {
+                if (target.tournament) Match.start(target.game)
                 StartActivity.start(this, target.game, launch.aiLevel, launch.fullDeck)
+            }
             is TitleTarget.OpenLanLobby -> LanLobbyActivity.start(this, target.game)
             is TitleTarget.OpenReplay -> ReplayActivity.start(this, target.game)
             is TitleTarget.OpenTutorial -> TutorialActivity.start(this, target.game)

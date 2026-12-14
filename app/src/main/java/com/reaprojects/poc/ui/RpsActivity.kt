@@ -1,5 +1,6 @@
 package com.reaprojects.poc.ui
 
+import com.reaprojects.poc.data.Match
 import com.reaprojects.poc.data.GameClock
 import com.reaprojects.poc.data.GameText.tr
 import android.app.Activity
@@ -140,6 +141,22 @@ class RpsActivity : PortActivity() {
         // Coming from the speech: blinds dissolve (no-op otherwise).
         root.post { BlindsTransition.play(this) }
         mainHandler.postDelayed(tick, GameClock.delay(TICK_MS))
+        // Match, second duel on: no hands, the loser of the last duel picks who starts.
+        val previous = Match.previous
+        if (Match.isFor(game) && (previous == 1 || previous == 2)) {
+            phase = Phase.REVEAL
+            mainHandler.postDelayed({ showChoice(previous == 2) }, GameClock.delay(PLATE_MS))
+        }
+    }
+
+    override fun onPause() {
+        bgmPlayer?.runCatching { if (isPlaying) pause() }
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        bgmPlayer?.runCatching { start() }
     }
 
     override fun onDestroy() {
@@ -155,7 +172,7 @@ class RpsActivity : PortActivity() {
 
     /** Loops `j_bm.wav` behind the pick screen; silent when absent. */
     private fun playJankenBgm() {
-        val file = soundBank?.resolve(JankenSound.BGM) ?: return
+        val file = soundBank?.resolve(JankenSound.bgm(game)) ?: return
         val player = android.media.MediaPlayer()
         try {
             player.setDataSource(file.absolutePath)
@@ -479,7 +496,6 @@ class RpsActivity : PortActivity() {
 
     private fun showReveal(player: RpsPresenter.Hand, outcome: RpsPresenter.Outcome.Decided) {
         phase = Phase.REVEAL
-        playJankenCue(JankenSound.outcome(outcome.playerWon))
         status.text = if (outcome.playerWon) tr("¡Ganaste!") else tr("Perdiste.")
         // The reveal cut-outs own the bottom band the hands sat on, and the
         // "Selecciona tu mano" prompt no longer applies.
@@ -576,7 +592,7 @@ class RpsActivity : PortActivity() {
             status.text = tr("El rival eligió empezar.")
             firstChoice.isClickable = false
             secondChoice.isClickable = false
-            mainHandler.postDelayed({ decide(chooseFirst = true) }, GameClock.delay(AI_CHOICE_DELAY_MS))
+            mainHandler.postDelayed({ decide(chooseFirst = true, byRival = true) }, GameClock.delay(AI_CHOICE_DELAY_MS))
         }
     }
 
@@ -605,23 +621,25 @@ class RpsActivity : PortActivity() {
 
     private fun chooseSecond() = decide(chooseFirst = false)
 
-    private fun decide(chooseFirst: Boolean) {
+    private fun decide(chooseFirst: Boolean, byRival: Boolean = false) {
         if (phase != Phase.CHOOSE || startingPlayer >= 0) return
         phase = Phase.DONE
-        startingPlayer = presenter.startingPlayer(chooseFirst)
+        // The choice is about the chooser: the rival going first means the player goes second.
+        startingPlayer = presenter.startingPlayer(chooseFirst != byRival)
         mainHandler.removeCallbacks(advance)
         if (chooseFirst) {
             chrome.load("janken/start_first_s2")?.let(firstChoice::setImageBitmap)
         } else {
             chrome.load("janken/start_second_s2")?.let(secondChoice::setImageBitmap)
         }
-        status.text = if (chooseFirst) tr("Empezás vos.") else tr("Empieza el rival.")
+        status.text = if (startingPlayer == 0) tr("Empezás vos.") else tr("Empieza el rival.")
         settleChosen(chooseFirst)
         mainHandler.postDelayed(advance, GameClock.delay(ADVANCE_DELAY_MS))
     }
 
     private fun advanceToDuel() {
         if (startingPlayer < 0) return
+        playJankenCue(JankenSound.DECIDE)
         mainHandler.removeCallbacks(advance)
         // The original dissolves this screen into the board with blinds: hand
         // a snapshot to the duel, which paints it over itself and fades it.

@@ -66,6 +66,8 @@ class DuelController(
     private val demoStepCap: Int = DemoRunner.DEFAULT_STEP_CAP,
     /** Called once when a live duel ends: true when the player won (draws and losses are false). */
     private val onResult: (Boolean) -> Unit = {},
+    /** Cards the finished duel pays; a match overrides it (only the match winner is paid). */
+    private val rewardCount: (DuelState) -> Int = { if (it.winner == PLAYER) DUEL_REWARD_CARDS else 0 },
     /** Real-time pause between the rival's published turn steps; tests inject a recorder. */
     private val pause: (Long) -> Unit = RivalPacing::sleep,
     /** S1: hold the rival pump until the opening deal animation has finished. */
@@ -155,13 +157,15 @@ class DuelController(
     fun activateResponse(counterIndex: Int, discardIndex: Int) =
         submit(KIND_ACTIVATE_RESPONSE, counterIndex, discardIndex)
 
-    override fun activateSet(zone: Int) = submit(KIND_ACTIVATE_SET, zone, 0)
+    override fun activateSet(zone: Int, choice: Int) = submit(KIND_ACTIVATE_SET, zone, choice)
 
     override fun activateMonster(zone: Int, choice: Int) = submit(KIND_ACTIVATE_MONSTER, zone, choice)
 
     override fun chooseFlipTarget(choice: Int) = submit(KIND_FLIP_TARGET, choice, 0)
 
     override fun endTurn() = submit(KIND_END_TURN, 0, 0)
+
+    override fun surrender() = submit(KIND_SURRENDER, 0, 0)
 
     /** S22.1: serialised action log for replay capture. */
     fun replayLog(): String = if (handle != 0L) engine.replayLog(handle) else ""
@@ -296,10 +300,12 @@ class DuelController(
     }
 
     private fun grantRewardIfNeeded(state: DuelState) {
-        if (state.winner != PLAYER || rewardGranted) return
+        if (rewardGranted) return
         rewardGranted = true
+        val count = rewardCount(state)
+        if (count == 0) return
         val cards = engine.drawRewards(
-            poolsHandle, gameOrdinal, DUEL_REWARD_CARDS, System.nanoTime(), fullDeck,
+            poolsHandle, gameOrdinal, count, System.nanoTime(), fullDeck,
         )
         for (id in cards) engine.collectionAdd(collectionHandle, id)
         onPersistCollection(engine.collectionToBytes(collectionHandle))
@@ -350,6 +356,7 @@ class DuelController(
         const val KIND_BATTLE_WINDOW = "battle"
         const val KIND_FLIP_TARGET = "flip_target"
         const val KIND_END_TURN = "end_turn"
+        const val KIND_SURRENDER = "surrender"
         // S21.2: not an `action()` kind - it labels the fusion rejection for
         // Listener.onIllegal (the summon uses EngineBridge.fusionSummon).
         const val KIND_FUSION = "fusion"

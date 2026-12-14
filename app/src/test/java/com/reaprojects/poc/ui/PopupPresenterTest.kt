@@ -26,6 +26,29 @@ class PopupPresenterTest {
     }
 
     @Test
+    fun `hand monster 71 offers Activar as an equip plus its normal Invocar and Set`() {
+        // Original row 7: Cocoon of Evolution goes through the shared equip
+        // step and filter, so the hand popup must expose Activar (the equip
+        // path) without losing the ordinary monster rows.
+        val cocoon = monster.copy(id = 71, name = "Cocoon of Evolution")
+        val items = itemsById(
+            PopupPresenter.forHandCard(
+                cocoon,
+                canAct(summon = true, setMonster = true, activateSpell = true),
+            ),
+        )
+        assertEquals(
+            listOf(
+                PopupPresenter.ACTION_ACTIVATE,
+                PopupPresenter.ACTION_SUMMON,
+                PopupPresenter.ACTION_SET_MONSTER,
+            ),
+            items.keys.toList(),
+        )
+        assertTrue(items.getValue(PopupPresenter.ACTION_ACTIVATE).enabled)
+    }
+
+    @Test
     fun `card 1074 reuses the ordinary hand spell popup and its field-pick target path`() {
         // The equip-move chooser is NOT a new presenter: Duel::equip_targets(0, 1074)
         // returns the different-host codes, which can_act.hand_targets exposes

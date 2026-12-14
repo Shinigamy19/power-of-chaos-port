@@ -51,6 +51,9 @@ struct CardInstance {
     // player controls it. Whatever sends the card to a graveyard or a hand
     // routes it to this owner, and the turn end gives it back.
     int original_owner{-1};
+    // Snatch Steal 1068: this monster is held by the equip, not borrowed for a turn; it goes home
+    // when the equip leaves (the reference's control-equip link, f54c930 / f55be00).
+    bool snatched{false};
     // Reinforcements / Castle Walls: the temporary bonus currently applied
     // to props (real points, undone when the turn ends or the card leaves
     // the field).
@@ -60,6 +63,11 @@ struct CardInstance {
     // change position; the face-up Circle itself records the monster it
     // binds (side and zone of the monster row), -1 on every other card.
     bool circle_locked{false};
+    // Ground Collapse 1320: the monster zones it blocks, bit side * 5 + zone (0 on every other card).
+    std::uint16_t blocked_zones{0};
+    // DNA Surgery 1145 / The Regulation of Tribe 1146: the monster Type its controller named on
+    // activation, 1..20 like the catalog's type_code (0 on every other card).
+    std::uint8_t chosen_race{0};
     int bound_side{-1};
     int bound_zone{-1};
     // What a face-up spell/trap card bound to a monster is: 1 = Spellbinding
@@ -272,10 +280,25 @@ public:
     // Exodia the Forbidden One in hand (the original plays its own scene).
     bool exodia_victory() const { return exodia_victory_; }
 
+    // The last attack the engine accepted for resolution: who attacked from which zone
+    // and which monster zone it named (-1 = direct). `seq` grows with each one, so a
+    // presenter can tell a new attack from the previous one without diffing the board.
+    struct LastAttack {
+        int seq{0};
+        int attacker{-1};
+        int from{-1};
+        int to{-1};
+    };
+    const LastAttack &last_attack() const { return last_attack_; }
+
     const PlayerState &player(int index) const { return players_[index]; }
     const std::optional<CardInstance> &monster_slot(int player, int zone) const {
         return players_[player].monster_zones[zone];
     }
+    // Ground Collapse 1320: a monster zone no card can use while the spell stays face-up.
+    bool zone_blocked(int side, int zone) const;
+    // Every blocked zone, bit side * 5 + zone.
+    std::uint16_t blocked_zone_mask() const;
 
     // Test/simulation hook; the UI will not need it.
     void set_life_points(int player, int life_points);
@@ -355,6 +378,8 @@ public:
     std::vector<FusionOption> fusion_options() const;
 
     ActionError end_turn();
+    // The player gives up: the duel ends at once and the rival wins (no life-point loss).
+    ActionError surrender(int player);
 
     // S22.1: replay capture. The JNI dispatcher records every accepted
     // action here; replay_log() serialises it as newline-joined lines of
@@ -489,7 +514,8 @@ public:
     // Continuous TRAPS (Gravity Bind...): flips the set card in `zone` of the
     // current player face-up during its own Main Phase. A card set this turn
     // is refused with TrapJustSet.
-    ActionError activate_continuous_trap(int zone);
+    // `choice` is the Type (1..20) DNA Surgery / The Regulation of Tribe name; 0 lets the engine pick.
+    ActionError activate_continuous_trap(int zone, int choice = 0);
     // D11 (L98): Jinzo 751 or Royal Decree 1033 face-up on either side negates
     // all Trap Card activations (0x56a950 predicate, bit 0x40 in 0xa133ec).
     // Both share ONE bit, so the original treats them identically.
@@ -751,6 +777,8 @@ private:
     std::vector<int> forced_coins_;
     // Gamble: the player whose NEXT turn is skipped (consumed by begin_turn).
     bool skip_next_turn_[2] = {false, false};
+    std::uint8_t position_lock_[2] = {0, 0};  // Mesmeric Control: 2 = armed, 1 = active this turn
+    bool skip_next_draw_[2] = {false, false};  // Time Seal: the next Draw Phase of that side is skipped
     // Gamble's activation condition: the rival holds 6 or more cards, the owner 2 or less.
     bool gamble_ready(int player) const;
     // Ceasefire: any monster on the field.
@@ -877,6 +905,7 @@ private:
     bool over_{false};
     int winner_{-1};
     bool exodia_victory_{false};
+    LastAttack last_attack_{};
     int effect_choice_{0};  // see activate_hand_spell
     // D12 (Spear Cretin 1116): which player answered a self window with a
     // non-zero choice. The port treats that player as the human and applies
@@ -893,6 +922,20 @@ private:
     // Sends Circles whose monster left the field to the graveyard and
     // unlocks monsters whose Circle is gone; also refreshes the terrain.
     void sweep_circles();
+    // A bound equip card is DESTROYED by an effect (not because its host
+    // left the field). Runs the original's per-id cases (reference duel_port_e
+    // f54de00, "efectos al ir al cementerio"): Premature Burial 1160 destroys
+    // the monster it revived, Black Pendant 310 burns 500, Horn of the
+    // Unicorn 313 / Sword of Deep-Seated 1042 go on top of the deck and
+    // Ekibyo Drakmord 1548 returns to its owner's hand. The caller removed
+    // the card from its zone already; returns true when it still goes to the
+    // graveyard (the caller places it), false when this helper placed it.
+    bool equip_card_destroyed(CardInstance &card, int side);
+    // 651 Magical Labyrinth: Labyrinth Wall 365 offered as a Tribute while this
+    // equip is bound to it Special Summons Wall Shadow 368 from the deck
+    // (reference f583f40: wanted = 0x170, states 0x80/0x7f/0x7e). Called after
+    // the tributed zone was emptied and before the equip sweep.
+    void maybe_labyrinth_shadow(int side, int zone, std::uint16_t offered_id);
     // Applies (or removes) the active field card's ATK / DEF change on every
     // face-up monster of both sides. Idempotent.
     void recompute_terrain();
@@ -919,6 +962,8 @@ private:
                      RitualPlan &plan, ActionError &error) const;
     // Continuous cards (see continuous.hpp).
     bool continuous_active(Continuous kind) const;                 // face-up on either side
+    // A monster zone that is empty and not blocked by a face-up Ground Collapse.
+    bool zone_open(int side, int zone) const;
     bool continuous_active_for(Continuous kind, int player) const;  // face-up on `player`'s side
     // Chain Energy: charges the cost of playing/setting a card from the hand;
     // false when the player cannot pay (nothing is spent).

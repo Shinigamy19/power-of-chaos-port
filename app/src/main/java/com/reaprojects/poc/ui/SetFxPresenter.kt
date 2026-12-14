@@ -1,43 +1,43 @@
 package com.reaprojects.poc.ui
 
 import com.reaprojects.poc.data.GameClock
-import kotlin.math.cos
-import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * S15.2/T75: the SET flash (`duel/effect/set.txt`: `eff_set_y`/`eff_set_b`
- * plus the `eff_star0/1` specks). DECODED from `Yugi_Pc.exe` (L107):
+ * The Set effect as the reference draws it (duel_basic_effects.gd `_render_set`, Yugi 438c20 /
+ * 4390d0): the counter climbs 12 per native tick for 22 ticks (0..252) and, with
+ * `wave = cos(counter - 128)`:
  *
- * - update `0x438c20`: `counter += 0x0c`, alive while `counter <= 0x100` ->
- *   counters 12, 24, ... 252 (21 ticks);
- * - draw `0x4390d0`: the flash is scaled by
- *   `cosTable[(counter - 0x80) & 0x1ff] * 0xb0 >> 16`, i.e. up to **176 px**
- *   over the 79x78 art, centred on the card's zone, and its variant comes
- *   from the card bits (yellow for monsters, blue for spells/traps);
- * - the constructor `0x43e280` places **8 stars** evenly spaced (angle index
- *   steps of 64 = 45 degrees) on a ring of radius `(rand & 0x1f) + 0x10`
- *   (16..47 px, one random radius per set) around the card centre.
- *
- * DECLARED SIMPLIFICATION: the star sprite scale in the original is derived
- * from a `(o*o)/16` expression that is not fully understood yet, so the port
- * draws the 9x11 `eff_star0/1` art at its native size. The flash envelope is
- * the measured cosine.
+ * - the card lights up: a copy of it added on top with alpha `wave >> 9`;
+ * - `eff_set_y` (monster) / `eff_set_b` (spell, trap) at its natural size until counter 128,
+ *   then growing by `counter / 128`, alpha `wave * 176 >> 16`, turning by `-cos(counter / 2)`;
+ * - eight `eff_star0/1` stars, each on its own ring point (radius `(rand & 31) + 16`), the
+ *   n-th one starting 16 counter units after the previous, rising `tick * tick / 16` pixels
+ *   and alternating image every 8 units.
  */
 class SetFxPresenter(
     private val clock: () -> Long = { GameClock.now() },
     private val random: Random = Random.Default,
 ) {
 
-    /** One star of the ring, relative to the card centre (frame px). */
-    data class Star(val x: Float, val y: Float)
+    /** A star relative to the card centre; [image] 0/1 picks eff_star0/1. */
+    data class Star(val x: Float, val y: Float, val image: Int)
 
     data class Fx(
         val side: Int,
         val zone: Int,
         val monster: Boolean,
-        val flashSize: Float,
+        /** Set monsters lie sideways. */
+        val defense: Boolean,
+        val counter: Int,
+        /** 1.0 = natural size of the flash art. */
+        val flashScale: Float,
         val flashAlpha: Float,
+        /** Degrees, clockwise. */
+        val flashAngle: Float,
+        /** Alpha of the lit copy of the card, 0..1. */
+        val cardAlpha: Float,
+        val starAlpha: Float,
         val stars: List<Star>,
     )
 
@@ -45,49 +45,56 @@ class SetFxPresenter(
     private var side = 0
     private var zone = -1
     private var monster = true
-    private var radius = STAR_RADIUS_MIN.toFloat()
+    private var defense = true
+    private var points: List<Pair<Int, Int>> = emptyList()
 
     val active: Boolean get() = startAt >= 0
 
-    /** Arms the flash for a card set face-down on [zone] of [side]. */
-    fun onSet(side: Int, zone: Int, monster: Boolean) {
+    /** Arms the effect for a card set face-down on [zone] of [side]. */
+    fun onSet(side: Int, zone: Int, monster: Boolean, defense: Boolean = monster) {
         if (zone < 0 || side !in 0..1) return
         startAt = clock()
         this.side = side
         this.zone = zone
         this.monster = monster
-        // The constructor randomizes ONE radius for the whole ring:
-        // (rand & 0x1f) + 0x10.
-        radius = (STAR_RADIUS_MIN + random.nextInt(STAR_RADIUS_RANGE)).toFloat()
+        this.defense = defense
+        points = (0 until STARS).map { index ->
+            val radius = (random.nextInt() and 31) + 16
+            ((TributeFxPresenter.cosFx(index * 64) * radius) shr 16) to
+                ((TributeFxPresenter.cosFx(index * 64 - 128) * radius) shr 16)
+        }
     }
 
     fun frame(): Fx? {
         if (startAt < 0) return null
         val tick = ((clock() - startAt) / TICK_MS).toInt()
-        val counter = STEP * (tick + 1)
-        if (counter > ALIVE_MAX) {
+        if (tick >= TICKS) {
             startAt = -1L
             return null
         }
-        val index = (counter - 0x80) and 0x1ff
-        val envelope = cos(index * 2.0 * Math.PI / 512.0).toFloat()
-        val size = (envelope * FLASH_SIZE).coerceAtLeast(0f)
-        val alpha = envelope.coerceIn(0f, 1f)
-        val stars = List(STARS) { k ->
-            val angle = k * (2.0 * Math.PI / STARS)
-            Star(
-                x = (cos(angle) * radius).toFloat(),
-                y = (sin(angle) * radius).toFloat(),
-            )
+        val counter = STEP * tick
+        val wave = TributeFxPresenter.cosFx(counter - 128)
+        val alpha = ((wave * 176) shr 16).coerceIn(0, 255) / 255f
+        val scale = if (counter < 128) 1f else counter / 128f
+        val angle = ((-TributeFxPresenter.cosFx(counter / 2)) shr 8) * 360f / 512f
+        val stars = ArrayList<Star>()
+        for ((index, point) in points.withIndex()) {
+            val elapsed = counter - index * 16
+            if (elapsed < 0) continue
+            val t = elapsed / 8
+            stars.add(Star(point.first.toFloat(), (point.second - t * t / 16).toFloat(), t and 1))
         }
-        return Fx(side, zone, monster, size, alpha, stars)
+        return Fx(
+            side, zone, monster, defense, counter, scale, alpha, angle,
+            ((wave shr 9).coerceIn(0, 256)) / 256f, alpha, stars,
+        )
     }
 
     /** Ms until the next tick (ticker); null when idle. */
     fun dueInMs(): Long? {
         if (startAt < 0) return null
         val elapsed = clock() - startAt
-        if (STEP * (elapsed / TICK_MS + 1) > ALIVE_MAX) {
+        if (elapsed / TICK_MS + 1 >= TICKS) {
             startAt = -1L
             return null
         }
@@ -101,18 +108,12 @@ class SetFxPresenter(
     companion object {
         const val TICK_MS = 33L
 
-        /** `counter += 0x0c` while `counter <= 0x100`. */
-        const val STEP = 0x0c
-        const val ALIVE_MAX = 0x100
+        /** 438c20: `counter += 12`. */
+        const val STEP = 12
 
-        /** `cosTable * 0xb0 >> 16` = up to 176 px over the 79x78 flash art. */
-        const val FLASH_SIZE = 176f
-        const val FLASH_ART_W = 79f
-        const val FLASH_ART_H = 78f
+        /** Counters 0..252: 22 ticks. */
+        const val TICKS = 22
 
-        /** Constructor `0x43e280`: 8 stars, 45 degrees apart, radius 16..47. */
         const val STARS = 8
-        const val STAR_RADIUS_MIN = 16
-        const val STAR_RADIUS_RANGE = 32
     }
 }

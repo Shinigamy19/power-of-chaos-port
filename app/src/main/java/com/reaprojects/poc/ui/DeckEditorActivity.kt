@@ -272,6 +272,8 @@ class DeckEditorActivity : PortActivity() {
         super.onCreate(savedInstanceState)
         game = intent.getStringExtra(EXTRA_GAME) ?: "yugi"
         gameBit = Games.bit(game)
+        // deck_editor.gd: kaban / m_kaban music; card_move on an edit, decide/unable on save.
+        useScreenAudio(game, if (game == "yugi") "kaban" else "m_kaban")
 
         // L35 rule: the window goes up FIRST. buildUi performs no file I/O
         // and no bitmap decode, so the first frame renders with placeholder
@@ -1784,6 +1786,7 @@ class DeckEditorActivity : PortActivity() {
     }
 
     private fun removeFromDeck(id: Int) {
+        screenAudio?.ui("card_move")
         when {
             sideMode -> sideCounts = DeckEditorPresenter.remove(sideCounts, id)
             DeckEditorPresenter.sectionOf(typeById[id], subTypeById[id]) == DeckSection.FUSION ->
@@ -1851,6 +1854,7 @@ class DeckEditorActivity : PortActivity() {
         val counts = browserCounts()
         when (val result = DeckEditorPresenter.add(counts, owned, id)) {
             is AddResult.Added -> {
+                screenAudio?.ui("card_move")
                 selectedCardId = null
                 lastTrunkTap = 0
                 when {
@@ -1864,7 +1868,10 @@ class DeckEditorActivity : PortActivity() {
                 }
                 renderAll()
             }
-            is AddResult.Rejected -> Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show()
+            is AddResult.Rejected -> {
+                screenAudio?.ui("unable")
+                Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -1880,6 +1887,7 @@ class DeckEditorActivity : PortActivity() {
         val pages = DeckEditorPresenter.pageCount(total, DeckEditorFrame.PAGE_SIZE)
         val next = (page + delta).coerceIn(0, pages - 1)
         if (next != page) {
+            screenAudio?.ui("cursor")
             page = next
             renderBrowser()
         }
@@ -2014,9 +2022,9 @@ class DeckEditorActivity : PortActivity() {
         val okIdle = chromeArt.load("deck_c/export/success_o_1")
         val okPush = chromeArt.load("deck_c/export/success_o_2")
         // S19.16: vortex = card back, the left panel's background image.
-        val vortexFile = File(repo.packDir(game), "cards/back.bmp")
+        val vortexFile = PackRepository.findCardBack(listOf(repo.packDir(game).parentFile ?: repo.packDir(game)), game, mini = false)
         var vortexBm: Bitmap? = null
-        if (vortexFile.isFile) {
+        if (vortexFile != null && vortexFile.isFile) {
             vortexBm = BitmapFactory.decodeFile(vortexFile.absolutePath,
                 BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565; inMutable = false })
         }
@@ -2341,9 +2349,11 @@ class DeckEditorActivity : PortActivity() {
         val fusionResult = DeckValidator.validateFusion(fusion, subTypeById, maskById, gameBit)
         val sideResult = DeckValidator.validateSide(side, maskById, gameBit)
         if (main.ok && fusionResult.ok && sideResult.ok) {
+            screenAudio?.ui("decide")
             persist(cards, fusion, side)
             return
         }
+        screenAudio?.ui("unable")
         val message = listOf(main, fusionResult, sideResult)
             .filter { !it.ok }
             .joinToString("\n\n") { it.message }

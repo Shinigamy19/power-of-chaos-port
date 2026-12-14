@@ -34,11 +34,37 @@ class VictoryFxPresenter(
     private var replayAnswered = false
     private var replayAt = 0L
 
-    fun start() {
+    private var holdPrize = false
+    private var prizeReleasedAt = -1L
+
+    /** [holdPrize]: the reward waits for a tap once it has fully played (reference state 6). */
+    fun start(holdPrize: Boolean = false) {
         startAt = clock()
         active = true
         replayAnswered = false
         replayAt = 0L
+        this.holdPrize = holdPrize
+        prizeReleasedAt = -1L
+    }
+
+    /** True while the finished reward is parked, waiting for the tap. */
+    val prizeWaiting: Boolean
+        get() = active && replayAnswered && holdPrize && prizeReleasedAt < 0 &&
+            clock() - replayAt >= BURST_MS + PRIZE_HOLD_AT_MS &&
+            clock() - replayAt < BURST_MS + PRIZE_HOLD_AT_MS + MAX_HOLD_MS
+
+    fun releasePrize() {
+        if (prizeWaiting) prizeReleasedAt = clock()
+    }
+
+    /** Time since the replay answer, with the parked reward's wait taken out. */
+    private fun effectiveSince(now: Long): Long {
+        val real = now - replayAt
+        if (!holdPrize) return real
+        val holdStart = BURST_MS + PRIZE_HOLD_AT_MS
+        if (real < holdStart) return real
+        if (prizeReleasedAt < 0) return holdStart
+        return real - (prizeReleasedAt - replayAt - holdStart)
     }
 
     /** Records the replay prompt answer and advances the sequence. */
@@ -64,7 +90,7 @@ class VictoryFxPresenter(
             return VictoryFx(Phase.REPLAY, 0f)
         }
 
-        val sinceReplay = now - replayAt
+        val sinceReplay = effectiveSince(now)
         val prizeStart = BURST_MS
         val prizeEnd = prizeStart + PRIZE_MS
         val wipeEnd = prizeEnd + WIPE_MS
@@ -107,7 +133,8 @@ class VictoryFxPresenter(
             if (elapsed < LETTERING_MS) return (LETTERING_MS - elapsed).coerceAtLeast(1L)
             return null // waiting for the replay answer
         }
-        val sinceReplay = now - replayAt
+        if (prizeWaitingAt(now)) return null // parked on the reward until the tap
+        val sinceReplay = effectiveSince(now)
         val boundaries = listOf(
             BURST_MS,
             BURST_MS + PRIZE_MS,
@@ -118,7 +145,13 @@ class VictoryFxPresenter(
         return boundaries.firstOrNull { it > sinceReplay }?.let { it - sinceReplay }?.coerceAtLeast(1L)
     }
 
+    private fun prizeWaitingAt(now: Long) =
+        holdPrize && prizeReleasedAt < 0 && now - replayAt >= BURST_MS + PRIZE_HOLD_AT_MS
+
     companion object {
+        /** Reference: the reward counter reaches its end after 160 ticks of 33 ms. */
+        const val PRIZE_HOLD_AT_MS = 160 * 33L
+        private const val MAX_HOLD_MS = 10 * 60_000L
         const val LETTERING_MS = 4670L
         const val BURST_MS = 1370L
         const val PRIZE_MS = 5600L

@@ -35,16 +35,33 @@ class SoundBankMappingTest {
     )
 
     @Test
-    fun `dice cards use the measured dice wav instead of the generic cue`() {
+    fun `the table follows the reference duel_presentation sounds`() {
         for (game in listOf("yugi", "kaiba", "joey")) {
-            assertEquals("internal/dice.wav",
-                         SoundBank.Mapping.fileFor(PocEvent.SpellActivated(0, 1203), game)!!.file)
-            assertEquals("internal/dice.wav",
-                         SoundBank.Mapping.fileFor(
-                             PocEvent.CardActivated(0, 1204, "trap", 0), game)!!.file)
-            assertEquals("internal/magic_active.wav",
-                         SoundBank.Mapping.fileFor(PocEvent.SpellActivated(0, 1010), game)!!.file)
+            fun cue(event: PocEvent) = SoundBank.Mapping.fileFor(event, game)?.file
+            // A summon and a set only ask for the flight from the hand.
+            assertEquals("internal/card_move.wav", cue(PocEvent.MonsterSummoned(0, 7)))
+            assertEquals("internal/card_move.wav", cue(PocEvent.MonsterSet(0, 7, 1)))
+            assertEquals("internal/card_move.wav", cue(PocEvent.SpellTrapSet(0, 7, 1)))
+            // The dice cues come from the roll itself, so the activation is the plain spell cue.
+            assertEquals("internal/magic_active.wav", cue(PocEvent.SpellActivated(0, 1203)))
+            assertEquals(null, cue(PocEvent.CardActivated(0, 1204, "dice", 3)))
+            assertEquals(null, cue(PocEvent.CardActivated(0, 1010, "spell", 0)))
+            assertEquals("internal/magic_active.wav", cue(PocEvent.CardActivated(0, 1100, "trap", 0)))
         }
+    }
+
+    @Test
+    fun `duel music follows the lead and the match type like duel_music gd`() {
+        val t = SoundBank.Mapping::duelTrack
+        assertEquals("stream/stage1.wav", t("yugi", false, 8000, 8000))
+        assertEquals("stream/lp_furi.wav", t("yugi", false, 5000, 8000))
+        assertEquals("stream/lp_yuri.wav", t("yugi", false, 8000, 5000))
+        assertEquals("stream/stage1.wav", t("yugi", false, 5001, 8000))
+        assertEquals("stream/m_duel1.wav", t("kaiba", false, 8000, 8000))
+        assertEquals("stream/m_furi.wav", t("kaiba", false, 1000, 8000))
+        assertEquals("stream/m_yuri.wav", t("joey", false, 8000, 1000))
+        assertEquals("stream/m_duel2.wav", t("joey", false, 8000, 8000))
+        assertEquals("stream/m_duel1.wav", t("joey", true, 8000, 8000))
     }
 
     // ------------------------------------------------------ mapping table
@@ -88,7 +105,7 @@ class SoundBankMappingTest {
     }
 
     @Test
-    fun `direct attacks add the attack cue on top of the damage cue`() {
+    fun `the attack cue is the shared attack wav`() {
         assertEquals("internal/attack.wav", SoundBank.Mapping.DIRECT_ATTACK_CUE)
         assertEquals(SoundBank.Mapping.AudioFileKind.SHORT, SoundBank.Mapping.kindOf(SoundBank.Mapping.DIRECT_ATTACK_CUE))
     }

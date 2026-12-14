@@ -526,11 +526,12 @@ class CutInPresenterTest {
         // light hit, plenty of life -> d1; 1500-1999 -> d3.
         assertEquals(0, CutInPresenter.damageSceneIndex(500, 6000, 0))
         assertEquals(0, CutInPresenter.damageSceneIndex(1499, 6000, 7))
-        assertEquals(2, CutInPresenter.damageSceneIndex(1500, 6000, 0))
+        assertEquals(0, CutInPresenter.damageSceneIndex(1500, 6000, 0)) // reference: <= 1500 is still d1
+        assertEquals(2, CutInPresenter.damageSceneIndex(1501, 6000, 0))
         assertEquals(2, CutInPresenter.damageSceneIndex(1999, 4001, 3))
         // 2000 or more, or life at 4000 or less: d3 / d2, never d1.
         for (cycle in 0..5) {
-            assertEquals(if (cycle % 3 == 0) 2 else 1, CutInPresenter.damageSceneIndex(2000, 8000, cycle))
+            assertEquals(if (cycle % 3 == 0) 2 else 1, CutInPresenter.damageSceneIndex(2001, 8000, cycle))
             assertEquals(if (cycle % 3 == 0) 2 else 1, CutInPresenter.damageSceneIndex(300, 4000, cycle))
         }
         // a lethal hit alternates d3 / d2.

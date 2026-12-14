@@ -2,23 +2,22 @@ package com.reaprojects.poc.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * S21.7 (L101/L103): the fusion animation timeline. Durations and geometry
- * are the measured ones from the fusion recording (60 fps, native 800x600):
- * card flight to the vortex sides, 3000 ms spiral, 600 ms ring flash.
- */
+/** The fusion as the reference draws it: 160 ticks of counter +4, around (400, 300). */
 class FusionFxPresenterTest {
 
-    private val fromHand = FrameRect(620f, 500f, 670f, 568f)
-    private val fromField = FrameRect(120f, 280f, 170f, 348f)
-    private val cards = listOf(10 to fromHand, 20 to fromField)
+    private val rect = FrameRect(0f, 0f, 50f, 72f)
+    private val cards = listOf(10 to rect, 20 to rect)
 
     private fun started(): FusionFxPresenter =
-        FusionFxPresenter().also { it.start(0L, zone = 2, centerX = 400f, centerY = 320f, materials = cards) }
+        FusionFxPresenter().also { it.start(0L, zone = 2, centerX = 0f, centerY = 0f, materials = cards) }
+
+    private fun at(presenter: FusionFxPresenter, tick: Int) =
+        presenter.frame(tick * FusionFxPresenter.TICK_MS)
 
     @Test
     fun `nothing is drawn before start or after cancel`() {
@@ -30,66 +29,48 @@ class FusionFxPresenterTest {
     }
 
     @Test
-    fun `the two cards fly from their sources to the vortex sides`() {
+    fun `the materials start as thin cards and settle to 50 by 72 at counter 32`() {
         val presenter = started()
-        val mid = presenter.frame(FusionFxPresenter.FLIGHT_MS / 2)!!
-        assertEquals(2, mid.cards.size)
-        // The first card starts at the hand and ends LEFT of the centre, the
-        // second (field) ends RIGHT of it (measured card centres +-85 px).
-        val firstX = (mid.cards[0].rect.left + mid.cards[0].rect.right) / 2f
-        val secondX = (mid.cards[1].rect.left + mid.cards[1].rect.right) / 2f
-        // The hand card (first) travels from the right toward the LEFT side
-        // of the vortex; the field card (second) crosses to the RIGHT side.
-        assertTrue("hand card must move left", firstX < (fromHand.left + fromHand.right) / 2f)
-        assertTrue("hand card must not overshoot", firstX > 400f - FusionFxPresenter.CARD_SIDE_OFFSET)
-        assertTrue("field card must move right", secondX > (fromField.left + fromField.right) / 2f)
-        assertTrue("field card must not overshoot", secondX < 400f + FusionFxPresenter.CARD_SIDE_OFFSET)
-
-        val settled = presenter.frame(FusionFxPresenter.FLIGHT_MS - 1)!!
-        val leftX = (settled.cards[0].rect.left + settled.cards[0].rect.right) / 2f
-        val rightX = (settled.cards[1].rect.left + settled.cards[1].rect.right) / 2f
-        assertEquals(400f - FusionFxPresenter.CARD_SIDE_OFFSET, leftX, 1.5f)
-        assertEquals(400f + FusionFxPresenter.CARD_SIDE_OFFSET, rightX, 1.5f)
-        assertEquals(320f, (settled.cards[0].rect.top + settled.cards[0].rect.bottom) / 2f, 1.5f)
-        assertEquals(FusionFxPresenter.CARD_W, settled.cards[0].rect.width, 1.5f)
+        val first = at(presenter, 0)!!.cards[0].rect
+        assertEquals(0f, first.right - first.left, 0.01f)
+        assertEquals(144f, first.bottom - first.top, 0.01f)
+        val settled = at(presenter, 8)!!.cards[0].rect
+        assertEquals(50f, settled.right - settled.left, 0.01f)
+        assertEquals(72f, settled.bottom - settled.top, 0.01f)
     }
 
     @Test
-    fun `the vortex grows to the measured scale and fades out`() {
-        val presenter = started()
-        val appear = presenter.frame(FusionFxPresenter.FLIGHT_MS + 10)!!
-        assertTrue("the spiral must fade in", appear.uzuAlpha < 0.2f)
-        val peak = presenter.frame(FusionFxPresenter.FLIGHT_MS + 1500)!!
-        assertEquals(FusionFxPresenter.UZU_SCALE, peak.uzuScale, 0.01f)
-        assertEquals(1f, peak.uzuAlpha, 0.01f)
-        assertEquals(400f, peak.centerX, 0.01f)
-        assertEquals(320f, peak.centerY, 0.01f)
-        // Its tail is inside the measured 3000 ms window.
-        val tail = presenter.frame(FusionFxPresenter.FLIGHT_MS + FusionFxPresenter.VORTEX_MS - 50)!!
-        assertTrue(tail.uzuAlpha < 0.2f)
+    fun `the two materials orbit opposite each other at radius 256 before counter 128`() {
+        val frame = at(started(), 10)!!
+        val a = frame.cards[0].rect
+        val b = frame.cards[1].rect
+        val ax = (a.left + a.right) / 2f - FusionFxPresenter.CENTER_X
+        val bx = (b.left + b.right) / 2f - FusionFxPresenter.CENTER_X
+        assertEquals(-ax, bx, 1.5f)
     }
 
     @Test
-    fun `the ring flashes at the end and the timeline finishes`() {
+    fun `the swirl holds full size between counters 128 and 384 and is gone by 448`() {
         val presenter = started()
-        val ringAt = FusionFxPresenter.FLIGHT_MS + FusionFxPresenter.VORTEX_MS
-        val ring = presenter.frame(ringAt - 100)!!
-        assertTrue("the white ring must be visible", ring.circleAlpha > 0.5f)
-        assertTrue(ring.circleScale > 0f)
-        // The ring starts after the vortex has begun, not at time zero.
-        assertTrue(presenter.frame(FusionFxPresenter.FLIGHT_MS + 100)!!.circleAlpha == 0f)
+        assertEquals(1f, at(presenter, 50)!!.uzuScale, 0.001f)
+        assertEquals(1f, at(presenter, 50)!!.uzuAlpha, 0.001f)
+        assertEquals(0f, at(presenter, 112)!!.uzuScale, 0.001f)
+    }
 
-        assertNull(presenter.frame(FusionFxPresenter.TOTAL_MS + 1))
+    @Test
+    fun `the ring only flashes between counters 384 and 448`() {
+        val presenter = started()
+        assertEquals(0f, at(presenter, 90)!!.circleAlpha, 0.001f)
+        assertTrue(at(presenter, 100)!!.circleScale > 0f)
+        assertEquals(0f, at(presenter, 120)!!.circleAlpha, 0.001f)
+        assertTrue(at(presenter, 100)!!.cards.isEmpty())
+    }
+
+    @Test
+    fun `it lives 160 ticks`() {
+        val presenter = started()
+        assertNotNull(at(presenter, 159))
+        assertNull(at(presenter, 160))
         assertFalse(presenter.running)
-    }
-
-    @Test
-    fun `sparkles cycle only while the vortex draws`() {
-        val presenter = started()
-        assertEquals(-1, presenter.frame(100L)!!.sparkle)
-        val during = presenter.frame(FusionFxPresenter.FLIGHT_MS + 100)!!
-        assertTrue(during.sparkle in 0 until FusionFxPresenter.SPARKLE_FRAMES)
-        val later = presenter.frame(FusionFxPresenter.FLIGHT_MS + 400)!!
-        assertTrue(later.sparkle in 0 until FusionFxPresenter.SPARKLE_FRAMES)
     }
 }

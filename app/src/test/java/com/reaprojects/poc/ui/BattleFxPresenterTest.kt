@@ -30,27 +30,18 @@ class BattleFxPresenterTest {
     }
 
     @Test
-    fun `the damage number waits the REA-measured beat - 1400ms vs monster, 800ms direct`() {
-        assertEquals(1400L, BattleFxPresenter.NUMBER_DELAY_MS)
-        assertEquals(800L, BattleFxPresenter.DIRECT_NUMBER_DELAY_MS)
-
-        var t = 0L
-        val monster = BattleFxPresenter(clock = { t })
-        monster.onAttack(0, 0, 1, 42)
-        monster.resolve(300, victimDestroyed = false, attackerAlive = true)
-        t = BattleFxPresenter.SWORD_MS + 1399
-        assertNull(monster.tick()!!.number)
-        t = BattleFxPresenter.SWORD_MS + 1401
-        assertEquals("-300", monster.tick()!!.number)
-
-        t = 0L
-        val direct = BattleFxPresenter(clock = { t })
-        direct.onAttack(0, 0, -1, 42)
-        direct.resolve(300, victimDestroyed = false, attackerAlive = true)
-        t = BattleFxPresenter.SWORD_MS + 799
-        assertNull(direct.tick()!!.number)
-        t = BattleFxPresenter.SWORD_MS + 801
-        assertEquals("-300", direct.tick()!!.number)
+    fun `the damage number appears when the attack effect ends, against a monster or direct`() {
+        val result = BattleFxPresenter.SWORD_MS + BattleFxPresenter.IMPACT_MS
+        for (toZone in listOf(1, -1)) {
+            var t = 0L
+            val battle = BattleFxPresenter(clock = { t })
+            battle.onAttack(0, 0, toZone, 42)
+            battle.resolve(300, victimDestroyed = false, attackerAlive = true)
+            t = result - 1
+            assertNull(battle.tick()!!.number)
+            t = result + 1
+            assertEquals("-300", battle.tick()!!.number)
+        }
     }
 
     @Test
@@ -106,7 +97,7 @@ class BattleFxPresenterTest {
         assertEquals(-1, done.explFrame)
         assertTrue("impact fades after IMPACT_MS", !done.impact)
 
-        advance(BattleFxPresenter.NUMBER_DELAY_MS)
+        advance(BattleFxPresenter.IMPACT_MS)
         assertEquals("-300", fx.tick()!!.number)
     }
 
@@ -118,7 +109,7 @@ class BattleFxPresenterTest {
         val atTarget = fx.tick()!!
         assertEquals(1f, atTarget.offset, 0.001f)
 
-        advance(BattleFxPresenter.NUMBER_DELAY_MS + LpRoll.HOLD_MS + LpRoll.durationMs(150) + 100)
+        advance(BattleFxPresenter.IMPACT_MS + LpRoll.HOLD_MS + LpRoll.durationMs(150) + 100)
         assertNull("idle after the number window", fx.tick())
         assertNull(fx.dueInMs())
     }
@@ -128,7 +119,7 @@ class BattleFxPresenterTest {
         fx.onAttack(0, 0, 1, 9)
         fx.resolve(300, victimDestroyed = true, attackerAlive = false)
         advance(BattleFxPresenter.SWORD_MS + BattleFxPresenter.IMPACT_MS + BattleFxPresenter.EXPL_FRAME_MS * 7 + 1)
-        advance(BattleFxPresenter.NUMBER_DELAY_MS + LpRoll.HOLD_MS + LpRoll.durationMs(300))
+        advance(BattleFxPresenter.IMPACT_MS + LpRoll.HOLD_MS + LpRoll.durationMs(300))
         assertNull(fx.tick())
     }
 
@@ -144,27 +135,24 @@ class BattleFxPresenterTest {
         assertEquals(-1, f.explFrame)
         assertEquals(-1, f.toZone)
 
-        advance(BattleFxPresenter.NUMBER_DELAY_MS)
+        advance(BattleFxPresenter.IMPACT_MS)
         // The original floats the "-N" over the rival after a direct hit too.
         assertEquals("-1400", fx.tick()!!.number)
     }
 
     @Test
-    fun `the number tumbles in for a moment and then sits settled`() {
+    fun `the digit bounce progress runs 16 per native tick from the moment the number appears`() {
         fx.onAttack(0, 0, 1, 42)
         fx.resolve(300, victimDestroyed = false, attackerAlive = true)
-        advance(BattleFxPresenter.SWORD_MS + BattleFxPresenter.NUMBER_DELAY_MS + BattleFxPresenter.TUMBLE_MS / 2)
-        val mid = fx.tick()!!
-        assertTrue("tumbling", mid.numberIn > 0f && mid.numberIn < 1f)
-        advance(BattleFxPresenter.TUMBLE_MS)
-        assertEquals(1f, fx.tick()!!.numberIn, 0.001f)
+        advance(BattleFxPresenter.SWORD_MS + BattleFxPresenter.IMPACT_MS + BattleFxPresenter.TICK_MS * 5 + 1)
+        assertEquals(80, fx.tick()!!.numberProgress)
     }
 
     @Test
     fun `the damage number holds still then counts down like the life counter`() {
         fx.onAttack(0, 0, 1, 42)
         fx.resolve(1850, victimDestroyed = false, attackerAlive = true)
-        advance(BattleFxPresenter.SWORD_MS + BattleFxPresenter.NUMBER_DELAY_MS + LpRoll.HOLD_MS - 10)
+        advance(BattleFxPresenter.SWORD_MS + BattleFxPresenter.IMPACT_MS + LpRoll.HOLD_MS - 10)
         assertEquals("-1850", fx.tick()!!.number)  // still held
         advance(LpRoll.TICK_MS * 4 + 10)
         assertEquals("-" + LpRoll.remainingAfter(1850, 4).toString(), fx.tick()!!.number)
@@ -185,7 +173,7 @@ class BattleFxPresenterTest {
         assertEquals(1, first.attackerPlayer)
         assertEquals(1 - first.attackerPlayer, first.victimPlayer)
 
-        advance(BattleFxPresenter.NUMBER_DELAY_MS)
+        advance(BattleFxPresenter.IMPACT_MS)
         assertEquals("-800", fx.tick()!!.number)
     }
 
@@ -221,7 +209,7 @@ class BattleFxPresenterTest {
         assertNotNull(due)
         assertTrue("due within the flight", due!! > 0 && due <= BattleFxPresenter.SWORD_MS)
         advance(
-            BattleFxPresenter.SWORD_MS + BattleFxPresenter.NUMBER_DELAY_MS + LpRoll.HOLD_MS +
+            BattleFxPresenter.SWORD_MS + BattleFxPresenter.IMPACT_MS + LpRoll.HOLD_MS +
                 LpRoll.durationMs(100) + 100,
         )
         assertNull("expired without a tick", fx.tick())

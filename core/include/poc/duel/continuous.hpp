@@ -39,6 +39,12 @@ enum class Continuous : std::uint8_t {
     ShadowSpell,
     MirrorWall,   // 1099: the rival's attackers fight with half ATK; 2000 LP per own Standby
     TornadoWall,  // 1423: no battle damage to its controller while Umi is the field
+    // A spell, kept last so every value above keeps its number (see is_continuous_spell).
+    GroundCollapse,  // 1320: two empty monster zones chosen on activation cannot be used
+    // Traps again: the activator names a monster Type (CardInstance::chosen_race, 1..20).
+    DnaSurgery,         // 1145: every face-up monster is treated as the chosen Type
+    RegulationOfTribe,  // 1146: monsters of the chosen Type cannot attack; 1 Tribute per own Standby
+    InfiniteDismissal,  // 1322: End Phase destroys the turn player's Level 3 or lower (non-Special) monsters
 };
 
 Continuous continuous_kind(std::uint16_t card_id);

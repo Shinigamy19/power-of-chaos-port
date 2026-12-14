@@ -8,36 +8,32 @@ import com.reaprojects.poc.data.GameClock
  * destroyed monster when the same batch carries damage for its side, so an
  * effect removal used to show nothing at all.
  *
- * The animation is the shipped 7-frame explosion (`duel/effect/expl1..7`) at
- * the measured cadence of [BattleFxPresenter.EXPL_FRAME_MS] - the very
- * sequence T32 measured for battle destruction, which is the same
- * `explosion.txt` layer stack. One timeline per destroyed zone, so a
- * multi-target removal (Dark Hole) explodes every zone.
- *
- * PENDING MEASUREMENT: the `break.txt` layer (`shine.bmp`, the white break
- * flash) is NOT drawn here - its placement and duration were never captured
- * from the original; this class only claims the explosion.
+ * The animation is the reference's break effect ([BreakFx]): five shines and the card
+ * shattering over 16 native ticks. One timeline per destroyed zone, so a multi-target
+ * removal (Dark Hole) breaks every zone.
  */
 class DestroyFxPresenter(
     private val clock: () -> Long = { GameClock.now() },
 ) {
 
-    /** One zone's explosion, [frame] in 0 until [FRAMES]. */
-    data class Fx(val side: Int, val zone: Int, val frame: Int)
+    /** One zone's break, [frame] in 0 until [FRAMES]; the original's counter is `frame * 16`. */
+    data class Fx(val side: Int, val zone: Int, val frame: Int, val cardId: Int = 0, val defense: Boolean = false) {
+        val counter: Int get() = frame * 16
+    }
 
-    private data class Timeline(val side: Int, val zone: Int, val startAt: Long)
+    private data class Timeline(val side: Int, val zone: Int, val startAt: Long, val cardId: Int, val defense: Boolean)
 
     private val timelines = mutableListOf<Timeline>()
 
     val active: Boolean get() = timelines.isNotEmpty()
 
     /** Arms one explosion on [zone] of [side] (player 0/1) starting now. */
-    fun onDestroyed(side: Int, zone: Int) {
+    fun onDestroyed(side: Int, zone: Int, cardId: Int = 0, defense: Boolean = false) {
         if (zone < 0 || side !in 0..1) return
         // A repeated event for the SAME zone restarts that zone only, never
         // stacks two explosions on top of each other (same rule as the flip).
         timelines.removeAll { it.side == side && it.zone == zone }
-        timelines.add(Timeline(side, zone, clock()))
+        timelines.add(Timeline(side, zone, clock(), cardId, defense))
     }
 
     /** Current frames; finished timelines are dropped. */
@@ -46,7 +42,7 @@ class DestroyFxPresenter(
         timelines.removeAll { now - it.startAt >= FRAMES * FRAME_MS }
         return timelines.map { timeline ->
             val frame = ((now - timeline.startAt) / FRAME_MS).toInt().coerceIn(0, FRAMES - 1)
-            Fx(timeline.side, timeline.zone, frame)
+            Fx(timeline.side, timeline.zone, frame, timeline.cardId, timeline.defense)
         }
     }
 
@@ -67,8 +63,8 @@ class DestroyFxPresenter(
     }
 
     companion object {
-        /** Measured in T32 (S13.1): 7 frames, 60 ms each. */
-        const val FRAME_MS = BattleFxPresenter.EXPL_FRAME_MS
-        const val FRAMES = BattleFxPresenter.EXPL_FRAMES
+        /** The reference's break effect: counter +16 per native tick, 16 ticks. */
+        const val FRAME_MS = 33L
+        const val FRAMES = BreakFx.TICKS
     }
 }

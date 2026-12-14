@@ -502,13 +502,30 @@ object DuelFrame {
         )
     }
 
+    /**
+     * The Fusion Deck slot. Joey seats it 6 px off the classic spot (REA `JoeyPile.base_position`:
+     * centre x 284 for the player, 766 for the rival).
+     */
+    fun fusionSlot(player: Int, joey: Boolean = false): FrameRect {
+        val classic = if (player == 1) OPP_FUSION else MY_FUSION
+        if (!joey) return classic
+        val x = if (player == 1) 766f else 284f
+        return FrameRect(x - 25f, classic.top, x + 25f, classic.bottom)
+    }
+
+    /** The graveyard slot; Joey's sits at centre y 366 (player) / 234 (rival). */
+    fun graveSlot(player: Int, joey: Boolean = false): FrameRect {
+        val classic = if (player == 1) OPP_GY else MY_GY
+        if (!joey) return classic
+        val y = if (player == 1) 234f else 366f
+        return FrameRect(classic.left, y - 36f, classic.right, y + 36f)
+    }
+
     /** Opponent first, like [hitZone]; graveyard before fusion deck. */
-    fun hitPile(x: Float, y: Float): PileRef? {
+    fun hitPile(x: Float, y: Float, joey: Boolean = false): PileRef? {
         for (player in intArrayOf(1, 0)) {
-            val grave = if (player == 1) OPP_GY else MY_GY
-            if (pileHitRect(grave).contains(x, y)) return PileRef(player)
-            val fusion = if (player == 1) OPP_FUSION else MY_FUSION
-            if (pileHitRect(fusion).contains(x, y)) return PileRef(player, fusion = true)
+            if (pileHitRect(graveSlot(player, joey)).contains(x, y)) return PileRef(player)
+            if (pileHitRect(fusionSlot(player, joey)).contains(x, y)) return PileRef(player, fusion = true)
         }
         return null
     }

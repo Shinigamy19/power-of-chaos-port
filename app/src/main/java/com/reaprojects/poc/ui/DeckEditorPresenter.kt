@@ -434,6 +434,9 @@ object DeckEditorPresenter {
     fun pageCount(total: Int, pageSize: Int): Int =
         if (total <= 0 || pageSize <= 0) 1 else (total + pageSize - 1) / pageSize
 
+    /** The Spanish name of the monster Type with code [race] (1..20), as the deck editor shows it. */
+    fun raceLabel(race: Int): String = RACES.getOrNull(race - 1)?.let { SPANISH_TYPE[it] ?: it } ?: ""
+
     /** `icon_syuzoku.bmp` race order (the catalog's 5-bit type codes 1..20). */
     private val RACES = listOf(
         "Dragon", "Zombie", "Fiend", "Pyro", "Sea-Serpent", "Rock", "Machine", "Fish",

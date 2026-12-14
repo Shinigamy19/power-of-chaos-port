@@ -64,6 +64,10 @@ class DuelView(
 
     var pileTapListener: PileTapListener? = null
 
+    /** A second tap on the own deck within [DECK_DOUBLE_TAP_MS] asks to give the duel up. */
+    var deckDoubleTapListener: (() -> Unit)? = null
+    private var lastDeckTapAt = 0L
+
     /**
      * L38 counter-scale (= sy/sx of the container transform), published
      * by [DuelActivity.applyFrameTransform]. Sprite/text draws wrap in
@@ -128,7 +132,7 @@ class DuelView(
     /** S15.2/T75: set flash frame + art. */
     private var setFx: SetFxPresenter.Fx? = null
     /** S24: tribute sacrifice flash (sacrifice.txt), one Set frame per zone. */
-    private var tributeFx: TributeFxPresenter.Fx? = null
+    private var tributeFx: List<TributeFxPresenter.Mark>? = null
     private var tributeHighlight: Bitmap? = null
 
     /** S15.6/T77: affect icons over face-up S/T cards. */
@@ -213,7 +217,7 @@ class DuelView(
         invalidate()
     }
 
-    fun setTributeFx(frame: TributeFxPresenter.Fx?) {
+    fun setTributeFx(frame: List<TributeFxPresenter.Mark>?) {
         tributeFx = frame
         invalidate()
     }
@@ -365,6 +369,8 @@ class DuelView(
         val excluded: List<Bitmap?> = emptyList(),
         /** Joey seats its Fusion Deck and graveyard a few pixels off the classic spots (REA `JoeyPile`). */
         val joeyPiles: Boolean = false,
+        /** Joey: the 20-cell Type strip (`card/icon_syuzoku`) drawn on a face-up DNA Surgery / Regulation of Tribe. */
+        val raceIcons: Bitmap? = null,
         /** Pile centres `[own, rival]`, and the sprite's anchor inside its image (null = centred). */
         val excludedCenter: List<Pair<Int, Int>> = emptyList(),
         val excludedAnchor: List<Pair<Int, Int>?> = emptyList(),
@@ -376,6 +382,8 @@ class DuelView(
         val atkIcon: Bitmap? = null,
         /** The blade left on the target while the impact fades (`effect/atk_icon2`). */
         val atkIcon2: Bitmap? = null,
+        /** The sweep drawn over a monster when a hit is reflected (`effect/dmg_ref`). */
+        val dmgRef: Bitmap? = null,
         /** T32: the shipped 7-frame explosion (`effect/expl1..7`). */
         val expl: List<Bitmap>? = null,
         /**
@@ -443,7 +451,16 @@ class DuelView(
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             // S20.1: the graveyard piles are bodies OUTSIDE the 330..717 zone
             // grid, so they are hit first and never shadow a zone.
-            DuelFrame.hitPile(event.x, event.y)?.let { ref ->
+            if (DuelFrame.MY_DECK.contains(event.x, event.y)) {
+                val now = event.eventTime
+                val second = now - lastDeckTapAt <= DECK_DOUBLE_TAP_MS
+                lastDeckTapAt = if (second) 0L else now
+                if (second) {
+                    deckDoubleTapListener?.invoke()
+                    return true
+                }
+            }
+            DuelFrame.hitPile(event.x, event.y, sheetArt?.joeyPiles == true)?.let { ref ->
                 pileTapListener?.onPileTap(ref.player, ref.fusion)
                 return true
             }
@@ -503,11 +520,11 @@ class DuelView(
         for (side in 0..1) {
             val own = side == 0
             val deckBase = if (own) 760 to 460 else 290 to 140
-            val fusionSlot = if (own) DuelFrame.MY_FUSION else DuelFrame.OPP_FUSION
-            val graveSlot = if (own) DuelFrame.MY_GY else DuelFrame.OPP_GY
             val joey = sheetArt?.joeyPiles == true
-            val fusionX = if (joey) (if (own) 284f else 766f) else fusionSlot.centerX
-            val graveY = if (joey) (if (own) 366f else 234f) else graveSlot.centerY
+            val fusionSlot = DuelFrame.fusionSlot(side, joey)
+            val graveSlot = DuelFrame.graveSlot(side, joey)
+            val fusionX = fusionSlot.centerX
+            val graveY = graveSlot.centerY
             drawClassicPile(canvas, fusionX, fusionSlot.centerY, false, state.fusion.getOrElse(side) { 0 }, 0, false, false)
             drawClassicPile(canvas, deckBase.first.toFloat(), deckBase.second.toFloat(), false, state.deck[side], 0, false, true)
             val dead = state.gy[side]
@@ -530,8 +547,11 @@ class DuelView(
                         // shows only to its owner (original footage `12-44-46`, 8.0 s).
                         val def = mon.pos == "def"
                         val withStats = !mon.down || player == 0
-                        val target = if (def) DuelFrame.zoneCardRotatedRect(slot, withStats)
+                        val base = if (def) DuelFrame.zoneCardRotatedRect(slot, withStats)
                         else DuelFrame.zoneCardRect(slot, withStats)
+                        val target = shakeOf(player, zone).let { dx ->
+                            if (dx == 0f) base else base.copy(left = base.left + dx, right = base.right + dx)
+                        }
                         // T53: a flipping card shows the face the animation is
                         // currently on, squashed towards its bottom edge.
                         val flip = flipOf(player, zone)
@@ -574,6 +594,22 @@ class DuelView(
                         canvas, DuelFrame.zoneCardRect(slot, withStats = false),
                         set.id, set.down, rotate = false,
                     )
+                    // REA 0x419b70: the named Type sits on the owner's upper corner of the card.
+                    val icons = sheetArt?.raceIcons
+                    if (icons != null && !set.down && set.race in 1..20) {
+                        val card = DuelFrame.zoneCardRect(slot, withStats = false)
+                        val cell = icons.width / 20
+                        val cx = if (player == 0) card.left else card.right
+                        val cy = if (player == 0) card.top else card.bottom
+                        canvas.drawBitmap(
+                            icons,
+                            android.graphics.Rect((set.race - 1) * cell, 0, set.race * cell, icons.height),
+                            android.graphics.RectF(
+                                cx - cell / 2f, cy - icons.height / 2f, cx + cell / 2f, cy + icons.height / 2f,
+                            ),
+                            null,
+                        )
+                    }
                 }
             }
         }
@@ -681,15 +717,45 @@ class DuelView(
         if (f.explFrame >= 0) {
             drawExplosion(canvas, f.explFrame, vcx, vcy)
         }
+        if (f.reflectionCounter >= 0 && f.toZone >= 0) drawDamageReflection(canvas, victimSlot, f.reflectionCounter)
         f.number?.let { text ->
             if (f.toZone >= 0) {
-                drawDamageNumber(canvas, vcx, vcy, text, f.numberIn)
+                drawDamageNumber(canvas, vcx, vcy, text, f.numberProgress)
             } else {
                 // Direct attack: the original floats the number near the top
                 // centre over the rival (mirrored below for the player).
-                drawDamageNumber(canvas, DIRECT_NUMBER_X, if (f.victimPlayer == 1) DIRECT_NUMBER_Y else 600f - DIRECT_NUMBER_Y, text, f.numberIn)
+                drawDamageNumber(canvas, DIRECT_NUMBER_X, if (f.victimPlayer == 1) DIRECT_NUMBER_Y else 600f - DIRECT_NUMBER_Y, text, f.numberProgress)
             }
         }
+    }
+
+    /** Horizontal shake in frame px for the card in ([player], [zone]) while a hit is landing. */
+    private fun shakeOf(player: Int, zone: Int): Float {
+        val f = fx ?: return 0f
+        if (f.shakeOffset == 0) return 0f
+        val attacker = f.shakeAttacker && player == f.attackerPlayer && zone == f.fromZone
+        val victim = f.shakeVictim && f.toZone >= 0 && player == f.victimPlayer && zone == f.toZone
+        return if (attacker || victim) f.shakeOffset.toFloat() else 0f
+    }
+
+    /** Reference `dmg_ref`: the sheet slides across the hit zone, clipped to it, 16 ticks. */
+    private fun drawDamageReflection(canvas: Canvas, slot: FrameRect, counter: Int) {
+        val bmp = sheetArt?.dmgRef ?: return
+        val left = slot.left.toInt()
+        val right = slot.right.toInt()
+        val movingLeft = ((right * (256 - counter) + (left - bmp.width) * counter) / 256)
+        val visibleLeft = maxOf(left, movingLeft)
+        val visibleRight = minOf(right, movingLeft + bmp.width)
+        if (visibleRight <= visibleLeft) return
+        val h = minOf(slot.height.toInt(), bmp.height)
+        val cropY = maxOf(0, (bmp.height - h) / 2)
+        val cy = (slot.top + slot.bottom) / 2f
+        canvas.drawBitmap(
+            bmp,
+            Rect(visibleLeft - movingLeft, cropY, visibleRight - movingLeft, cropY + h),
+            RectF(visibleLeft.toFloat(), cy - h / 2f, visibleRight.toFloat(), cy + h / 2f),
+            glyphPaint,
+        )
     }
 
     /** The normal summon: the card zooms over its zone, then the rainbow scrolls (see [SummonFxPresenter]). */
@@ -742,34 +808,49 @@ class DuelView(
     }
 
     /** T32: red damage digits sliced from `font/damage00` (12 glyphs x 16px). */
-    private fun drawDamageNumber(canvas: Canvas, cx: Float, cy: Float, text: String, settled: Float = 1f) {
+    /**
+     * Reference `_damage_number` (45d890 / 460790): glyphs laid out right to left, each one
+     * starting [progress] units later than its right neighbour and bouncing on a cosine.
+     */
+    private fun drawDamageNumber(canvas: Canvas, cx: Float, cy: Float, text: String, progress: Int) {
         val sheet = sheetArt?.damageDigits ?: return
         val gw = DAMAGE_GLYPH_W
         val gh = sheet.height
-        // Footage: the number drops in from above, turned, and settles upright.
-        val left = 1f - settled
-        withAspect(canvas, cx, cy - left * 40f) {
-            rotate(-30f * left)
-            var x = -(text.length * gw) / 2f
-            for (ch in text) {
+        val count = text.length
+        val step = 64 / maxOf(count - 1, 1)
+        withAspect(canvas, cx, cy) {
+            var right = count * gw / 2
+            for (index in 0 until count) {
+                val value = progress - index * step
+                right -= gw
+                if (value < 0) continue
+                var y = -gh / 2
+                if (value < 128) {
+                    y -= (damageCos(value * 2 - 128) * gh) shr 16
+                } else if (value < 192) {
+                    y -= (damageCos(value * 4 - 128) * (gh / 4)) shr 16
+                }
+                val ch = text[count - 1 - index]
                 val idx = when (ch) {
                     in '0'..'9' -> ch - '0'
                     '+' -> 10
                     '-' -> 11
-                    else -> -1
+                    else -> continue
                 }
-                if (idx >= 0) {
-                    drawBitmap(
-                        sheet, Rect(idx * gw, 0, idx * gw + gw, gh),
-                        RectF(x, -gh / 2f, x + gw, gh / 2f), glyphPaint,
-                    )
-                }
-                x += gw
+                drawBitmap(
+                    sheet, Rect(idx * gw, 0, idx * gw + gw, gh),
+                    RectF(right.toFloat(), y.toFloat(), (right + gw).toFloat(), (y + gh).toFloat()), glyphPaint,
+                )
             }
         }
     }
 
+    /** The original's 512-step fixed-point cosine (65536 = 1.0). */
+    private fun damageCos(angle: Int): Int = (kotlin.math.cos((angle and 511) * Math.PI / 256.0) * 65536.0).toInt()
+
     companion object {
+        const val DECK_DOUBLE_TAP_MS = 400L
+
         /** T32: `font/damage00.bmp` is 192x40 = 12 glyphs of 16x40. */
         private const val DAMAGE_GLYPH_W = 16
         private const val RAINBOW_W = 50
@@ -861,35 +942,29 @@ class DuelView(
      */
     private fun drawFusionFx(canvas: Canvas) {
         val f = fusionFx ?: return
-        for (card in f.cards) {
-            if (card.alpha <= 0f) continue
-            drawCard(
-                canvas, card.rect, card.cardId,
-                down = false, rotate = false, alpha = card.alpha,
-            )
-        }
         fusionUzu?.let { bitmap ->
-            if (f.uzuScale > 0f && f.uzuAlpha > 0f) {
-                drawFxSprite(canvas, bitmap, f.centerX, f.centerY, f.uzuScale, f.uzuAlpha)
-            }
+            if (f.uzuScale > 0f && f.uzuAlpha > 0f) drawTurnedSprite(canvas, bitmap, f.centerX, f.centerY, f.uzuScale, f.uzuAlpha, f.degrees)
         }
         fusionCir?.let { bitmap ->
-            if (f.circleScale > 0f && f.circleAlpha > 0f) {
-                drawFxSprite(canvas, bitmap, f.centerX, f.centerY, f.circleScale, f.circleAlpha)
-            }
+            if (f.circleScale > 0f && f.circleAlpha > 0f) drawTurnedSprite(canvas, bitmap, f.centerX, f.centerY, f.circleScale, f.circleAlpha, f.degrees)
         }
-        if (f.sparkle >= 0 && fusionSparkles.isNotEmpty()) {
-            val bitmap = fusionSparkles[f.sparkle % fusionSparkles.size]
-            // Six fixed star positions around the vortex (measured on the
-            // peak frame): up-left, up-right, left, right, down-left, down-right.
-            val offsets = SPARKLE_OFFSETS
-            for (index in offsets.indices) {
-                val (dx, dy) = offsets[index]
-                drawFxSprite(
-                    canvas, bitmap, f.centerX + dx, f.centerY + dy,
-                    SPARKLE_SCALE * (1f + 0.15f * (index % 2)), f.uzuAlpha,
-                )
-            }
+        for (sparkle in f.sparkles) {
+            val bitmap = fusionSparkles.getOrNull(sparkle.image) ?: continue
+            drawFxSprite(canvas, bitmap, sparkle.x, sparkle.y, 1f, 1f)
+        }
+        for (card in f.cards) {
+            if (card.alpha <= 0f) continue
+            drawCard(canvas, card.rect, card.cardId, down = false, rotate = false, alpha = card.alpha)
+        }
+    }
+
+    private fun drawTurnedSprite(canvas: Canvas, bitmap: Bitmap, cx: Float, cy: Float, scale: Float, alpha: Float, degrees: Float) {
+        spritePaint.alpha = (255f * alpha.coerceIn(0f, 1f)).toInt()
+        withAspect(canvas, cx, cy) {
+            rotate(degrees)
+            val hw = bitmap.width * scale / 2f
+            val hh = bitmap.height * scale / 2f
+            drawBitmap(bitmap, null, RectF(-hw, -hh, hw, hh), spritePaint)
         }
     }
 
@@ -899,23 +974,74 @@ class DuelView(
      */
     private fun drawSpecialSummonFx(canvas: Canvas) {
         val frame = specialSummonFx ?: return
-        if (frame.alpha <= 0f) return
-        val layers = if (frame.defense) spSumDefense else spSumAttack
-        val bitmap = layers.getOrNull(frame.frame) ?: return
         val slot = DuelFrame.zoneRect(frame.side, frame.zone, monsterRow = true)
         val cx = (slot.left + slot.right) / 2f
         val cy = (slot.top + slot.bottom) / 2f
+        specialSummonCard(frame)?.let { card ->
+            val rows = frame.jitter
+            val w = card.width.toFloat().coerceAtMost(if (frame.defense) 72f else 50f)
+            val h = if (frame.defense) 50f else 72f
+            if (rows != null) {
+                // The distortion phase: every row shifted, lightened 25%.
+                withAspect(canvas, cx, cy) {
+                    for (r in rows.indices) {
+                        val from = r * card.height / rows.size
+                        val to = maxOf((r + 1) * card.height / rows.size, from + 1)
+                        drawBitmap(
+                            card, Rect(0, from, card.width, to),
+                            RectF(-w / 2f + rows[r], -h / 2f + r, w / 2f + rows[r], -h / 2f + r + 1f),
+                            lightenPaint,
+                        )
+                    }
+                }
+            } else if (frame.cardWhole) {
+                withAspect(canvas, cx, cy) {
+                    drawBitmap(card, null, RectF(-w / 2f, -h / 2f, w / 2f, h / 2f), glyphPaint)
+                }
+            }
+        }
+        if (frame.alpha <= 0f) return
+        val layers = if (frame.defense) spSumDefense else spSumAttack
+        val bitmap = layers.getOrNull(frame.frame) ?: return
         spritePaint.alpha = (255f * frame.alpha.coerceIn(0f, 1f)).toInt()
         canvas.drawBitmap(
             bitmap, null,
-            RectF(
-                cx - bitmap.width / 2f,
-                cy - bitmap.height / 2f,
-                cx + bitmap.width / 2f,
-                cy + bitmap.height / 2f,
-            ),
+            RectF(cx - bitmap.width / 2f, cy - bitmap.height / 2f, cx + bitmap.width / 2f, cy + bitmap.height / 2f),
             spritePaint,
         )
+    }
+
+    private val lightenPaint = android.graphics.Paint().apply {
+        colorFilter = android.graphics.ColorMatrixColorFilter(
+            android.graphics.ColorMatrix(
+                floatArrayOf(
+                    0.75f, 0f, 0f, 0f, 63.75f,
+                    0f, 0.75f, 0f, 0f, 63.75f,
+                    0f, 0f, 0.75f, 0f, 63.75f,
+                    0f, 0f, 0f, 1f, 0f,
+                ),
+            ),
+        )
+    }
+    private var spCardKey = ""
+    private var spCardBitmap: Bitmap? = null
+
+    /** The summoned card turned like its zone: a quarter turn for defense, a half turn for the rival. */
+    private fun specialSummonCard(frame: SpecialSummonFxPresenter.Fx): Bitmap? {
+        if (frame.cardId <= 0) return null
+        val key = "${frame.cardId}:${frame.defense}:${frame.side}"
+        if (key != spCardKey) {
+            val base = art(frame.cardId)
+            val turns = (if (frame.defense) 1 else 0) + frame.side * 2
+            spCardBitmap = base?.let {
+                if (turns == 0) it else Bitmap.createBitmap(
+                    it, 0, 0, it.width, it.height,
+                    android.graphics.Matrix().apply { postRotate(turns * 90f) }, true,
+                )
+            }
+            spCardKey = key
+        }
+        return spCardBitmap
     }
 
     /**
@@ -967,7 +1093,8 @@ class DuelView(
         val cx = if (frame.flying) startX + (ShuffleFxPresenter.CENTER_X - startX) * progress else ShuffleFxPresenter.CENTER_X
         val cy = if (frame.flying) startY + (ShuffleFxPresenter.CENTER_Y - startY) * progress else ShuffleFxPresenter.CENTER_Y
         val scale = if (frame.flying) frame.scale else 1f
-        spritePaint.alpha = 255
+        // The reference fades the flying panel with the same weight that sizes it (alpha = transition * 4).
+        spritePaint.alpha = if (frame.flying) minOf(255, frame.t) else 255
         withAspect(canvas, cx, cy) {
             drawBitmap(
                 panel, null,
@@ -975,6 +1102,7 @@ class DuelView(
                 spritePaint,
             )
         }
+        spritePaint.alpha = 255
         if (!frame.flying) {
             val deckArt = shuffleFrames.getOrNull(frame.frame - 1) ?: return
             withAspect(canvas, ShuffleFxPresenter.CENTER_X, ShuffleFxPresenter.FRAME_CENTER_Y) {
@@ -992,60 +1120,87 @@ class DuelView(
         drawFlashFrame(canvas, frame)
     }
 
-    /** S24: tribute flash — highlight + Set-style flash/stars on each zone. */
+    /** Tribute marks of the reference: card_pika_h glow, spinning eff_set_y, rising stars. */
     private fun drawTributeFx(canvas: Canvas) {
-        val fx = tributeFx ?: return
-        for (frame in fx.frames) {
-            val slot = DuelFrame.zoneRect(frame.side, frame.zone, monsterRow = true)
-            val highlight = tributeHighlight
-            if (highlight != null) {
-                spritePaint.alpha = (255f * frame.flashAlpha.coerceIn(0f, 1f)).toInt()
-                withAspect(canvas, (slot.left + slot.right) / 2f, (slot.top + slot.bottom) / 2f) {
-                    drawBitmap(highlight, null,
-                               RectF(-highlight.width / 2f, -highlight.height / 2f,
-                                     highlight.width / 2f, highlight.height / 2f), spritePaint)
-                }
-            }
-            drawFlashFrame(canvas, frame)
-        }
-    }
-
-    private fun drawFlashFrame(canvas: Canvas, frame: SetFxPresenter.Fx) {
-        val slot = DuelFrame.zoneRect(frame.side, frame.zone, monsterRow = frame.monster)
-        val cx = (slot.left + slot.right) / 2f
-        val cy = (slot.top + slot.bottom) / 2f
-        val flash = if (frame.monster) setFlashYellow else setFlashBlue
-        if (flash != null && frame.flashSize > 0f) {
-            val scale = frame.flashSize / SetFxPresenter.FLASH_ART_W
-            spritePaint.alpha = (255f * frame.flashAlpha.coerceIn(0f, 1f)).toInt()
-            withAspect(canvas, cx, cy) {
-                drawBitmap(
-                    flash, null,
+        val marks = tributeFx ?: return
+        for (mark in marks) {
+            val slot = DuelFrame.zoneRect(mark.side, mark.zone, monsterRow = true)
+            val cx = (slot.left + slot.right) / 2f
+            val cy = (slot.top + slot.bottom) / 2f
+            for (glow in mark.glow) drawTributeSprite(canvas, tributeHighlight, cx, cy, glow)
+            drawTributeSprite(canvas, setFlashYellow, cx, cy, mark.ring)
+            for (star in mark.stars) {
+                val bitmap = setStarsYellow.getOrNull(star.image) ?: continue
+                spritePaint.alpha = star.alpha.coerceIn(0, 255)
+                canvas.drawBitmap(
+                    bitmap, null,
                     RectF(
-                        -SetFxPresenter.FLASH_ART_W * scale / 2f,
-                        -SetFxPresenter.FLASH_ART_H * scale / 2f,
-                        SetFxPresenter.FLASH_ART_W * scale / 2f,
-                        SetFxPresenter.FLASH_ART_H * scale / 2f,
+                        cx + star.x - bitmap.width / 2f, cy + star.y - bitmap.height / 2f,
+                        cx + star.x + bitmap.width / 2f, cy + star.y + bitmap.height / 2f,
                     ),
                     spritePaint,
                 )
             }
         }
-        val stars = if (frame.monster) setStarsYellow else setStarsBlue
-        for ((index, star) in frame.stars.withIndex()) {
-            val bitmap = stars.getOrNull(index % stars.size.coerceAtLeast(1)) ?: continue
-            spritePaint.alpha = (255f * frame.flashAlpha.coerceIn(0f, 1f)).toInt()
-            canvas.drawBitmap(
+        spritePaint.alpha = 255
+    }
+
+    private fun drawTributeSprite(canvas: Canvas, bitmap: Bitmap?, cx: Float, cy: Float, sprite: TributeFxPresenter.Sprite) {
+        bitmap ?: return
+        if (sprite.scale <= 0 || sprite.alpha <= 0) return
+        val scale = sprite.scale / 65536f
+        spritePaint.alpha = sprite.alpha.coerceIn(0, 255)
+        withAspect(canvas, cx, cy) {
+            rotate(sprite.angle * 360f / 512f)
+            drawBitmap(
                 bitmap, null,
-                RectF(
-                    cx + star.x - bitmap.width / 2f,
-                    cy + star.y - bitmap.height / 2f,
-                    cx + star.x + bitmap.width / 2f,
-                    cy + star.y + bitmap.height / 2f,
-                ),
+                RectF(-bitmap.width * scale / 2f, -bitmap.height * scale / 2f, bitmap.width * scale / 2f, bitmap.height * scale / 2f),
                 spritePaint,
             )
         }
+    }
+
+    private val additivePaint = Paint().apply {
+        xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.ADD)
+    }
+
+    /** Reference `_render_set`: the lit copy of the card, the turning flash and the rising stars. */
+    private fun drawFlashFrame(canvas: Canvas, frame: SetFxPresenter.Fx) {
+        val slot = DuelFrame.zoneRect(frame.side, frame.zone, monsterRow = frame.monster)
+        val cx = (slot.left + slot.right) / 2f
+        val cy = (slot.top + slot.bottom) / 2f
+        realBack(true)?.let { back ->
+            val w = if (frame.defense) 72f else 50f
+            val h = if (frame.defense) 50f else 72f
+            additivePaint.alpha = (255f * frame.cardAlpha.coerceIn(0f, 1f)).toInt()
+            withAspect(canvas, cx, cy) {
+                drawBitmap(back, null, RectF(-w / 2f, -h / 2f, w / 2f, h / 2f), additivePaint)
+            }
+        }
+        val flash = if (frame.monster) setFlashYellow else setFlashBlue
+        if (flash != null) {
+            spritePaint.alpha = (255f * frame.flashAlpha.coerceIn(0f, 1f)).toInt()
+            withAspect(canvas, cx, cy) {
+                rotate(frame.flashAngle)
+                val hw = flash.width * frame.flashScale / 2f
+                val hh = flash.height * frame.flashScale / 2f
+                drawBitmap(flash, null, RectF(-hw, -hh, hw, hh), spritePaint)
+            }
+        }
+        val stars = if (frame.monster) setStarsYellow else setStarsBlue
+        additivePaint.alpha = (255f * frame.starAlpha.coerceIn(0f, 1f)).toInt()
+        for (star in frame.stars) {
+            val bitmap = stars.getOrNull(star.image) ?: continue
+            canvas.drawBitmap(
+                bitmap, null,
+                RectF(
+                    cx + star.x - bitmap.width / 2f, cy + star.y - bitmap.height / 2f,
+                    cx + star.x + bitmap.width / 2f, cy + star.y + bitmap.height / 2f,
+                ),
+                additivePaint,
+            )
+        }
+        spritePaint.alpha = 255
     }
 
     /** The coin toss: every blit of the current tick, in the order the original draws them. */
@@ -1110,23 +1265,43 @@ class DuelView(
      */
     private fun drawActivateFx(canvas: Canvas) {
         val frame = activateFx ?: return
-        if (frame.scale <= 0f || frame.alpha <= 0f) return
+        val cx = ActivateFxPresenter.CENTER_X
+        val cy = ActivateFxPresenter.CENTER_Y
+        if (frame.cardId > 0 && frame.cardScale > 0f && frame.cardAlpha > 0f) {
+            art(frame.cardId)?.let { card ->
+                spritePaint.alpha = (255f * frame.cardAlpha).toInt()
+                val hw = 200f * frame.cardScale / 2f
+                val hh = 290f * frame.cardScale / 2f
+                withAspect(canvas, cx, cy) { drawBitmap(card, null, RectF(-hw, -hh, hw, hh), spritePaint) }
+            }
+        }
+        if (!frame.rays || frame.rayScale <= 0f) return
+        // Reference order: lower rays, white flash, upper rays.
         val layers = if (frame.monsterEffect) koukaYellow else koukaBlue
-        val size = ActivateFxPresenter.ART_SIZE * frame.scale
-        for (bitmap in layers) {
-            spritePaint.alpha = (255f * frame.alpha.coerceIn(0f, 1f)).toInt()
-            canvas.drawBitmap(
-                bitmap, null,
-                RectF(
-                    ActivateFxPresenter.CENTER_X - size / 2f,
-                    ActivateFxPresenter.CENTER_Y - size / 2f,
-                    ActivateFxPresenter.CENTER_X + size / 2f,
-                    ActivateFxPresenter.CENTER_Y + size / 2f,
-                ),
-                spritePaint,
+        val upper = layers.getOrNull(0)
+        val lower = layers.getOrNull(1)
+        fun ray(bitmap: Bitmap?, degrees: Float) {
+            bitmap ?: return
+            spritePaint.alpha = (255f * frame.rayAlpha).toInt()
+            val half = ActivateFxPresenter.ART_SIZE * frame.rayScale / 2f
+            withAspect(canvas, cx, cy) {
+                rotate(degrees)
+                drawBitmap(bitmap, null, RectF(-half, -half, half, half), spritePaint)
+            }
+        }
+        ray(lower, frame.lowerAngle)
+        activateFlashPaint.alpha = (255f * frame.flashAlpha).toInt()
+        withAspect(canvas, cx, cy) {
+            drawRect(
+                -ActivateFxPresenter.FLASH_W / 2f, -ActivateFxPresenter.FLASH_H / 2f,
+                ActivateFxPresenter.FLASH_W / 2f, ActivateFxPresenter.FLASH_H / 2f, activateFlashPaint,
             )
         }
+        ray(upper, frame.upperAngle)
+        spritePaint.alpha = 255
     }
+
+    private val activateFlashPaint = Paint().apply { color = Color.WHITE }
 
     /**
      * S15.4/T48: the shipped 7-frame explosion over a zone whose monster was
@@ -1136,8 +1311,53 @@ class DuelView(
     private fun drawDestroyFx(canvas: Canvas) {
         for (frame in destroyFx) {
             val slot = DuelFrame.zoneRect(frame.side, frame.zone, monsterRow = true)
-            drawExplosion(canvas, frame.frame, (slot.left + slot.right) / 2f, (slot.top + slot.bottom) / 2f)
+            val cx = (slot.left + slot.right) / 2f
+            val cy = (slot.top + slot.bottom) / 2f
+            val counter = frame.counter
+            breakShine?.let { shine ->
+                for (s in BreakFx.shines(counter)) {
+                    additivePaint.alpha = s.alpha
+                    withAspect(canvas, cx + s.x, cy + s.y) {
+                        drawBitmap(shine, null, RectF(-shine.width / 2f, -shine.height / 2f, shine.width / 2f, shine.height / 2f), additivePaint)
+                    }
+                }
+            }
+            breakCard(frame)?.let { card ->
+                withAspect(canvas, cx, cy) {
+                    for (p in BreakFx.pieces(card.width, card.height, counter)) {
+                        val left = -card.width / 2f + p.x + p.dx
+                        val top = -card.height / 2f + p.y + p.dy
+                        drawBitmap(card, Rect(p.x, p.y, p.x + p.w, p.y + p.h), RectF(left, top, left + p.w, top + p.h), glyphPaint)
+                    }
+                }
+            }
         }
+    }
+
+    private var breakShine: Bitmap? = null
+    fun setBreakArt(shine: Bitmap?) {
+        breakShine = shine
+    }
+
+    private var breakCardKey = ""
+    private var breakCardBitmap: Bitmap? = null
+
+    /** The destroyed card at field size (50x72), turned like its zone. */
+    private fun breakCard(frame: DestroyFxPresenter.Fx): Bitmap? {
+        if (frame.cardId <= 0) return null
+        val key = "${frame.cardId}:${frame.defense}:${frame.side}"
+        if (key != breakCardKey) {
+            breakCardBitmap = art(frame.cardId)?.let { base ->
+                val scaled = Bitmap.createScaledBitmap(base, 50, 72, true)
+                val turns = (if (frame.defense) 1 else 0) + frame.side * 2
+                if (turns == 0) scaled else Bitmap.createBitmap(
+                    scaled, 0, 0, scaled.width, scaled.height,
+                    Matrix().apply { postRotate(turns * 90f) }, true,
+                )
+            }
+            breakCardKey = key
+        }
+        return breakCardBitmap
     }
 
     private fun drawExplosion(canvas: Canvas, tick: Int, cx: Float, cy: Float) {

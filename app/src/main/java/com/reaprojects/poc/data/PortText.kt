@@ -13,6 +13,8 @@ object PortText {
         "Normal" to arrayOf("Normal", "Normal", "Normal", "Normale"),
         "Ritual" to arrayOf("Ritual", "Rituel", "Ritual", "Rituale"),
         "Acuático" to arrayOf("Aqua", "Aqua", "Aqua", "Acqua"),
+        "Mazo: %s / %s" to arrayOf("Deck: %s / %s", "Deck : %s / %s", "Deck: %s / %s", "Deck: %s / %s"),
+        "Mazo lateral: %s" to arrayOf("Side Deck: %s", "Side Deck : %s", "Side Deck: %s", "Side Deck: %s"),
         "Torneo" to arrayOf("Match", "Match", "Match", "Match"),
         "Tutorial" to arrayOf("Tutorial", "Didacticiel", "Tutorial", "Tutorial"),
         "Próximamente" to arrayOf("Coming soon", "Bientôt", "Demnächst", "Prossimamente"),

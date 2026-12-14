@@ -26,7 +26,7 @@ class CardArt(private val packDirs: List<File>) {
         val base = if (mini) "${id}_mini" else id.toString()
         var found: Bitmap? = null
         for (dir in packDirs) {
-            for (ext in arrayOf("bmp", "png")) {
+            for (ext in arrayOf("webp", "bmp", "png")) {
                 val file = File(File(dir, "cards"), "$base.$ext")
                 if (file.isFile) {
                     found = BitmapFactory.decodeFile(file.absolutePath)

@@ -52,7 +52,8 @@ data class ZoneMonster(
     val special: Boolean = false,
 )
 
-data class SetCard(val id: Int, val down: Boolean)
+/** A spell/trap slot; [race] is the monster Type a face-up DNA Surgery / Regulation of Tribe names (0 = none). */
+data class SetCard(val id: Int, val down: Boolean, val race: Int = 0)
 
 /**
  * T123: one monster that changed side (Change of Heart take or the end-of-turn
@@ -144,8 +145,12 @@ data class DuelState(
     val fusion: List<Int> = emptyList(),
     /** True when the duel ended by holding the five Exodia pieces (own scene). */
     val exodia: Boolean = false,
+    /** `[seq, attacker seat (0 = me), from zone, named zone (-1 = direct)]` of the last accepted attack. */
+    val lastAttack: List<Int> = listOf(0, -1, -1, -1),
     /** Field zone card ids `[own, rival]` (Forest, Umi...); 0 = empty. */
     val field: List<Int> = emptyList(),
+    /** Monster zones Ground Collapse blocks, as 5-bit masks [mine, rival] (bit = zone). */
+    val blocked: List<Int> = listOf(0, 0),
     /**
      * S21.2: the Fusion Deck CONTENTS `[mine, rival]`, so the fusion
      * chooser can name the results. The rival's row comes back empty from
@@ -199,7 +204,7 @@ data class DuelState(
 
             fun setRow(row: List<*>): List<SetCard?> = row.map { slot ->
                 val obj = slot as? Map<*, *> ?: return@map null
-                SetCard(id = int(obj["id"]), down = bool(obj["down"]))
+                SetCard(id = int(obj["id"]), down = bool(obj["down"]), race = (obj["race"] as? Number)?.toInt() ?: 0)
             }
 
             val window = root["window"] as? Map<*, *>
@@ -213,8 +218,12 @@ data class DuelState(
                 over = bool(root["over"]),
                 winner = int(root["winner"]),
                 exodia = root["exodia"] as? Boolean ?: false,
+                lastAttack = (root["last_attack"] as? List<*>)?.map { (it as? Number)?.toInt() ?: 0 }
+                    ?: listOf(0, -1, -1, -1),
                 field = (root["field"] as? List<*>)?.map { (it as? Number)?.toInt() ?: 0 }
                     ?: emptyList(),
+                blocked = (root["blocked"] as? List<*>)?.map { (it as? Number)?.toInt() ?: 0 }
+                    ?: listOf(0, 0),
                 lp = arr("lp").let { row -> row.map { int(it) } },
                 deck = arr("deck").let { row -> row.map { int(it) } },
                 hand = arr("hand").map { row -> idRow(row as List<*>) },

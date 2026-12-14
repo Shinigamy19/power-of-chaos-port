@@ -6,7 +6,7 @@ import org.junit.Test
 class LpRollTest {
 
     @Test
-    fun `falls 100 per step while 100 remain, then lands exactly`() {
+    fun `falls 100 per tick, then 10, then 1`() {
         assertEquals(1750, LpRoll.remainingAfter(1850, 1))
         assertEquals(50, LpRoll.remainingAfter(1850, 18))
         assertEquals(0, LpRoll.remainingAfter(1850, LpRoll.ticksToFinish(1850)))
@@ -21,8 +21,8 @@ class LpRollTest {
     }
 
     @Test
-    fun `the original's footage shape - about a second for 1850`() {
+    fun `1850 takes 23 native ticks`() {
         val ms = LpRoll.durationMs(1850)
-        assert(ms in 600L..1200L) { "duration $ms" }
+        assertEquals(23 * 33L, ms)
     }
 }

@@ -23,18 +23,23 @@ Continuous continuous_kind(std::uint16_t card_id) {
         case 1244: return Continuous::ShadowSpell;
         case 1099: return Continuous::MirrorWall;
         case 1423: return Continuous::TornadoWall;
+        case 1320: return Continuous::GroundCollapse;
+        case 1145: return Continuous::DnaSurgery;
+        case 1146: return Continuous::RegulationOfTribe;
+        case 1322: return Continuous::InfiniteDismissal;
         default: return Continuous::None;
     }
 }
 
 bool is_continuous_spell(std::uint16_t card_id) {
     const Continuous kind = continuous_kind(card_id);
-    return kind != Continuous::None && kind <= Continuous::GravekeepersServant;
+    return (kind != Continuous::None && kind <= Continuous::GravekeepersServant) ||
+           kind == Continuous::GroundCollapse;
 }
 
 bool is_continuous_trap(std::uint16_t card_id) {
     const Continuous kind = continuous_kind(card_id);
-    return kind > Continuous::GravekeepersServant;
+    return kind > Continuous::GravekeepersServant && kind != Continuous::GroundCollapse;
 }
 
 }  // namespace poc::duel

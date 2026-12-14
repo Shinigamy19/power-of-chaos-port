@@ -77,6 +77,15 @@ TEST(duel_deck_out_loses_the_duel) {
     CHECK_EQ(duel.winner(), 0);  // player 1 cannot draw
 }
 
+TEST(duel_surrender_ends_the_duel_and_the_rival_wins) {
+    Duel duel = make_duel(uniform_deck(1, 40, 1000, 1000),
+                          uniform_deck(2, 40, 1000, 1000));
+    CHECK_EQ(duel.surrender(0), ActionError::None);
+    CHECK(duel.over());
+    CHECK_EQ(duel.winner(), 1);
+    CHECK_EQ(duel.surrender(0), ActionError::DuelOver);
+}
+
 TEST(duel_normal_summon_places_monster_and_limits_one_per_turn) {
     Duel duel = make_duel(uniform_deck(1, 38, 1000, 1000),
                           uniform_deck(2, 40, 1000, 1000));

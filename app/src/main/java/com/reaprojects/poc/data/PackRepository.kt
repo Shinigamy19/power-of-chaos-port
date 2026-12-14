@@ -270,7 +270,7 @@ class PackRepository(private val roots: List<File>, private val engine: EngineBr
             // (the same extension dance as the card-art decoders).
             val base = if (mini) "back_mini" else "back"
             fun probe(dir: File): File? {
-                for (ext in arrayOf("bmp", "png")) {
+                for (ext in arrayOf("webp", "bmp", "png")) {
                     val candidate = File(File(dir, "cards"), "$base.$ext")
                     if (candidate.isFile) return candidate
                 }

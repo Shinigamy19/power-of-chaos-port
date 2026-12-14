@@ -133,7 +133,7 @@ class LanLobbyActivity : PortActivity() {
         super.onDestroy()
         discovering = false
         ui.removeCallbacksAndMessages(null)
-        music?.release()
+        music?.releaseSoon()
         runCatching { server?.close() }
         runCatching { responder?.close() }
         server = null
@@ -488,11 +488,16 @@ class LanLobbyActivity : PortActivity() {
             override fun onNameConfirmed(name: String) {
                 localName = name.take(LanConnectView.MAX_NAME)
                 getSharedPreferences(PREFS_LAN, MODE_PRIVATE).edit().putString(KEY_NAME, localName).apply()
+                music?.ui("decide")  // lan_connect.gd _sound("decide")
                 view.model.confirmName()
             }
-            override fun onRole(host: Boolean) = view.model.pick(host)
+            override fun onRole(host: Boolean) {
+                music?.ui("decide")
+                view.model.pick(host)
+            }
             override fun onSession(info: LanHostInfo) {
                 if (busy) return
+                music?.ui("decide")
                 view.model.waiting()
                 stopDiscovery()
                 joinHost(info.address, info.port, info.code)
@@ -640,6 +645,7 @@ class LanLobbyActivity : PortActivity() {
             super.onBackPressed()
             return
         }
+        music?.ui("return")  // lan_connect.gd: every way back asks for return.wav
         when (view.model.state) {
             1, 3 -> finish()
             6, 7 -> {

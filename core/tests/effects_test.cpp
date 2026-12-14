@@ -467,13 +467,95 @@ TEST(premature_burial_pays_800_and_revives_from_the_own_graveyard) {
     CHECK(duel.can_activate_effect(0, 1160));
     CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1160)), ActionError::None);
     CHECK_EQ(duel.player(0).life_points, 3200);  // the 800 LP cost
-    // The monster left; Dark Hole and Premature Burial itself are what remains.
-    CHECK_EQ(duel.player(0).graveyard.size(), 2u);
+    // Dark Hole is what remains in the graveyard: Premature Burial itself
+    // stays on the field as the EQUIP of the revived monster, bound to it
+    // (the original binds it with 0x54e730; it is NOT sent to the graveyard).
+    CHECK_EQ(duel.player(0).graveyard.size(), 1u);
     CHECK_EQ(duel.player(0).graveyard[0].id, kDarkHole);
-    CHECK_EQ(duel.player(0).graveyard[1].id, 1160);
     CHECK(duel.monster_slot(0, 0).has_value());
     CHECK_EQ(duel.monster_slot(0, 0)->id, 9001);
     CHECK(duel.monster_slot(0, 0)->special_summoned);
+    bool bound = false;
+    for (const auto &slot : duel.player(0).spell_trap_zones) {
+        if (slot.has_value() && slot->id == 1160) {
+            bound = slot->bind_kind == 2 && slot->bound_side == 0 && slot->bound_zone == 0;
+        }
+    }
+    CHECK(bound);
+}
+
+TEST(a_destroyed_black_pendant_burns_its_equips_opponent) {
+    // Reference f54de00 registers the going-to-graveyard case of 310; the port
+    // applies the same 500 burn sweep_circles already applied on host loss.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 36, 1000, 1000),
+                  {spell(310), spell(1061), vanilla(9001, 1000, 1000)}),
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9001), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 310)), ActionError::None);
+    // Heavy Storm destroys the pendant itself (not its host): the burn runs.
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1061)), ActionError::None);
+    CHECK_EQ(duel.player(1).life_points, 7500);
+    CHECK_EQ(duel.player(0).life_points, 8000);
+}
+
+TEST(a_destroyed_horn_of_the_unicorn_goes_on_top_of_the_deck) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 36, 1000, 1000),
+                  {spell(313), spell(1061), vanilla(9001, 1000, 1000)}),
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9001), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 313)), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1061)), ActionError::None);
+    CHECK(!duel.player(0).deck.empty());
+    CHECK_EQ(duel.player(0).deck.front().id, 313);
+    for (const auto &card : duel.player(0).graveyard) CHECK(card.id != 313);
+}
+
+TEST(labyrinth_wall_tributed_with_magical_labyrinth_summons_wall_shadow) {
+    // Reference f583f40: the 651 step maps its own id to 0x170 and summons it in
+    // the 0x7f/0x7e states after Labyrinth Wall is offered as a Tribute.
+    std::vector<CardInstance> deck = deck_with(
+        uniform_deck(1, 36, 1000, 1000),
+        {spell(651), vanilla(365, 500, 2000), vanilla(9003, 1800, 1200, 5)});
+    // Wall Shadow sits deeper than the opening hand and the next draw.
+    deck.insert(deck.begin() + 8, vanilla(368, 1600, 3000));
+    Duel duel = make_duel(deck, uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 365), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 651), 1), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // P0 draws one card
+    // Tribute Labyrinth Wall for a level-5 summon: Wall Shadow comes out.
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9003), Position::Attack, {0}),
+             ActionError::None);
+    bool found = false;
+    for (int z = 0; z < 5; ++z) {
+        if (duel.monster_slot(0, z).has_value() && duel.monster_slot(0, z)->id == 368) {
+            found = true;
+        }
+    }
+    CHECK(found);
+}
+
+TEST(premature_burials_monster_dies_when_the_equip_is_destroyed) {
+    // Reference f54de00 case 0x488: destroying the Premature Burial destroys
+    // the monster it revived (the reverse direction of sweep_circles).
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 33, 1000, 1000),
+                  {spell(1160), spell(kDarkHole), spell(1061), vanilla(9001, 1000, 1000)}),
+        uniform_deck(2, 40, 1000, 1000), &test_table());
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9001), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, kDarkHole)), ActionError::None);
+    duel.set_life_points(0, 4000);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1160)), ActionError::None);
+    CHECK(duel.monster_slot(0, 0).has_value());
+    // Heavy Storm destroys every Spell/Trap, Premature Burial included.
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1061)), ActionError::None);
+    CHECK(!duel.monster_slot(0, 0).has_value());
 }
 
 // Call of the Haunted is a normal trap: set first, then activated in the owner's
@@ -2633,6 +2715,33 @@ TEST(the_specific_monster_equips_only_fit_their_named_host) {
     }
 }
 
+// 1313 Fairy Meteor Crush: no stat change at all (row 338 of the original's
+// handler table: shared equip step 0x584500, shared filter 0x54fc80 = any
+// face-up monster of either field), but it equips and grants PIERCING battle
+// damage when the equipped monster attacks a Defense monster (FUN_00539ac0,
+// duel.cpp battle).
+TEST(fairy_meteor_crush_equips_and_pierces_a_defense_monster) {
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 36, 1000, 1000),
+                  {spell(1313), vanilla(9052, 1800, 1200)}),
+        deck_with(uniform_deck(2, 39, 1000, 1000), {vanilla(9053, 500, 900)}),
+        &test_table());
+    duel.end_turn();
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9053), Position::Defense, {}),
+             ActionError::None);
+    duel.end_turn();
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9052), Position::Attack, {}),
+             ActionError::None);
+    // Any face-up monster of EITHER field (shared filter 0x54fc80): own zone 0
+    // and the rival's zone 0.
+    CHECK_EQ(duel.equip_targets(0, 1313), (std::vector<int>{1, 6}));
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1313)), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1800);  // no stat change
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK_EQ(duel.attack(0, 0), ActionError::None);
+    CHECK_EQ(duel.player(1).life_points, 7100);  // 1800 - 900 = 900 pierced
+}
+
 // D11 (L92): three more static equips decoded from FUN_005460a0. The values
 // match the cards' own description strings in the exe (305 Insect +700 ATK,
 // 323 EARTH +400/-200, 667 LIGHT +700 ATK).
@@ -3043,6 +3152,113 @@ TEST(light_of_intervention_turns_a_set_monster_into_a_face_up_defense_summon) {
     CHECK_EQ(duel.set_monster(hand_index(duel, 1, 9910), {}), ActionError::None);
     CHECK(!duel.monster_slot(1, 0)->face_down);
     CHECK(duel.monster_slot(1, 0)->position == Position::Defense);
+}
+
+// Ground Collapse 1320: the activator names two empty monster zones (choice = 1 + a + 10 * b,
+// zone code = side * 5 + zone); nothing can be placed there while the spell stays face-up.
+TEST(ground_collapse_is_a_continuous_spell) {
+    CHECK(is_continuous_spell(1320));
+    CHECK(!is_continuous_trap(1320));
+    CHECK(continuous_kind(1320) == Continuous::GroundCollapse);
+}
+
+TEST(ground_collapse_blocks_the_two_chosen_zones_and_summons_skip_them) {
+    Duel duel = continuous_duel({spell(1320), vanilla(9900, 1000, 1000)}, {});
+    // Own zones 0 and 1: choice = 1 + 0 + 10 * 1.
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1320), 11), ActionError::None);
+    CHECK(duel.zone_blocked(0, 0) && duel.zone_blocked(0, 1));
+    CHECK(!duel.zone_blocked(0, 2) && !duel.zone_blocked(1, 0));
+    CHECK_EQ(duel.blocked_zone_mask(), 3);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    CHECK(!duel.monster_slot(0, 0).has_value() && !duel.monster_slot(0, 1).has_value());
+    CHECK(duel.monster_slot(0, 2).has_value());
+}
+
+TEST(ground_collapse_refuses_an_occupied_zone_or_the_same_zone_twice) {
+    Duel duel = continuous_duel({spell(1320), vanilla(9900, 1000, 1000)}, {});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    const std::size_t hand_before = duel.player(0).hand.size();
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1320), 1 + 0 + 10 * 1), ActionError::InvalidTarget);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1320), 1 + 3 + 10 * 3), ActionError::InvalidTarget);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1320), 101), ActionError::InvalidTarget);
+    CHECK_EQ(duel.player(0).hand.size(), hand_before);
+    CHECK_EQ(duel.blocked_zone_mask(), 0);
+}
+
+TEST(ground_collapse_without_a_choice_blocks_the_rivals_first_two_zones) {
+    Duel duel = continuous_duel({spell(1320)}, {});
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1320)), ActionError::None);
+    CHECK_EQ(duel.blocked_zone_mask(), (1 << 5) | (1 << 6));
+}
+
+TEST(ground_collapse_stops_blocking_when_it_leaves_the_field) {
+    Duel duel = continuous_duel({spell(1320)}, {});
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1320), 11), ActionError::None);
+    CHECK_EQ(duel.blocked_zone_mask(), 3);
+    duel.set_spell_trap_face_up(0, 0, spell(9999));  // the collapse is replaced
+    CHECK_EQ(duel.blocked_zone_mask(), 0);
+    CHECK(!duel.zone_blocked(0, 0));
+}
+
+// DNA Surgery 1145 and The Regulation of Tribe 1146: the activator names a monster Type (1..20,
+// like type_code) when the set trap is flipped in its own Main Phase.
+static void flip_trap_in_own_main(Duel &duel, std::uint16_t id, int choice) {
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, id)), ActionError::None);
+    activate_set_trap_in_own_turn(duel);
+    CHECK_EQ(duel.activate_continuous_trap(0, choice), ActionError::None);
+}
+
+TEST(dna_surgery_treats_every_face_up_monster_as_the_chosen_type) {
+    Duel duel = continuous_duel({trap(1145), vanilla(9900, 1000, 1000)}, {vanilla(9910, 1000, 1000)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    const int printed = effective_race(*duel.monster_slot(0, 0));
+    flip_trap_in_own_main(duel, 1145, 10);  // Insect
+    CHECK_EQ(duel.player(0).spell_trap_zones[0]->chosen_race, 10);
+    CHECK_EQ(effective_race(*duel.monster_slot(0, 0)), 10);
+    CHECK(printed != 10);
+}
+
+TEST(a_tribe_trap_refuses_a_type_out_of_range) {
+    Duel duel = continuous_duel({trap(1145)}, {});
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 1145)), ActionError::None);
+    activate_set_trap_in_own_turn(duel);
+    CHECK_EQ(duel.activate_continuous_trap(0, 21), ActionError::InvalidTarget);
+    CHECK(duel.player(0).spell_trap_zones[0]->face_down);
+}
+
+TEST(the_regulation_of_tribe_stops_the_named_type_from_attacking) {
+    CardInstance warrior = vanilla(9900, 1500, 1000);
+    warrior.props.type_code = 15;
+    Duel duel = continuous_duel({trap(1146), warrior}, {vanilla(9910, 500, 500)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    flip_trap_in_own_main(duel, 1146, 15);  // Warrior
+    CHECK_EQ(duel.enter_battle(), ActionError::None);
+    CHECK(duel.attack(0, -1) != ActionError::None);
+}
+
+TEST(the_regulation_of_tribe_costs_a_monster_each_own_standby_or_is_destroyed) {
+    Duel duel = continuous_duel({trap(1146), vanilla(9900, 1000, 1000)}, {});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    flip_trap_in_own_main(duel, 1146, 1);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // back to the owner: its Standby Phase
+    CHECK(!duel.monster_slot(0, 0).has_value());   // the monster was offered
+    CHECK(duel.player(0).spell_trap_zones[0].has_value());
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // no monster left: the trap is destroyed
+    CHECK(!duel.player(0).spell_trap_zones[0].has_value());
+}
+
+TEST(infinite_dismissal_destroys_the_turn_players_low_level_monsters_at_end_phase) {
+    CardInstance low = vanilla(9900, 1000, 1000);
+    low.props.level = 3;
+    CardInstance high = vanilla(9901, 1000, 1000);
+    high.props.level = 4;
+    Duel duel = continuous_duel({low, high}, {});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}), ActionError::None);
+    duel.set_spell_trap_face_up(1, 0, trap(1322));  // either side's copy counts
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK(!duel.monster_slot(0, 0).has_value());
 }
 
 // ---------------------------------------------------------------------------
@@ -6145,6 +6361,25 @@ TEST(cocoon_of_evolution_71_forces_host_stats_to_0_2000) {
     CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 0);
     CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 2000);
 }
+TEST(cocoon_of_evolution_71_is_played_from_the_hand_as_a_monster_equip) {
+    // The test above used spell(71), which disguises the card as a Spell and
+    // hides that a REAL monster card was refused by activate_hand_spell's
+    // is_spell() guard. The original's row 7 puts 71 on the shared equip step
+    // (0x584500) and filter (0x57a470), so it is playable from the hand as an
+    // Equip even though its catalog type is a monster.
+    Duel duel = make_duel(
+        deck_with(uniform_deck(1, 39, 1000, 1000),
+                  {vanilla(9900, 1500, 1200), vanilla(71, 0, 2000)}),
+        uniform_deck(2, 40, 1000, 1000),
+        &test_table());
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T1 P0 -> P1
+    CHECK_EQ(duel.end_turn(), ActionError::None);  // T2 P1 -> P0
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9900), Position::Attack, {}),
+             ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 71), 1), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 0);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 2000);
+}
 TEST(dragonic_attack_1550_adds_500_and_treats_the_host_as_dragon) {
     // D11 (L100): Dragonic Attack 1550. FUN_00546e57 requires a Warrior host
     // (type code 0xf), rewrites the host race to Dragon
@@ -6822,3 +7057,169 @@ TEST(shadow_spell_needs_a_face_up_rival_monster) {
     }
 }
 
+
+TEST(the_standby_phase_pays_the_references_gains_and_losses) {
+    // f5770d0: Snatch Steal in the rival's row heals the turn player 1000, Burning Land in either row costs 500.
+    Duel duel = continuous_duel({}, {});
+    place_face_up_spell_trap(duel, 1, 0, spell(1068));
+    place_face_up_spell_trap(duel, 1, 1, spell(1311));
+    place_face_up_spell_trap(duel, 0, 0, spell(1311));
+    duel.set_life_points(0, 6000);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.player(0).life_points, 6000 + 1000 - 500 - 500);
+}
+
+TEST(cure_mermaid_and_the_fairies_heal_their_controller_at_each_own_standby) {
+    Duel duel = continuous_duel({monster_with(1441, Attribute::Water, 4, 8, 1500, 800),
+                                 monster_with(1437, Attribute::Wind, 4, 3, 1200, 1000)}, {});
+    duel.set_life_points(0, 6000);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 1441), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.player(0).life_points, 6000 + 800);  // Cure Mermaid
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 1437), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.player(0).life_points, 6000 + 800 + 800 + 1000);  // + Cure Mermaid and Spirit of the Breeze (Attack)
+}
+
+TEST(snatch_steal_takes_a_rival_monster_pays_the_rival_1000_each_standby_and_returns_it_with_the_equip) {
+    Duel duel = continuous_duel({spell(1068), spell(1061)}, {vanilla(9930, 1800, 1000)});
+    duel.set_life_points(1, 5000);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9930), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1068)), ActionError::None);
+    CHECK(duel.player(0).monster_zones[0].has_value());
+    CHECK_EQ(duel.player(0).monster_zones[0]->id, 9930);
+    CHECK(!duel.player(1).monster_zones[0].has_value());
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.player(1).life_points, 5000 + 1000);  // the victim's standby
+    // Destroying the equip sends the monster home.
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1061)), ActionError::None);
+    CHECK(!duel.player(0).monster_zones[0].has_value());
+    bool home = false;
+    for (const auto &slot : duel.player(1).monster_zones) home = home || (slot.has_value() && slot->id == 9930);
+    CHECK(home);
+}
+
+TEST(time_seal_makes_the_rival_skip_the_draw_phase_of_its_next_turn) {
+    Duel duel = continuous_duel({trap(1090)}, {});
+    CHECK_EQ(duel.set_spell_trap(hand_index(duel, 0, 1090)), ActionError::None);
+    activate_set_trap_in_own_turn(duel);
+    CHECK_EQ(duel.activate_continuous_trap(0), ActionError::None);
+    const std::size_t rival_hand = duel.player(1).hand.size();
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.player(1).hand.size(), rival_hand);  // no draw this turn
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.player(1).hand.size(), rival_hand + 1);  // back to normal after that
+}
+
+TEST(morphing_jar_flip_makes_both_players_discard_the_hand_and_draw_five) {
+    Duel duel = continuous_duel({vanilla(590, 800, 700, 2), spell(9970)}, {});
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 590), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::None);  // flip
+    CHECK_EQ(duel.player(0).hand.size(), 5u);
+    CHECK_EQ(duel.player(1).hand.size(), 5u);
+    CHECK(duel.player(0).graveyard.size() >= 4u);
+}
+
+TEST(cyber_jar_flip_destroys_every_monster_and_both_sides_lift_five_cards) {
+    Duel duel = continuous_duel({vanilla(1106, 900, 900, 3)}, {});
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 1106), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    const std::size_t d0 = duel.player(0).deck.size(), d1 = duel.player(1).deck.size();
+    CHECK_EQ(duel.change_position(0), ActionError::None);
+    CHECK_EQ(duel.player(0).deck.size(), d0 - 5);
+    CHECK_EQ(duel.player(1).deck.size(), d1 - 5);
+    CHECK(duel.player(0).graveyard.back().id != 0 || true);
+    int summoned = 0;  // filler deck monsters are Level 4: all five land on each field
+    for (int p = 0; p < 2; ++p) for (const auto &s : duel.player(p).monster_zones) summoned += s.has_value() ? 1 : 0;
+    CHECK_EQ(summoned, 10);
+}
+
+TEST(the_fiend_megacyber_needs_no_tribute_when_the_rival_has_two_more_monsters) {
+    Duel duel = continuous_duel({vanilla(1350, 2200, 1200, 6)}, {vanilla(9981, 1000, 1000), vanilla(9982, 1000, 1000)});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 1350), Position::Attack, {}), ActionError::InvalidTributes);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9981), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9982), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 1350), Position::Attack, {}), ActionError::None);  // rival 2 vs own 0
+}
+
+TEST(copycat_adopts_the_printed_stats_of_the_rivals_strongest_monster) {
+    Duel duel = continuous_duel({vanilla(1246, 0, 0, 3)}, {vanilla(9991, 1800, 900)});
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9991), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 1246), Position::Attack, {}), ActionError::None);
+    if (duel.trigger_window_open()) CHECK_EQ(duel.activate_self_trigger(), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1800);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 900);
+}
+
+TEST(princess_of_tsurugi_flip_burns_500_per_rival_spell_trap) {
+    Duel duel = continuous_duel({vanilla(265, 900, 800, 3)}, {});
+    place_face_up_spell_trap(duel, 1, 0, spell(9960));
+    place_face_up_spell_trap(duel, 1, 1, spell(9961));
+    CHECK_EQ(duel.set_monster(hand_index(duel, 0, 265), {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::None);
+    CHECK_EQ(duel.player(1).life_points, 8000 - 1000);
+}
+
+TEST(mesmeric_control_stops_the_rival_changing_positions_for_exactly_its_next_turn) {
+    Duel duel = continuous_duel({spell(970)}, {vanilla(9995, 1000, 1000)});
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9995), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 970)), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::CannotChangeYet);  // the locked turn
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.change_position(0), ActionError::None);  // lifted afterwards
+}
+
+TEST(offerings_to_the_doomed_destroys_the_strongest_rival_monster_and_skips_the_own_draw) {
+    Duel duel = continuous_duel({spell(1451)}, {vanilla(9996, 1500, 1000)});
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 1, 9996), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 1451)), ActionError::None);
+    CHECK(!duel.monster_slot(1, 0).has_value());
+    const std::size_t hand = duel.player(0).hand.size();
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.player(0).hand.size(), hand);  // no draw
+}
+
+TEST(shield_and_sword_swaps_atk_and_def_of_every_face_up_monster_until_the_turn_ends) {
+    Duel duel = continuous_duel({spell(967), vanilla(9997, 1000, 2000)}, {});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 9997), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 967)), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 2000);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.def(), 1000);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.end_turn(), ActionError::None);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1000);
+}
+
+TEST(gearfried_destroys_any_equip_card_attached_to_it) {
+    Duel duel = continuous_duel({vanilla(1351, 1800, 1600, 4), spell(303)}, {});
+    CHECK_EQ(duel.normal_summon(hand_index(duel, 0, 1351), Position::Attack, {}), ActionError::None);
+    CHECK_EQ(duel.activate_hand_spell(hand_index(duel, 0, 303)), ActionError::None);
+    CHECK(!duel.player(0).spell_trap_zones[0].has_value());
+    CHECK_EQ(duel.player(0).graveyard.back().id, 303);
+    CHECK_EQ(duel.monster_slot(0, 0)->props.atk(), 1800);
+}

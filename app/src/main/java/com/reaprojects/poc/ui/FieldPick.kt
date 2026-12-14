@@ -41,6 +41,19 @@ object FieldPick {
         return out
     }
 
+    /** Empty monster zones Ground Collapse does not block, on both sides. */
+    fun openMonsterZones(state: DuelState, skip: Set<DuelFrame.ZoneRef> = emptySet()): List<DuelFrame.ZoneRef> {
+        val out = mutableListOf<DuelFrame.ZoneRef>()
+        for (player in 0..1) {
+            val blocked = state.blocked.getOrNull(player) ?: 0
+            state.mon.getOrNull(player).orEmpty().forEachIndexed { zone, monster ->
+                val ref = DuelFrame.ZoneRef(player, zone, monsterRow = true)
+                if (monster == null && (blocked shr zone) and 1 == 0 && ref !in skip) out += ref
+            }
+        }
+        return out
+    }
+
     /** Spell / trap row cards on both sides that [accept] allows. */
     fun spellTraps(
         state: DuelState,
