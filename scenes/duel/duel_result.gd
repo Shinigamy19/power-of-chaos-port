@@ -78,8 +78,9 @@ func setup(game_id: String, winner: int, duel_flags: int = 0, surrendered := fal
 
 ## 0x433e50: estadisticas comunes y racha (DAT_00a11218, DAT_00a11215/16).
 func _record(duel_flags := 0) -> void:
-	# Joey 446df0 sale en LAN (44b980): solo la CPU afecta la racha y el nivel.
-	if game == "joey" and Game.duel_mode == 3:
+	# Joey 446df0 sale en LAN (44b980): solo la CPU afecta la racha y el nivel. Igual en
+	# Yugi y Kaiba cuando el duelo es por red: el rival es una persona, no el original.
+	if Game.duel_mode == 3:
 		return
 	# 446df0 con a54e5c & 0x40 (Joey) y 433e50 con DAT_a114b4 bit8 (Yugi/Kaiba, comando0x40):
 	# la rendicion no suma victorias/derrotas, racha ni nivel; una victoria previa deja la racha a 0.
@@ -308,9 +309,9 @@ func _after_replay() -> void:
 
 
 ## Joey 447000 estado 6: sin oferta de cartas en red (44b980, modo 3) ni tras rendirse
-## (a54e5c & 0x40), aunque gane el jugador.
+## (a54e5c & 0x40), aunque gane el jugador. En cualquier juego, la red no ofrece cartas.
 func _offers_cards() -> bool:
-	return _outcome == 1 and not (game == "joey" and (Game.duel_mode == 3 or _surrendered))
+	return _outcome == 1 and not ((game == "joey" and _surrendered) or Game.duel_mode == 3)
 
 
 func replay_result_phase() -> String:

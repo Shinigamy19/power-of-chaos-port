@@ -56,6 +56,8 @@ var _panel := Sprite2D.new()
 var _panel_other := Sprite2D.new()   # Yugi, estado 4: el panel que se va
 var _glow := Sprite2D.new()
 var _menus := {}            # "main"/"duel" -> {base, glow_frames, glow_pos, items}
+## Placa LAN propia de Yugi/Kaiba: sus menus originales no tienen la opcion que Joey si trae.
+var _lan_button: Button
 var _menu := ""
 var _selected := 0
 var _glow_time := 0.0
@@ -128,6 +130,8 @@ func _ready() -> void:
 		var level_display := preload("res://scenes/title/joey_level_display.gd").new()
 		level_display.setup(self, _layout)
 		_menu_root.add_child(level_display)
+	else:
+		_build_lan_button()
 	if _retail:
 		var puz := _layout.index_of("title_puz_?.bmp")
 		_puzzle = Sprite2D.new()
@@ -236,6 +240,45 @@ func _open_menu(menu: String) -> void:
 	_update_glow()
 
 
+## Los menus originales de Yugi y Kaiba no traen la opcion LAN que si tiene Joey:
+## se agrega como placa propia debajo del menu de duelo.
+func _build_lan_button() -> void:
+	_lan_button = Button.new()
+	_lan_button.text = Assets.pick("Duelo LAN", "LAN duel", "LAN 対戦")
+	_lan_button.custom_minimum_size = Vector2(150, 36)
+	_lan_button.add_theme_font_size_override("font_size", 17)
+	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color(0.03, 0.02, 0.02, 0.9) if state == "normal" else Color(0.11, 0.075, 0.12, 0.96)
+		style.border_color = Color(0.83, 0.69, 0.22, 0.55) if state == "normal" else Color(0.83, 0.69, 0.22)
+		style.set_border_width_all(1)
+		style.set_corner_radius_all(6)
+		style.content_margin_left = 10
+		style.content_margin_right = 10
+		_lan_button.add_theme_stylebox_override(state, style)
+	_lan_button.add_theme_color_override("font_color", Color("#ffe9a8"))
+	_lan_button.add_theme_color_override("font_hover_color", Color.WHITE)
+	_lan_button.add_theme_color_override("font_pressed_color", Color.WHITE)
+	_lan_button.pressed.connect(_open_lan)
+	_lan_button.visible = false
+	_menu_root.add_child(_lan_button)
+
+
+func _update_lan_button() -> void:
+	if _lan_button == null:
+		return
+	var duel_menu: Dictionary = _menus["duel"]
+	var panel_size: Vector2 = duel_menu["frames"][0].get_size()
+	_lan_button.position = Vector2(duel_menu["base_pos"]) \
+			+ Vector2((panel_size.x - _lan_button.size.x) / 2.0, panel_size.y + 8.0)
+	_lan_button.visible = _phase == "menu" and _menu == "duel" and _menu_root.visible
+
+
+func _open_lan() -> void:
+	Audio.play_sfx("%s/voice/internal/decide.wav" % game)
+	Game.open_lan(game)
+
+
 func _row_height(m: Dictionary) -> float:
 	return m["frames"][0].get_height() / float(m["items"].size())
 
@@ -274,6 +317,7 @@ func _update_glow() -> void:
 
 func _process(delta: float) -> void:
 	_blend.restore()
+	_update_lan_button()
 	_tick_clock = minf(_tick_clock + NativeClock.ticks(delta), 4.0)
 	while _tick_clock >= 1.0:
 		_tick_clock -= 1.0

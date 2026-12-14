@@ -25,8 +25,8 @@ func _ready() -> void:
 		Game.current_game = "joey"
 		Game.goto(load("res://scenes/duel/joey_native_duel.tscn").instantiate())
 	elif ending == "lan":
-		# Herramienta de desarrollo: --scene=lan abre la pantalla de conexion de Joey (D17).
-		Game.open_lan("joey")
+		# Herramienta de desarrollo: --scene=lan abre la pantalla de conexion LAN del juego.
+		Game.open_lan(start if start in Game.GAMES else "joey")
 	elif Paths.cmdline_value("scenario") != "":
 		# Herramienta de desarrollo: --scenario=<nombre o ruta> abre el duelo preparado.
 		Game.open_normal_duel(start if start in Game.GAMES else "yugi")
