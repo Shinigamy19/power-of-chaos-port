@@ -386,7 +386,7 @@ func _update_music_mute() -> void:
 
 # --- acciones ------------------------------------------------------------------------------
 
-## Idiomas que ofrece la placa (Android solo soporta s/e: la subclase la limita).
+## Idiomas que ofrece la placa (los de la interfaz; Android y escritorio los mismos).
 func _language_keys() -> Array:
 	return Assets.LANGUAGES.keys()
 
@@ -413,6 +413,9 @@ func _language_updated() -> void:
 	_refresh_tooltips()
 	_continue_duel.refresh()
 	_apply()
+	# Los textos nuevos cambian el tamano minimo de los grupos de botones: sin
+	# recolocar, la fila de herramientas desborda su posicion vieja.
+	_layout()
 	queue_redraw()
 
 

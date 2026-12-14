@@ -105,6 +105,22 @@ func _run() -> void:
 		_check("la placa de idioma cambia el idioma", assets.lang != old_lang, old_lang + " -> " + assets.lang)
 		assets.set_language(old_lang)
 		assets.remember_language(old_lang)  # el test no deja cambiada tu preferencia
+	# Con cada idioma los grupos se recolocan: nada sale de pantalla ni se pisa.
+	var viewport_size: Vector2 = launcher.get_viewport_rect().size
+	for lang in assets.LANGUAGES.keys():
+		assets.set_language(lang)
+		launcher._language_updated()
+		var tools_rect := Rect2(launcher._tools.position, launcher._tools.get_combined_minimum_size())
+		var corner_rect := Rect2(launcher._corner.position, launcher._corner.get_combined_minimum_size())
+		var exit_rect := Rect2(launcher._exit_button.position, launcher._exit_button.size)
+		_check("idioma %s: herramientas dentro de pantalla" % lang,
+				tools_rect.position.x >= 0.0 and tools_rect.end.x <= viewport_size.x, str(tools_rect))
+		_check("idioma %s: esquina dentro de pantalla" % lang,
+				corner_rect.position.x >= 0.0 and corner_rect.end.x <= viewport_size.x and corner_rect.end.y <= viewport_size.y, str(corner_rect))
+		_check("idioma %s: salir no se pisa con la esquina" % lang, not corner_rect.intersects(exit_rect), str(exit_rect))
+	assets.set_language(old_lang)
+	assets.remember_language(old_lang)
+	launcher._language_updated()
 
 	# --- ajustes: la placa de ajustes abre el panel existente ---
 	if _check_prop("launcher expone _controls", launcher, "_controls") and _has_prop(launcher, "_tool_settings"):
@@ -408,7 +424,8 @@ func _run() -> void:
 	for i in 3:
 		await process_frame
 	_check("Android: hereda las placas", android_launcher._plates.size() == 3)
-	_check("Android: solo ofrece s/e", android_launcher._language_keys() == ["s", "e"])
+	_check("Android: ofrece todos los idiomas de la interfaz",
+			android_launcher._language_keys() == assets.LANGUAGES.keys())
 	var dir := OS.get_environment("TEMP").path_join("poc-android-test-inventory")
 	DirAccess.make_dir_recursive_absolute(dir)
 	var file := FileAccess.open(dir.path_join("inventory.json"), FileAccess.WRITE)
