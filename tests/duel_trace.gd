@@ -59,6 +59,9 @@ func _run() -> void:
 	duel.auto_answer = 0
 	var decks: Array[Dictionary] = [deck.duplicate(true), deck.duplicate(true)]
 	duel.start_normal(decks, 0, int(_opt("seed")))
+	# La escena lee `m`, pero en Joey el estado real vive en el motor nativo del adaptador.
+	var mem: DuelMem = duel.engine.m if duel is JoeyPresentationAdapter else duel.m
+	var shared: bool = not (duel is JoeyPresentationAdapter)
 	var lines := PackedStringArray()
 	var every := maxi(1, int(_opt("every")))
 	var limit := int(_opt("frames"))
@@ -68,9 +71,9 @@ func _run() -> void:
 		duel.set_frame_input(pressed, 0, {}, 5 if pressed != 0 else -1)
 		duel.frame()
 		if frame % every == 0:
-			lines.append("%d %d %s" % [frame, duel.executed, str(hash(duel.m.bytes))])
-		if (duel.m.u16(0xa133f2) & 0x60) >> 5 != 0:
-			lines.append("resultado %d ejecutados %d" % [(duel.m.u16(0xa133f2) & 0x60) >> 5, duel.executed])
+			lines.append("%d %d %s" % [frame, duel.executed, str(hash(mem.bytes))])
+		if shared and (mem.u16(0xa133f2) & 0x60) >> 5 != 0:
+			lines.append("resultado %d ejecutados %d" % [(mem.u16(0xa133f2) & 0x60) >> 5, duel.executed])
 			break
 	var out := _opt("out")
 	if out == "":
