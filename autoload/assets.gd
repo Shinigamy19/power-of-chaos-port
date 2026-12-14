@@ -8,7 +8,7 @@ extends Node
 const LANG_FALLBACK := "e"
 const LANGUAGES := {"s": "Español", "e": "English", "g": "Deutsch", "f": "Français", "i": "Italiano", "j": "日本語", "p": "Português"}
 # No hay recursos en portugues en los originales: el texto del juego sigue en ingles.
-const TEXT_LANGUAGES := {"s": "spa", "e": "eng", "g": "ger", "f": "fra", "i": "ita", "j": "jpn", "p": "eng"}
+const TEXT_LANGUAGES := {"s": "spa", "e": "eng", "g": "ger", "f": "fra", "i": "ita", "j": "jpn", "p": "por"}
 # Rotulos propios del selector; traducciones del port, no recursos del original.
 const PORT_LABELS := {
 	"s": ["ELIGE JUEGO", "CONFIGURACIÓN", "Música", "Silenciar", "Idioma"],
