@@ -49,6 +49,8 @@ func _ready() -> void:
 	tools.add_child(_language)
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# A pantalla completa no debe capturar el toque de los botones de arriba (idioma).
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(center)
 	var box := VBoxContainer.new()
 	box.custom_minimum_size = Vector2(560, 0)

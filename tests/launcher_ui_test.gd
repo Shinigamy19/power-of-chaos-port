@@ -404,6 +404,24 @@ func _run() -> void:
 	var pack_lang: String = pack_screen._lang
 	_press(pack_screen._language)
 	_check("el instalador cambia de idioma", pack_screen._lang != pack_lang, pack_lang + " -> " + pack_screen._lang)
+	# El toque real debe llegar al boton: el contenedor centrado a pantalla completa no lo tapa.
+	var pack_size: Vector2i = root.size
+	root.size = Vector2i(1920, 1080)
+	await process_frame
+	var pack_point: Vector2 = pack_screen._language.get_global_rect().get_center()
+	var pack_lang_before: String = pack_screen._lang
+	for pressed in [true, false]:
+		var click := InputEventMouseButton.new()
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.pressed = pressed
+		click.position = pack_point
+		click.global_position = pack_point
+		root.push_input(click, true)
+		await process_frame
+	_check("el toque real cambia el idioma del instalador",
+			pack_screen._lang != pack_lang_before, pack_lang_before + " -> " + pack_screen._lang)
+	root.size = pack_size
+	await process_frame
 	_check("instalador con placas propias", pack_screen._choose.has_theme_stylebox_override("normal"))
 	assets.set_language(pack_previous_lang)
 	assets.remember_language(pack_previous_lang)
