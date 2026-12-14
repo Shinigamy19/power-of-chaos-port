@@ -1,0 +1,70 @@
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
+config_version=5
+
+[application]
+
+config/name="Power of Chaos"
+config/description="Port en Godot de Power of Chaos (Yugi, Kaiba y Joey). Requiere los recursos de las copias del usuario."
+config/version="0.1.0"
+run/main_scene="res://scenes/boot/boot.tscn"
+config/use_custom_user_dir=true
+config/custom_user_dir_name="PoCGodot"
+config/features=PackedStringArray("4.7", "GL Compatibility")
+boot_splash/bg_color=Color(0.03, 0.03, 0.08, 1)
+boot_splash/show_image=false
+config/icon="res://assets/icons/launcher.svg"
+config/windows_native_icon="res://assets/icons/launcher.ico"
+
+[autoload]
+
+Paths="*res://autoload/paths.gd"
+Updates="*res://autoload/updates.gd"
+Assets="*res://autoload/assets.gd"
+Audio="*res://autoload/audio.gd"
+CardDB="*res://autoload/card_db.gd"
+SaveData="*res://autoload/save_data.gd"
+LauncherSettings="*res://autoload/launcher_settings.gd"
+CloudSync="*res://autoload/cloud_sync.gd"
+CardTranslations="*res://autoload/card_translations.gd"
+Game="*res://autoload/game.gd"
+PlatformInput="*res://autoload/platform_input.gd"
+Debug="*res://autoload/debug.gd"
+Lan="*res://autoload/lan.gd"
+
+[cloud_sync]
+
+client_id="576199955073-1um5de1sbn7uhra0f7llb931pumb96ip.apps.googleusercontent.com"
+client_secret=""
+desktop_client_id="576199955073-dptg6rrngjtouou8vakt75o3a21rmvdr.apps.googleusercontent.com"
+desktop_client_secret=""
+
+[debug]
+
+file_logging/enable_file_logging.pc=false
+
+[display]
+
+window/size/viewport_width=800
+window/size/viewport_height=600
+window/size/mode=2
+window/size/window_width_override=1200
+window/size/window_height_override=900
+window/stretch/mode="canvas_items"
+
+[input_devices]
+
+pointing/emulate_mouse_from_touch=false
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
+environment/defaults/default_clear_color=Color(0, 0, 0, 1)

@@ -1,0 +1,730 @@
+extends Node2D
+## Selector de juego: lo unico que no existe en el original. Une los tres juegos en uno
+## mostrando el arte y el logo de cada uno; el resto del juego es el original.
+##
+## La interfaz sigue a power-of-chaos-godot (mismo diseno que GameSelectActivity de
+## Android): arte del juego elegido + logo, columna centrada con sombra, placas de juego
+## y ENTRAR, herramientas arriba a la derecha y esquina abajo a la izquierda.
+
+## Composicion pensada en 800x600; se centra en la pantalla visible, que en el selector se
+## estira al formato del monitor (aspecto EXPAND). El resto del juego sigue en 4:3 (KEEP).
+const DESIGN := Vector2(800, 600)
+const SLOT := Vector2(225, 150)          # caja en la que se encaja el logo de arriba
+const DIM := Color(0.4, 0.4, 0.45)
+const GOLD := Color(1.0, 0.82, 0.3)
+const GOLD_LIGHT := Color(1.0, 0.95, 0.7)
+const OUTLINE := Color(0.35, 0.08, 0.02)
+
+## Tema por juego, igual que GameTheme.of de Android y power-of-chaos-godot.
+const THEMES := [
+	{"accent": Color("#ffe27a"), "edge": Color("#d4af37"), "top": Color("#603812")},  # yugi
+	{"accent": Color("#9af2ff"), "edge": Color("#3fb8d8"), "top": Color("#124060")},  # kaiba
+	{"accent": Color("#ffc060"), "edge": Color("#e0662a"), "top": Color("#672416")},  # joey
+]
+const TEXT_ON_LIT := Color("#1a1004")
+const GREY := Color("#77705e")
+const COLUMN_WIDTH := 400.0
+const COLUMN_TOP := 349.0               # en DESIGN: centra la columna en el recuadro medido del arte
+## Proporcion que ocupa el logo pintado de Yugi/Joey en el arte (0.6 de ancho, 0.49 de
+## alto, medido de sus texturas 478x296 y 560x310 sobre 800x600): el logo superpuesto de
+## Kaiba se escala igual, estirando como el fondo, para no verse chico al lado.
+const LOGO_SPAN := Vector2(0.6, 0.49)
+const PLATE_HEIGHT := 42.0
+const LANG_CODES := {"s": "ES", "e": "EN", "g": "DE", "f": "FR", "i": "IT", "j": "JA"}
+## Etiquetas de las placas por idioma (los titulos de los juegos son nombres propios).
+const ENTER_TEXT := {"s": "ENTRAR", "e": "ENTER", "g": "EINTRETEN", "f": "ENTRER", "i": "ENTRA", "j": "入る"}
+const CHOOSE_TEXT := {"s": "ELEGÍ UN JUEGO", "e": "CHOOSE A GAME", "g": "WÄHLE EIN SPIEL", "f": "CHOISIS UN JEU", "i": "SCEGLI UN GIOCO", "j": "ゲームを選ぶ"}
+
+## Musica original del juego elegido, la misma de su pantalla de titulo (referencia:
+## Android AudioDirector.onTitle: menu.wav / m_title.wav / m_menu.wav). El tema propio
+## del reference ya no se usa.
+const MUSIC := {
+	"yugi": "yugi/voice/stream/menu.wav",
+	"kaiba": "kaiba/voice/stream/m_title.wav",
+	"joey": "joey/voice/stream/m_menu.wav",
+}
+const MUSIC_DB := 0.0
+const SILENT_DB := -60.0
+const LOOP_FADE := 2.5                    # segundos de fundido al empezar y al acabar la vuelta
+const EXIT_FADE := 0.4                    # fundido de salida al elegir juego
+
+var _selected_index := 0
+var _music := AudioStreamPlayer.new()
+var _controls: Node2D = preload("res://scenes/launcher/launcher_controls.gd").new()
+var _leaving := false
+var _started := false                     # ya sono la primera vuelta
+var _looped := false                      # vuelta actual es una repeticion (entra con fundido)
+var _time := 0.0
+var _font := ThemeDB.fallback_font
+var _screen := DESIGN                    # pantalla visible
+var _origin := Vector2.ZERO              # esquina de la composicion DESIGN centrada en ella
+var import_mode := false
+## En la pantalla de importacion los titulos sin instalar tambien se eligen
+## (para traer sus archivos); la biblioteca de Android los deja deshabilitados.
+var plates_enabled_for_missing := false
+var logo_y := 230.0
+var heading_y := 108.0
+const Tips = preload("res://scenes/launcher/tooltip_texts.gd")
+const DialogTheme = preload("res://scenes/launcher/dialog_theme.gd")
+var _continue_duel := preload("res://scenes/launcher/continue_duel.gd").new()
+
+# --- interfaz de la referencia -------------------------------------------------------------
+var _logo := Sprite2D.new()              # logo del juego elegido, arriba y centrado
+var _column := VBoxContainer.new()       # columna centrada con las placas
+var _plates: Array[Button] = []
+var _enter: Button
+var _tools := HBoxContainer.new()        # arriba a la derecha
+var _corner := HBoxContainer.new()       # abajo a la izquierda
+var _top_left := HBoxContainer.new()     # arriba a la izquierda (Info)
+var _tool_settings: Button
+var _tool_language: Button
+var _tool_sound: Button
+var _corner_sync: Button
+var _corner_info: Button
+var _corner_import: Button
+var _exit_button: Button
+var _sync_panel: AcceptDialog
+## Aviso de datos faltantes (sin contenido no se entra al juego).
+var _notice := AcceptDialog.new()
+## Controles restilizados por el port (se repinta su estilo con el juego elegido).
+var _styled: Array[Control] = []
+
+
+func _enter_tree() -> void:
+	get_tree().root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
+
+
+func _exit_tree() -> void:
+	_music.stop()
+	_music.stream = null
+
+
+func _ready() -> void:
+	add_child(_logo)
+	_build_column()
+	_build_tools()
+	_build_corner()
+	_exit_button = _plate_button("", false)
+	_exit_button.pressed.connect(_request_exit)
+	add_child(_exit_button)
+	_restore_selected()
+	_layout()
+	get_viewport().size_changed.connect(_layout)
+	_apply()
+	add_child(_controls)
+	# La referencia reemplaza los medallones por placas: el panel y los dialogos siguen.
+	_controls.chrome_visible = false
+	_controls.exit_requested.connect(_request_exit)
+	# Panel de sincronizacion estilo Android: packs en zip, progreso y Google Drive.
+	_sync_panel = preload("res://scenes/launcher/sync_panel.gd").new()
+	add_child(_sync_panel)
+	_sync_panel.drive_requested.connect(_controls.open_cloud_dialog)
+	_sync_panel.packs_imported.connect(_on_packs_imported)
+	_notice.title = "Power of Chaos"
+	DialogTheme.apply(_notice)
+	add_child(_notice)
+	Audio.stop_music()
+	_music.bus = Audio.LAUNCHER_MUSIC_BUS
+	_controls.changed.connect(_update_music_mute)
+	_update_music_mute()
+	_music.finished.connect(_start_music)
+	add_child(_music)
+	_start_music()
+	_controls.changed.connect(_language_updated)
+	_continue_duel.sync_required.connect(_controls.open_cloud_dialog)
+	add_child(_continue_duel)
+	_language_updated()
+	_layout()
+	# El pie de release ya no ocupa la pantalla, pero las actualizaciones se siguen
+	# consultando en silencio (Info enlaza al release de GitHub).
+	Updates.check_once()
+
+
+func _build_column() -> void:
+	_column.add_theme_constant_override("separation", 8)
+	add_child(_column)
+	for i in Game.GAMES.size():
+		var plate := _plate_button("", false)
+		plate.pressed.connect(_press_plate.bind(i))
+		_column.add_child(plate)
+		_plates.append(plate)
+	_enter = _plate_button("", false, false)
+	_enter.pressed.connect(func() -> void: _choose(_selected_index))
+	_column.add_child(_enter)
+
+
+func _build_tools() -> void:
+	_tools.add_theme_constant_override("separation", 8)
+	add_child(_tools)
+	_tool_settings = _plate_button("", false)
+	_tool_settings.pressed.connect(func() -> void: _controls._open_panel(true))
+	_tools.add_child(_tool_settings)
+	_tool_language = _plate_button("", false)
+	_tool_language.pressed.connect(_cycle_language)
+	_tools.add_child(_tool_language)
+	_tool_sound = _plate_button("", false)
+	_tool_sound.pressed.connect(_toggle_sound)
+	_tools.add_child(_tool_sound)
+
+
+func _build_corner() -> void:
+	_corner.add_theme_constant_override("separation", 8)
+	add_child(_corner)
+	_top_left.add_theme_constant_override("separation", 8)
+	_top_left.position = Vector2(10, 10)
+	add_child(_top_left)
+	_corner_sync = _plate_button("", false)
+	_corner_sync.pressed.connect(_open_sync)
+	_corner.add_child(_corner_sync)
+	_corner_info = _plate_button("", false)
+	_corner_info.pressed.connect(_open_info)
+	_top_left.add_child(_corner_info)
+	_corner_import = _plate_button("", false)
+	_corner_import.pressed.connect(_open_import)
+	_corner.add_child(_corner_import)
+
+
+## Sincronizar: panel de Android (packs en zip, progreso y Drive) con el idioma del port.
+func _open_sync() -> void:
+	_sync_panel.lang = "es" if Assets.lang == "s" else "en"
+	_sync_panel._refresh()  # mide con su contenido real antes de abrir
+	_sync_panel.popup_centered()
+
+
+## Un pack instalado cambia biblioteca, arte y musica.
+func _on_packs_imported() -> void:
+	_apply()
+	_restart_music()
+
+
+## La placa ISO/carpeta: en la base de escritorio abre el importador del launcher.
+func _open_import() -> void:
+	Game.goto(load("res://scenes/launcher/content_setup.gd").new())
+
+
+## Texto de la placa de importacion (Android la cambia por el dialogo de recursos).
+func _import_label() -> String:
+	return _t("Importar / Exportar", "Import / Export", "Importieren / Exportieren",
+			"Importer / Exporter", "Importa / Esporta", "インポート / エクスポート")
+
+
+# --- placas y botones (titleButton del web / theme.plate de Android) ------------------------
+
+## Tema del juego: las placas toman su acento (referencia: THEMES[max(0, _selected)]).
+func _theme(index: int) -> Dictionary:
+	return THEMES[clampi(index, 0, THEMES.size() - 1)]
+
+
+func _plate(lit: bool, enabled := true) -> StyleBoxFlat:
+	var colors := _theme(_selected_index)
+	var sb := StyleBoxFlat.new()
+	if lit:
+		sb.bg_color = colors["accent"]
+	elif enabled:
+		sb.bg_color = colors["top"]  # placa oscura (el original degrada a mas oscuro)
+	else:
+		sb.bg_color = Color(0.12, 0.1, 0.06, 0.7)
+	sb.border_color = Color.WHITE if lit else (colors["edge"] if enabled else GREY)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
+	sb.content_margin_top = 4
+	sb.content_margin_bottom = 4
+	return sb
+
+
+func _plate_button(label: String, lit: bool, enabled := true, height := 40) -> Button:
+	var b := Button.new()
+	b.text = label
+	b.custom_minimum_size = Vector2(0, height)
+	b.add_theme_font_size_override("font_size", 17)
+	b.focus_mode = Control.FOCUS_NONE
+	_restyle(b, lit, enabled)
+	b.disabled = not enabled
+	return b
+
+
+## Estilo del hover: borde en acento y fondo un poco mas claro (feedback visible).
+func _hover_plate(enabled := true) -> StyleBoxFlat:
+	var style := _plate(false, enabled)
+	if enabled:
+		style.bg_color = _theme(_selected_index)["top"].lightened(0.14)
+		style.border_color = _theme(_selected_index)["accent"]
+	return style
+
+
+## Aplica la estetica del juego elegido a una placa ya creada (se repite en _apply
+## para que TODOS los botones cambien de color con la seleccion).
+func _restyle(button: Button, lit: bool, enabled := true) -> void:
+	button.add_theme_stylebox_override("normal", _plate(lit, enabled))
+	button.add_theme_stylebox_override("hover", _plate(lit, enabled) if lit else _hover_plate(enabled))
+	button.add_theme_stylebox_override("pressed", _plate(true, enabled))
+	button.add_theme_stylebox_override("disabled", _plate(false, false))
+	button.add_theme_color_override("font_color", TEXT_ON_LIT if lit else (_theme(_selected_index)["accent"] if enabled else GREY))
+	button.add_theme_color_override("font_hover_color", TEXT_ON_LIT if lit else _theme(_selected_index)["accent"].lightened(0.2))
+	button.add_theme_color_override("font_pressed_color", TEXT_ON_LIT)
+	button.add_theme_color_override("font_disabled_color", GREY)
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+
+func _style_control(control: Control) -> void:
+	if not _styled.has(control):
+		_styled.append(control)
+	_restyle_control(control)
+
+
+## El estilo de los controles importados tambien sigue al juego elegido.
+func _restyle_control(control: Control) -> void:
+	control.add_theme_color_override("font_color", GOLD_LIGHT)
+	control.add_theme_font_size_override("font_size", 14)
+	control.add_theme_color_override("font_hover_color", Color.WHITE)
+	control.add_theme_color_override("font_disabled_color", Color(GOLD_LIGHT, 0.35))
+	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+		var style := _plate(state in ["hover", "pressed"], state not in ["disabled"])
+		if state == "hover":
+			style = _hover_plate()
+		style.draw_center = state != "focus"
+		control.add_theme_stylebox_override(state, style)
+
+
+func _t(es: String, en: String, de := "", fr := "", it := "", ja := "") -> String:
+	match Assets.lang:
+		"s": return es
+		"g": return de if de != "" else en
+		"f": return fr if fr != "" else en
+		"i": return it if it != "" else en
+		"j": return ja if ja != "" else en
+	return en
+
+
+func _folder_label() -> String:
+	return {"s": "Carpeta", "e": "Folder", "g": "Ordner", "f": "Dossier", "i": "Cartella", "j": "フォルダー"}.get(Assets.lang, "Folder")
+
+
+# --- disposicion ---------------------------------------------------------------------------
+
+## Recoloca todo al cambiar el tamano visible (ventana redimensionada o maximizada).
+func _layout() -> void:
+	_screen = get_viewport_rect().size
+	_origin = ((_screen - DESIGN) / 2.0).floor()
+	var column_width := minf(COLUMN_WIDTH, _screen.x - 32.0)
+	for plate in _plates:
+		plate.custom_minimum_size = Vector2(column_width, PLATE_HEIGHT)
+	_enter.custom_minimum_size = Vector2(column_width, PLATE_HEIGHT)
+	_column.position = Vector2((_screen.x - column_width) / 2.0, _origin.y + COLUMN_TOP)
+	_column.size = Vector2(column_width, 0)
+	# Logo arriba, centrado: su escala depende de la pantalla y de la textura.
+	_logo.position = Vector2(_screen.x / 2.0, _origin.y + logo_y)
+	_fit_logo()
+	# Herramientas arriba a la derecha y esquina abajo a la izquierda.
+	_tools.position = Vector2(_screen.x - 10.0 - _tools.get_combined_minimum_size().x, 10.0)
+	_corner.position = Vector2(10.0, _screen.y - 10.0 - _corner.get_combined_minimum_size().y)
+	var exit_size := _exit_button.get_combined_minimum_size()
+	_exit_button.size = exit_size
+	_exit_button.position = Vector2(_screen.x - 10.0 - exit_size.x, _screen.y - 10.0 - exit_size.y)
+	_continue_duel.size = Vector2(264, 58)
+	_continue_duel.position = Vector2((_screen.x - _continue_duel.size.x) / 2.0, _origin.y + (6 if import_mode else 190))
+	queue_redraw()
+
+
+func _start_music() -> void:
+	if _leaving:
+		return
+	_looped = _started
+	_started = true
+	_music.stream = _track_stream()
+	if _music.stream == null:
+		return  # sin pack no hay musica original (Android tampoco la tiene).
+	_music.volume_db = SILENT_DB if _looped else _volume_db(1.0)
+	_music.play()
+
+
+## Pista original del juego elegido desde el pack instalado.
+func _track_stream() -> AudioStream:
+	var path := Assets.resolve(MUSIC[Game.GAMES[_selected_index]])
+	return Audio._load(path) if path != "" else null
+
+
+## Cambia la pista con la seleccion, como playMusic(game) del selector de Android.
+func _restart_music() -> void:
+	if _leaving:
+		return
+	_music.stop()
+	_started = false
+	_looped = false
+	_start_music()
+
+
+## Nivel del fundido (0..1) por el volumen y el silencio elegidos en los botones.
+func _volume_db(fade: float) -> float:
+	var linear: float = fade * _controls.level()
+	return maxf(linear_to_db(maxf(linear, 0.00001)), SILENT_DB) + MUSIC_DB
+
+
+## Volumen segun la posicion en la vuelta: sube al empezar y baja antes del final. Se
+## interpola en lineal (no en dB) para que el fundido se oiga uniforme.
+func _update_music() -> void:
+	if _leaving or not _music.playing:
+		return
+	var pos := _music.get_playback_position()
+	var length := _music.stream.get_length() if _music.stream != null else 0.0
+	# La primera vuelta entra de golpe al abrir el launcher; las siguientes, con fundido.
+	var fade_in := LOOP_FADE if _looped else 0.0
+	var level := clampf((length - pos) / LOOP_FADE, 0.0, 1.0)
+	if fade_in > 0.0:
+		level = minf(level, pos / fade_in)
+	_music.volume_db = _volume_db(level)
+
+
+func _update_music_mute() -> void:
+	Audio.set_launcher_music_muted(_controls.level() == 0.0)
+
+
+# --- acciones ------------------------------------------------------------------------------
+
+## Idiomas que ofrece la placa (Android solo soporta s/e: la subclase la limita).
+func _language_keys() -> Array:
+	return Assets.LANGUAGES.keys()
+
+
+func _cycle_language(step := 1) -> void:
+	var keys := _language_keys()
+	var index := keys.find(Assets.lang)
+	Assets.remember_language(keys[wrapi(index + step, 0, keys.size())])
+	_language_updated()
+
+
+func _language_updated() -> void:
+	if not Assets.LANGUAGES.has(Assets.lang):
+		Assets.set_language(Assets.LANG_FALLBACK)
+	_tool_language.text = LANG_CODES.get(Assets.lang, str(Assets.lang).to_upper())
+	_tool_language.tooltip_text = Tips.text("language", Assets.lang)
+	_tool_settings.text = _t("Ajustes", "Settings")
+	_update_sound()
+	_corner_sync.text = _t("Sincronizar", "Sync")
+	_corner_info.text = _t("Info", "Info")
+	_corner_import.text = _import_label()
+	_corner_import.tooltip_text = Tips.text("import", Assets.lang)
+	_exit_button.text = _t("Salir", "Exit")
+	_refresh_tooltips()
+	_continue_duel.refresh()
+	_apply()
+	queue_redraw()
+
+
+## Cada placa explica qué hace al pasar el mouse (hover con información).
+func _refresh_tooltips() -> void:
+	for i in _plates.size():
+		_plates[i].tooltip_text = Game.TITLES[Game.GAMES[i]]
+	_enter.tooltip_text = _t("Abrir el juego elegido", "Open the chosen game", "Gewähltes Spiel öffnen",
+			"Ouvrir le jeu choisi", "Apri il gioco scelto", "選んだゲームを開く")
+	_tool_settings.tooltip_text = Tips.text("settings", Assets.lang)
+	_tool_language.tooltip_text = Tips.text("language", Assets.lang)
+	_tool_sound.tooltip_text = Tips.text("mute" if not _controls.muted else "unmute", Assets.lang)
+	_corner_sync.tooltip_text = Tips.text("cloud", Assets.lang)
+	_corner_info.tooltip_text = _t("Información y créditos", "Info and credits", "Info und Danksagung",
+			"Infos et crédits", "Info e crediti", "情報とクレジット")
+	_corner_import.tooltip_text = Tips.text("import", Assets.lang)
+	_exit_button.tooltip_text = Tips.text("exit", Assets.lang)
+
+
+func _toggle_sound() -> void:
+	_controls._toggle_mute()
+
+
+func _update_sound() -> void:
+	var muted := AudioServer.is_bus_mute(AudioServer.get_bus_index("Master"))
+	_tool_sound.text = _t("Sonido", "Sound") + " " + ("OFF" if muted else "ON")
+
+
+## Actualizaciones: el pie ya no ocupa la pantalla; Info enlaza al release de GitHub.
+func _request_update() -> void:
+	if not _leaving:
+		OS.shell_open(Updates.REPOSITORY + "/releases")
+
+
+## La placa solo elige el juego; ENTRAR lo abre (como el selector de Android).
+## Las subclases pueden ampliarlo (content_setup muestra sus botones de importacion).
+func _press_plate(index: int) -> void:
+	_select_game(index)
+	_remember_selected()
+
+
+## Recuerda el juego elegido entre aperturas (solo acciones explicitas, no el hover).
+func _remember_selected() -> void:
+	var config := ConfigFile.new()
+	config.load(Paths.settings_path())
+	config.set_value("launcher", "game", Game.GAMES[clampi(_selected_index, 0, Game.GAMES.size() - 1)])
+	config.save(Paths.settings_path())
+
+
+## Restaura el juego elegido la ultima vez.
+func _restore_selected() -> void:
+	var config := ConfigFile.new()
+	if config.load(Paths.settings_path()) != OK:
+		return
+	var index := Game.GAMES.find(str(config.get_value("launcher", "game", Game.GAMES[0])))
+	_selected_index = clampi(index, 0, Game.GAMES.size() - 1)
+
+
+## Cambia el juego elegido (mouse, teclado o placas), repinta la estetica y pasa la
+## musica original de ese juego.
+func _select_game(index: int) -> void:
+	if index == _selected_index:
+		return
+	_selected_index = index
+	_apply()
+	_restart_music()
+
+
+func _choose(index: int) -> void:
+	if not _available(index):
+		Game.open_launcher()
+		return
+	if _leaving:
+		return
+	_continue_duel.choose_game(_open_game.bind(index))
+
+
+## El juego tiene datos cargados: no alcanza con estar en el inventario.
+func _has_content(index: int) -> bool:
+	var game: String = Game.GAMES[index]
+	for relative in ["catalog.json", "duel/field/fie_normal.png"]:
+		if Assets.exists(game + "/" + relative):
+			return true
+	return false
+
+
+func _open_game(index: int) -> void:
+	if not _has_content(index):
+		# Nada cargado: se avisa en vez de entrar a una pantalla en negro.
+		_notice.dialog_text = _t(
+			"Faltan los datos de %s: importalos (ISO, carpeta o recursos) antes de jugar." % Game.TITLES[Game.GAMES[index]],
+			"Missing %s data: import it (ISO, folder or resources) before playing." % Game.TITLES[Game.GAMES[index]],
+			"Fehlen die Daten von %s: importiere sie vor dem Spielen." % Game.TITLES[Game.GAMES[index]],
+			"Il manque les données de %s : importe-les avant de jouer." % Game.TITLES[Game.GAMES[index]],
+			"Servono i dati di %s: importali prima di giocare." % Game.TITLES[Game.GAMES[index]],
+			"%s のデータがありません。プレイ前にインポートしてください。" % Game.TITLES[Game.GAMES[index]])
+		_notice.popup_centered()
+		return
+	_leaving = true
+	_continue_duel.disabled = true
+	_controls.set_process_input(false)
+	var cover := CanvasLayer.new()
+	cover.layer = 100
+	var black := ColorRect.new()
+	black.color = Color.BLACK
+	black.modulate.a = 0.0
+	black.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	cover.add_child(black)
+	# Sobrevive al launcher: el cambio de formato ocurre completamente bajo negro.
+	get_tree().root.add_child(cover)
+	var tween := create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(_music, "volume_db", SILENT_DB, EXIT_FADE)
+	tween.tween_property(black, "modulate:a", 1.0, EXIT_FADE)
+	tween.chain().tween_callback(Game.open_title.bind(Game.GAMES[index], "", cover))
+
+
+func _request_exit() -> void:
+	get_tree().quit()
+
+
+## Info: ventana aparte con el panel de Android (juegos y credito).
+func _open_info() -> void:
+	var dialog: AcceptDialog = preload("res://scenes/launcher/info_dialog.gd").new()
+	add_child(dialog)
+	dialog._fill()  # mide con su contenido real antes de abrir
+	dialog.popup_centered()  # tamano = contenido, limitado por max_size
+
+
+func _process(delta: float) -> void:
+	_time += delta
+	_update_music()
+	_fit_column()
+
+
+## La columna crece con su contenido (filas de importacion que se revelan).
+func _fit_column() -> void:
+	var minimum := _column.get_combined_minimum_size()
+	if _column.size.y != minimum.y:
+		_column.size.y = minimum.y
+		queue_redraw()
+	# Si no entra a la altura de diseño, la columna sube: nunca se sale de la pantalla.
+	var top := maxf(8.0, _screen.y - minimum.y - 30.0)
+	var column_y := minf(_origin.y + COLUMN_TOP, top)
+	if _column.position.y != column_y:
+		_column.position.y = column_y
+		queue_redraw()
+
+
+func _sync_locked() -> bool:
+	return not import_mode and CloudSync.blocks_game_entry()
+
+
+## El juego se puede jugar (biblioteca de escritorio; Android lo sobrescribe con
+## el inventario del paquete privado).
+func _available(index: int) -> bool:
+	return Paths.has_game(Game.GAMES[index])
+
+
+## Un titulo se puede elegir si esta instalado o si la pantalla ofrece importarlo.
+func _clickable(index: int) -> bool:
+	return _available(index) or plates_enabled_for_missing
+
+
+## Estados visuales de las placas (por juego y por disponibilidad).
+func _apply() -> void:
+	var locked := _sync_locked()
+	# El panel de ajustes usa el mismo tema que las placas del juego elegido.
+	_controls.set_theme_colors(_theme(_selected_index))
+	# Y todas las ventanas del selector (errores, Drive, Sincronizar) tambien.
+	DialogTheme.set_palette(_theme(_selected_index))
+	_continue_duel.refresh_theme()
+	# Kaiba es el unico arte sin el nombre pintado; Yugi y Joey ya lo traen en el fondo.
+	_logo.texture = _smooth(TitleArt.logo_texture(Game.GAMES[_selected_index])) if _selected_index == 1 else null
+	_fit_logo()
+	for i in _plates.size():
+		var plate := _plates[i]
+		var available := _available(i)
+		var lit := i == _selected_index
+		plate.text = Game.TITLES[Game.GAMES[i]]
+		plate.add_theme_stylebox_override("normal", _plate(lit, available))
+		plate.add_theme_stylebox_override("hover", _plate(lit, available))
+		plate.add_theme_stylebox_override("pressed", _plate(true, available))
+		plate.add_theme_stylebox_override("disabled", _plate(false, false))
+		plate.add_theme_color_override("font_color", TEXT_ON_LIT if lit else (_theme(_selected_index)["accent"] if available else GREY))
+		plate.add_theme_color_override("font_hover_color", TEXT_ON_LIT if lit else _theme(_selected_index)["accent"].lightened(0.2))
+		plate.disabled = not _clickable(i)
+	var can_open := _available(_selected_index)
+	_enter.disabled = not can_open
+	_enter.add_theme_stylebox_override("normal", _plate(false, can_open))
+	_enter.add_theme_stylebox_override("hover", _plate(false, can_open))
+	_enter.add_theme_stylebox_override("pressed", _plate(true, can_open))
+	_enter.add_theme_color_override("font_color", _theme(_selected_index)["accent"] if can_open else GREY)
+	_enter.text = str(ENTER_TEXT.get(Assets.lang, ENTER_TEXT["e"])) if can_open else str(CHOOSE_TEXT.get(Assets.lang, CHOOSE_TEXT["e"]))
+	# Todas las demas placas (herramientas, esquina, salir) siguen al juego elegido.
+	for button in [_tool_settings, _tool_language, _tool_sound, _corner_sync, _corner_info, _corner_import, _exit_button]:
+		_restyle(button, false)
+	for control in _styled:
+		_restyle_control(control)
+	if not _leaving:
+		_continue_duel.modulate.a = 0.45 if locked else 1.0
+	queue_redraw()  # el fondo y el arte dependen del juego elegido
+
+
+## El fondo se estira a la ventana: el logo lo acompana con la proporcion medida de
+## los logos pintados (LOGO_SPAN), recalculada al cambiar de juego o de tamano.
+func _fit_logo() -> void:
+	if _logo.texture == null:
+		_logo.scale = Vector2.ONE
+		return
+	var size := _logo.texture.get_size()
+	_logo.scale = Vector2(_screen.x * LOGO_SPAN.x / size.x, _screen.y * LOGO_SPAN.y / size.y)
+
+
+## Copia con mipmaps: los logos se dibujan reducidos y sin ellos se ven dentados.
+func _smooth(texture: Texture2D) -> Texture2D:
+	if texture == null:
+		return null
+	var image := texture.get_image()
+	image.generate_mipmaps()
+	return ImageTexture.create_from_image(image)
+
+
+## Fondo de respaldo cuando el pack no tiene arte: el color del tema del juego
+## elegido, no el degradado azul del reference.
+func _fallback_background() -> Array[Color]:
+	var shade: Color = _theme(_selected_index)["top"]
+	return [shade.darkened(0.85), shade.darkened(0.7)]
+
+
+func _draw() -> void:
+	var art := TitleArt.background_texture(Game.GAMES[_selected_index])
+	if art != null:
+		# Fondo del titulo del juego elegido, como el port Android.
+		draw_texture_rect(art, Rect2(Vector2.ZERO, _screen), false)
+	else:
+		var colors := _fallback_background()
+		draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(_screen.x, 0), _screen, Vector2(0, _screen.y)]),
+				PackedColorArray([colors[0], colors[0], colors[1], colors[1]]))
+	_draw_column_backdrop()
+	if _sync_locked():
+		_draw_sync_banner()
+
+
+## Recuadro oscuro detras de la columna: sobre el arte los textos se perdian.
+func _draw_column_backdrop() -> void:
+	if _column.size.y <= 0.0:
+		return
+	var colors := _theme(_selected_index)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(colors["top"].darkened(0.85), 0.72)
+	style.border_color = Color(colors["edge"], 0.28)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(12)
+	draw_style_box(style, Rect2(_column.position - Vector2(18, 16), _column.size + Vector2(36, 32)))
+
+
+func _sync_banner_text() -> String:
+	var spanish := Assets.lang == "s"
+	var dots := ".".repeat(int(fmod(_time * 2.5, 3.0)) + 1)
+	match CloudSync.state:
+		"syncing":
+			return ("Sincronizando con Google Drive" if spanish else "Syncing with Google Drive") + dots
+		"conflict":
+			return "Conflicto de partida en Drive" if spanish else "Drive save conflict"
+		"error":
+			return "Sin conexión con Drive · Pulsa el icono de nube" if spanish else "Drive sync error · Click the cloud icon"
+		"linking":
+			return ("Vinculando con Google Drive" if spanish else "Linking Google Drive") + dots
+		_:
+			return ("Sincronizando" if spanish else "Syncing") + dots
+
+
+func _draw_sync_banner() -> void:
+	var label := _sync_banner_text()
+	var font_size := 17
+	var text_size := _font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size)
+	var pad := Vector2(22, 10)
+	var box_size := Vector2(text_size.x + pad.x * 2.0, text_size.y + pad.y * 2.0)
+	var center_y := _origin.y + (475.0 if _continue_duel.visible else 520.0)
+	var rect := Rect2(Vector2((_screen.x - box_size.x) / 2.0, center_y - box_size.y / 2.0), box_size)
+	draw_rect(rect, Color(0.06, 0.045, 0.09, 0.94), true)
+	draw_rect(rect, GOLD, false, 1.5)
+	var text_y := rect.position.y + (box_size.y + _font.get_ascent(font_size) - _font.get_descent(font_size)) / 2.0
+	draw_string(_font, Vector2(rect.position.x + pad.x, text_y), label,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, GOLD_LIGHT)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _sync_locked() and CloudSync.state == "syncing":
+		return
+	if event.is_action_pressed("ui_left"):
+		_move(-1)
+	elif event.is_action_pressed("ui_right"):
+		_move(1)
+	elif event.is_action_pressed("ui_accept"):
+		_choose(_selected_index)
+	elif event is InputEventMouseMotion:
+		var hit := _hit(event.position)
+		if hit != -1:
+			_select_game(hit)
+
+
+func _move(step: int) -> void:
+	for unused in _plates.size():
+		_selected_index = wrapi(_selected_index + step, 0, _plates.size())
+		if _clickable(_selected_index):
+			break
+	_apply()
+	_remember_selected()
+
+
+## Cada juego responde en toda su placa, no solo sobre los pixeles del logo.
+func _hit(screen_pos: Vector2) -> int:
+	for i in _plates.size():
+		if _clickable(i) and _plates[i].get_global_rect().has_point(screen_pos):
+			return i
+	return -1
