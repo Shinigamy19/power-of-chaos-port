@@ -116,7 +116,9 @@ static func timings(kind: String, event: Dictionary = {}) -> int:
 		"fusion": return 160 # 438da0 +4;439d20 termina contador>0x27f.
 		"dice": return 128 # -256,+8;438fb0 termina contador>=0x300.
 		"coin": return 128 if int(event.get("op", 0xe0)) == 0xe1 else 96
-		"destiny_board": return 178 if event.get("game", "yugi") == "kaiba" else 176 # Ka439770 setle; Yu43bf2c setl.
+		# Ka43e760 arranca en -4 y Ka43c000 suma 4 antes del primer dibujo (0).
+		# Ka439770 sigue ocupado en 704. El avance 177 llega a 708 y lo libera.
+		"destiny_board": return 177 if event.get("game", "yugi") == "kaiba" else 176
 		"destiny_letter": return 98 # Ka439770: contador -4,+4; ocupado hasta384 inclusive.
 	return 0
 
