@@ -128,6 +128,17 @@ func _use_browser_link() -> bool:
 	return not Paths.android_platform() and _desktop_id != "" and _desktop_secret != ""
 
 
+## Que falta para poder vincular Drive; la ventana de Drive lo explica.
+func unavailable_reason() -> String:
+	if Paths.storage_error:
+		return "storage"
+	if uses_android_auth():
+		return "android_client"
+	if _desktop_id == "" or _desktop_secret == "":
+		return "desktop_secret"
+	return "credentials"
+
+
 func uses_android_auth() -> bool:
 	return OS.has_feature("android") or is_instance_valid(_android_auth)
 

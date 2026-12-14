@@ -24,8 +24,19 @@ func _refresh() -> void:
 	get_ok_button().text = "Cerrar" if spanish else "Close"
 	var lines := PackedStringArray()
 	if not CloudSync.available():
-		lines.append("Google Drive no está disponible en esta versión." if spanish
-				else "Google Drive is unavailable in this build.")
+		match CloudSync.unavailable_reason():
+			"desktop_secret":
+				lines.append("Falta el secreto de tu cliente OAuth de escritorio. Completalo en PoC Data/cloud.cfg ([client] desktop_id y desktop_secret, sacados de Google Cloud Console) y volvé a abrir esta ventana." if spanish
+						else "Your desktop OAuth client secret is missing. Fill PoC Data/cloud.cfg ([client] desktop_id and desktop_secret from Google Cloud Console) and reopen this window.")
+			"android_client":
+				lines.append("La autorización de Drive no está disponible en esta compilación de Android." if spanish
+						else "Drive authorization is not available in this Android build.")
+			"storage":
+				lines.append("No se puede escribir en la carpeta de datos del juego." if spanish
+						else "The game data folder is not writable.")
+			_:
+				lines.append("Google Drive no está disponible en esta versión." if spanish
+						else "Google Drive is unavailable in this build.")
 		if CloudSync.linked():
 			_add("Desconectar" if spanish else "Disconnect", "unlink")
 	else:

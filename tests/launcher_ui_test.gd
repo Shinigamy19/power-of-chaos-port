@@ -139,6 +139,13 @@ func _run() -> void:
 		await process_frame
 		_check("el panel de sincronización abre Google Drive",
 				launcher._controls._cloud_dialog.visible)
+		# Sin credenciales la ventana explica qué falta y dónde completarlo, no un genérico.
+		if launcher._controls._cloud_dialog.visible:
+			var cloud_text: String = launcher._controls._cloud_dialog.dialog_text
+			if not root.get_node("CloudSync").available():
+				_check("la ventana de Drive dice qué falta",
+						cloud_text.contains("cloud.cfg") or cloud_text.contains("Android"),
+						cloud_text)
 		launcher._controls._cloud_dialog.hide()
 		launcher._sync_panel.hide()
 
