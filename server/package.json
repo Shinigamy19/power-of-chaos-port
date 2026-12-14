@@ -1,0 +1,7 @@
+{
+  "name": "power-of-chaos-server",
+  "private": true,
+  "type": "module",
+  "description": "Room relay so Android, browser and Godot clients can duel across a LAN or online.",
+  "scripts": { "start": "node server.mjs", "test": "node --test" }
+}
