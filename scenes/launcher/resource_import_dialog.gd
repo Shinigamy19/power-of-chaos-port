@@ -52,6 +52,8 @@ var _action_formats := {}
 var _voice_games: Array[String] = []
 var _selected_kind := ""
 var _pending := {}
+## true cuando la estructura de la ventana ya se construyo (reabrir solo repinta).
+var _built := false
 
 
 func _ready() -> void:
@@ -86,7 +88,15 @@ func _ready() -> void:
 
 
 ## Todo el color de la ventana sale de la paleta del juego elegido y se refresca al abrir.
+## La estructura se construye una sola vez: reabrir no duplica botones ni conexiones.
 func _style() -> void:
+	if not _built:
+		_built = true
+		_build()
+	_apply_palette()
+
+
+func _apply_palette() -> void:
 	var edge := DialogTheme.edge()
 	var accent := DialogTheme.accent()
 	review.theme = DialogTheme.theme()
@@ -116,6 +126,9 @@ func _style() -> void:
 	_game_hint.add_theme_color_override("font_color", Color(accent, 0.76))
 	for kind in _action_formats:
 		_action_formats[kind].add_theme_color_override("font_color", Color(accent, 0.70))
+
+
+func _build() -> void:
 	if not Paths.android_platform():
 		_box.add_child(_game_hint)
 	_game.item_selected.connect(func(_index: int) -> void: _update_voice())

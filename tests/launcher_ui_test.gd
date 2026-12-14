@@ -277,7 +277,18 @@ func _run() -> void:
 	var palette_script = load("res://scenes/launcher/dialog_theme.gd")
 	_check("el diálogo de recursos se abre con la paleta elegida",
 			option_style.border_color == Color(palette_script.edge(), 0.35), str(option_style.border_color))
-	setup._resource_import.review.hide()
+	# Reabrir no debe reconstruir el contenido (antes se duplicaban botones y conexiones).
+	var dialog_children: int = resource_dialog._box.get_child_count()
+	resource_dialog.open([] as Array[String])
+	await process_frame
+	var grids := 0
+	for child in resource_dialog._box.get_children():
+		if child is GridContainer: grids += 1
+	_check("el diálogo de recursos no duplica su contenido al reabrir",
+			resource_dialog._box.get_child_count() == dialog_children,
+			"%d -> %d" % [dialog_children, resource_dialog._box.get_child_count()])
+	_check("el diálogo de recursos tiene una sola grilla de acciones", grids == 1, str(grids))
+	resource_dialog.review.hide()
 	setup._open_info()
 	await process_frame
 	for child in setup.get_children():
