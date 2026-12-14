@@ -90,7 +90,7 @@ func _ready() -> void:
 	_box.add_child(_heading)
 	_game.custom_minimum_size.y = 36
 	_box.add_child(_game)
-	_game_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_game_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_game_hint.add_theme_font_size_override("font_size", 13)
 	# Recien ahora: lo que se construye se apila debajo del titulo y el selector.
 	_style()
@@ -142,7 +142,8 @@ func _build() -> void:
 		_box.add_child(_game_hint)
 	_game.item_selected.connect(func(_index: int) -> void: _update_voice())
 	var actions := GridContainer.new()
-	actions.columns = 2
+	# Una sola columna: en dos, los titulos largos (segun el idioma) se salian de su placa.
+	actions.columns = 1
 	actions.add_theme_constant_override("h_separation", 12)
 	actions.add_theme_constant_override("v_separation", 9)
 	if Paths.android_platform():
