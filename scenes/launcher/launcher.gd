@@ -62,6 +62,8 @@ var import_mode := false
 ## En la pantalla de importacion los titulos sin instalar tambien se eligen
 ## (para traer sus archivos); la biblioteca de Android los deja deshabilitados.
 var plates_enabled_for_missing := false
+## En la vista de importacion el logo se muestra mas chico y arriba: la columna es alta.
+var logo_compact := false
 var logo_y := 170.0
 var heading_y := 108.0
 const Tips = preload("res://scenes/launcher/tooltip_texts.gd")
@@ -315,7 +317,8 @@ func _layout() -> void:
 	_column.position = Vector2((_screen.x - column_width) / 2.0, _origin.y + COLUMN_TOP)
 	_column.size = Vector2(column_width, 0)
 	# Logo arriba, centrado: su escala depende de la pantalla y de la textura.
-	_logo.position = Vector2(_screen.x / 2.0, _origin.y + logo_y)
+	var center_y := logo_y * 0.62 if logo_compact else logo_y
+	_logo.position = Vector2(_screen.x / 2.0, _origin.y + center_y)
 	_fit_logo()
 	# Herramientas arriba a la derecha y esquina abajo a la izquierda.
 	_tools.position = Vector2(_screen.x - 10.0 - _tools.get_combined_minimum_size().x, 10.0)
@@ -620,8 +623,9 @@ func _fit_logo() -> void:
 	if _logo.texture == null:
 		_logo.scale = Vector2.ONE
 		return
+	var factor := 0.62 if logo_compact else 1.0
 	var size := _logo.texture.get_size()
-	_logo.scale = Vector2(_screen.x * LOGO_SPAN.x / size.x, _screen.y * LOGO_SPAN.y / size.y)
+	_logo.scale = Vector2(_screen.x * LOGO_SPAN.x * factor / size.x, _screen.y * LOGO_SPAN.y * factor / size.y)
 
 
 ## Copia con mipmaps: los logos se dibujan reducidos y sin ellos se ven dentados.

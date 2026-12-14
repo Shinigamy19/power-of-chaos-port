@@ -331,7 +331,11 @@ func _show_import_view(open: bool) -> void:
 	_subtitle.visible = open
 	_all_games.visible = open
 	_hint.visible = open
-	_logo.visible = not open
+	# El logo sigue visible al importar, compacto y arriba.
+	logo_compact = open
+	_logo.visible = true
+	_fit_logo()
+	_layout()
 	_enter.visible = not open
 	_python.visible = open and _python_wanted
 	_actions.visible = open

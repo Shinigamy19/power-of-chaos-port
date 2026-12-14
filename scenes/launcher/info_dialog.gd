@@ -72,7 +72,7 @@ func _ready() -> void:
 	# a miles de píxeles.
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size = Vector2(minf(540.0, screen.x - 160.0), minf(330.0, screen.y - 220.0))
+	scroll.custom_minimum_size = Vector2(minf(540.0, screen.x - 160.0), minf(screen.y - 220.0, 420.0))
 	add_child(scroll)
 	scroll.add_child(_tabs)
 	about_to_popup.connect(_fill)
@@ -145,7 +145,7 @@ func _games_tab() -> Control:
 		if Paths.has_game(game):
 			var pool := CardDB.obtainable_in(game).size()
 			_heading(box, "%s - %d %s" % [Game.TITLES[game], pool, _label("cards")])
-			_text(box, "%s %s" % [_label("files"), ProjectSettings.globalize_path(Paths.data_dir.path_join(game))], true)
+			_path(box, "%s %s" % [_label("files"), ProjectSettings.globalize_path(Paths.data_dir.path_join(game))])
 		else:
 			_heading(box, "%s - %s" % [Game.TITLES[game], _label("no_pack")])
 	return _tab_margin(box)
@@ -186,13 +186,24 @@ func _heading(box: VBoxContainer, value: String) -> void:
 	box.add_child(label)
 
 
-func _text(box: VBoxContainer, value: String, arbitrary := false) -> void:
+func _text(box: VBoxContainer, value: String) -> void:
 	var label := Label.new()
 	label.text = value
-	# Las rutas son un solo "token" sin espacios: solo se cortan en cualquier punto.
-	label.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY if arbitrary else TextServer.AUTOWRAP_WORD_SMART
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.add_theme_color_override("font_color", _accent())
 	label.add_theme_font_size_override("font_size", 14)
+	box.add_child(label)
+
+
+## Ruta en una linea con puntos suspensivos; la completa queda en el tooltip.
+func _path(box: VBoxContainer, value: String) -> void:
+	var label := Label.new()
+	label.text = value
+	label.tooltip_text = value
+	label.clip_text = true
+	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	label.add_theme_color_override("font_color", _accent())
+	label.add_theme_font_size_override("font_size", 13)
 	box.add_child(label)
 
 
