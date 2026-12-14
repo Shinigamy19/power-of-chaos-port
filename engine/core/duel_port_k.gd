@@ -1,25 +1,44 @@
 class_name DuelPortK
 extends DuelPortJ
 ## Efectos originales de cartas, lote K; descriptores y memoria del ejecutable.
+## Lote de las rutinas 0x5620d0-0x567e20: manejadores de efectos y selectores de objetivo
+## que trabajan con el descriptor `e` y con las zonas de carta de la memoria del duelo.
+## Descriptor: jugador en el bit 0 de e+2, zona de origen en los bits 4-9, bit 0x4 de e+4
+## cuando el efecto ya no debe ejecutarse, y objetivos empaquetados (zona << 8 | jugador)
+## desde e+12, con su número en los bits 0-2 de e+10.
+## Zonas de carta: _k_zone(p, z) = 0xa1195c + (p & 1) * 0xd54 + z * 0x94.
+## Los manejadores devuelven el siguiente estado de la máquina de 0xa15fe0 (0 termina); las
+## rutinas de selección devuelven 1 cuando la elección terminó y 0 mientras esperan.
 
+## Jugador del descriptor: bit 0 de la palabra e+2.
 func _k_player(e: int) -> int:
 	return m.u8(e + 2) & 1
 
+## Origen del descriptor como ubicación empaquetada (zona << 8 | jugador): zona en los
+## bits 4-9 de e+2 y jugador en el bit 0.
 func _k_origin(e: int) -> int:
 	var v := m.u16(e + 2)
 	return (((v >> 4) & 0x3f) << 8) | (v & 1)
 
+## Opcode con el bit 0x8000 cuando el jugador del descriptor es 1. El comando se guarda
+## como u16, así que de e+2 solo llega al opcode el bit 0 (desplazado 15 bits).
 func _k_opcode(e: int, opcode: int) -> int:
 	return (m.u16(e + 2) << 15) | opcode
 
+## Dirección de la zona z del jugador p: 0xa1195c + jugador * 0xd54 + zona * 0x94.
 func _k_zone(p: int, z: int) -> int:
 	return 0xa1195c + (p & 1) * 0xd54 + z * 0x94
 
+## Emite `opcode` con el bit 0x8000 según p, tomando las dos palabras de la entrada actual
+## de la cadena de selección (f4073b0) como argumentos.
 func _k_selected_command(e: int, opcode: int, p: int) -> void:
 	var entry := f4073b0()
 	issue((0x8000 if p != 0 else 0) | opcode, m.u16(entry), m.u16(entry + 2), 0)
 
-## FUN_005620d0: sustituye equipo asociado, marcando descriptor si objetivo desapareció.
+## FUN_005620d0: sustituye el equipo asociado al primer objetivo (e+12/e+13). Si esa zona
+## está vacía marca el bit 8 en e+4 (objetivo desaparecido) y termina; con dos objetivos
+## emite 0x88 y reasocia el equipo (f54e730) al jugador y origen del descriptor con la
+## ubicación de e+16.
 func f5620d0(e: int) -> int:
 	if not (m.u32(_k_zone(m.u8(e + 12), m.u8(e + 13))) & 0xfff):
 		m.set_u8(e + 4, m.u8(e + 4) | 8)
@@ -29,7 +48,10 @@ func f5620d0(e: int) -> int:
 		f54e730(_k_player(e), _k_origin(e), m.u16(e + 16))
 	return 0
 
-## FUN_00562170: elimina monstruos con bandera especial, iterando ambas partes.
+## FUN_00562170: elimina monstruos con bandera especial (f551100), alternando ambos
+## jugadores. El estado 0x80 arranca por el rival del descriptor; 0x7f recorre las cinco
+## zonas del jugador en curso y destruye la primera que coincide (f555570 + f56e3b0); al
+## agotarse ambos lados cierra con _k_finish_49.
 func f562170(e: int) -> int:
 	if m.u8(e + 4) & 4:
 		return 0
@@ -49,13 +71,18 @@ func f562170(e: int) -> int:
 	m.set_u8(0xa15fe1, p)
 	return 0x7f if p == _k_player(e) else _k_finish_49(e)
 
+## Emite 0x49 por cada jugador: cada comando lleva el bit 0x8000 de su lado y como primer
+## argumento el bit 11 de la palabra en 0xa1194a + jugador * 0xd54.
 func _k_finish_49(e: int) -> int:
 	var p := _k_player(e)
 	issue(_k_opcode(e, 0x49), (m.u16(0xa1194a + p * 0xd54) >> 11) & 1, 1, 0)
 	issue((0x8000 if p == 0 else 0) | 0x49, (m.u16(0xa1194a + (1 - p) * 0xd54) >> 11) & 1, 1, 0)
 	return 0
 
-## FUN_005622b0: selección opcional de hasta dos cartas del efecto5e7.
+## FUN_005622b0: selección opcional de hasta dos cartas del efecto 0x5e7. El estado 0x80
+## fija el contador a dos (0x27f); 0x7f pregunta (mensaje 0x4f con dos pendientes, 0x50 con
+## una) y espera el cuadro Si/No en 0x7e; 0x7d abre la lista (f407580) y 0x7c emite la carta
+## elegida (0xd4) descontando el contador.
 func f5622b0(e: int) -> int:
 	if m.u8(e + 4) & 4:
 		return 0
@@ -69,7 +96,7 @@ func f5622b0(e: int) -> int:
 			f407580(p, -1, f401a70(m.u16(e)), 0)
 			return 0x7c
 		0x7e:
-			# Respuesta del cuadro Si/No (mensaje 0x4f/0x50).
+			# Respuesta del cuadro Si/No (mensaje 0x4f/0x50): 0xa16178 vale 0 mientras no hay botón elegido.
 			if m.u16(0xa16178) == 0:
 				return 0
 			f5417e0(0x51)
@@ -87,7 +114,10 @@ func f5622b0(e: int) -> int:
 		return 0x7e
 	return 0
 
-## FUN_00562400: tributa otro monstruo y trae carta del mazo de fusión.
+## FUN_00562400: tributa otro monstruo y trae carta del mazo de fusión. 0x80 pide el
+## sacrificio (mensaje 0x52); 0x7f espera una zona válida distinta del origen y tributa
+## (f54ea40); 0x7e pide la carta (0x1a); 0x7d abre la lista, 0x7c emite la elegida (0xdc),
+## 0x7b prepara el descriptor de invocación (f57cc50) y 0x7a invoca la fusión (f54c860).
 func f562400(e: int) -> int:
 	if m.u8(e + 4) & 4:
 		return 0
@@ -121,7 +151,11 @@ func f562400(e: int) -> int:
 				return 0x7f
 	return 0
 
-## FUN_005625d0: descarta hasta tres candidatos y registra cuántos se descartaron.
+## FUN_005625d0: descarta hasta tres candidatos y registra cuántos se descartaron. 0x80
+## inicializa el contador a tres; 0x7f/0x7e pregunta (mensaje 0x55 con ninguno descartado,
+## 0x26 con alguno) y 0x7d abre la lista; 0x7c emite la carta elegida (0xd4), descuenta las
+## pendientes y suma a las descartadas (0xa15fe2); 0x78 emite 0x94 y reenvía las descartadas
+## con f54c860.
 func f5625d0(e: int) -> int:
 	if m.u8(e + 4) & 4:
 		return 0
@@ -143,7 +177,7 @@ func f5625d0(e: int) -> int:
 			f407580(p, -1, f401a70(m.u16(e)), 0)
 			return 0x7c
 		0x7e:
-			# Respuesta del cuadro Si/No (mensaje 0x55/0x26).
+			# Respuesta del cuadro Si/No (mensaje 0x55/0x26): 0xa16178 vale 0 mientras no hay botón elegido.
 			if m.u16(0xa16178) != 0:
 
 				f5417e0(0x25)
@@ -163,7 +197,9 @@ func f5625d0(e: int) -> int:
 		return 0x7e
 	return 0x78
 
-## FUN_005627b0: invoca carta5ea de mano y la asocia al objetivo contrario.
+## FUN_005627b0: invoca la carta 0x5ea de la mano y la asocia al objetivo contrario. Solo
+## actúa con un objetivo (e+10 & 7 == 1), rival y boca arriba; emite 0xd3 con la carta y
+## 0x77 con la zona de magia/trampa libre, y asocia (f54e730) desde la ubicación de e+12.
 func f5627b0(e: int) -> int:
 	var p := _k_player(e)
 	if f544a00(p, 0x5ea) != 0 and f543570(p) != -1 and f543360(p) != -1 and (m.u8(e + 10) & 7) == 1:
@@ -178,7 +214,9 @@ func f5627b0(e: int) -> int:
 			f54e730(p, ((z & 0xff) << 8) | p, m.u16(e + 12))
 	return 0
 
-## FUN_00562920: humano elige objetivo contrario para retirar con avisoa3.
+## FUN_00562920: el humano elige un objetivo contrario para retirarlo. 0x80 avisa con el
+## mensaje 0x57; 0x7f espera el cursor (máscara 0xe00000), emite 0xa3 y aplica el cambio de
+## posición (f54e660) al objetivo del jugador contrario.
 func f562920(e: int) -> int:
 	if m.u8(e + 4) & 4:
 		return 0
@@ -195,7 +233,10 @@ func f562920(e: int) -> int:
 			return 0
 	return 0x7f
 
-## FUN_005629d0: invocación en campo contrario con propietario adaptado al modo red.
+## FUN_005629d0: invocación en el campo contrario con el propietario adaptado al modo red.
+## 0x80 comprueba un candidato 0x447, zona libre y f56e660, y pide la acción 0x13; 0x7f
+## avisa con la acción 14 y 0x7e emite 0xd3 (invirtiendo el bit 0x1000 solo en red) y
+## prepara el descriptor con f57cc50.
 func f5629d0(e: int) -> int:
 	if m.u8(e + 4) & 4:
 		return 0
@@ -223,7 +264,8 @@ func f5629d0(e: int) -> int:
 				return 0x7f
 	return 0
 
-## FUN_00562b80: retira los dos objetivos indicados por descriptor.
+## FUN_00562b80: retira a la mano (f54e420) los dos objetivos indicados por el descriptor
+## (e+12..e+15), si la zona tiene carta.
 func f562b80(e: int) -> int:
 	if not (m.u8(e + 4) & 4) and (m.u16(e + 10) & 7) == 2:
 		for i in range(2):
@@ -233,7 +275,9 @@ func f562b80(e: int) -> int:
 				f54e420(p, z, 1)
 	return 0
 
-## FUN_00562bf0: devuelve hasta dos cartas seleccionadas a mano.
+## FUN_00562bf0: devuelve hasta dos cartas seleccionadas a la mano. 0x80 cuenta los
+## candidatos 0x5f4 (con uno o ninguno termina); 0x7f pide la selección (mensaje 0x58),
+## 0x7e abre la lista y 0x7d emite cada elegida (0xd2) hasta agotarlas (estado 10).
 func f562bf0(e: int) -> int:
 	if m.u8(e + 4) & 4:
 		return 0
@@ -259,7 +303,8 @@ func f562bf0(e: int) -> int:
 	f5417e0(0x58)
 	return 0x7e
 
-## FUN_00562cf0: tributa fuente y cancela magia si no existe bloqueo58a.
+## FUN_00562cf0: tributa la fuente (f54ea40) y cancela la magia `other` si nadie tiene la
+## carta 0x58a boca arriba. Solo emite 0xb0 cuando `other` existe y es magia (ctype 22).
 func f562cf0(e: int, other: int) -> int:
 	if f542f30(0, 0x58a) < 1 and f542f30(1, 0x58a) < 1:
 		f54ea40(_k_player(e), (m.u16(e + 2) >> 4) & 0x3f)
@@ -267,7 +312,9 @@ func f562cf0(e: int, other: int) -> int:
 			issue(_k_opcode(e, 0xb0), 1, 0, 0)
 	return 0
 
-## FUN_00562d80: cambia equipos visibles al nuevo objetivo o los destruye si no son válidos.
+## FUN_00562d80: reasocia los equipos visibles (ctype 21-22, csub 3) al nuevo objetivo de
+## e+12/e+13: si el destino no es válido (f545fb0 o f550b10) los destruye y si no los mueve
+## con f54e850.
 func f562d80(e: int) -> int:
 	if not (m.u8(e + 4) & 4) and (m.u8(e + 10) & 7) == 1:
 		for p in range(2):
@@ -283,7 +330,10 @@ func f562d80(e: int) -> int:
 						f54e850(loc, m.u16(e + 12))
 	return 0
 
-## FUN_00562ec0: progresa las cartas605 a608 desde mazo o mano según contador de zona.
+## FUN_00562ec0: progresa la cadena 0x605-0x608 desde el mazo o la mano según el contador
+## de la zona ((flags >> 2) & 0xf). Solo actúa si la zona tiene carta; con un descriptor
+## distinto de 0x1000 emite 0xe5 con cero. Con el ID esperado en el mazo lo mueve
+## (f54f7d0), avanza el contador (0xe5) y emite 0x60; desde la mano usa 0xc5.
 func f562ec0(e: int) -> int:
 	var p := _k_player(e)
 	var z := (m.u16(e + 2) >> 4) & 0x3f
@@ -315,7 +365,9 @@ func f562ec0(e: int) -> int:
 			return 0
 	return 0
 
-## FUN_00563170: sustituye objetivo de batalla y retira defensa seleccionada.
+## FUN_00563170: sustituye el objetivo de batalla y retira la defensa seleccionada. Con un
+## objetivo boca arriba emite 0x35 (bit 0x8000 según e+6), anuncia la zona con 0x8, cambia
+## la posición (f54e660) si estaba en defensa y emite 0x39.
 func f563170(e: int) -> int:
 	if not (m.u8(e + 4) & 4) and (m.u8(e + 10) & 7) == 1:
 		var p := m.u8(e + 12)
@@ -329,7 +381,8 @@ func f563170(e: int) -> int:
 			issue(_k_opcode(e, 0x39), m.u16(e + 12), 1, 0)
 	return 0
 
-## FUN_00563250: destruye objetivo visible si su nivel coincide con el declarado.
+## FUN_00563250: destruye el objetivo visible si su nivel ((f401a20 >> 25) & 15)
+## coincide con el declarado en e+14 (f555570 + f56e3b0).
 func f563250(e: int) -> int:
 	if not (m.u8(e + 4) & 4) and (m.u8(e + 10) & 7) == 2:
 		var p := m.u8(e + 12)
@@ -341,7 +394,8 @@ func f563250(e: int) -> int:
 			f56e3b0(_k_player(e), p, z)
 	return 0
 
-## FUN_005632e0: destruye objetivo empaquetado en byte8 del descriptor.
+## FUN_005632e0: destruye el objetivo empaquetado en el byte e+8: jugador en los bits
+## 0-3 y zona en los 4-7 (f555570 + f56e3b0).
 func f5632e0(e: int) -> int:
 	var v := m.u8(e + 8)
 	var p := v & 15
@@ -351,7 +405,8 @@ func f5632e0(e: int) -> int:
 		f56e3b0(_k_player(e), p, z)
 	return 0
 
-## FUN_00563340: retira objetivo contrario seleccionado.
+## FUN_00563340: retira a la mano (f54e420) el objetivo seleccionado si es del jugador
+## contrario y la zona tiene carta.
 func f563340(e: int) -> int:
 	if (m.u8(e + 10) & 7) == 1:
 		var p := m.u8(e + 12)
@@ -360,7 +415,12 @@ func f563340(e: int) -> int:
 			f54e420(p, z, 1)
 	return 0
 
-## FUN_005633a0: revela trampa seleccionada; la activa si corresponde o la destruye.
+## FUN_005633a0: revela la trampa seleccionada; la activa si corresponde o la destruye.
+## Voltea la carta (f54e640); si no es trampa (ctype 21) la anuncia (f54ef60) y la vuelve a
+## voltear. Para trampas que no están en la lista de exclusiones construye un descriptor
+## temporal (carta en +0 y zona/jugador en +2) y consulta f551a40: si se activa usa
+## f54eed0 y f53baa0, y si no la destruye (f54e250). Al final devuelve la fuente al mazo
+## (f54e510) y emite 0x60.
 func f5633a0(e: int) -> int:
 	var p := m.u8(e + 12)
 	var z := m.u8(e + 13)
@@ -392,7 +452,10 @@ func f5633a0(e: int) -> int:
 	issue(_k_opcode(e, 0x60), 1, 0, 0)
 	return 0
 
-## FUN_00563820: deshace fusión y vuelve a invocar sus materiales del cementerio.
+## FUN_00563820: deshace la fusión y vuelve a invocar sus materiales del cementerio. 0x80
+## elige el monstruo de fusión (f5511a0), lo devuelve al mazo (f54e510) y guarda su índice
+## en 0xa16148; 0x7f pregunta (mensaje 0x59) y 0x7e cuenta los materiales 0x60a; 0x7d emite
+## cada material (0xd3) y 0x7c lo invoca (f57cc50) limpiando antes el bit 0x100000.
 func f563820(e: int) -> int:
 	if m.u8(e + 4) & 4:
 		return 0
@@ -410,7 +473,7 @@ func f563820(e: int) -> int:
 				issue(_k_opcode(e, 0xd3), m.u16(at), m.u16(at + 2), 0)
 				return 0x7c
 		0x7e:
-			# Respuesta del cuadro Si/No pedido en 0x7f.
+			# Respuesta del cuadro Si/No pedido en el estado 0x7f.
 			if m.u16(0xa16178) != 0:
 
 				m.set_u8(0xa15fe1, f56ba50(p, 0x60a, m.u16(0xa16148)))
@@ -431,7 +494,9 @@ func f563820(e: int) -> int:
 					return 0 if p else 0x7f
 	return 0
 
-## FUN_00563a00: selecciona hasta tres candidatos para comando de.
+## FUN_00563a00: selecciona hasta tres candidatos para el comando 0xde. 0x80 valida con
+## f555520 y fija tres pendientes (0x37f); 0x7f pregunta (mensaje 0x5a), 0x7e abre la lista y
+## 0x7d emite cada elegida (0xde) descontando el contador; termina con 10 al agotarlas.
 func f563a00(e: int, _unused: int) -> int:
 	if m.u8(e + 4) & 4:
 		return 0
@@ -457,17 +522,21 @@ func f563a00(e: int, _unused: int) -> int:
 		return 0x7e
 	return 0
 
-## FUN_00563b10: permite requisitos de espíritus desde campo en vez de cementerio.
+## FUN_00563b10: permite requisitos de espíritus desde el campo en vez del cementerio:
+## activa el bit 2 del byte en 0xa11957 + jugador * 0xd54.
 func f563b10(e: int) -> int:
 	var a := 0xa11957 + _k_player(e) * 0xd54
 	m.set_u8(a, m.u8(a) | 2)
 	return 0
 
+## ID sin el desplazamiento del arte alternativo: los IDs de 2000 en adelante se
+## reducen en 2000.
 func _k_normal_id(idx: int) -> int:
 	var id := f401a70(idx) & 0xffff
 	return id - 2000 if id > 1999 else id
 
-## FUN_005640f0: busca material seleccionado, tratando arte alternativo como mismo ID.
+## FUN_005640f0: 1 si `idx` ya está entre los materiales elegidos (0xa16108, contador en
+## 0xa16106), comparando por ID normalizado: el arte alternativo cuenta como el mismo ID.
 func f5640f0(idx: int) -> int:
 	for i in range(m.u8(0xa16106) & 3):
 		var material := m.u16(0xa16108 + i * 2)
@@ -475,7 +544,9 @@ func f5640f0(idx: int) -> int:
 			return 1
 	return 0
 
-## FUN_00564170: consume material exacto o sustituto en la lista de materiales.
+## FUN_00564170: consume el material exacto de la lista (0xa16108) o, si `idx` es un
+## sustituto (f563b40), el primer material que también lo sea; la entrada consumida queda
+## a cero.
 func f564170(idx: int) -> int:
 	var n := m.u8(0xa16106) & 3
 	for i in range(n):
@@ -493,6 +564,11 @@ func f564170(idx: int) -> int:
 
 
 ## FUN_00564250: fusión con selección exacta de dos o tres materiales y un sustituto máximo.
+## 0x80 la inicia (f552e00) y la CPU elige con f57d330; 0x7f abre la lista; 0x7e toma la
+## carta elegida (0xa16104), clasifica su ID con las tablas de tres y de dos materiales,
+## resuelve las ubicaciones de 0xa1610e en materiales (0xa16108) y fija el cursor; 0x7d
+## elige cada material (_k_fusion_pick), 100 lo consume (_k_fusion_consume), 99 emite 0xca
+## y 0x62 emite 0xe8/0xe9 y la invocación (f57cc50), terminando en 0x61.
 func f564250(e: int, _unused: int) -> int:
 	if m.u8(e + 4) & 4:
 		return 0
@@ -558,10 +634,16 @@ func f564250(e: int, _unused: int) -> int:
 			return _k_fusion_pick(e)
 	return 0
 
+## Fija el cursor de materiales (bits 18-19 de 0xa16104) conservando el resto de la palabra.
 func _k_fusion_set_cursor(value: int) -> void:
 	var v := m.u32(0xa16104)
 	m.set_u32(0xa16104, v ^ (((value << 18) ^ v) & 0xc0000))
 
+## Consume el material del cursor sobre la lista de 0xa1610e: al llegar al final emite
+## 0x59 por cada ubicación pendiente; retira la carta elegida (0x5a), anota su ID en
+## 0xa0fb0c + cursor * 4 y la retira de la mano al cementerio (f54d930) o del campo con
+## f54e340 para la carta 0x60b y f54ec80 en el resto. Devuelve 99 cuando ya no quedan
+## materiales o 100 para seguir.
 func _k_fusion_consume(e: int) -> int:
 	var p := _k_player(e)
 	var v := m.u32(0xa16104)
@@ -597,9 +679,13 @@ func _k_fusion_consume(e: int) -> int:
 			f54ec80(p, i)
 	return 100
 
+## Estado 0x7d de FUN_00564250: sigue el cursor de materiales sobre la ubicación (0xa161a8)
+## e índice (0xa161ac) elegidos, valida material exacto o sustituto y evita repetir una
+## ubicación ya tomada; al confirmar consume el material (f564170) y marca (f465760). Con
+## el botón de cancelar (0x102) apaga los marcadores (f464d20) y vuelve a 0x7e.
 func _k_fusion_pick(e: int) -> int:
 	if m.u32(0xa114a8) & 0x102:
-		f464d20()  # FUN_00464d20: apaga los marcadores.
+		f464d20()  # FUN_00464d20: apaga los marcadores de zona.
 		return 0x7e
 	var ready := f57a060(0xf1)
 	var p := _k_player(e)
@@ -631,25 +717,28 @@ func _k_fusion_pick(e: int) -> int:
 		f564170(idx)
 		if f563b40(f401a70(idx)):
 			m.set_u8(0xa16106, (m.u8(0xa16106) & 15) | ((m.u8(0xa16106) + 16) & 0xf0))
-		# 0x564250: FUN_00465760(jugador, a161a8, a161ac), marcador de material de fusion.
+		# 0x564250: FUN_00465760(jugador, 0xa161a8, 0xa161ac), marcador de material de fusión.
 		f465760(p, m.u32(0xa161a8), m.u32(0xa161ac))
 		v = m.u32(0xa16104)
 		if (m.u8(0xa16106) & 12) == 0:
-			# El código copia el número total de materiales a los bits del cursor.
+			# El código copia el número total de materiales (0xa16106 & 3) a los bits del cursor.
 			_k_fusion_set_cursor(m.u8(0xa16106) & 3)
 			return 100
 		_k_fusion_set_cursor(((v >> 18) & 3) - 1)
 	return 0x7d
 
 
-## FUN_00564e20: muestra indicador de navegación para ubicaciones del campo/mano.
+## FUN_00564e20: muestra el indicador de navegación para ubicaciones del campo/mano: pide
+## la ayuda 9 (FUN_004437a0) cuando la ubicación del cursor (0xa161a8) está entre 0 y 11.
 func f564e20() -> int:
 	var location := _s32c(m.u32(0xa161a8))
 	if location >= 0 and location < 12:
-		f4437a0(9)  # FUN_004437a0: ayuda del original.
+		f4437a0(9)  # FUN_004437a0: pide la ayuda 9 del original (texto duel/help/helpNN).
 	return 0
 
-## FUN_00564e40: registros EAX/DX originales; añade una palabra al descriptor de objetivos.
+## FUN_00564e40: añade la ubicación `loc` a la lista de objetivos del descriptor (desde
+## e+12, contador en los bits 0-2 de e+10). Conserva los registros del original: EAX es el
+## descriptor y DX la ubicación.
 func f564e40(e: int, loc: int) -> int:
 	if e:
 		var n := m.u8(e + 10) & 7
@@ -657,7 +746,9 @@ func f564e40(e: int, loc: int) -> int:
 		m.set_u16(e + 10, (m.u16(e + 10) & 0xfff8) | ((n + 1) & 7))
 	return 0
 
-## FUN_00564e70: ESI=descriptor, EBX=zona; anuncia y añade el objetivo.
+## FUN_00564e70: anuncia la zona z del jugador p (comando 0x8, con índice y ubicación
+## empaquetados) y la añade al descriptor (f564e40). Registros del original: ESI es el
+## descriptor y EBX la zona.
 func f564e70(e: int, p: int, z: int) -> int:
 	var location := 0
 	var index := z
@@ -671,7 +762,9 @@ func f564e70(e: int, p: int, z: int) -> int:
 	f564e40(e, ((z & 0xff) << 8) | (p & 0xff))
 	return 0
 
-## FUN_00564ef0: ECX=descriptor, EDI=participante, EAX=zona; valida inmunidad y confirmación.
+## FUN_00564ef0: valida la inmunidad del objetivo (f54f910) y, para el humano, la
+## confirmación (f579890); si pasa, lo anuncia y lo añade (f564e70) y devuelve 1. Registros
+## del original: ECX es el descriptor, EDI el participante y EAX la zona.
 func f564ef0(e: int, p: int, z: int) -> int:
 	if f54f910(m.u16(e), p, z) == 0:
 		return 0
@@ -680,7 +773,9 @@ func f564ef0(e: int, p: int, z: int) -> int:
 	f564e70(e, p, z)
 	return 1
 
-## FUN_00564f30: elige objetivo por mayor/menor ATK o DEF y filtro de la tabla original.
+## FUN_00564f30: elige la zona del jugador p con mayor (parámetro > 0) o menor (< 0) ATK o
+## DEF, saltando `exclude` y las zonas que rechaza la rutina de objetivo de la tabla de
+## efectos (effect_column(row, 0x8)). Devuelve la zona elegida o -1.
 func f564f30(e: int, p: int, atk: int, defense: int, exclude: int) -> int:
 	var row := f56e540(m.u16(e))
 	var selected := -1
@@ -713,7 +808,10 @@ func f564f30(e: int, p: int, atk: int, defense: int, exclude: int) -> int:
 				selected = z
 	return selected
 
-## FUN_005650a0: selecciona carta de una lista y registra entrada junto a ubicación.
+## FUN_005650a0: selecciona una carta de la lista y registra su entrada junto a la
+## ubicación. El humano pasa por aviso (0x5e), lista (f407580) y entrada elegida (f4073b0);
+## la CPU la pide a f57d330. Emite 0xdf y añade las dos palabras de la entrada al descriptor
+## (f564e40).
 func f5650a0(e: int) -> int:
 	var p := _k_player(e)
 	var entry := 0
@@ -742,6 +840,9 @@ func f5650a0(e: int) -> int:
 		f564e40(e, entry >> 16)
 	return 1
 
+## Selección humana de zona: pide el mensaje una vez, espera el cursor con la máscara
+## indicada y confirma con f564ef0 usando el jugador de 0xa161a4 y la zona
+## 0xa161a8 + 0xa161ac. Devuelve 0 mientras espera.
 func _k_human_zone(e: int, message: int, mask: int) -> int:
 	if m.u8(0xa15fe5) == 0:
 		f5417e0(message)
@@ -756,7 +857,9 @@ func _k_human_zone(e: int, message: int, mask: int) -> int:
 		return f564ef0(e, m.u32(0xa161a4), m.u32(0xa161a8) + m.u32(0xa161ac))
 	return 0
 
-## FUN_00565220: CPU prioriza trampa visible y luego carta oculta; humano elige.
+## FUN_00565220: objetivo de trampa. La CPU prioriza trampas visibles (ctype 21) y luego
+## cartas ocultas en las zonas 5-9; el humano elige con _k_human_zone (mensaje 0x5f,
+## máscara 0xa000a).
 func f565220(e: int) -> int:
 	if _k_player(e) == 0:
 		return _k_human_zone(e, 0x5f, 0xa000a)
@@ -773,7 +876,8 @@ func f565220(e: int) -> int:
 				return 1
 	return 1
 
-## FUN_00565380: selecciona tributo propio con prioridad CPU o máscara humana.
+## FUN_00565380: selecciona el tributo propio. La CPU lo pide a f57d110 y lo registra con
+## f564ef0; el humano elige con _k_human_zone (mensaje 0x60, máscara 0xf0).
 func f565380(e: int) -> int:
 	if _k_player(e) == 0:
 		return _k_human_zone(e, 0x60, 0xf0)
@@ -783,7 +887,9 @@ func f565380(e: int) -> int:
 		f564ef0(e, 1, z)
 	return 1
 
-## FUN_00565430: selecciona monstruo contrario, por máximo ATK o atacante específico.
+## FUN_00565430: selecciona un monstruo contrario. La CPU usa la zona de e+7 o e+9 según
+## e+6, o el de mayor ATK (f564f30) salvo para 0x15c; el humano recibe el mensaje según la
+## carta (99, 0x61, 0x62 o 100) y elige con la máscara 0xf00000.
 func f565430(e: int) -> int:
 	if _k_player(e):
 		m.set_u8(e + 10, m.u8(e + 10) & 0xf8)
@@ -811,7 +917,11 @@ func f565430(e: int) -> int:
 	m.set_u8(0xa15fe5, 1)
 	return 0
 
-## FUN_00565580: objetivo de destrucción con elección de campo y evaluación CPU.
+## FUN_00565580: objetivo de destrucción, con elección de campo y evaluación de la CPU.
+## El contexto de batalla ((e+2 & 14) == 6) termina sin elegir. El humano usa el mensaje
+## 0x65 y la máscara 0xe000e0; la CPU cambia de jugador para 0x290 (el del valor menor en
+## 0xa11944) y para 0x58b/0x416/0x417/0x60c, prueba f57d8b0 y, si no, puntúa ambos campos
+## con f547c60 (+500 si el objetivo es f401ad0(0x1ec)).
 func f565580(e: int) -> int:
 	if (m.u16(e + 2) & 14) == 6:
 		return 1
@@ -857,11 +967,12 @@ func f565580(e: int) -> int:
 		p = 1 - p
 	return 1
 
-## FUN_00565800: selección humana de carta contraria con máscara b00000.
+## FUN_00565800: selección humana de una carta contraria: mensaje 0x66 y máscara 0xb00000.
 func f565800(e: int) -> int:
 	return _k_human_zone(e, 0x66, 0xb00000)
 
-## FUN_00565880: solicita tipo mediante diálogo2 y lo añade al descriptor.
+## FUN_00565880: pide el tipo mediante el diálogo 2 (mensaje 0x67) y lo añade al
+## descriptor. El humano guarda en dos pasos el dword de 0xa16178; la CPU añade cero.
 func f565880(e: int) -> int:
 	if _k_player(e) == 0:
 		if m.u8(0xa15fe5) == 0:
@@ -871,7 +982,7 @@ func f565880(e: int) -> int:
 			m.set_u8(0xa15fe5, 1)
 			return 0
 		if m.u8(0xa15fe5) == 1:
-			# Boton elegido en el cuadro: el ASM pasa en EDX el dword de 0xa16178.
+			# Botón elegido en el cuadro: el ASM pasa en EDX el dword de 0xa16178 (la respuesta).
 			f564e40(e, m.u32(0xa16178))
 			m.set_u8(0xa15fe5, 2)
 			return 0
@@ -880,13 +991,16 @@ func f565880(e: int) -> int:
 		f564e40(e, 0)
 	return 1
 
-## FUN_005658e0: objetivo propio para curacion. ASM5658e0 pasa descriptor de pila
-## en EAX y cero en EDX a564e40; devuelve1 sin esperar seleccion humana/CPU.
+## FUN_005658e0: objetivo propio para curación. El ASM 0x5658e0 pasa el descriptor de pila
+## en EAX y cero en EDX a 0x564e40; devuelve 1 sin esperar selección humana ni de CPU.
 func f5658e0(e: int) -> int:
 	f564e40(e, 0)
 	return 1
 
-## FUN_00565900: elige dos monstruos distintos con filtro550400.
+## FUN_00565900: elige dos monstruos distintos con el filtro 0x550400. En 0 prepara el
+## descriptor (bit 0x800 de e+2) y f5524b0; en 1/3 pide cada monstruo (mensajes 0x69/0x6a) y
+## en 2/4 espera el cursor (máscara 0xe000e0), rechazando repetir la primera ubicación
+## (e+12).
 func f565900(e: int) -> int:
 	var state := m.u8(0xa15fe5)
 	match state:
@@ -919,7 +1033,9 @@ func f565900(e: int) -> int:
 	return 0
 
 
-## FUN_00565aa0: selecciona magia visible o carta oculta mediante filtro550490.
+## FUN_00565aa0: objetivo de magia/trampa. La CPU prioriza magia visible (ctype 22) y luego
+## cartas ocultas, siempre con el filtro 0x550490; el humano recibe el mensaje 0x6b y elige
+## con la máscara 0x60006 (sin candidatos termina).
 func f565aa0(e: int) -> int:
 	if _k_player(e):
 		m.set_u8(e + 10, m.u8(e + 10) & 0xf8)
@@ -943,6 +1059,8 @@ func f565aa0(e: int) -> int:
 		return 0
 	return _k_filtered_human(e, 0x60006, 0x550490)
 
+## Como _k_human_zone pero con un filtro original extra: filter_fn (0 = sin filtro) recibe
+## (e, ubicación) antes de confirmar.
 func _k_filtered_human(e: int, mask: int, filter_fn: int) -> int:
 	if m.u32(0xa114a8) & 0x102:
 		m.set_u8(0xa15fe5, 0)
@@ -955,6 +1073,8 @@ func _k_filtered_human(e: int, mask: int, filter_fn: int) -> int:
 			return f564ef0(e, p, z)
 	return 0
 
+## CPU: elige el monstruo propio de mayor ATK y DEF (f564f30) y, si no hay, el rival de
+## menor ATK y DEF; registra la zona con f564ef0.
 func _k_cpu_strength_choice(e: int) -> int:
 	var p := 0
 	var z := f564f30(e, p, 1, 1, -1)
@@ -966,7 +1086,9 @@ func _k_cpu_strength_choice(e: int) -> int:
 		f564ef0(e, p, z)
 	return 1
 
-## FUN_00565c80: selecciona monstruo sujeto al filtro550530.
+## FUN_00565c80: selecciona un monstruo sujeto al filtro 0x550530. La CPU usa
+## _k_cpu_strength_choice; el humano recibe el mensaje 0x6c con el aviso 0x1f5 si hay
+## candidatos y elige con la máscara 0xe000e0.
 func f565c80(e: int) -> int:
 	if _k_player(e):
 		return _k_cpu_strength_choice(e)
@@ -981,7 +1103,9 @@ func f565c80(e: int) -> int:
 				return 0
 	return 1
 
-## FUN_00565df0: selección de objetivo de magia/equipo con tabla de efectos.
+## FUN_00565df0: objetivo de magia/equipo según la tabla de efectos. La CPU usa
+## _k_cpu_strength_choice; el humano recibe el mensaje según la carta (0x6d, 0x6e o 0x6f) y
+## elige con la máscara 0xf000f0 validando con f56e5b0 y f564ef0.
 func f565df0(e: int, other: int) -> int:
 	if _k_player(e):
 		return _k_cpu_strength_choice(e)
@@ -1009,11 +1133,13 @@ func f565df0(e: int, other: int) -> int:
 	m.set_u8(0xa15fe5, 1)
 	return 0
 
-## FUN_00565f40: selección humana mediante máscara d20000.
+## FUN_00565f40: selección humana con el mensaje 0x70 y la máscara 0xd20000.
 func f565f40(e: int) -> int:
 	return _k_human_zone(e, 0x70, 0xd20000)
 
-## FUN_00565fc0: selecciona dos cartas ocultas distintas, en CPU o humano.
+## FUN_00565fc0: selecciona dos cartas ocultas distintas. La CPU recorre las zonas 5-9; el
+## humano alterna avisos (0x71/0x72), elige con la máscara 0x20002 y no puede repetir la
+## primera ubicación (e+12).
 func f565fc0(e: int, _unused: int) -> int:
 	if _k_player(e):
 		m.set_u8(e + 10, m.u8(e + 10) & 0xf8)
@@ -1056,17 +1182,23 @@ func f565fc0(e: int, _unused: int) -> int:
 	m.set_u8(0xa15fe5, state + 1)
 	return 0
 
+## FUN_005666a0: sin monstruos propios boca arriba (f5431f0) termina; si no, pide la zona
+## con el mensaje 0x79 y la máscara 0xe0.
 func f5666a0(e: int) -> int:
 	if m.u8(0xa15fe5) == 0 and f5431f0(_k_player(e), 1, 0) == 0:
 		m.set_u8(e + 10, m.u8(e + 10) & 0xf8)
 		return 1
 	return _k_human_zone(e, 0x79, 0xe0)
 
+## FUN_00566740: la CPU elige con _k_cpu_strength_choice; el humano usa el mensaje 0x7a y
+## la máscara 0x900090.
 func f566740(e: int) -> int:
 	if _k_player(e):
 		return _k_cpu_strength_choice(e)
 	return _k_human_zone(e, 0x7a, 0x900090)
 
+## FUN_00566810: la CPU elige el monstruo de mayor ATK del jugador 0 y, si no hay, del 1; el
+## humano usa la máscara 0xe000e0 y el mensaje 0x7b para 0x3ab/0x5ab, 0x6f en el resto.
 func f566810(e: int) -> int:
 	if _k_player(e):
 		var p := 0
@@ -1081,6 +1213,9 @@ func f566810(e: int) -> int:
 	var id := s16(f401a70(m.u16(e)))
 	return _k_human_zone(e, 0x7b if id == 0x3ab or id == 0x5ab else 0x6f, 0xe000e0)
 
+## FUN_00566900: el estado 0 avisa según la carta (0x3b1 -> 0x7c, 0x524 -> 0x7d,
+## 0x527 -> 0x7e); el estado 1 espera el cursor (máscara 0xf0) y valida con f56e5b0 y
+## f564ef0.
 func f566900(e: int) -> int:
 	var state := m.u8(0xa15fe5)
 	if state == 0:
@@ -1103,6 +1238,8 @@ func f566900(e: int) -> int:
 			return f564ef0(e, p, z)
 	return 0
 
+## FUN_00566be0: la CPU recorre las zonas 5-10 con f564ef0 y el humano elige con el
+## mensaje 0x81 y la máscara 0x80008.
 func f566be0(e: int) -> int:
 	if _k_player(e):
 		m.set_u8(e + 10, m.u8(e + 10) & 0xf8)
@@ -1113,6 +1250,9 @@ func f566be0(e: int) -> int:
 		return 1
 	return _k_human_zone(e, 0x81, 0x80008)
 
+## FUN_00566cb0: la CPU toma del rival los dos de menor max(ATK, DEF) (f564f30) y luego el
+## propio de mayor ATK; el humano alterna avisos (0x82, 0x83, 0x84) y elige con la máscara
+## 0xf0 (0xf00000 en el estado 5), sin repetir en el estado 3.
 func f566cb0(e: int) -> int:
 	if _k_player(e):
 		m.set_u8(e + 10, m.u8(e + 10) & 0xf8)
@@ -1148,6 +1288,8 @@ func f566cb0(e: int) -> int:
 			m.set_u8(0xa15fe5, state + 1)
 	return 0
 
+## FUN_00567720: la CPU prioriza cartas visibles (f550c80) y luego ocultas; el humano
+## recibe el mensaje 0x8d y elige con la máscara 0xe000e filtrando por f550c80.
 func f567720(e: int) -> int:
 	if _k_player(e):
 		m.set_u8(e + 10, m.u8(e + 10) & 0xf8)
@@ -1168,9 +1310,13 @@ func f567720(e: int) -> int:
 		return 0
 	return _k_filtered_human(e, 0xe000e, 0x550c80)
 
+## FUN_005678b0: selección humana con el mensaje 0x8e y la máscara 0xe0000.
 func f5678b0(e: int) -> int:
 	return _k_human_zone(e, 0x8e, 0xe0000)
 
+## FUN_00567940: el estado 0 pide la acción 10 al jugador y el 5 pide la 11 al rival con
+## la carta de 0xa13428/0xa1342a; después del 5 añade a13428 + 1 al descriptor y termina.
+## Los estados intermedios solo avanzan el contador.
 func f567940(e: int) -> int:
 	var state := m.u8(0xa15fe5)
 	if state == 0:
@@ -1184,6 +1330,8 @@ func f567940(e: int) -> int:
 	m.set_u8(0xa15fe5, state + 1)
 	return 0
 
+## FUN_005679f0: el estado 0 pide la acción 8 al jugador; el 1 añade a13428 + 1 al
+## descriptor y termina.
 func f5679f0(e: int) -> int:
 	var state := m.u8(0xa15fe5)
 	if state == 0:
@@ -1196,6 +1344,8 @@ func f5679f0(e: int) -> int:
 	m.set_u8(0xa15fe5, state + 1)
 	return 0
 
+## FUN_00567a50: la CPU elige el primer monstruo oculto del campo; el humano usa el
+## mensaje 0x8f y la máscara 0xd000d0.
 func f567a50(e: int) -> int:
 	if _k_player(e):
 		m.set_u8(e + 10, m.u8(e + 10) & 0xf8)
@@ -1207,6 +1357,8 @@ func f567a50(e: int) -> int:
 		return 0
 	return _k_human_zone(e, 0x8f, 0xd000d0)
 
+## FUN_00567b30: la CPU elige con f56e5b0 y f564ef0 cualquier zona 5-10 ocupada; el humano
+## recibe el mensaje 0x90 y elige con la máscara 0x20002, validando f56e5b0.
 func f567b30(e: int) -> int:
 	if _k_player(e):
 		m.set_u8(e + 10, m.u8(e + 10) & 0xf8)
@@ -1231,6 +1383,8 @@ func f567b30(e: int) -> int:
 			return f564ef0(e, p, z)
 	return 0
 
+## FUN_00567e20: los estados 0/2 avisan (0x94/0x95); 1/3 esperan el cursor (máscara
+## 0xf00000 o 0xf0) y confirman con f564ef0.
 func f567e20(e: int) -> int:
 	var state := m.u8(0xa15fe5)
 	if state == 0 or state == 2:
@@ -1250,6 +1404,8 @@ func f567e20(e: int) -> int:
 			m.set_u8(0xa15fe5, state + 1)
 	return 0
 
+## FUN_005669d0: el estado 0 avisa (0x65); el 1 espera el cursor (máscara 0xe000e0)
+## validando f54fc80; el 2 pide el diálogo 2 (0x7f) y el 3 añade a16178 + 1 al descriptor.
 func f5669d0(e: int) -> int:
 	var state := m.u8(0xa15fe5)
 	match state:
@@ -1271,7 +1427,7 @@ func f5669d0(e: int) -> int:
 			f5417e0(0x7f)
 			f540d60(2, 0)
 		3:
-			# Boton elegido en el cuadro de 2: EDX = dword de 0xa16178 + 1 (ASM 0x566ab2).
+			# Botón elegido en el cuadro de 2: EDX = dword de 0xa16178 + 1 (ASM 0x566ab2).
 			f564e40(e, m.u32(0xa16178) + 1)
 			return 1
 
@@ -1280,6 +1436,8 @@ func f5669d0(e: int) -> int:
 	m.set_u8(0xa15fe5, state + 1)
 	return 0
 
+## FUN_00566ae0: objetivo del rival en su campo. La CPU recorre las zonas 0-4 con f550970;
+## el humano recibe el mensaje 0x80 y elige con la máscara 0xe00000.
 func f566ae0(e: int) -> int:
 	var p := 1 - _k_player(e)
 	if m.u8(0xa15fe5) == 0:
@@ -1299,6 +1457,8 @@ func f566ae0(e: int) -> int:
 				return f564ef0(e, p, z)
 	return 0
 
+## FUN_00567210: el estado 0 avisa (0x89); después espera el cursor (máscara 0xe000e0),
+## rechaza los IDs entre 0x77f y 2000 (exclusive) y confirma con f564ef0.
 func f567210(e: int) -> int:
 	if m.u8(0xa15fe5) == 0:
 		m.set_u8(e + 10, m.u8(e + 10) & 0xf8)
@@ -1315,6 +1475,8 @@ func f567210(e: int) -> int:
 			return f564ef0(e, p, z)
 	return 0
 
+## FUN_00567c40: el estado 0 avisa (0x91); el 1 reinicia los contadores 0xa15fe6 y
+## 0xa15fe7; 2 y 3 esperan y el 4 pasa a f567c8c.
 func f567c40(e: int) -> int:
 	var state := m.u8(0xa15fe5)
 	match state:
@@ -1333,6 +1495,8 @@ func f567c40(e: int) -> int:
 	m.set_u8(0xa15fe5, state + 1)
 	return 0
 
+## FUN_00567c8c: anuncia la carta 0xa114b2 (f54ef30), la añade al descriptor, avanza el
+## estado y devuelve 1.
 func f567c8c(e: int) -> int:
 	m.set_u8(e + 10, m.u8(e + 10) & 0xf8)
 	f54ef30(_k_player(e), m.u16(0xa114b2))
@@ -1340,6 +1504,8 @@ func f567c8c(e: int) -> int:
 	m.set_u8(0xa15fe5, m.u8(0xa15fe5) + 1)
 	return 1
 
+## FUN_00567ce0: el estado 0 consulta 0x554130 y, si procede, avisa (0x92); el 2 avisa (0x93); 1 y 3
+## esperan el cursor (máscara 0xe000e0), sin repetir en el 3, y confirman con f564ef0.
 func f567ce0(e: int) -> int:
 	var state := m.u8(0xa15fe5)
 	if state == 0:
@@ -1370,6 +1536,10 @@ func f567ce0(e: int) -> int:
 			m.set_u8(0xa15fe5, 2)
 	return 0
 
+## FUN_005672e0: la carta 0x525 con descriptor 0x4000 registra la zona de 0xa13428 o pide
+## la acción 20 con e+9; con estado y carta 0x431/0x525 espera el cursor (máscara 0xf000f0
+## o 0xf0) validando f554b30 (otros IDs quedan en _unported(0x5672e0)); si no, muestra el
+## diálogo 0x8a con la carta `other`.
 func f5672e0(e: int, other: int) -> int:
 	var id := s16(f401a70(m.u16(e)))
 	var state := m.u8(0xa15fe5)
@@ -1396,6 +1566,9 @@ func f5672e0(e: int, other: int) -> int:
 	m.set_u8(0xa15fe5, state + 1)
 	return 0
 
+## FUN_00566ef0: elige un objetivo monstruo. La CPU prioriza el monstruo visible del rival
+## indicado por e+7/e+9 (cartas 0x3f7/0x433/0x5fe) y luego cualquier monstruo visible; el
+## humano recibe 0x85, 0x86 o 0x87 según la carta y elige con la máscara 0xe000e0.
 func f566ef0(e: int) -> int:
 	var id := s16(f401a70(m.u16(e)))
 	if _k_player(e):
@@ -1429,6 +1602,9 @@ func f566ef0(e: int) -> int:
 	m.set_u8(0xa15fe5, 1)
 	return 0
 
+## FUN_00566440: la CPU elige con f564f30 (mayor ATK y DEF); el humano recibe el mensaje
+## según la carta (0x76, 0x77, 0x78 o 100) y elige con la máscara según la carta (0xf00000,
+## 0xe00000 o, por defecto, el propio descriptor e), validando f54f910 y f564ef0.
 func f566440(e: int) -> int:
 	if _k_player(e):
 		var z := f564f30(e, 0, 1, 1, -1)
@@ -1472,6 +1648,9 @@ func f566440(e: int) -> int:
 	m.set_u8(0xa15fe5, 1)
 	return 0
 
+## FUN_00567060: la CPU busca un monstruo propio en ataque cuyo ATK alcance el mayor ATK
+## rival (o f57d6f0 si no hay) y cuya DEF quede por debajo; si no, cualquiera. El humano usa
+## el mensaje 0x88 y la máscara 0x700000.
 func f567060(e: int) -> int:
 	if not _k_player(e):
 		return _k_human_zone(e, 0x88, 0x700000)
@@ -1499,6 +1678,10 @@ func f567060(e: int) -> int:
 			return 1
 	return 1
 
+## FUN_00567450: el estado 0 avisa (0x8b); el 1 espera el cursor (máscara 0xff00ff),
+## anuncia la zona elegida y la añade; el 2 muestra el diálogo 0x8c con la carta; el 3
+## valida el destino (f545fb0) y, si la zona tiene el bit 0 de +0x90, recorre la lista de
+## 0xa15e82; confirma con f564ef0.
 func f567450(e: int) -> int:
 	var state := m.u8(0xa15fe5)
 	if state == 0:
@@ -1549,6 +1732,9 @@ func f567450(e: int) -> int:
 	m.set_u8(0xa15fe5, 4)
 	return 0
 
+## FUN_00566170: elige hasta dos monstruos. La CPU intenta dos veces: con el bit 0x200 de
+## 0xa16184 busca un monstruo de ID 0x10-0x14 y, si no, usa f57d7d0; el humano alterna
+## avisos (0x73, 0x74, 0x75) y elige con la máscara 0xf000f0 sin repetir en el estado 5.
 func f566170(e: int, other: int) -> int:
 	if _k_player(e):
 		m.set_u8(e + 10, m.u8(e + 10) & 0xf8)
@@ -1579,7 +1765,7 @@ func f566170(e: int, other: int) -> int:
 			f5417e0(0x73)
 			f540d60(1, 0)
 		1, 4:
-			# Respuesta del cuadro Si/No (mensaje 0x73 o 0x75).
+			# Respuesta del cuadro Si/No (mensaje 0x73 o 0x75): 0xa16178 guarda el botón.
 			if m.u16(0xa16178) == 0:
 				return 1
 			f5417e0(0x74)
@@ -1607,6 +1793,7 @@ func f566170(e: int, other: int) -> int:
 	m.set_u8(0xa15fe5, state + 1)
 	return 0
 
+## Entero de 32 bits con signo (para las comparaciones con signo del original).
 func _k_s32(v: int) -> int:
 	v &= 0xffffffff
 	return v - 0x100000000 if v & 0x80000000 else v
