@@ -1,8 +1,13 @@
 class_name DuelPortM
 extends DuelPortL
 ## Modulo del porte del motor de duelo (ver docs/duel/PORTING.md).
+## Extiende DuelPortL con las fases del duelo que el original reparte en subrutinas
+## FUN_0057xxxx: robo, batalla, espera, fin de turno y la interaccion del humano con
+## la carta bajo el cursor.
 
-## FUN_00575ed0: fase de robo; respeta el indicador que permite saltarla.
+## FUN_00575ed0: fase de robo. Si el u32 de 0xa11950 + jugador*PS tiene el bit 2, lo borra y
+## devuelve 1 (robo saltado); si no, avanza los subestados de 0xa133fc: 0 emite 0x50,
+## 1 llama a f54f470(jugador, 1) y 2 a f56a380(rival, 1, 0). Otro subestado devuelve 1.
 func f575ed0() -> int:
 	var p := m.u16(0xa133f2) & 1
 	var flags := 0xa11950 + p * PS
@@ -18,6 +23,9 @@ func f575ed0() -> int:
 	return 0
 
 ## FUN_00576ba0: limpia el indicador temporal 8 de los cinco monstruos boca arriba.
+## Recorre las zonas 0..4 de `p`: solo toca monstruos presentes ((u32 & 0xfff) != 0),
+## boca arriba (+6 bit 2) y con el bit 8 puesto en el u16 de +0x8e, que es el que borra.
+## Se llama desde f576c90 para ambos jugadores.
 func f576ba0(p: int) -> int:
 	for z in range(5):
 		var a := DuelMem.zone(p & 1, z)
@@ -26,6 +34,11 @@ func f576ba0(p: int) -> int:
 	return 0
 
 ## FUN_00576c90: inicio del turno y limpieza de indicadores de invocacion y batalla.
+## Subestado 1: si el u32 de +0xc del jugador tiene el bit 8, lo borra y, cuando toca (0xa16181
+## sin el bit 0 con p == 0, o 0xa114b4 con 0x200), reinicia 0xa13438/0xa13439; si 0xa16181
+## tiene el bit 0 muestra 0xf002 y suma 5 a 0xa16180. Si el bit 8 no estaba, emite el mensaje
+## 1. Subestado 2: f576ba0 para ambos jugadores. Otro: limpia los bits de estado del jugador
+## (posicion, invocacion y batalla) y devuelve 1.
 func f576c90() -> int:
 	var p := m.u8(0xa133f2) & 1
 	var a := DuelMem.pl(p)
@@ -54,7 +67,10 @@ func f576c90() -> int:
 	m.set_u8(0xa133fc, m.u8(0xa133fc) + 1)
 	return 0
 
-## FUN_00575e50: despacha los subestados de batalla desde la tabla del original.
+## FUN_00575e50: despacha los subestados de batalla desde la tabla del original en 0x5ad29c.
+## El campo de fase (bits 7..14 de 0xa133f2) indexa la tabla; si la entrada no es nula se
+## invoca la subrutina original con `p` y, cuando devuelve algo distinto de 0, se limpia
+## 0xa133f4 y se avanza el campo de fase. Si no hay entrada, emite 0x54 y devuelve 1.
 func f575e50(p: int) -> int:
 	var phase := m.u16(0xa133f2)
 	var target := m.u32(0x5ad29c + ((phase & 0x7f80) >> 7) * 4)
@@ -67,6 +83,8 @@ func f575e50(p: int) -> int:
 	return 1
 
 ## FUN_00572070: abre batalla y despues cambia a la fase de batalla.
+## Si 0xa133f4 ya no es 0 emite 0x53 y devuelve 1; si no, emite 0x32 (con 0x8000 para el
+## jugador 1), incrementa 0xa133f4 y devuelve 0.
 func f572070(p: int) -> int:
 	if m.u8(0xa133f4) != 0:
 		issue((m.u16(0xa133f2) << 15) | 0x53, 0, 0, 0)
@@ -75,7 +93,9 @@ func f572070(p: int) -> int:
 	m.set_u8(0xa133f4, m.u8(0xa133f4) + 1)
 	return 0
 
-## FUN_005720d0: indica si el jugador es humano en el modo actual.
+## FUN_005720d0: indica si el jugador `p` es humano en el modo actual (1) o lo lleva la CPU (0).
+## Con el modo ((0xa114b4 >> 10) & 3) == 2 siempre devuelve 1; si no, el jugador 0 es humano
+## salvo que este puesto el bit 0x200, y el jugador 1 nunca lo es.
 func f5720d0(p: int) -> int:
 	var flags := m.u32(0xa114b4)
 	return 0 if ((flags >> 10) & 3) != 2 and ((flags & 0x200) != 0 or p != 0) else 1
@@ -83,6 +103,11 @@ func f5720d0(p: int) -> int:
 ## FUN_00572100: fase de batalla. El humano elige atacante y objetivo con el cursor
 ## (0x571530); el clic derecho fuera de una carta pregunta si termina la batalla (0xdc/0xdd)
 ## y las fichas de fases pasan a principal 2 o al fin del turno. La CPU decide con 0x57eb90.
+## Subestado 0: f571c30(H, p, 0, 0), limpia los bits 2, 3 y 6 de 0xa114c0 y emite 0x56 con el
+## u16 de 0xa11958 + jugador*PS. Subestado 1: la CPU elige objetivo (0x57eb90) o el humano
+## juega con el cursor; ambos caminos pueden fijar el campo de fase a 0x600. Subestado 10:
+## lee la respuesta Si/No (0xa16178) de 0xdc/0xdd: 0 fija 0xa133f4 = 0xa133f5 << 8, 1 lo pone
+## a 0 y 2 vuelve al subestado 1.
 func f572100(p: int) -> int:
 	m.set_u16(0xa114c0, m.u16(0xa114c0) ^ ((m.u8(0xa114c0) ^ p) & 1))
 	var st := m.u8(0xa133f4)
@@ -139,6 +164,12 @@ func f572100(p: int) -> int:
 	return 0
 
 ## FUN_00571d90: comprueba si el ataque necesita repetirse tras cambiar los objetivos.
+## Con el atacante aun capaz (f571810), compara los valores guardados al declarar
+## (0xa11604/0xa11608) con los actuales y con el objetivo elegido; si algo cambio, o el
+## defensor tiene otro posible objetivo (f545730 con 0x422), reinicia la declaracion
+## (subestado 0, fase 0x80), marca el atacante (+7 bit 2) y devuelve 1. Si el atacante ya
+## no puede atacar, lo libera con f5715c0 (salvo 0x538 con el bit 0x1000, que solo se lo
+## borra), limpia el flag 4 y tambien devuelve 1. Sin cambios devuelve 0.
 func f571d90(p: int) -> int:
 	var flags := m.u32(0xa114c0)
 	var attacker := flags & 1
@@ -175,6 +206,9 @@ func f571d90(p: int) -> int:
 	return 1
 
 ## FUN_00571600: comprueba monstruos que pueden atacar directamente por su efecto.
+## Segun el id del monstruo de la zona `z` de `p`: 0x27a, 0x182, 0x18c, 0x18d, 0x1a5 y 0x1e7
+## siempre pueden; 0x2d6, 0x2d7, 0x2d8 y 0x2fe solo si f5438c0(rival) == 0; y 0x32c devuelve
+## f543930(rival). Cualquier otro id devuelve 0.
 func f571600(p: int, z: int) -> int:
 	var id := f401a70(m.u16(DuelMem.zone(p & 1, z)) & 0xfff)
 	match id:
@@ -183,7 +217,9 @@ func f571600(p: int, z: int) -> int:
 		0x32c: return f543930(1 - p)
 	return 0
 
-## FUN_00571d30: comprueba si se puede entrar en batalla este turno.
+## FUN_00571d30: comprueba si se puede entrar en batalla este turno. Devuelve 0 si
+## 0xa133f0 es 0 o si el jugador esta marcado en +0x10 bit 0 sin el permiso de +8 bit 0x40;
+## si no, recalcula con f571c30(H, p, 0, 1) y devuelve 1 solo si +0x14 (s16) no es 0.
 func f571d30(p: int) -> int:
 	if m.u16(0xa133f0) == 0:
 		return 0
@@ -194,6 +230,9 @@ func f571d30(p: int) -> int:
 	return 1 if m.s16(a + 0x14) != 0 else 0
 
 ## FUN_00577040: comprueba los efectos opcionales de la fase de espera.
+## Solo aplican 0x1a0 y 0x243 en zonas de monstruo (0..4) boca arriba, y 0x428 en zonas
+## 5..9 boca abajo; para cualquier otra carta o posicion devuelve 0. Devuelve 1 solo si
+## f551cb0(p, z, 2) confirma que el efecto se puede activar.
 func f577040(p: int, z: int) -> int:
 	var a := DuelMem.zone(p & 1, z)
 	if (m.u16(a) & 0xfff) == 0:
@@ -210,6 +249,11 @@ func f577040(p: int, z: int) -> int:
 	return 1 if f551cb0(p, z, 2) != 0 else 0
 
 ## FUN_005770d0: efectos automaticos de espera, danos, recuperacion y equipos.
+## Orden: (1) por cada zona marcada en +0x12 y vacia, efecto 0x527 y mensaje 0xac;
+## (2) monstruos boca arriba con 0x59d/0x59e, 0x228, 0x459, 0x5a1, 0x58b, 0x2df y 0x492;
+## (3) f56e460(p); (4) equipos del jugador (0x589, 0x46b, 0x51f); (5) equipos del rival
+## (0x42c, 0x445, 0x516, 0x51f); y (6) la carta 0x5a6 en el cementerio. Los cobros y las
+## recuperaciones se aplican con f54ef90/f54f0d0.
 func f5770d0(p: int) -> int:
 	var owner := p & 1
 	for z in range(5):
@@ -283,6 +327,8 @@ func f5770d0(p: int) -> int:
 	return 0
 
 ## FUN_00577000: LP de mantenimiento que pide en cada fase de espera la carta `id`.
+## Solo mira los 16 bits bajos: 0x58c -> 1000, 1099 -> 2000, 0x482 -> 700, 0x590 -> 500
+## y 0 para cualquier otra.
 func f577000(id: int) -> int:
 	match id & 0xffff:
 		0x58c: return 1000
@@ -292,6 +338,13 @@ func f577000(id: int) -> int:
 	return 0
 
 ## FUN_00577670: fase de espera; efectos automaticos, opcionales y mantenimiento.
+## Subestados de 0xa133fc: 0/21 emiten 0x51; 1 ejecuta f5770d0; 2 espera a f56def0;
+## 3 resuelve el efecto 0x57d si quedan zonas marcadas en +0x12; 4 busca 0x402 en la lista
+## de +6 y emite 0xcf; 5..8 resuelven 0x489 y 0x5ed del rival (con cobros de 500 LP); 9 y 10
+## activan 0x592/0x2db; 11/12 preguntan los efectos opcionales de f577040 con el cuadro
+## 0xfa; 20 tira un dado (0xe4) y destruye por nivel; 100/101 cobran el mantenimiento de
+## f577000 (0x58c, 1099, 0x482, 0x590) y 0x47a/0x597; 110/111 y 120/121 piden y aplican
+## la respuesta; 122 resuelve f57a060/f579890.
 func f577670() -> int:
 	var p := m.u8(0xa133f2) & 1
 	var other := 1 - p
@@ -445,6 +498,7 @@ func f577670() -> int:
 				dialog_format(0xe8, [{"card": index}, {"d": cost}])
 				f540d60(1, 0)
 			else:
+				# La CPU paga si 0xa12698 supera el coste: 7000 para 1099, coste + 1000 para el resto.
 				m.set_u16(0xa16178, 1 if (7000 < m.u16(0xa12698) if id == 1099 else cost + 1000 < m.u16(0xa12698)) else 0)
 			f54eed0(p, index, z)
 		111:
@@ -478,7 +532,8 @@ func f577670() -> int:
 	return 0
 
 
-## FUN_00575f80: devuelve al propietario los monstruos de id 22 al final del turno.
+## FUN_00575f80: devuelve al propietario los monstruos de id 22 (0x16) al final del turno.
+## Por cada zona boca arriba con ese id llama a f54eed0 y f54e420(p, z, 0).
 func f575f80(p: int) -> int:
 	for z in range(5):
 		var a := DuelMem.zone(p & 1, z)
@@ -488,7 +543,11 @@ func f575f80(p: int) -> int:
 			f54e420(p, z, 0)
 	return 0
 
-## FUN_005761c0: fin de turno, regreso de espiritus y destruccion por id 1322.
+## FUN_005761c0: fin de turno, regreso de espiritus y destruccion por id 1322 (0x52a).
+## Primer recorrido: marca vulnerable si hay monstruos boca arriba (salvo tipo 0x18; fuera
+## de 0x15..0x18 solo cuentan los de nivel <= 3) sin el bit 0x80 de +7. Si ninguno de los
+## jugadores tiene 0x52a no hay destruccion; si la hay, emite 0x1e. Segundo recorrido:
+## destruye los elegibles (f54e250) o emite 0xa8 para el resto.
 func f5761c0(p: int) -> int:
 	var vulnerable := false
 	for z in range(5):
@@ -517,7 +576,11 @@ func f5761c0(p: int) -> int:
 			issue((0x8000 if p != 0 else 0) | 0xa8, z, 1, 0)
 	return 0
 
-## FUN_00575ff0: efecto opcional de id 552 al terminar el turno (500 LP).
+## FUN_00575ff0: efecto opcional de id 552 (0x228) al terminar el turno (500 LP).
+## Subestado 0: si el jugador tiene mas de 499 LP y f543330(rival) no es 0, busca la carta
+## en sus cinco zonas. El humano pasa al cuadro 0xe4 y la CPU responde 1 automaticamente.
+## Subestado 2: si la respuesta (0xa16178) es afirmativa cobra 500 LP (0x43) y registra la
+## carta con f53baa0.
 func f575ff0(p: int) -> int:
 	match m.u8(0xa133fe):
 		0:
@@ -547,7 +610,9 @@ func f575ff0(p: int) -> int:
 	m.set_u8(0xa133fe, m.u8(0xa133fe) + 1)
 	return 0
 
-## FUN_00572fc0: efectos de dano al declarar un ataque; se aplican una vez.
+## FUN_00572fc0: efectos de dano al declarar un ataque; se aplican una vez (flag 0x20 de
+## 0xa114c0). Para el atacante con 0x427 emite 0x1e y llama a f54f4c0; si hay 0x42a en
+## cualquier lado emite 0x1e y cobra count * 500 LP (0x43).
 func f572fc0(p: int) -> int:
 	var flags := m.u32(0xa114c0)
 	if (flags & 0x20) == 0:
@@ -564,6 +629,10 @@ func f572fc0(p: int) -> int:
 	return 1
 
 ## FUN_00573090: captura objetivos y abre la respuesta a la declaracion de ataque.
+## Subestado 0: guarda en 0xa11604/0xa11608 los valores de referencia de ambos jugadores
+## (f5431b0 y el u16 de +4 del objetivo). Subestado 1: atiende la carta 0x590 del defensor.
+## Subestados 2/4: pasan por f571d90 y, segun f571810, fijan la fase a 0x80 o a 0x100 con
+## el cursor presentado. Subestado 3: llama a f56a380(defensor, 0x10, referencias).
 func f573090(p: int) -> int:
 	var flags := m.u32(0xa114c0)
 	var defender := (flags >> 1) & 1
@@ -596,6 +665,11 @@ func f573090(p: int) -> int:
 	return 0
 
 ## FUN_00572b00: costes y moneda de los monstruos que declaran un ataque.
+## Subestado 0: comprueba con f571810, guarda las referencias, marca el flag 0x10 y resuelve
+## el coste segun el id: 0x2e8/0x2f9 piden tributo (f57ceb0), 0x16e lanza la moneda, 0x226
+## cobra 1000 LP y 0x2d6/0x2d7/0x2d8/0x2fe cobran 500. Subestado 100 aplica el tributo
+## elegido y 101 vuelve a pasar por f571d90. Subestado 200 resuelve la moneda: la cara
+## elegida (0xa16178) contra rng y, si no coinciden, cobra (LP*5+4)/10.
 func f572b00(p: int) -> int:
 	var flags := m.u32(0xa114c0)
 	var z := (flags >> 8) & 7
@@ -663,6 +737,9 @@ func f572b00(p: int) -> int:
 ## FUN_00576e40: fase principal del humano. Las cartas se juegan con el cursor (0x571530); el
 ## clic derecho fuera de una carta (o la tecla de cancelar) pregunta si se termina la fase
 ## (dialogos 0xe5/0xe6) y las fichas del panel de fases (0x4613d0) pasan a batalla o al fin.
+## Subestado 0 emite 0x52 y limpia 0xa13408; 10 pregunta si se entra en batalla (0xe5/0xe6);
+## 0xb/0x14 leen la respuesta (0xa16178) y 0x15 ejecuta el subestado de batalla con f575e50;
+## el resto atiende el cursor y los botones 3 (batalla) y 5 (fin).
 func f576e40() -> int:
 	var st := m.u8(0xa133fc)
 	if st == 0:
@@ -715,6 +792,10 @@ func f576e40() -> int:
 	return 0
 
 ## FUN_00576350: fase final y efectos de final del turno en su orden original.
+## 0: mensaje 0x55 y f56a380(rival, 3, 0). 1: f575ff0, 0x47 si +8 bit 0x40 y f575f80.
+## 2: f5761c0 y salto a 0x503. 3..11: recorren monstruos 0x47, 0x15b/0x4ce/0x5f8 y equipos
+## 0x60c (con destruccion en 11). 20..22: descartan por el bit 23 y emiten 0x4c por el bit 0
+## de +0x13. El resto descarta si el contador +2 supera 6 y no hay 0x593.
 func f576350() -> int:
 	var p := m.u8(0xa133f2) & 1
 	var other := 1 - p
@@ -819,7 +900,9 @@ func f576350() -> int:
 	m.set_u8(0xa133fc, m.u8(0xa133fc) + 1)
 	return 0
 
-## FUN_00574c50: efecto del monstruo defensor al recibir un ataque.
+## FUN_00574c50: efecto del monstruo defensor al recibir un ataque (flag 8 de 0xa114c0).
+## Toma el id de los bits 16.. y pide permiso a f551c40(defensor, id, objetivo); si lo da
+## (y no es 0x2fa con el bit 8 ya puesto), emite 0xad y registra la respuesta con f53baa0.
 func f574c50(p: int) -> int:
 	var flags := m.u32(0xa114c0)
 	var owner := (flags >> 1) & 1
@@ -831,7 +914,10 @@ func f574c50(p: int) -> int:
 			f53baa0((((flags & 0x3800) | owner << 26 | 0x1220000) << 5 | index) & 0xffffffff, 0)
 	return 1
 
-## FUN_00575750: aplica el efecto id 1538 que extiende los objetivos de ataque.
+## FUN_00575750: aplica el efecto id 1538 (0x602) que extiende los objetivos de ataque.
+## Si f53d730(1) no es 0 sale con 1. Llama a f56e1c0(defensor, objetivo) y, con 0x602
+## activo, emite 0x1e si el atacante no puede atacar o avisa con 0x35 de los otros
+## objetivos validos. Al final deja el subestado a 0 y la fase en 0x80.
 func f575750(p: int) -> int:
 	var flags := m.u32(0xa114c0)
 	var owner := (flags >> 1) & 1
@@ -853,6 +939,10 @@ func f575750(p: int) -> int:
 
 
 ## FUN_00575880: cierre de batalla, efectos de cementerio y cambio a principal 2.
+## 0: devuelve o destruye monstruos 0x540 y equipos 0x49e. 1: atiende las cartas de la mano
+## con el bit 24 del registro. 2/3: recorren la mano buscando el bit 28. 5..8: resuelven
+## 0x53c y los cuadros 0xda/0xd3 antes de llamar a f57cc50. El resto emite 0x47 si +8 bit
+## 0x40, o marca +0x10 bit 0 y devuelve 1.
 func f575880(p: int) -> int:
 	match m.u8(0xa133f4):
 		0:
@@ -945,6 +1035,10 @@ func f575880(p: int) -> int:
 	return 0
 
 ## FUN_00575d50: destruye o devuelve el control de los monstruos marcados.
+## Recorre ambos jugadores: el bit 0 de +0x8e destruye (f54e250) y el bit 1 devuelve el
+## control emitiendo 0xa4 y moviendo la carta con f54d570 a la zona libre (f543360), o la
+## destruye si no hay ninguna. Procesa una carta por llamada y devuelve 1 cuando no queda
+## nada marcado.
 func f575d50(p: int) -> int:
 	for owner in range(2):
 		for z in range(5):
@@ -963,6 +1057,9 @@ func f575d50(p: int) -> int:
 	return 1
 
 ## Sustituye el índice de la carta bajo el cursor que la interfaz C guardaba en su objeto.
+## Devuelve el indice de 12 bits de la carta en la zona o pila senalada por 0xa161a4
+## (jugador), 0xa161a8 (pila) y 0xa161ac (posicion): las pilas 0/5/10 son zonas de duelo y
+## las 11..15 se indexan en las tablas base con jugador*0xd54 + n*4.
 func _m_hover_index() -> int:
 	var p := m.u32(0xa161a4) & 1
 	var loc := m.u32(0xa161a8)
@@ -972,6 +1069,9 @@ func _m_hover_index() -> int:
 	if bases.has(loc): return m.u16(int(bases[loc]) + p * 0xd54 + n * 4) & 0xfff
 	return 0
 
+## Calcula la mascara de acciones posibles para la carta bajo el cursor: consulta
+## f583e00 y elige f5710d0/f571080 segun el modo ((0xa114b4 >> 10) & 3) y el jugador de
+## 0xa133f2. Devuelve 0 si f583e00 rechaza la carta.
 func f5712b0() -> int:
 	var index := _m_hover_index()
 	if f583e00(index) != 0: return 0
@@ -981,6 +1081,9 @@ func f5712b0() -> int:
 	var mask := f5710d0(1, 0, index)
 	return mask | f571080(mask, index)
 
+## Actualiza la pila senalada por el cursor (`loc` 12..15): limpia los bits de 0xa13408,
+## 0xa1340c y 0xa1340a y, si f579890 lo permite, presenta "pile_highlight" y llama a
+## f407580 en modo 0 (solo ver). Ignora las pilas que f583e00 no acepta para el jugador `p`.
 func f571330(p: int, loc: int) -> int:
 	var index := _m_hover_index()
 	if loc == 13 and f583e00(index) == 0: return 0
@@ -995,6 +1098,9 @@ func f571330(p: int, loc: int) -> int:
 		f407580(p, loc, 0, 0)
 	return 0
 
+## Resuelve la accion de la carta bajo el cursor: para las pilas 0/5/10/11 comprueba que
+## haya carta (y visibilidad o permisos) y guarda en 0xa1340a la mascara de f5712b0; para
+## la pila 13 ofrece las acciones de carta (0x100) y para 12..15 delega en f571330.
 func f5713b0() -> int:
 	var p := m.u32(0xa161a4)
 	var loc := m.u32(0xa161a8)
@@ -1018,6 +1124,8 @@ func f5713b0() -> int:
 	if loc in [12, 13, 14, 15]: f571330(p, loc)
 	return 0
 
+## Limpia la seleccion del cursor (0xa13408 bit 0, 0xa1340c y 0xa1340a) cuando f5713b0
+## no encuentra una accion valida.
 func f571510() -> int:
 	if f5713b0() == 0:
 		m.set_u8(0xa13408, m.u8(0xa13408) & ~1)
@@ -1027,6 +1135,9 @@ func f571510() -> int:
 
 ## FUN_00571530: interaccion del jugador humano con la carta bajo el cursor (ver 0x53a1a0) y
 ## ejecucion de la accion elegida (0x53a400).
+## Si 0xa13408 bit 1 no esta puesto, atiende la entrada (f5407e0/f53a160), refresca la
+## seleccion (f571510) y con el bit 0 llama a 0x53a1a0; si el bit 1 aparece, devuelve 1.
+## Al final, sin ese bit, ejecuta la accion con invoke_original(0x53a400).
 func f571530() -> int:
 	if (m.u8(0xa13408) & 2) == 0:
 		f583e00(0)
@@ -1050,6 +1161,12 @@ func f571530() -> int:
 	invoke_original(0x53a400)
 	return 1
 
+## Comprueba si la carta `index` de la zona `z` puede activarse ahora y devuelve su mascara
+## (0 si no). Cada id tiene su regla: 0x58/0x105/0x1ff usan f543400; 0x51/0x186/0x16d
+## buscan su id pareja en 0xa120f8 y exigen que falte 0x58a; 0x1a0/0x243 pasan por
+## f551cb0; 0x5e9 exige un monstruo de tipo < 21 en la mano; 0x2da/0x536 buscan objetivo
+## con f54f910; y la lista final usa f551cb0(p, z, 0). Si la carta tiene efecto
+## (f541950) y no se puede usar, muestra la ayuda 4 (help05).
 func f570850(index: int, z: int, p: int = -1) -> int:
 	if p < 0: p = m.u32(0xa161a4)
 	var id := f401a70(index)
@@ -1085,6 +1202,11 @@ func f570850(index: int, z: int, p: int = -1) -> int:
 		f4437a0(4)
 	return 0
 
+## Mascara de acciones del monstruo bajo el cursor en la fase actual ((0xa133f2 >> 1) & 7).
+## Fase 1: solo 0x1a0/0x243 boca arriba con f551cb0 -> 8. Fases 2/4: cambio de posicion
+## (0x20/0x40) segun +6 y +7, con 2 si f56e600 lo permite y 8 si f570850 acepta el efecto.
+## Fase 3: 4 si f571810 deja atacar; si no, pide ayuda (f4437a0(7)); si ya ataco, ayuda 9
+## (help09). En modo distinto de 2 solo responde para el jugador 0.
 func f570cb0(index: int, p: int) -> int:
 	var z := m.u32(0xa161ac)
 	if ((m.u32(0xa114b4) >> 10) & 3) != 2 and p != 0: return 0
@@ -1116,6 +1238,10 @@ func f570cb0(index: int, p: int) -> int:
 		f4437a0(8)
 	return 0
 
+## Mascara de acciones de una magia/trampa bajo el cursor (solo jugador 0). Tipo 22:
+## boca abajo muestra ayuda 4 y, si +0x8f bit 2, 10 para velocidad 3 o 5 en fase de batalla,
+## con 8 si f551c40 lo permite; en fase 1 atiende 0x428/0x489. Tipo 21: ayuda 4 y 1/8 segun
+## f551cb0. Con los bits 0xc000 de 0xa1194a puestos la mascara se anula.
 func f570e50(p: int = -1, z: int = -1, index: int = -1) -> int:
 	if p < 0: p = m.u32(0xa161a4)
 	if z < 0: z = m.u32(0xa161ac)
@@ -1154,10 +1280,16 @@ func f570e50(p: int = -1, z: int = -1, index: int = -1) -> int:
 	if type > 20 and type < 23 and (m.u16(0xa1194a) & 0xc000) != 0: mask = 0
 	return mask
 
+## Extiende la mascara de f570e50 cuando el cursor esta en la pila 5, el jugador es el 0
+## (0xa161a4) y f551990(index) > 1.
 func f571080(mask: int, index: int) -> int:
 	if m.u32(0xa161a8) == 5 and f551990(index) > 1 and m.u32(0xa161a4) == 0: return mask | f570e50(0, m.u32(0xa161ac), index)
 	return mask
 
+## Mascara base de la carta bajo el cursor segun la pila (0xa161a8): las pilas 0/5/10
+## delegan en f570cb0 o f570e50, la 11 en la rutina original 0x570450, la 12 ofrece 0x200
+## si f543fc0 es 0x60b en fase 2/4 y f552e00 acepta 0x60b, y la 13 ofrece 0x80 en la fase
+## inicial ((0xa133f2 & 0xe) == 0).
 func f5710d0(opponent: int, mask: int, index: int) -> int:
 	var loc := m.u32(0xa161a8)
 	var owner := m.u32(0xa161a4)
@@ -1177,6 +1309,11 @@ func f5710d0(opponent: int, mask: int, index: int) -> int:
 	elif loc == 13: return 0x80 if (m.u8(0xa133f2) & 0xe) == 0 else 0
 	return mask
 
+## Resolucion del dano de batalla entre el monstruo atacante y el defensor (0xa114c0).
+## Estado 1: ajusta los snapshots de ambos monstruos (f54cec0 si algun id es 0xff, f54cf50
+## si no). Estado 2: llama a f56a380(defensor, 0x13, ...) y devuelve 1. En los demas estados
+## aplica los efectos de ambos ids (0x18e, 0x188, 0xff, 0x199, 0x5f3, 0x419, 0x189, 0x261,
+## 0x4b1) y, si alguno fue destruido, llama a _m_battle_destroy.
 func f574d20(p: int) -> int:
 	var flags := m.u32(0xa114c0)
 	if flags & 4: return 1
@@ -1244,6 +1381,10 @@ func f574d20(p: int) -> int:
 	m.set_u8(0xa133f4, state + 1)
 	return 0
 
+## Cierra la batalla de un monstruo destruido: si el otro id es 0x2f9 marca +8 bit 8; para
+## 0x2da/0x536 con f5451f0 valido llama a f54e9e0 y emite 0xa6. Con ids distintos de 0xff
+## registra la destruccion (0x4e6..0x4e8 con f54c860) y anota en el snapshot los bits de
+## 0x52f (0x1000000 + owner_bits) o de 0x53c (0x10000000). Guarda (z << 8) | owner en `dest`.
 func _m_battle_destroy(owner: int, z: int, id: int, index: int, opponent: int, other_z: int, other_id: int, snapshot: int, dest: int, owner_bits: int) -> void:
 	if other_id == 0x2f9: m.set_u8(DuelMem.pl(opponent) + 8, m.u8(DuelMem.pl(opponent) + 8) | 8)
 	if (id == 0x2da or id == 0x536) and f5451f0(owner, z) != -1:
@@ -1259,6 +1400,9 @@ func _m_battle_destroy(owner: int, z: int, id: int, index: int, opponent: int, o
 		elif other_id == 0x53c: m.set_u32(snapshot, m.u32(snapshot) | 0x10000000)
 	m.set_u16(dest, (z << 8) | owner)
 
+## Dispara el efecto del monstruo que recibe el dano: `first` distingue el lado de `p`
+## (id 0x20a, 0x71 o 0xdb -> f54f470/f53e8b0) del defensor (0x530/0x5e7 -> f53baa0 con el
+## dano empaquetado y las referencias de atacante/objetivo).
 func _m_damage_trigger(p: int, defender: int, source: int, target: int, recipient: int, damage: int, first: bool) -> void:
 	var owner := defender if first else p
 	var z := target if first else source
@@ -1275,6 +1419,10 @@ func _m_damage_trigger(p: int, defender: int, source: int, target: int, recipien
 		if not first: refs = (((source << 4) | p) << 8) | (target << 4) | defender
 		f53baa0(code, (refs << 16) | damage)
 
+## Aplica el dano de batalla calculado (0xa114ce/0xa114da) a cada jugador respetando la
+## prevencion (bits 0..1 de +8). Estado 0: dano de `p` (f54efe0 y _m_damage_trigger);
+## estados 1/2: el del defensor, con el cuadro 0xe3 (0x39/0x76d) y la opcion de anularlo en
+## 10..12. El resto limpia los bits de prevencion y devuelve 1.
 func f574420(p: int) -> int:
 	var flags := m.u32(0xa114c0)
 	var defender := (flags >> 1) & 1
@@ -1351,6 +1499,12 @@ func f574420(p: int) -> int:
 					f54c860(p, f401ad0(0x49e), ref, 3)
 			return 1
 
+## Resolucion del ataque declarado (0xa114c0). Estado 0 prepara mensajes (0x94/0x35) y
+## efectos de equipo 1099/0x291; 1 evalua al objetivo (0x4db, 0x172..0x174, 0x5f2) y salta
+## a 10/20/30; 2/3 emiten 0x30/0x31 con los danos y los bits de destruccion; 4 emite 0x78;
+## 10/30 preguntan con 0xe1/0xe2 y 11/31 leen la respuesta; 12 destruye el objetivo;
+## 20/21 ejecutan f53e760(defensor, 0x14) y retroceden la fase; 32..35 redirigen el ataque
+## a otro objetivo.
 func f5736f0(p: int) -> int:
 	var flags := m.u32(0xa114c0)
 	var attacker := flags & 1
@@ -1491,11 +1645,15 @@ func f5736f0(p: int) -> int:
 				m.set_u8(0xa13402, m.u8(0xa13402) | 1)
 			return 1
 
+## Ejecuta el ataque directo: emite 0x34 y marca 0xa114c0 con 0x2804 (objetivo directo).
 func _m_battle_direct(p: int, source: int) -> int:
 	issue((p << 15) | 0x34, source, 1, 0)
 	m.set_u32(0xa114c0, (m.u32(0xa114c0) & 0xffffefff) | 0x2804)
 	return 1
 
+## Cancela la declaracion: subestado 0 y, si `reset`, vuelve la fase a 0x80; si no, la
+## retrocede un paso. Libera al atacante con f5715c0 cuando `reset` o el bit 0x80 de
+## 0xa114c0 estan puestos.
 func _m_battle_cancel(p: int, source: int, reset: bool) -> void:
 	m.set_u8(0xa133f4, 0)
 	var phase := m.u16(0xa133f2)
@@ -1505,6 +1663,11 @@ func _m_battle_cancel(p: int, source: int, reset: bool) -> void:
 		m.set_u16(0xa133f2, (phase & ~0x7f80) | ((((phase >> 7) - 1) * 0x80) & 0x7f80))
 	if reset or (m.u8(0xa114c0) & 0x80) != 0: f5715c0(p, source)
 
+## Declaracion de ataque de `p`: fija el defensor en 0xa114c0 y recorre los estados de
+## 0xa133f4. 0..4 preparan atacante y objetivo (0x422 forzado con f5459b0, ataque directo
+## con _m_battle_direct), 10/11 preguntan "atacar directamente" (0xdf), 3 elige el objetivo
+## con el cursor, 20 resuelve el ataque forzado 0x422 y 30 el especial de f541ce0. Con la
+## CPU, f57eb90 elige el objetivo.
 func f572340(p: int) -> int:
 	var flags := m.u32(0xa114c0)
 	var other := 1 - p
@@ -1610,6 +1773,7 @@ func f572340(p: int) -> int:
 
 ## Cancelacion del ataque en el estado 3 de 0x572340: vuelve al paso anterior de la fase y,
 ## si el atacante ya estaba marcado (bit 7 de 0xa114c0), lo libera con 0x5715c0.
+## El paso anterior se calcula restando 0x80 al campo de fase (bits 7..14 de 0xa133f2).
 func _m_battle_back(p: int) -> void:
 	m.set_u8(0xa133f4, 0)
 	var ph := m.u32(0xa133f2)
@@ -1617,6 +1781,10 @@ func _m_battle_back(p: int) -> void:
 	if (m.u8(0xa114c0) & 0x80) != 0:
 		f5715c0(p, (m.u32(0xa114c0) >> 8) & 7)
 
+## Resolucion del efecto 0x2df/0x492 del monstruo tras la batalla. Estado 0: si la carta
+## esta boca abajo la revela (f54d2d0/f54ef60/f56dd40) y pasa a 1; si no, salta a 2.
+## Estado 1: evalua el id y, si el efecto lo permite, mueve la carta (f54d570), anota el
+## dano (f54e730), emite 0x35 y avanza la fase. Estado 2: llama a f56a380(rival, 0x11).
 func f5732e0() -> int:
 	var flags := m.u32(0xa114c0)
 	if flags & 4: return 1
