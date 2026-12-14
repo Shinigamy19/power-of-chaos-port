@@ -1,8 +1,10 @@
 class_name DuelPortN
 extends DuelPortM
-## Estados de fin de turno y decisiones, confirmados en Yugi.
+## Estados de fin de turno y decisiones del duelo, confirmados en Yugi: invocaciones
+## (normal, por volteo y especiales), descartes, selección de efectos y ventanas de respuesta.
 
-## FUN_0057aca0: invocacion normal con tributos y respuesta antes de sus efectos.
+## FUN_0057aca0: invocación normal con tributos y respuesta antes de sus efectos. La fase
+## se lee de los bits 5-10 de 0xa15bee y el descriptor de 0xa15be0; termina con _n_next_summon().
 func f57aca0() -> int:
 	var desc := m.u32(0xa15be0)
 	var idx := m.u16(0xa15be4)
@@ -37,7 +39,8 @@ func f57aca0() -> int:
 	_n_next_summon()
 	return 0
 
-## FUN_0057b6e0: invocacion por volteo; trampa por nivel y efectos de volteo.
+## FUN_0057b6e0: invocación por volteo; trampa por nivel y efectos de volteo. La fase se lee
+## de los bits 5-10 de 0xa15bee y el descriptor de 0xa15be0.
 func f57b6e0() -> int:
 	var desc := m.u32(0xa15be0)
 	var idx := m.u16(0xa15be4)
@@ -74,7 +77,8 @@ func f57b6e0() -> int:
 	_n_next_summon()
 	return 0
 
-## FUN_0057c0c0: invocacion especial desde la mano tras hasta tres tributos.
+## FUN_0057c0c0: invocación especial desde la mano tras hasta tres tributos. La carta de la
+## mano y la zona destino salen del descriptor (0xa15be0).
 func f57c0c0() -> int:
 	var desc := m.u32(0xa15be0)
 	var idx := m.u16(0xa15be4)
@@ -103,7 +107,8 @@ func f57c0c0() -> int:
 	_n_next_summon()
 	return 0
 
-## FUN_0057c050: monstruos especiales que abren una ventana de respuesta.
+## FUN_0057c050: monstruos especiales que abren una ventana de respuesta; devuelve 1 para
+## la lista fija de IDs y para los rangos 0x2d6-0x2d8 y 0x5ea-0x5f0.
 func f57c050(index: int) -> int:
 	var id := f401a70(index)
 	if id in [0x2fe, 0x175, 0x37, 0x38, 0x42, 0x546, 0x34d, 0x4e9]: return 1
@@ -111,7 +116,8 @@ func f57c050(index: int) -> int:
 	if id >= 0x5ea and id < 0x5f1: return 1
 	return 0
 
-## FUN_00578340: retira cartas marcadas de ambas manos antes del fin de turno.
+## FUN_00578340: retira cartas marcadas (bit 0x40000) de ambas manos antes del fin de turno.
+## La fase se lleva en 0xa133fc y el jugador en 0xa133f2; en las fases 3 y 4 emite los comandos 2 y 3.
 func f578340() -> int:
 	var p := m.u8(0xa133f2) & 1
 	match m.u8(0xa133fc):
@@ -139,7 +145,8 @@ func f578340() -> int:
 	m.set_u8(0xa133fc, m.u8(0xa133fc) + 1)
 	return 0
 
-## FUN_00578a70: entrega el turno al otro jugador después de vaciar comandos.
+## FUN_00578a70: entrega el turno al otro jugador después de vaciar comandos. Consulta las
+## banderas de 0xa15a44 (0x100, 0x400, 0x80), invierte 0xa133f2 y reinicia 0xa133fc/0xa133fd.
 func f578a70() -> int:
 	if not (m.u8(0xa16181) & 1):
 		if f53aa20() == 0:
@@ -160,18 +167,24 @@ func f578a70() -> int:
 	m.set_u8(0xa133fc, 0)
 	return 0
 
-## FUN_005786a0: despacha la primera selección de efecto por tabla.
+## FUN_005786a0: primera selección de efecto por tabla; usa la columna 0x10 con estado
+## 0xa15bcb, destino 0xa16080 y contador 0xa15fe4.
 func f5786a0() -> int:
 	return _n_effect_selection(0xa15bcb, 0x10, 0xa16080, 0xa15fe4)
 
-## FUN_00578720: despacha la segunda selección de efecto por tabla.
+## FUN_00578720: segunda selección de efecto por tabla; usa la columna 0x14 con estado
+## 0xa15bcc, destino 0xa16084 y contador 0xa15fe5.
 func f578720() -> int:
 	return _n_effect_selection(0xa15bcc, 0x14, 0xa16084, 0xa15fe5)
 
+## Máquina de dos fases para una selección de efecto:
+## fase 0: resuelve el índice de 0xa15b9a (f56e540), lo guarda en 0xa15fd4 y copia la
+## columna de efecto en `target`; fase 1: invoca la rutina original y pasa a la fase 2.
+## Devuelve 0 mientras espera y 1 cuando terminó.
 func _n_effect_selection(state: int, column: int, target: int, counter: int) -> int:
 	if m.u8(state) == 0:
 		var idx := f56e540(m.u16(0xa15b9a))
-		m.set_u16(0xa15fd4, idx) # ASM 57876c: mov word ptr
+		m.set_u16(0xa15fd4, idx) # ASM 57876c: mov word ptr (guarda el índice resuelto en 0xa15fd4)
 		if idx >= 0:
 			m.set_u32(target, effect_column(idx, column))
 			if m.u32(target) != 0:
@@ -185,7 +198,9 @@ func _n_effect_selection(state: int, column: int, target: int, counter: int) -> 
 		return 0
 	return 1
 
-## FUN_005787a0: invierte participantes y ejecuta selector de efecto remoto.
+## FUN_005787a0: invierte los participantes (0xa15b9c/0xa15bb0 y los indicadores
+## 0xa15ba0/0xa15ba2/0xa15bb4/0xa15bb6) y ejecuta el selector de efecto remoto con la columna 4.
+## La fase se lleva en 0xa15bcd y la respuesta en 0xa15fe0.
 func f5787a0() -> int:
 	if m.u8(0xa15bcd) == 0:
 		for a in [0xa15b9c, 0xa15bb0]:
@@ -193,7 +208,7 @@ func f5787a0() -> int:
 		for a in [0xa15ba0, 0xa15ba2, 0xa15bb4, 0xa15bb6]:
 			m.set_u8(a, 1 - m.u8(a))
 		var idx := f56e540(m.u16(0xa15b9a))
-		m.set_u16(0xa15fd4, idx) # ASM 57889f: mov word ptr
+		m.set_u16(0xa15fd4, idx) # ASM 57889f: mov word ptr (guarda el índice resuelto en 0xa15fd4)
 		if idx >= 0:
 			m.set_u32(0xa15fd8, effect_column(idx, 0x4))
 			if m.u32(0xa15fd8):
@@ -210,11 +225,13 @@ func f5787a0() -> int:
 		return 0
 	return 1
 
-## FUN_00578bd0: cantidad restante de cartas que seleccionar.
+## FUN_00578bd0: devuelve la cantidad restante de cartas que seleccionar (0xa16101).
 func f578bd0() -> int:
 	return m.u8(0xa16101)
 
-## FUN_00578b00: selección humana de descarte con filtros de tipo y banderas.
+## FUN_00578b00: selección humana de descarte con filtros: `monster` descarta tipos > 20,
+## `no_spell` descarta el tipo 22, las cartas con 0x20000 nunca valen, `mode` se pasa a
+## f54e680 y la selección se confirma con f579890.
 func f578b00(monster: int, mode: int, no_spell: int) -> int:
 	if m.u8(0xa11946) == 0:
 		return 1
@@ -234,7 +251,8 @@ func f578b00(monster: int, mode: int, no_spell: int) -> int:
 			return 1
 	return 0
 
-## FUN_00578be0: descarta varias cartas seleccionadas por el humano.
+## FUN_00578be0: descarta varias cartas seleccionadas por el humano; la fase 0xa1617d
+## alterna entre filtrar con f578b00 (máscara 0xa13418), esperar y descontar 0xa16101.
 func f578be0() -> int:
 	if m.u8(0xa11946) == 0:
 		return 1
@@ -256,19 +274,23 @@ func f578be0() -> int:
 	m.set_u8(0xa1617d, m.u8(0xa1617d) + 1)
 	return 0
 
-## FUN_00579890: confirma una selección ya validada por la escena.
+## FUN_00579890: confirma una selección ya validada por la escena. Devuelve los bits 0x201
+## de 0xa114a8; distinto de cero significa que la selección se confirmó.
 func f579890() -> int:
 	return m.u32(0xa114a8) & 0x201
 
-## FUN_0057a060: el cursor esta sobre un objeto cuya ubicacion admite la mascara. Las rutinas
-## que piden elegir una carta o zona comprueban despues el clic con FUN_00579890.
+## FUN_0057a060: el cursor (0xa161a4/a8/ac) está sobre un objeto cuya ubicación admite la
+## máscara; delega en FUN_00579630. Las rutinas que piden elegir una carta o zona comprueban
+## después el clic con FUN_00579890.
 func f57a060(mask: int) -> int:
 	if f5407e0() != 0:
 		if f579630(m.u32(0xa161a4), m.u32(0xa161a8), m.u32(0xa161ac), mask) != 0:
 			return 1
 	return 0
 
-## FUN_00579630: filtra zona, orientación y tipo por máscara de selección.
+## FUN_00579630: filtra la ubicación (p, z, i) por máscara de selección: la zona 0 distingue
+## boca arriba/abajo y ataque/defensa, la 5 el tipo de carta, la 10 consulta 0xa11f24 y la 11
+## el tamaño de la mano. Devuelve 1 si la ubicación es seleccionable.
 func f579630(p: int, z: int, i: int, mask: int) -> int:
 	var shift := (p << 4) & 31
 	var a := 0xa1195c + (p & 1) * 0xd54 + (z + i) * 0x94
@@ -298,30 +320,33 @@ func f579630(p: int, z: int, i: int, mask: int) -> int:
 			return int((mask & (1 << shift)) != 0 and i < m.u8(0xa11946 + (p & 1) * 0xd54))
 	return 0
 
-## FUN_00578500: pregunta asociada a cartas especiales antes de enviar respuesta remota.
+## FUN_00578500: pregunta asociada a cartas especiales antes de enviar la respuesta remota.
 ## Paso 0: cuadro Si/No con el mensaje de la carta; paso 1: guarda la respuesta en 0xa15b98.
+## La fase se lleva en 0xa15b90; 0x39 y 0x76d comparten mensaje, y el resto usa 0xe2, 0xe1 o 0xf8.
 func f578500() -> int:
 	var id := f401a70(m.u16(0xa15b92))
 	var special := id == 0x4db or id == 0x39 or (id >= 0x172 and id <= 0x174) or id == 0x5f2 or id == 0x76d
-	if m.u16(0xa15b90) != 0: # ASM 578500: movzx word
+	if m.u16(0xa15b90) != 0: # ASM 578500: movzx word (carga la fase de 0xa15b90)
 		if m.u16(0xa15b90) == 1:
 			if not special:
 				return 0
 			m.set_u16(0xa15b98, m.u16(0xa16178))
 		return 1
 	if id == 0x39 or id == 0x76d:
-		# Ambas preguntan con el nombre de la carta 0x39 (mensaje 0xe3).
+		# 0x39 y 0x76d comparten mensaje: nombre de la carta 0x39 con el mensaje 0xe3.
 		dialog_format(0xe3, [{"card": f401ad0(0x39)}])
 		f540d60(1, 0)
 	elif special:
-		# 0x4db: mensaje 0xe2; 0x172-0x174: 0xe1; 0x5f2: 0xf8, con el nombre de la carta.
+		# 0x4db usa 0xe2; 0x172-0x174 usan 0xe1; 0x5f2 usa 0xf8, siempre con el nombre de la carta.
 		var msg := 0xe2 if id == 0x4db else (0xf8 if id == 0x5f2 else 0xe1)
 		dialog_format(msg, [{"card": m.u16(0xa15b92)}])
 		f540d60(1, 0)
-	m.set_u16(0xa15b90, m.u16(0xa15b90) + 1) # ASM 578645: inc word ptr
+	m.set_u16(0xa15b90, m.u16(0xa15b90) + 1) # ASM 578645: inc word ptr (avanza la fase de 0xa15b90)
 	return 0
 
-## FUN_005788f0: procesa decisiones pendientes del protocolo de duelo remoto.
+## FUN_005788f0: procesa una decisión pendiente del protocolo de duelo remoto según las
+## banderas de 0xa15a44 (respuesta 0x400, selecciones 0x800000/0x200000/0x2000000, animación
+## 0x8000000) y devuelve 1 si atendió alguna.
 func f5788f0() -> int:
 	var flags := m.u32(0xa15a44)
 	if (m.u32(0xa15b8c) & 1) and not (flags & 0x400):
@@ -356,7 +381,9 @@ func f5788f0() -> int:
 		return 0
 	return 1
 
-## FUN_00578da0: descarta de la mano con prioridades originales de la CPU.
+## FUN_00578da0: descarta de la mano con prioridades originales de la CPU: `count` cartas,
+## con `mode` 0 habilitando una prioridad extra (f544f30) al elegir la carta. La fase se lleva
+## en 0xa13426 y el resto en 0xa16101.
 func f578da0(p: int, count: int, _unused: int, mode: int) -> int:
 	if m.u8(0xa13426) == 0:
 		m.set_u8(0xa16100, 0)
@@ -366,7 +393,7 @@ func f578da0(p: int, count: int, _unused: int, mode: int) -> int:
 	if m.u8(0xa13426) != 1:
 		return 1
 	if p == 0:
-		# Cursor a la mano y ventana de descarte (tipo 8) con el mensaje 0xeb.
+		# Cursor a la mano (f53f7e0) y ventana de descarte (tipo 8) con el mensaje 0xeb; pasa a la fase 2.
 		f53f7e0(0, 0xb, 0)
 		f5417e0(0xeb)
 		f540d60(8, 0)
@@ -388,18 +415,25 @@ func f578da0(p: int, count: int, _unused: int, mode: int) -> int:
 	m.set_u8(0xa16101, m.u8(0xa16101) - 1)
 	return 0
 
-## FUN_00578ee0: descarta aleatoriamente, consumiendo exactamente un rand por carta.
+## FUN_00578ee0: descarta aleatoriamente, consumiendo exactamente un rand por carta; usa
+## _n_random_hand con opcode 0 (descarte local).
 func f578ee0(p: int, mode: int, count: int) -> int:
 	return _n_random_hand(p, mode, count, 0)
 
-## FUN_00578fb0: retira aleatoriamente cartas con comando c1.
+## FUN_00578fb0: retira aleatoriamente cartas de la mano; envía el comando remoto 0xc1 en
+## lugar del descarte local.
 func f578fb0(p: int, mode: int, count: int) -> int:
 	return _n_random_hand(p, mode, count, 0xc1)
 
-## FUN_00579090: consume RNG pero usa el índice seleccionado, comando ce.
+## FUN_00579090: consume RNG igualmente pero usa el índice ya seleccionado (0xa161ac), con el
+## comando remoto 0xce.
 func f579090(p: int, mode: int, count: int) -> int:
 	return _n_random_hand(p, mode, count, 0xce)
 
+## Retira cartas al azar de la mano de `p`, consumiendo exactamente un rand por carta.
+## `opcode` 0 descarta en local (f54e680); 0xc1/0xce envían ese comando remoto, y 0xce usa
+## el índice seleccionado en vez del resultado del rand. La fase se lleva en 0xa13426 y el
+## contador restante en 0xa16101.
 func _n_random_hand(p: int, mode: int, count: int, opcode: int) -> int:
 	var n := m.u8(0xa11946 + (p & 1) * 0xd54)
 	if n == 0:
@@ -424,16 +458,19 @@ func _n_random_hand(p: int, mode: int, count: int, opcode: int) -> int:
 	m.set_u8(0xa16100, 0)
 	return 0
 
-## FUN_00579460: consulta selección de atributo.
+## FUN_00579460: consulta la selección de atributo (mensaje 0xf1, diálogo 4) y guarda la
+## respuesta en 0xa13428.
 func f579460() -> int:
 	return _n_answer(0xf1, 4, 0xa13428)
 
-## FUN_005794a0: consulta selección de tipo.
+## FUN_005794a0: consulta la selección de tipo (mensaje 0xf2, diálogo 5) y guarda la respuesta
+## en 0xa13428.
 func f5794a0() -> int:
 	return _n_answer(0xf2, 5, 0xa13428)
 
-## Paso 0: cuadro con el mensaje y el tipo `dialog` (4 o 5; en 0x540db0 caen en la rama por
-## defecto, la ventana Si/No); paso 1: copia la respuesta de 0xa16178 en `dest`.
+## Auxiliar de f579460 y f5794a0. Paso 0: cuadro con el mensaje y el tipo `dialog` (4 o 5;
+## en 0x540db0 caen en la rama por defecto, la ventana Si/No); paso 1: copia la respuesta de
+## 0xa16178 en `dest`. La fase se lleva en 0xa13426.
 func _n_answer(message: int, dialog: int, dest: int) -> int:
 	if m.u8(0xa13426) == 0:
 		f5417e0(message)
@@ -443,11 +480,12 @@ func _n_answer(message: int, dialog: int, dest: int) -> int:
 	m.set_u16(dest, m.u16(0xa16178))
 	return 1
 
-## FUN_005794e0: solicita dos tipos sucesivos conservando ambas respuestas.
+## FUN_005794e0: solicita dos tipos sucesivos (mensajes 0xf2 y 0xf3, diálogo 5) conservando
+## ambas respuestas: la primera en 0xa13428 y la segunda en 0xa1342a.
 func f5794e0() -> int:
 	var state := m.u8(0xa13426)
 	if state > 0:
-		# Respuesta del cuadro anterior: primero 0xa13428 y despues 0xa1342a.
+		# Respuesta del cuadro anterior: el estado 1 guarda en 0xa13428 y el 2 en 0xa1342a.
 		m.set_u16(0xa13428 if state == 1 else 0xa1342a, m.u16(0xa16178))
 		if state != 1:
 			return 1
@@ -456,23 +494,27 @@ func f5794e0() -> int:
 	m.set_u8(0xa13426, state + 1)
 	return 0
 
-## FUN_00579fe0: elige entre cinco valores por RNG o selección humana.
+## FUN_00579fe0: elige entre los cinco valores de 0xa13416 y deja el elegido en 0xa13428;
+## con el bit 0x400 de 0xa13412 usa RNG, con respuesta humana indexa con 0xa16178 y si no
+## abre el cuadro 0xf6 (tipo 10).
 func f579fe0() -> int:
 	if m.u16(0xa13412) & 0x400:
 		m.set_u16(0xa13428, m.u16(0xa13416 + (rng.rand() % 5) * 2))
 		return 1
 	if m.u8(0xa13426):
-		# La respuesta del cuadro indexa los cinco valores de 0xa13416.
+		# La respuesta del cuadro indexa los cinco u16 de 0xa13416.
 		m.set_u16(0xa13428, m.u16(0xa13416 + m.u16(0xa16178) * 2))
 		return 1
-	# Tipo 10: en 0x540db0 cae en la rama por defecto (ventana Si/No).
+	# Tipo 10 con mensaje 0xf6: en 0x540db0 cae en la rama por defecto (ventana Si/No).
 	f5417e0(0xf6)
 	f540d60(10, 0)
 	m.set_u8(0xa13426, 1)
 	return 0
 
 
-## FUN_0057a0a0: comprueba alternativas de invocación especial y cupo de invocación.
+## FUN_0057a0a0: comprueba alternativas de invocación especial (IDs 0x2e1, 0x2f4 y 800) y el
+## cupo de invocación de `p`; la carta 0x58a bloquea las alternativas y 0x34d se exige
+## cuando `p` no es 0.
 func f57a0a0(p: int) -> int:
 	var blocked := f542f30(0, 0x58a) > 0
 	blocked = (f542f30(1, 0x58a) > 0) or blocked
@@ -487,7 +529,8 @@ func f57a0a0(p: int) -> int:
 			return 0
 	return int(f543330(p) != 0 or count != 0)
 
-## FUN_0057a1d0: comprueba invocación con al menos dos monstruos disponibles.
+## FUN_0057a1d0: comprueba la invocación con al menos dos monstruos disponibles: exige que
+## 0x582 o 0x584 estén disponibles, más de un tributo y que 0x58a no bloquee.
 func f57a1d0(p: int) -> int:
 	if f542f30(0, 0x58a) > 0 or f542f30(1, 0x58a) > 0:
 		return 0
@@ -495,14 +538,15 @@ func f57a1d0(p: int) -> int:
 	var b := f5430d0(p, 0x584)
 	return int((a != 0 or b != 0) and f544280(p, 0xffffffff) > 1)
 
-## FUN_0057da00: suma la evaluación de los cinco monstruos.
+## FUN_0057da00: suma la evaluación de combate (f547c60) de los cinco monstruos de `p`.
 func f57da00(p: int) -> int:
 	var total := 0
 	for z in range(5):
 		total += f547c60(p, z)
 	return total
 
-## FUN_0057dad0: cuenta piezas de Exodia en el campo de la CPU.
+## FUN_0057dad0: cuenta piezas de Exodia (IDs 16-20) en el campo de la CPU (0xa126b0) y
+## devuelve el total.
 func f57dad0() -> int:
 	var total := 0
 	for z in range(5):
@@ -513,7 +557,8 @@ func f57dad0() -> int:
 				total += 1
 	return total
 
-## FUN_0057db20: elige carta de la mano humana por tabla de prioridad, o al azar.
+## FUN_0057db20: elige carta de la mano humana por tabla de prioridad (25 entradas en
+## 0x5ad368), o al azar si ninguna coincide; devuelve el índice de la mano.
 func f57db20() -> int:
 	var n := m.u8(0xa11946)
 	for priority in range(25):
@@ -521,10 +566,12 @@ func f57db20() -> int:
 		for i in range(n):
 			if s16(f401a70(m.u16(0xa11fb8 + i * 4) & 0xfff)) == wanted:
 				return i
-	# El original presupone una mano no vacía.
+	# El original presupone una mano no vacía: n se usa como divisor sin comprobar 0.
 	return rng.rand() % n
 
-## FUN_00578c40: descarte con actualización de prioridad y aviso al terminar.
+## FUN_00578c40: descarte con actualización de prioridad y aviso al terminar; la fase se
+## lleva en 0xa13426 y `count` en 0xa16101. La carta se elige probando en orden f57e380,
+## f57de50, f544f30 y f544eb0, y si todo falla al azar.
 func f578c40(p: int, count: int, _unused: int, mode: int) -> int:
 	if m.u8(0xa11946 + (p & 1) * 0xd54) == 0:
 		return 1
@@ -534,7 +581,7 @@ func f578c40(p: int, count: int, _unused: int, mode: int) -> int:
 			m.set_u8(0xa16101, count)
 		1:
 			if f5720d0(p):
-				# Cursor a la mano y ventana de descarte (tipo 8) con el mensaje 0xeb.
+				# Cursor a la mano (f53f7e0) y ventana de descarte (tipo 8) con el mensaje 0xeb; pasa a la fase 2.
 				f53f7e0(p, 0xb, 0)
 				f5417e0(0xeb)
 				f540d60(8, 0)
@@ -560,7 +607,8 @@ func f578c40(p: int, count: int, _unused: int, mode: int) -> int:
 	m.set_u8(0xa13426, m.u8(0xa13426) + 1)
 	return 0
 
-## FUN_00579160: selecciona carta para la rutina de traslado ea40.
+## FUN_00579160: selecciona carta para la rutina de traslado f54ea40; con `p` 0 muestra el
+## mensaje 0xec y con el cursor sobre una zona válida (máscara 0xf0) envía el comando 8.
 func f579160(p: int) -> int:
 	if m.u8(0xa13426) == 0:
 		if f543400(p, 0xffffffff):
@@ -582,7 +630,9 @@ func f579160(p: int) -> int:
 		return 1
 	return 0
 
-## FUN_00579540: selecciona carta de la mano contraria y revela la elegida.
+## FUN_00579540: selecciona carta de la mano contraria y revela la elegida; la CPU usa la
+## tabla de prioridad (f57db20) y el humano el mensaje 0xf4 con la máscara 0x10000, dejando
+## el índice en 0xa13428.
 func f579540(p: int) -> int:
 	if p != 0:
 		var i := f57db20()
@@ -605,7 +655,9 @@ func f579540(p: int) -> int:
 			return 1
 	return 0
 
-## FUN_0057a250: requisitos de los seis espíritus, cementerio o campo según bandera.
+## FUN_0057a250: requisitos de los seis espíritus (0x5ea-0x5ef). Con el campo activo
+## (0xa11956, bit 0x200) busca en las cinco zonas; si no, en el cementerio, salvo que el
+## rival tenga 0x5e7. 0x5ea exige tres coincidencias y 0x5eb dos; el resto, una de su atributo.
 func f57a250(p: int, idx: int) -> int:
 	var base := (p & 1) * 0xd54
 	var field := (m.u16(0xa11956 + base) & 0x200) != 0
@@ -647,7 +699,9 @@ func f57a250(p: int, idx: int) -> int:
 					return 1
 	return 0
 
-## FUN_0057c710: prepara el descriptor de invocación y su notificación remota.
+## FUN_0057c710: prepara el descriptor de invocación (0xa15be0/0xa15bee) y su notificación
+## remota: limpia 0xa15bf2, pone el bit 0x20 en 0xa1194c y, para p != 0, envía 0xf05a y
+## despeja el bit 0x1000 de 0xa15a44.
 func f57c710() -> int:
 	m.set_u16(0xa15bf0, m.u16(0xa15bf0) & 0x8000)
 	var p := m.u32(0xa15be0) & 1
@@ -662,7 +716,9 @@ func f57c710() -> int:
 		m.set_u32(0xa15a44, m.u32(0xa15a44) & 0xffffefff)
 	return 0
 
-## FUN_0057c7a0: invierte propietario del descriptor de invocación.
+## FUN_0057c7a0: invierte el propietario del descriptor de invocación: limpia el bit 0 de
+## 0xa15be0, limpia el campo de fase de 0xa15bee y deja los bits 0-1 a 3, reinicia 0xa15bf2 y
+## alterna el bit 0x1000 de 0xa15be8.
 func f57c7a0() -> int:
 	m.set_u16(0xa15bf0, m.u16(0xa15bf0) & 0x8000)
 	m.set_u16(0xa15bee, (m.u16(0xa15bee) & 0xf01f) | 3)
@@ -671,7 +727,8 @@ func f57c7a0() -> int:
 	m.set_u32(0xa15be8, m.u32(0xa15be8) ^ 0x1000)
 	return 0
 
-## FUN_0057cad0: prepara descriptor de carta ya colocada en el campo.
+## FUN_0057cad0: prepara el descriptor de una carta ya colocada en la zona `z` del campo de
+## `p`: escribe 0xa15be0/0xa15be4/0xa15bec, deja 0xc en los bits 2-4 de 0xa15bee y llama a f57c710.
 func f57cad0(p: int, z: int) -> int:
 	m.set_u32(0xa15be0, (((z & 0xff) | 0x100) << 5 | (z & 0x1f)) << 1 | (m.u32(0xa15be0) & 0xf9c04000) | (p & 1))
 	m.set_u16(0xa15be4, m.u16(0xa1195c + (p & 1) * 0xd54 + z * 0x94) & 0xfff)
@@ -680,7 +737,9 @@ func f57cad0(p: int, z: int) -> int:
 	f57c710()
 	return 0
 
-## FUN_0057cb60: prepara descriptor con dos indicadores de invocación especial.
+## FUN_0057cb60: prepara el descriptor de invocación especial con dos indicadores (`a`, `b`),
+## la zona libre (f543360), la carta y los nibbles `lo`/`hi`; 0x47f fuerza `a` a 1, deja 0x10
+## en los bits 2-4 de 0xa15bee y llama a f57c710.
 func f57cb60(p: int, card: int, a: int, b: int, flags: int, lo: int, hi: int) -> int:
 	if f542f30(0, 0x47f) != 0 or f542f30(1, 0x47f) != 0:
 		a = 1
@@ -696,7 +755,9 @@ func f57cb60(p: int, card: int, a: int, b: int, flags: int, lo: int, hi: int) ->
 	f57c710()
 	return 0
 
-## FUN_0057cc50: prepara descriptor de invocación especial.
+## FUN_0057cc50: prepara el descriptor de invocación especial con un solo indicador `a`, la
+## zona libre (f543360) y los nibbles `lo`/`hi`; 0x47f fuerza `a` a 1, deja 0x14 en los
+## bits 2-4 de 0xa15bee y llama a f57c710.
 func f57cc50(p: int, card: int, a: int, flags: int, lo: int, hi: int) -> int:
 	if f542f30(0, 0x47f) != 0 or f542f30(1, 0x47f) != 0:
 		a = 1
@@ -711,15 +772,19 @@ func f57cc50(p: int, card: int, a: int, flags: int, lo: int, hi: int) -> int:
 	f57c710()
 	return 0
 
-## FUN_0057ce60: conserva LP estrictamente mayores que el coste de las cartas 436.
+## FUN_0057ce60: devuelve 1 si los LP de `p` (0xa11944) superan estrictamente 500 por cada
+## copia de la carta 0x436 en juego, sumando las de ambos jugadores.
 func f57ce60(p: int) -> int:
 	var count := f542f30(1, 0x436) + f542f30(0, 0x436)
 	return int(count * 500 < m.u16(0xa11944 + (p & 1) * 0xd54))
 
+## Empaqueta los bits de posición `v` en la mitad alta (bits 16+) del descriptor de invocación.
 func _n_pack_position(v: int) -> int:
 	return ((((((v >> 8) & 0x10) << 1 | (v & 0x10)) << 5 | ((v >> 8) & 0x87)) << 1 | (v & 0x80)) << 2 | (v & 7)) << 16
 
-## FUN_0057c800: descriptor de invocación normal desde la mano.
+## FUN_0057c800: prepara el descriptor de invocación normal de la carta `hand` de la mano a
+## la zona `zone`, con la posición `pos` y `mode` (0 pone el bit 0x8000; el resto, 0x4000).
+## Deja 4 en los bits 2-4 de 0xa15bee y llama a f56e0b0/f57c710.
 func f57c800(p: int, hand: int, zone: int, pos: int, mode: int) -> int:
 	var location := (((hand & 0xff) << 5) | (zone & 31)) << 1
 	var v := location | (m.u32(0xa15be0) & (0xffff8000 if mode == 0 else 0xffff4000)) | (p & 1) | (0x8000 if mode == 0 else 0x4000)
@@ -741,7 +806,9 @@ func f57c800(p: int, hand: int, zone: int, pos: int, mode: int) -> int:
 	f57c710()
 	return 0
 
-## FUN_0057c9a0: descriptor de colocación desde la mano.
+## FUN_0057c9a0: prepara el descriptor de colocación desde la mano (sin posición de
+## invocación): escribe mano y zona en 0xa15be0, deja 8 en los bits 2-4 de 0xa15bee y
+## llama a f56e0b0/f57c710.
 func f57c9a0(p: int, hand: int, zone: int, pos: int) -> int:
 	var v := ((((hand & 0xff) << 5) | (zone & 31)) << 1) | (m.u32(0xa15be0) & 0xffff8000) | (p & 1)
 	if f542f30(0, 0x47f) != 0 or f542f30(1, 0x47f) != 0:
@@ -755,7 +822,9 @@ func f57c9a0(p: int, hand: int, zone: int, pos: int) -> int:
 	f57c710()
 	return 0
 
-## FUN_0057cd30: descriptor de invocación con tres posiciones empaquetadas.
+## FUN_0057cd30: prepara el descriptor de invocación especial desde la mano con hasta tres
+## posiciones empaquetadas en la parte alta (bits 16+); `mode` 0 se refleja en la ubicación,
+## deja 0x18 en los bits 2-4 de 0xa15bee y llama a f56e0b0/f57c710.
 func f57cd30(p: int, hand: int, zone: int, pos: int, mode: int) -> int:
 	var loc := (((int(mode == 0) << 9) | (hand & 0xff) | 0x100) << 5 | (zone & 31)) << 1
 	var v := m.u32(0xa15be0)
@@ -778,7 +847,9 @@ func f57cd30(p: int, hand: int, zone: int, pos: int, mode: int) -> int:
 	f57c710()
 	return 0
 
-## FUN_0057d060: exige uno o dos tributos según nivel y tipo.
+## FUN_0057d060: comprueba que haya tributos suficientes para la carta `idx`: el nivel <= 4
+## no pide tributo, el nivel <= 6 pide uno y por encima dos; las fusiones (tipo 21-23) cuentan
+## nivel 0 y los rituales (tipo 24) nivel 10.
 func f57d060(idx: int) -> int:
 	var prop := f401a20(idx)
 	var typ := (prop >> 20) & 31
@@ -795,7 +866,8 @@ func f57d060(idx: int) -> int:
 	var second := f57ceb0(first, 0)
 	return int(first != -1 and second != -1)
 
-## FUN_0057d250: busca una carta entre las primeras posiciones del mazo.
+## FUN_0057d250: busca la carta `id` entre las primeras `limit` posiciones del mazo de `p`;
+## devuelve el índice o -1.
 func f57d250(p: int, id: int, limit: int) -> int:
 	for i in range(m.u8(0xa11947 + (p & 1) * 0xd54)):
 		if limit <= i:
@@ -804,21 +876,27 @@ func f57d250(p: int, id: int, limit: int) -> int:
 			return i
 	return -1
 
-## FUN_0057d2c0: busca una carta por ID en la mano.
+## FUN_0057d2c0: busca la carta `id` en la mano de `p`; devuelve el índice o -1.
 func f57d2c0(p: int, id: int) -> int:
 	for i in range(m.u8(0xa11946 + (p & 1) * 0xd54)):
 		if s16(f401a70(m.u16(0xa11fb8 + (p & 1) * 0xd54 + i * 4) & 0xfff)) == s16(id):
 			return i
 	return -1
 
-## FUN_0057d6f0: mayor ATK/DEF disponible, revelando temporalmente cartas ocultas.
+## FUN_0057d6f0: devuelve el mayor ATK/DEF disponible entre los monstruos de `p` (excluyendo
+## la zona `exclude`), revelando temporalmente las cartas ocultas; `atk`/`defense` eligen qué
+## estadística se considera.
 func f57d6f0(p: int, exclude: int, atk: int, defense: int) -> int:
 	return _n_best_stat(p, exclude, atk, defense, false)
 
-## FUN_0057d7d0: índice de la carta con mayor ATK/DEF disponible.
+## FUN_0057d7d0: devuelve el índice de la carta con mayor ATK/DEF disponible, con el mismo
+## criterio y revelado temporal que f57d6f0.
 func f57d7d0(p: int, exclude: int, atk: int, defense: int) -> int:
 	return _n_best_stat(p, exclude, atk, defense, true)
 
+## Recorre las cinco zonas de monstruos de `p`, salta `exclude` y las vacías, y revela
+## temporalmente (el bit 0x2 de +6) las cartas boca abajo para consultar ATK/DEF con f546470.
+## `atk`/`defense` deciden qué valores se comparan; devuelve el índice de la mejor carta o su valor.
 func _n_best_stat(p: int, exclude: int, atk: int, defense: int, index_result: bool) -> int:
 	var best := -1
 	var selected := -1
@@ -845,7 +923,9 @@ func _n_best_stat(p: int, exclude: int, atk: int, defense: int, index_result: bo
 			selected = z
 	return selected if index_result else best
 
-## FUN_0057d110: elige tributo, priorizando IDs especiales y luego menor suma ATK/DEF.
+## FUN_0057d110: elige tributo entre los monstruos de la CPU (0xa126b0): primero IDs
+## 0x780-1999, después 0x2f o 0x23d y, por último, el menor ATK+DEF, saltando `exclude` en
+## las dos últimas pasadas.
 func f57d110(exclude: int) -> int:
 	for z in range(5):
 		var idx := m.u16(0xa126b0 + z * 0x94) & 0xfff
@@ -870,7 +950,9 @@ func f57d110(exclude: int) -> int:
 				selected = z
 	return selected
 
-## FUN_0057d8b0: elige objetivo boca arriba según legalidad y valor de combate.
+## FUN_0057d8b0: elige entre las cartas boca arriba de `p` (excluyendo `exclude`) un objetivo
+## legal para la carta `card` (f54fc80/f545620/f571810) con el mayor valor de combate
+## (f547c60); la carta 0x1ec suma 500.
 func f57d8b0(card: int, p: int, exclude: int) -> int:
 	var selected := -1
 	var best := -1
@@ -895,7 +977,9 @@ func f57d8b0(card: int, p: int, exclude: int) -> int:
 	return selected
 
 
-## FUN_0057ceb0: tributo por prioridad de efectos, después menor DEF + doble ATK.
+## FUN_0057ceb0: elige tributo: primero el monstruo con efecto prioritario (f545620/f544210),
+## luego 0x2f o 0x23d y al final el menor DEF + 2*ATK. `exclude` se salta y `permissive`
+## admite candidatos que el filtro normal descartaría.
 func f57ceb0(exclude: int, permissive: int) -> int:
 	for z in range(5):
 		if (m.u16(0xa126b0 + z * 0x94) & 0xfff) and z != exclude and f545620(1, z, 0x403) != 0 and f544210(1, z) != 0:
@@ -923,7 +1007,8 @@ func f57ceb0(exclude: int, permissive: int) -> int:
 				selected = z
 	return selected
 
-## FUN_0057da30: elige defensa según restricciones y evaluación ATK/DEF de CPU.
+## FUN_0057da30: elige defensa según las restricciones de la carta (f541d10, 0x16d, 0x2da) y
+## la evaluación ATK/DEF de la CPU (f581bf0); el resultado se guarda en 0xa16178.
 func f57da30(idx: int, mode: int) -> int:
 	var id := f401a70(idx)
 	if mode == 0:
@@ -935,7 +1020,10 @@ func f57da30(idx: int, mode: int) -> int:
 		return int(f5431b0(0) < 1)
 	return int(f581bf0(f445810(idx), f445850(idx)) != 0)
 
-## FUN_0057c440: ejecuta descriptor de invocación y efectos de cartas al llegar al campo.
+## FUN_0057c440: ejecuta el descriptor de invocación pendiente (bit 0 de 0xa15bee) y los
+## efectos de las cartas al llegar al campo; despacha el manejador según los bits 2-4
+## ((flags & 0x1c) >> 2), aplica 0x595/0x610 y los efectos 0x2ef/0x464, avisa a f56a380 con
+## el disparador 5/6/7/8 y devuelve el bit 0 final de 0xa15bee.
 func f57c440() -> int:
 	var flags := m.u16(0xa15bee)
 	if not (flags & 1):
@@ -985,7 +1073,9 @@ func f57c440() -> int:
 		f53ed60(0xf05b, 0, 0, 0)
 	return m.u8(0xa15bee) & 1
 
-## FUN_00579260: invocación especial seleccionada desde la mano, si hay zona disponible.
+## FUN_00579260: invocación especial seleccionada desde la mano si hay zona libre; el
+## humano ve el mensaje 0xed, elige con la máscara 1 y se exige f57a490/f5421c0 antes de
+## enviar el comando 0xc4 con la zona y la carta.
 func f579260(p: int) -> int:
 	if m.u8(0xa13426) == 0:
 		f5417e0(0xed)
@@ -1004,16 +1094,18 @@ func f579260(p: int) -> int:
 				m.set_u8(0xa13426, 2)
 	return 0
 
-## FUN_00579370: elige carta objetivo para las tres variantes de efecto.
+## FUN_00579370: elige la carta objetivo de un efecto (tres variantes); para el humano (p=0)
+## muestra el mensaje según la carta (0x45c→0xee, 0x487→0xef, 0x5f0→0xf0) y para la CPU usa
+## f57d330. La respuesta se guarda en 0xa13428 (carta) y 0xa1342a (ubicación).
 func f579370(p: int, idx: int, mode: int) -> int:
 	var state := m.u8(0xa13426)
 	if state != 0:
 		if state == 1:
-			# El original empuja tres argumentos (el cuarto es lo que haya en la pila).
+			# El original empuja tres argumentos; el cuarto es lo que haya en la pila.
 			f407580(p, -1, f401a70(idx), mode)
 			m.set_u8(0xa13426, 2)
 			return 0
-		# Entrada elegida en la ventana de la lista (FUN_004073b0): carta y ubicacion.
+		# Entrada elegida en la ventana de la lista (FUN_004073b0): carta en +0 y ubicación en +2.
 		var entry := f4073b0()
 		m.set_u16(0xa1342a, m.u16(entry + 2))
 		m.set_u16(0xa13428, m.u16(entry))
@@ -1039,7 +1131,10 @@ func f579370(p: int, idx: int, mode: int) -> int:
 	m.set_u16(0xa1342a, m.u16(0xa11626 + choice * 4))
 	return 1
 
-## FUN_0057a490: comprueba invocación desde mano con excepciones de cartas originales.
+## FUN_0057a490: comprueba si la carta `idx` de la mano de `p` puede invocarse; filtra
+## no-monstruos, fusiones/rituales (f541950), 0x2e5/0x170/0x3e/0x187/0x4b2 y aplica reglas
+## propias a 0x37/0x38/0x42, 0x175, 0x4e9, 0x34d, 0x4e2, 0x546 y a los espíritus 0x5ea-0x5ef.
+## El nivel <= 4 no pide tributo, <= 6 pide uno y el resto dos.
 func f57a490(p: int, idx: int) -> int:
 	if s16(idx) == 0 or f583e00(idx) != 0 or ((f401a20(idx) >> 20) & 31) > 20:
 		return 0
@@ -1084,24 +1179,30 @@ func f57a490(p: int, idx: int) -> int:
 		if f543330(p) > 0:
 			return 1
 		if p == 0:
-			f4437a0(11)  # FUN_004437a0: ayuda del original.
+			f4437a0(11)  # FUN_004437a0(11): ayuda del original.
 		return 0
 	var tributes := f544280(p, 0xffffffff)
 	if tributes > (0 if level <= 6 else 1):
 		return 1
 	if p == 0:
-		f4437a0(0)  # FUN_004437a0: ayuda del original.
+		f4437a0(0)  # FUN_004437a0(0): ayuda del original.
 	return 0
 
 
+## Avanza la máquina de invocación: incrementa en 0x20 el campo de bits 5-10 de 0xa15bee.
 func _n_next_summon() -> void:
 	var flags := m.u16(0xa15bee)
 	m.set_u16(0xa15bee, flags ^ ((((flags & 0xffe0) + 0x20) ^ flags) & 0xfe0))
 
+## Empaqueta `desc` en el argumento que acompaña al comando 0xe6: los bits 14/15 pasan a
+## 8/9, el nibble de bits 1-4 al bajo y el de bits 6-9 al alto.
 func _n_summon_args(desc: int) -> int:
 	return (((((desc >> 15) & 1) << 1) | ((desc >> 14) & 1)) << 8) | (((desc >> 1) & 15) | (((desc >> 6) & 15) << 4))
 
-## FUN_0057bd40: invocación especial con posición elegida y efectos inmediatos.
+## FUN_0057bd40: invocación especial con posición elegida y efectos inmediatos; la fase se
+## lleva en los bits 5-10 de 0xa15bee (0: ventana de posición, 1: aplicar posición, 2: 0x71,
+## 3: 0x92 y efectos) y avanza con _n_next_summon(). 0x4de reenvía a f53baa0 y 0x5f6 recorre
+## las demás zonas con f54e250.
 func f57bd40() -> int:
 	var desc := m.u32(0xa15be0)
 	var idx := m.u16(0xa15be4)
@@ -1110,12 +1211,12 @@ func f57bd40() -> int:
 			if desc & 1:
 				m.set_u16(0xa16178, f57da30(idx, (desc >> 14) & 1))
 			else:
-				# Ventana de posicion (tipo 6) con el mensaje 0xf7: argumento = id de la carta,
-				# con el bit 16 puesto si el bit 14 del descriptor esta a 0.
+				# Ventana de posición (tipo 6) con el mensaje 0xf7: el argumento es el ID de la
+				# carta, con el bit 16 puesto si el bit 14 del descriptor está a 0.
 				f5417e0(0xf7)
 				f540d60(6, (f401a70(idx) & 0xffff) | (~((desc >> 14) << 16) & 0x10000))
 		1:
-			# Posicion elegida en la ventana (o por la CPU con 0x57da30).
+			# Posición elegida en la ventana (o por la CPU con 0x57da30): se copia al bit 15 del descriptor.
 			var choice := m.u16(0xa16178)
 			desc = desc ^ (((choice << 15) ^ desc) & 0x8000)
 			if not (desc & 0x8000):
@@ -1141,12 +1242,15 @@ func f57bd40() -> int:
 	return 0
 
 ## FUN_005798a0 (cada fotograma, desde FUN_0053dbf0 si no hay ventana): cursor de teclado.
-## Parte del objeto bajo el raton (0xa161a4/a8/ac) o, en modo teclado (FUN_005407a0), de la
-## posicion guardada (0xa161b0/b4/b8); marca el bit 0 de 0xa161a0 y, segun la tecla de
-## 0xa114a8, mueve el cursor con FUN_0053f7e0: 0x10000/0x20000/0x40000 saltan al mazo,
-## cementerio o mazo de fusion (al del rival si ya esta en el propio); 0x20/0x10 recorren la
-## fila hacia un lado u otro (pasando de la fila a las columnas laterales), 0x40/0x80 cambian
-## de fila. FUN_00438b90(0) es un sonido sin caso para 0 (no hace nada).
+## Parte del objeto bajo el ratón (0xa161a4/a8/ac) o, en modo teclado (FUN_005407a0), de la
+## posición guardada (0xa161b0/b4/b8); marca el bit 0 de 0xa161a0 y, según la tecla leída de
+## 0xa114a8, mueve el cursor con FUN_0053f7e0:
+## - 0x10000/0x20000/0x40000 saltan al mazo, cementerio o mazo de fusión (al del rival si ya
+##   está en el propio);
+## - 0x20/0x10 recorren la fila hacia un lado u otro (pasando de la fila a las columnas laterales);
+## - 0x40/0x80 cambian de fila.
+## Al cambiar de ubicación, FUN_00540d30 elige el índice cuya x queda más cerca (FUN_00540c00).
+## FUN_00438b90(0) es un sonido sin caso para 0 (no hace nada).
 func f5798a0() -> int:
 	var btn := m.u32(0xa114a8)
 	var p := m.u32(0xa161a4)
@@ -1274,28 +1378,31 @@ func f5798a0() -> int:
 	return 0
 
 
-## FUN_005407a0: byte +0x40 del objeto DAT_005af868 (cursor manejado con el teclado).
+## FUN_005407a0: devuelve 1 si el cursor se maneja con el teclado (byte +0x40 del objeto
+## DAT_005af868); si no, se usa el ratón.
 func f5407a0() -> int:
 	return 1 if ui_key_cursor else 0
 
 
-## FUN_00540d30: solo reenvia a FUN_00540c00.
+## FUN_00540d30: solo reenvía a FUN_00540c00 (búsqueda del índice más cercano en x).
 func f540d30(p: int, loc: int, i: int, p2: int, loc2: int) -> int:
 	return f540c00(p, loc, i, p2, loc2)
 
 
-## FUN_00540a90: desplazamiento del cursor sobre la mano del jugador p, un cuarto del tamano
-## de carta del original (DAT_005af728/72c = 200x290) con el redondeo asimetrico de cada lado.
+## FUN_00540a90: desplazamiento del cursor sobre la mano del jugador `p`, un cuarto del
+## tamaño de carta del original (DAT_005af728/72c = 200x290) con el redondeo asimétrico de
+## cada lado: offset 0 o -1 y dirección opuesta según `p`.
 func f540a90(p: int) -> Vector2i:
 	var offset := 0 if p == 0 else -1
 	var direction := -1 if p == 0 else 1
 	return Vector2i((200 / 4 + offset) * direction, (290 / 4 + offset) * direction)
 
 
-## FUN_00540c00: indice de la ubicacion (p2, loc2) cuya x en pantalla (FUN_00442130) queda mas
-## cerca de la de (p, loc, i). Las zonas tienen 5 posiciones, el campo, mazos, cementerio y
-## excluidas 1, la mano tantas como cartas (FUN_00403a30) y cualquier otra ubicacion p (el
-## original reutiliza ese argumento como contador). 442130 consulta la posición actual.
+## FUN_00540c00: índice de la ubicación (p2, loc2) cuya x en pantalla (FUN_00442130) queda
+## más cerca de la de (p, loc, i). Las zonas tienen 5 posiciones; el campo, los mazos, el
+## cementerio y las excluidas 1; la mano tantas como cartas (FUN_00403a30); y cualquier otra
+## ubicación usa `p` como contador (el original reutiliza ese argumento). FUN_00442130
+## consulta la posición actual. Para la mano (loc 11) se suma el desplazamiento de FUN_00540a90.
 func f540c00(p: int, loc: int, i: int, p2: int, loc2: int) -> int:
 	if loc == loc2 and p == p2:
 		return i
@@ -1320,7 +1427,9 @@ func f540c00(p: int, loc: int, i: int, p2: int, loc2: int) -> int:
 	return best
 
 
-## FUN_0057b140: colocación de monstruo con posición, tributos y efectos al invocar.
+## FUN_0057b140: colocación de monstruo con posición, tributos y efectos al invocar; la fase
+## se lleva en los bits 5-10 de 0xa15bee (0: ventana de posición, 1: fijar posición,
+## 2: tributos y 0xe6/0xc4, 3: 0x92/0x6f, 4: efectos) y avanza con _n_next_summon().
 func f57b140() -> int:
 	var desc := m.u32(0xa15be0)
 	var idx := m.u16(0xa15be4)
@@ -1330,7 +1439,7 @@ func f57b140() -> int:
 			if desc & 1:
 				m.set_u16(0xa16178, f57da30(idx, 0))
 			else:
-				# Ventana de posicion (tipo 6), como en 0x57bd40.
+				# Ventana de posición (tipo 6), como en 0x57bd40: ID de la carta y bit 16 según el bit 14 del descriptor.
 				f5417e0(0xf7)
 				f540d60(6, (f401a70(idx) & 0xffff) | (~((desc >> 14) << 16) & 0x10000))
 		1:
@@ -1372,7 +1481,10 @@ func f57b140() -> int:
 	_n_next_summon()
 	return 0
 
-## FUN_0057d330: elige objetivo entre candidatos según prioridades de carta y potencia.
+## FUN_0057d330: elige objetivo entre los candidatos de 0xa11624 (n = f56ba50) y guarda el
+## índice en 0xa14f02: primero reglas especiales (0x2f/0x23d/16-20), luego tablas de
+## prioridad para 0x65/0x1ab/0x443 y, si no, el mayor ATK+DEF (o el mayor ATK para 0x488),
+## con el azar como último recurso.
 func f57d330(idx: int) -> int:
 	var id := s16(f401a70(idx))
 	var n := f56ba50(1, id, 0)
@@ -1435,7 +1547,8 @@ func f57d330(idx: int) -> int:
 	m.set_u16(0xa14f02, chosen)
 	return chosen & 0xffff
 
-## FUN_0057bb60: invocación especial con posición predeterminada.
+## FUN_0057bb60: invocación especial con posición predeterminada; la fase se lleva en los
+## bits 5-10 de 0xa15bee (0: 0xe6, 1: 0x71, 2: 0x92 y 0x4de) y avanza con _n_next_summon().
 func f57bb60() -> int:
 	var desc := m.u32(0xa15be0)
 	var idx := m.u16(0xa15be4)
@@ -1455,7 +1568,10 @@ func f57bb60() -> int:
 	_n_next_summon()
 	return 0
 
-## FUN_0057a7c0: ventanas de reacción al invocar para ambas partes (cartas 407/404).
+## FUN_0057a7c0: ventanas de reacción al invocar para ambas partes (cartas 0x407 y 0x404).
+## La fase se lleva en los bits 5-10 de 0xa15bee (3-4: 0x407, 5-6: 0x404, 7: f53d550) y la
+## respuesta en 0xa16178; `reason` (0x1f normal, 0x20 volteo, 0x21 especial) viaja en la
+## solicitud remota.
 func f57a7c0(reason: int) -> int:
 	var state := (m.u16(0xa15bee) & 0xfe0) >> 5
 	var desc := m.u32(0xa15be0)
@@ -1469,7 +1585,7 @@ func f57a7c0(reason: int) -> int:
 	if state == 4 or state == 5:
 		if state == 4 and not (m.u32(0xa1195c + (desc & 1) * 0xd54 + ((desc >> 1) & 31) * 0x94) & 0xfff):
 			return 1
-		# 5: respuesta del cuadro de 0x407 pedido en 4 (la CPU deja 0).
+		# Estado 5: respuesta del cuadro de 0x407 pedido en el estado 4 (la CPU deja 0).
 		if state == 5 and m.u16(0xa16178) != 0:
 			_n_next_summon()
 			return 0
@@ -1485,7 +1601,7 @@ func f57a7c0(reason: int) -> int:
 			if eligible:
 				m.set_u32(0xa15bf0, (v & (0xffff8fff if state == 4 else 0xffff8e7f)) | (0xf80 if state == 4 else 0xe00))
 				if p == 0:
-					# Cuadro Si/No: mensaje 0xfa con el nombre de la carta 0x407/0x404.
+					# Cuadro Si/No para el humano: mensaje 0xfa con el nombre de la carta 0x407/0x404.
 					dialog_format(0xfa, [{"card": f401ad0(id)}])
 					f540d60(1, 0)
 				else:
@@ -1493,7 +1609,7 @@ func f57a7c0(reason: int) -> int:
 		_n_next_summon()
 		return 0
 	if state == 6:
-		# Respuesta del cuadro de 0x404 pedido en 5.
+		# Estado 6: respuesta del cuadro de 0x404 pedido en el estado 5.
 		if m.u16(0xa16178):
 
 			var p := v & 0x7f
