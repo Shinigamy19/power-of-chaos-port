@@ -15,7 +15,7 @@ func f5439a0(base: int, p: int, card_id: int) -> int:
 		var zb := base + q + 0x18 + z * 0x94
 		var ix := m.u16(zb) & 0xfff
 		if ix != 0 and (m.u32(0xa1195c + q + z * 0x94) & 0xfff) != 0 \
-				and (m.u8(zb + 6) & 2) != 0 and (m.u8(zb + 0x8f) & 4) == 0:
+				and (m.u8(zb + DuelMem.Z_FLAGS) & 2) != 0 and (m.u8(zb + DuelMem.Z_EXTRA) & 4) == 0:
 			if (f401a70(ix) & 0xffff) == (card_id & 0xffff):
 				count += 1
 	return count
@@ -27,7 +27,7 @@ func f5439a0(base: int, p: int, card_id: int) -> int:
 func f543cf0(p: int, z: int) -> int:
 	var zone := 0xa1195c + (p & 1) * PS + z * 0x94
 	var ix := m.u16(zone) & 0xfff
-	if (m.u8(zone + 6) & 2) == 0:
+	if (m.u8(zone + DuelMem.Z_FLAGS) & 2) == 0:
 		return 0
 	if ix == 0:
 		return 0
@@ -39,9 +39,9 @@ func f543cf0(p: int, z: int) -> int:
 				side = 1 - p
 			elif z == j:
 				continue
-			var at := 0xa1195c + (side & 1) * PS + j * 0x94
-			var other := m.u16(at) & 0xfff
-			if other != 0 and (m.u8(at + 6) & 2) != 0 and f541c10(other, ix) != 0:
+			var other_zone := 0xa1195c + (side & 1) * PS + j * 0x94
+			var other := m.u16(other_zone) & 0xfff
+			if other != 0 and (m.u8(other_zone + DuelMem.Z_FLAGS) & 2) != 0 and f541c10(other, ix) != 0:
 				count += 1
 	return count
 
@@ -51,16 +51,16 @@ func f543cf0(p: int, z: int) -> int:
 func f543e20(where: int, link: int, kind: int) -> int:
 	var z := (where >> 8) & 0xff
 	var zone := 0xa1195c + (where & 1) * PS + z * 0x94
-	var n := m.u16(zone + 0x88)
+	var n := m.u16(zone + DuelMem.Z_LINK_COUNT)
 	if (kind & 0xffff) != 10:
 		for i in n:
-			if m.u16(zone + 8 + i * 2) == (link & 0xffff) \
-					and m.u8(zone + 0x48 + i * 2) == (kind & 0xff):
+			if m.u16(zone + DuelMem.Z_LINK_AT + i * 2) == (link & 0xffff) \
+					and m.u8(zone + DuelMem.Z_LINK_KIND + i * 2) == (kind & 0xff):
 				m.set_u8(zone + 0x49 + i * 2, m.u8(zone + 0x49 + i * 2) + 1)
 				return 0
-	m.set_u16(zone + 8 + n * 2, link)
-	m.set_u16(zone + 0x48 + n * 2, kind)
-	m.set_u16(zone + 0x88, m.u16(zone + 0x88) + 1)
+	m.set_u16(zone + DuelMem.Z_LINK_AT + n * 2, link)
+	m.set_u16(zone + DuelMem.Z_LINK_KIND + n * 2, kind)
+	m.set_u16(zone + DuelMem.Z_LINK_COUNT, m.u16(zone + DuelMem.Z_LINK_COUNT) + 1)
 	return 0
 
 
@@ -69,15 +69,15 @@ func f543e20(where: int, link: int, kind: int) -> int:
 func f543ee0(where: int, link: int, kind: int) -> int:
 	var z := (where >> 8) & 0xff
 	var zone := 0xa1195c + (where & 1) * PS + z * 0x94
-	var n := m.u16(zone + 0x88)
+	var n := m.u16(zone + DuelMem.Z_LINK_COUNT)
 	for i in n:
-		if m.u8(zone + 0x48 + i * 2) != (kind & 0xffff):
+		if m.u8(zone + DuelMem.Z_LINK_KIND + i * 2) != (kind & 0xffff):
 			continue
 		match kind & 0xffff:
 			4, 5, 6, 7, 9, 10, 0xb, 0xc:
 				pass
 			_:
-				if m.u16(zone + 8 + i * 2) != (link & 0xffff):
+				if m.u16(zone + DuelMem.Z_LINK_AT + i * 2) != (link & 0xffff):
 					continue
 		f542c70(where & 0xff, z, i)
 		return 0
@@ -87,8 +87,8 @@ func f543ee0(where: int, link: int, kind: int) -> int:
 ## FUN_00543f80: escribe el vinculo i de la zona `where`.
 func f543f80(where: int, i: int, link: int, kind: int) -> int:
 	var at := 0xa1195c + (where & 1) * PS + ((where >> 8) & 0xff) * 0x94 + i * 2
-	m.set_u16(at + 8, link)
-	m.set_u16(at + 0x48, kind)
+	m.set_u16(at + DuelMem.Z_LINK_AT, link)
+	m.set_u16(at + DuelMem.Z_LINK_KIND, kind)
 	return 0
 
 
@@ -97,7 +97,7 @@ func f543fc0() -> int:
 	for p in 2:
 		var zone := 0xa11f24 + p * PS
 		var ix := m.u16(zone) & 0xfff
-		if (m.u8(zone + 6) & 2) != 0 and ix != 0:
+		if (m.u8(zone + DuelMem.Z_FLAGS) & 2) != 0 and ix != 0:
 			return f401a70(ix)
 	return 0
 
@@ -112,12 +112,12 @@ func f544000(p: int, z: int) -> int:
 	for pl in 2:
 		for j in 5:
 			var zone := 0xa1195c + pl * PS + j * 0x94
-			if (m.u32(zone) & 0xfff) == 0 or (m.u8(zone + 6) & 2) == 0:
+			if (m.u32(zone) & 0xfff) == 0 or (m.u8(zone + DuelMem.Z_FLAGS) & 2) == 0:
 				continue
-			for i in m.u16(zone + 0x88):
-				match m.u8(zone + 0x48 + i * 2):
+			for i in m.u16(zone + DuelMem.Z_LINK_COUNT):
+				match m.u8(zone + DuelMem.Z_LINK_KIND + i * 2):
 					1, 2, 5, 7, 10:
-						if m.u16(zone + 8 + i * 2) == target:
+						if m.u16(zone + DuelMem.Z_LINK_AT + i * 2) == target:
 							return (j << 8) | pl
 	return 0xffff
 
@@ -133,8 +133,8 @@ func f544450(entry_addr: int, zone_i: int) -> int:
 	var dst := 0xa124b8 + q + m.u8(0xa1194a + q) * 4
 	if (entry & 0xfff) == 0:
 		return 0
-	if f401a70(m.u16(entry_addr) & 0xfff) >= 0x780 \
-			and f401a70(m.u16(entry_addr) & 0xfff) < 2000:
+	var ix := m.u16(entry_addr) & 0xfff
+	if f401a70(ix) >= 0x780 and f401a70(ix) < 2000:
 		return 0
 	f541cb0(dst, entry_addr)
 	m.set_u16(0xa125f8 + q + m.u8(0xa1194a + q) * 2, ((zone_i & 0xff) << 8) | 1)
@@ -291,11 +291,11 @@ func f545730(p: int, z: int, card_id: int) -> int:
 	var zone := 0xa1195c + (p & 1) * PS + z * 0x94
 	var count := 0
 	var i := 0
-	while i < m.u16(zone + 0x88):
-		var link := m.u16(zone + 8 + i * 2)
-		var kind := m.u8(zone + 0x48 + i * 2)
+	while i < m.u16(zone + DuelMem.Z_LINK_COUNT):
+		var link := m.u16(zone + DuelMem.Z_LINK_AT + i * 2)
+		var kind := m.u8(zone + DuelMem.Z_LINK_KIND + i * 2)
 		var lzone := 0xa1195c + (link & 1) * PS + ((link >> 8) & 0xff) * 0x94
-		if (m.u8(lzone + 0x8f) & 4) == 0:
+		if (m.u8(lzone + DuelMem.Z_EXTRA) & 4) == 0:
 			var ix := -1
 			match kind:
 				1, 2, 10:
@@ -321,32 +321,32 @@ func f545c40(p: int, z: int) -> int:
 	if ix == 0:
 		return 0
 	var result := (f401a20(ix) >> 0x14) & 0x1f
-	if z >= 5 or (m.u8(zone + 6) & 2) == 0:
+	if z >= 5 or (m.u8(zone + DuelMem.Z_FLAGS) & 2) == 0:
 		return result
 	var best := 0
 	for j in 5:
 		var mz := 0xa1195c + q + j * 0x94
 		if (m.u32(mz) & 0xfff) != 0:
 			if (f401a70(m.u16(mz) & 0xfff) & 0xffff) == 0x2fa and (m.u32(mz) & 0x20000) != 0 \
-					and (m.u8(mz + 6) & 2) != 0 and m.u16(mz + 4) > best:
+					and (m.u8(mz + DuelMem.Z_FLAGS) & 2) != 0 and m.u16(mz + 4) > best:
 				best = m.u16(mz + 4)
 				result = 10
 		for pl in 2:
 			var sz := 0xa11c40 + pl * PS + j * 0x94
 			if (m.u32(sz) & 0xfff) == 0:
 				continue
-			if (f401a70(m.u16(sz) & 0xfff) & 0xffff) != 0x479 or (m.u8(sz + 6) & 2) == 0:
+			if (f401a70(m.u16(sz) & 0xfff) & 0xffff) != 0x479 or (m.u8(sz + DuelMem.Z_FLAGS) & 2) == 0:
 				continue
-			var fl := m.u16(sz + 0x8e)
-			if (fl & 0x400) == 0 and m.u16(sz + 4) > best:
+			var spell_aux := m.u16(sz + DuelMem.Z_AUX)
+			if (spell_aux & 0x400) == 0 and m.u16(sz + 4) > best:
 				best = m.u16(sz + 4)
-				result = fl >> 0xb
+				result = spell_aux >> 0xb
 	var i := 0
-	while i < m.u16(zone + 0x88):
-		var link := m.u16(zone + 8 + i * 2)
+	while i < m.u16(zone + DuelMem.Z_LINK_COUNT):
+		var link := m.u16(zone + DuelMem.Z_LINK_AT + i * 2)
 		var lzone := 0xa1195c + (link & 1) * PS + ((link >> 8) & 0xff) * 0x94
 		var lix := m.u16(lzone) & 0xfff
-		if m.u8(zone + 0x48 + i * 2) == 1 and lix != 0 and (m.u8(lzone + 0x8f) & 4) == 0:
+		if m.u8(zone + DuelMem.Z_LINK_KIND + i * 2) == 1 and lix != 0 and (m.u8(lzone + DuelMem.Z_EXTRA) & 4) == 0:
 			if f542f30(0, 0x601) == 0 and f542f30(1, 0x601) == 0 \
 					and (m.u16(0xa133ec) & 0x100) == 0 and (m.u8(0xa133ec) & 0x80) == 0:
 				if (f401a70(lix) & 0xffff) == 0x60e and m.u16(lzone + 4) > best:
@@ -525,20 +525,21 @@ func f546470(p: int, z: int, out: int) -> int:
 	m.set_u16(out, ix)
 	if ix == 0:
 		return 0
+	var out_ix := m.u16(out)
 	m.set_u8(out + 2, (m.u8(out + 2) & 0xe0) | ((f401a20(ix) >> 0x14) & 0x1f))
-	m.set_u8(out + 2, (m.u8(out + 2) & 0x1f) | (((f401a20(m.u16(out)) >> 0x1d) << 5) & 0xe0))
-	m.set_u32(out + 4, f445810(m.u16(out)))
-	m.set_u32(out + 8, f445850(m.u16(out)))
+	m.set_u8(out + 2, (m.u8(out + 2) & 0x1f) | (((f401a20(out_ix) >> 0x1d) << 5) & 0xe0))
+	m.set_u32(out + 4, f445810(out_ix))
+	m.set_u32(out + 8, f445850(out_ix))
 	if z >= 5:
 		return 0
-	if (m.u8(zone + 6) & 2) == 0:
+	if (m.u8(zone + DuelMem.Z_FLAGS) & 2) == 0:
 		return 0
-	match f401a70(m.u16(out)) & 0xffff:
+	match f401a70(out_ix) & 0xffff:
 		0x458:
-			if (m.u16(zone + 6) & 0x1000) == 0:
+			if (m.u16(zone + DuelMem.Z_FLAGS) & 0x1000) == 0:
 				m.set_u32(out + 4, m.u32(out + 4) << 1)
 		0x4e6:
-			if (m.u16(zone + 6) & 0x1000) == 0:
+			if (m.u16(zone + DuelMem.Z_FLAGS) & 0x1000) == 0:
 				l50 = 500
 				l4c = 500
 		0x52e, 0x531:
@@ -550,31 +551,32 @@ func f546470(p: int, z: int, out: int) -> int:
 		var mz := 0xa1195c + q + j * 0x94
 		if (m.u32(mz) & 0xfff) != 0:
 			if (f401a70(m.u16(mz) & 0xfff) & 0xffff) == 0x2fa and (m.u32(mz) & 0x20000) != 0 \
-					and (m.u8(mz + 6) & 2) != 0 and m.u16(mz + 4) > best:
+					and (m.u8(mz + DuelMem.Z_FLAGS) & 2) != 0 and m.u16(mz + 4) > best:
 				best = m.u16(mz + 4)
 				m.set_u16(out + 2, (m.u16(out + 2) & 0xffea) | 0xa)
 		for pl in 2:
 			var sz := 0xa11c40 + pl * PS + j * 0x94
 			if (m.u32(sz) & 0xfff) == 0:
 				continue
-			if (f401a70(m.u16(sz) & 0xfff) & 0xffff) != 0x479 or (m.u8(sz + 6) & 2) == 0:
+			if (f401a70(m.u16(sz) & 0xfff) & 0xffff) != 0x479 or (m.u8(sz + DuelMem.Z_FLAGS) & 2) == 0:
 				continue
-			var fl := m.u16(sz + 0x8e)
-			if (fl & 0x400) == 0 and m.u16(sz + 4) > best:
+			var spell_aux := m.u16(sz + DuelMem.Z_AUX)
+			if (spell_aux & 0x400) == 0 and m.u16(sz + 4) > best:
 				best = m.u16(sz + 4)
-				m.set_u16(out + 2, (fl >> 0xb) | (m.u16(out + 2) & 0xffe0))
+				m.set_u16(out + 2, (spell_aux >> 0xb) | (m.u16(out + 2) & 0xffe0))
 	# Vinculos de la zona.
 	var i := 0
-	while i < m.u16(zone + 0x88):
-		var link := m.u16(zone + 8 + i * 2)
-		var cnt := m.u8(zone + 0x49 + i * 2)
-		var kind := m.u8(zone + 0x48 + i * 2)
+	while i < m.u16(zone + DuelMem.Z_LINK_COUNT):
+		var link := m.u16(zone + DuelMem.Z_LINK_AT + i * 2)
+		var cnt := m.u8(zone + 0x49 + i * 2)   # byte alto del u16 de Z_LINK_KIND: contador (f543e20)
+		var kind := m.u8(zone + DuelMem.Z_LINK_KIND + i * 2)
 		var lp := link & 0xff
 		var lzone := 0xa1195c + ((link >> 8) & 0xff) * 0x94 + (link & 1) * PS
 		var lix := m.u16(lzone) & 0xfff
 		match kind:
 			1:
-				if lix != 0 and (m.u8(lzone + 0x8f) & 4) == 0 and f542f30(0, 0x601) == 0 \
+				var link_target_ok := lix != 0 and (m.u8(lzone + DuelMem.Z_EXTRA) & 4) == 0
+				if link_target_ok and f542f30(0, 0x601) == 0 \
 						and f542f30(1, 0x601) == 0 and (m.u32(0xa133ec) & 0x100) == 0 \
 						and (m.u8(0xa133ec) & 0x80) == 0 \
 						and (field_flag == 0 or ((f401a20(lix) >> 0x14) & 0x1f) != 0x16):
@@ -591,25 +593,25 @@ func f546470(p: int, z: int, out: int) -> int:
 								var lp_own := m.u16(0xa11944 + (link & 1) * PS)
 								var lp_other := m.u16(0xa11944 + other * PS)
 								if lp_own < lp_other:
-									m.set_u32(out + 4, f445810(m.u16(out)) << 1)
+									m.set_u32(out + 4, f445810(out_ix) << 1)
 								if lp_own > lp_other:
-									m.set_u32(out + 4, f53fbd0(f445810(m.u16(out))))
+									m.set_u32(out + 4, f53fbd0(f445810(out_ix)))
 								l50 = 0
 								l48 = 0
 							0x3c2:
 								if (m.u8(out + 2) & 0x1f) == 7:
-									match m.u16(lzone + 0x8e) >> 0xb:
+									match m.u16(lzone + DuelMem.Z_AUX) >> 0xb:
 										1:
 											m.set_u32(acc, m.u32(acc) + 700)
 										2:
 											m.set_u32(acc + 4, m.u32(acc + 4) + 700)
 							0x416:
 								if (m.u8(out + 2) & 0x1f) != 7:
-									m.set_u32(acc, m.u32(acc) + ((m.u8(lzone + 6) >> 2) & 0xf) * -300)
+									m.set_u32(acc, m.u32(acc) + ((m.u8(lzone + DuelMem.Z_FLAGS) >> 2) & 0xf) * -300)
 							0x424:
-								m.set_u32(acc, m.u32(acc) + 700 - ((m.u8(lzone + 6) >> 2) & 0xf) * 200)
+								m.set_u32(acc, m.u32(acc) + 700 - ((m.u8(lzone + DuelMem.Z_FLAGS) >> 2) & 0xf) * 200)
 							0x5a8:
-								m.set_u8(out + 2, (m.u8(out + 2) & 0x1f) | ((m.u16(lzone + 0x8e) >> 6) & 0xe0))
+								m.set_u8(out + 2, (m.u8(out + 2) & 0x1f) | ((m.u16(lzone + DuelMem.Z_AUX) >> 6) & 0xe0))
 							0x5a9:
 								m.set_u32(acc, m.u32(acc) + f5431f0(lp, 1, 0) * 800)
 								m.set_u32(acc + 4, m.u32(acc + 4) + f5431f0(lp, 1, 0) * 800)
@@ -623,13 +625,13 @@ func f546470(p: int, z: int, out: int) -> int:
 									m.set_u32(acc + 4, m.u32(acc + 4) + 500)
 								if m.u16(lzone + 4) > best:
 									m.set_u16(out + 2, (m.u16(out + 2) & 0xffe1) | 1)
-				if (f401a70(m.u16(out)) & 0xffff) == 0x115 and (f401a70(lix) & 0xffff) == 0x47:
+				if (f401a70(out_ix) & 0xffff) == 0x115 and (f401a70(lix) & 0xffff) == 0x47:
 					m.set_u32(out + 4, 0)
 					m.set_u32(out + 8, 2000)
 				if lix != 0:
 					l10 += 1
 			2:
-				if lix != 0 and (m.u8(lzone + 0x8f) & 4) == 0:
+				if lix != 0 and (m.u8(lzone + DuelMem.Z_EXTRA) & 4) == 0:
 					match f401a70(lix) & 0xffff:
 						0x52:
 							if (m.u8(out + 2) & 0x1f) == 2:
@@ -683,11 +685,11 @@ func f546470(p: int, z: int, out: int) -> int:
 				if field_flag == 0:
 					m.set_u32(out + 4, m.u32(out + 4) + link)
 			5:
-				var own := f401a70(m.u16(out)) & 0xffff
+				var own := f401a70(out_ix) & 0xffff
 				if own == 0x2da or own == 0x536:
 					m.set_u32(out + 4, 0)
 					m.set_u32(out + 8, 0)
-					if (m.u8(lzone + 6) & 2) != 0:
+					if (m.u8(lzone + DuelMem.Z_FLAGS) & 2) != 0:
 						m.set_u32(out + 4, f445810(lix))
 						m.set_u32(out + 8, f445850(lix))
 			8:
@@ -704,15 +706,15 @@ func f546470(p: int, z: int, out: int) -> int:
 				l50 += cnt * -200
 		i += 1
 	# Efectos propios de la carta.
-	match f401a70(m.u16(out)) & 0xffff:
+	match f401a70(out_ix) & 0xffff:
 		0xb:
 			l50 += f542f30(p, 0x229) * 500
 		0x62:
-			var fl := m.u16(zone + 6)
-			var n := (fl >> 2) & 0xf
+			var zone_flags := m.u16(zone + DuelMem.Z_FLAGS)
+			var n := (zone_flags >> 2) & 0xf
 			if n > 4:
 				n = 4
-			var up := (~(fl >> 0xc)) & 1
+			var up := (~(zone_flags >> 0xc)) & 1
 			l50 += (n + up) * 100
 			l4c += (n + up) * 100
 		0xea:
@@ -740,7 +742,7 @@ func f546470(p: int, z: int, out: int) -> int:
 		0x229:
 			l50 += f542f30(p, 0xb) * 500
 		0x267:
-			if (m.u8(zone + 6) & 0x3c) < 8:
+			if (m.u8(zone + DuelMem.Z_FLAGS) & 0x3c) < 8:
 				l24 += 1
 				l8 = 1
 			else:
@@ -796,13 +798,13 @@ func f546470(p: int, z: int, out: int) -> int:
 		for pl in 2:
 			var fz := 0xa11f24 + pl * PS
 			var fix := m.u16(fz) & 0xfff
-			if fix == 0 or (m.u8(fz + 0x8f) & 4) != 0 or (m.u8(fz + 6) & 2) == 0:
+			if fix == 0 or (m.u8(fz + DuelMem.Z_EXTRA) & 4) != 0 or (m.u8(fz + DuelMem.Z_FLAGS) & 2) == 0:
 				continue
 			if (m.u8(0xa133ec) & 0xf) != (f542ce0(f401a70(fix)) & 0xffff):
 				continue
 			var fid := f401a70(fix) & 0xffff
 			if fid == 0x42d:
-				if (m.u8(zone + 6) & 1) != 0:
+				if (m.u8(zone + DuelMem.Z_FLAGS) & 1) != 0:
 					l4c += 500
 			elif fid >= 0x149 and fid <= 0x14e:
 				var v := m.s16(0x59e268 + ((m.u8(out + 2) & 0x1f) + (fid - 0x149) * 0x18) * 2)
@@ -838,7 +840,7 @@ func f546470(p: int, z: int, out: int) -> int:
 		m.set_u32(out + 8, 0)
 	# Duplicar o reducir a la mitad segun los contadores.
 	var halves := l24
-	if (m.u8(zone + 0x8e) & 0x10) != 0:
+	if (m.u8(zone + DuelMem.Z_AUX) & 0x10) != 0:
 		halves += 1
 	if halves < l20:
 		var v := _s32c(m.u32(out + 4))
@@ -868,18 +870,18 @@ func f546470(p: int, z: int, out: int) -> int:
 ## FUN_00548690: en todas las zonas ocupadas de ambos jugadores, cambia los vinculos de tipo
 ## 2 que apuntan a `old` (zona << 8 | jugador, byte bajo completo) por `new`.
 func f548690(old: int, new: int) -> int:
-	var lo := old & 0xff
-	var hi := (old >> 8) & 0xff
+	var old_p := old & 0xff
+	var old_z := (old >> 8) & 0xff
 	for pl in 2:
 		for z in 11:
 			var zone := 0xa1195c + pl * PS + z * 0x94
 			if (m.u32(zone) & 0xfff) == 0:
 				continue
 			var i := 0
-			while i < m.u16(zone + 0x88):
-				var at := zone + 8 + i * 2
+			while i < m.u16(zone + DuelMem.Z_LINK_COUNT):
+				var at := zone + DuelMem.Z_LINK_AT + i * 2
 				var link := m.u16(at)
-				if m.u8(zone + 0x48 + i * 2) == 2 and (link & 0xff) == lo and (link >> 8) == hi:
+				if m.u8(zone + DuelMem.Z_LINK_KIND + i * 2) == 2 and (link & 0xff) == old_p and (link >> 8) == old_z:
 					m.set_u16(at, new)
 				i += 1
 	return 0
@@ -896,10 +898,10 @@ func f547ca0() -> int:
 	present("cmd32", {"p": p})
 	for z in 5:
 		var zone := 0xa1195c + (p & 1) * PS + z * 0x94
-		var fl := m.u16(zone + 0x8e)
+		var fl := m.u16(zone + DuelMem.Z_AUX)
 		if (fl & 4) != 0:
-			m.set_u16(zone + 0x8e, (fl & 0xfffb) | 8)
-		m.set_u8(zone + 0x8e, m.u8(zone + 0x8e) & 0xfe)
+			m.set_u16(zone + DuelMem.Z_AUX, (fl & 0xfffb) | 8)
+		m.set_u8(zone + DuelMem.Z_AUX, m.u8(zone + DuelMem.Z_AUX) & 0xfe)
 		if (f401a70(m.u16(zone) & 0xfff) & 0xffff) == 0x538:
 			m.set_u8(zone + 7, m.u8(zone + 7) | 0x10)
 	f571c30(0xa11944, p, 0, 1)
@@ -992,7 +994,7 @@ func f547fc0() -> int:
 		# En magias/trampas (zonas 5-9) el objeto visual sigue en su zona hasta que 0xb5 lo
 		# levanta (p. ej. Polimerizacion tras la invocacion de fusion).
 		present("field_detach", {"p": cmd_player(), "zone": cmd_a(),
-			"card": f401a70(m.u16(at) & 0xfff), "flags": m.u8(at + 6),
+			"card": f401a70(m.u16(at) & 0xfff), "flags": m.u8(at + DuelMem.Z_FLAGS),
 			"owner": (m.u16(at) >> 12) & 1, "hold": cmd_a() >= 5})
 		headless_detached["%d:%d" % [cmd_player() & 1, cmd_a()]] = m.u16(at) & 0xfff
 	m.set_u32(at, m.u32(at) & 0xfffff000)
@@ -1084,7 +1086,7 @@ func f548280() -> int:
 				var owner := (entry >> 12) & 1
 				var to := animation_location(owner, DuelMem.LOC_FUSION, 1) if f542280(index) != 0 else \
 					animation_location(owner, DuelMem.LOC_HAND, m.u8(DuelMem.pl(owner) + DuelMem.P_HAND_N), f5450e0(owner) << 1)
-				present_card_motion(3, index, animation_location(p, 0, z, m.u8(zone + 6)), to,
+				present_card_motion(3, index, animation_location(p, 0, z, m.u8(zone + DuelMem.Z_FLAGS)), to,
 					"field_to_hand", {"p": p, "zone": z, "card": cid})
 			else:
 				present("field_remove", {"p": p, "zone": z})
@@ -1114,7 +1116,7 @@ func f5484b0() -> int:
 			var cid := f401a70(index)
 			if not (cid > 0x77f and cid < 2000):
 				var fusion := f542280(index) != 0
-				present_card_motion(3, index, animation_location(p, 0, z, m.u8(zone + 6)),
+				present_card_motion(3, index, animation_location(p, 0, z, m.u8(zone + DuelMem.Z_FLAGS)),
 					animation_location((entry >> 12) & 1, DuelMem.LOC_FUSION if fusion else DuelMem.LOC_DECK, int(fusion)),
 					"field_to_deck", {"p": p, "zone": z, "card": cid})
 			else:
@@ -1156,7 +1158,7 @@ func f548730() -> int:
 			m.clear(src, 0x94)
 			m.set_u8(dst + 7, m.u8(dst + 7) & 0xfd)
 			if dz >= 5:
-				m.set_u16(dst + 6, m.u16(dst + 6) & 0xfffe)
+				m.set_u16(dst + DuelMem.Z_FLAGS, m.u16(dst + DuelMem.Z_FLAGS) & 0xfffe)
 			f548690((sz << 8) | sp, (dz << 8) | dp)
 			finish()
 	return 0
@@ -1179,19 +1181,19 @@ func f548910() -> int:
 		1:
 			f541cb0(DuelMem.MOVING_CARD, za)
 			present_card_motion(6, 0,
-				animation_field_location(ap, az, m.u8(zb + 6) & (3 if bz < 5 else 2)),
-				animation_field_location(bp, bz, m.u8(za + 6)), "zone_swap", {"a": cmd_a(), "b": cmd_b()})
+				animation_field_location(ap, az, m.u8(zb + DuelMem.Z_FLAGS) & (3 if bz < 5 else 2)),
+				animation_field_location(bp, bz, m.u8(za + DuelMem.Z_FLAGS)), "zone_swap", {"a": cmd_a(), "b": cmd_b()})
 			next_step()
 		_:
 			var tmp := m.local(0x94)
 			m.copy(tmp, zb, 0x94)
 			m.copy(zb, za, 0x94)
 			m.copy(za, tmp, 0x94)
-			m.set_u16(za + 6, m.u16(za + 6) & 0xfdff)
-			m.set_u16(zb + 6, m.u16(zb + 6) & 0xfdff)
+			m.set_u16(za + DuelMem.Z_FLAGS, m.u16(za + DuelMem.Z_FLAGS) & 0xfdff)
+			m.set_u16(zb + DuelMem.Z_FLAGS, m.u16(zb + DuelMem.Z_FLAGS) & 0xfdff)
 			var a := (az << 8) | ap
 			var b := (bz << 8) | bp
-			var t := (bz << 8) | ((bp + 2) & 0xff)   # marca temporal
+			var t := (bz << 8) | ((bp + 2) & 0xff)   # valor temporal: jugador 2/3 no es una zona real
 			f548690(a, t)
 			f548690(b, a)
 			f548690(t, b)
