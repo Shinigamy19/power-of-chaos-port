@@ -58,7 +58,7 @@ func f556680(a: int) -> int:
 	var p := m.u8(a + 12)
 	var z := m.u8(a + 13)
 	var zone := DuelMem.zone(p & 1, z)
-	var flags := m.u16(zone + 6)
+	var flags := m.u16(zone + DuelMem.Z_FLAGS)
 	if f401a70(m.u16(zone) & 0xfff) == 0x4b1 and (flags & 2) == 0 and (flags & 1) != 0:
 		issue((0x8000 if p != 0 else 0) | 0x80, z, 0, 0)
 		f54eed0(p, m.u16(zone) & 0xfff, z)
@@ -75,7 +75,7 @@ func f556770(a: int) -> int:
 	for p in range(2):
 		for z in range(5):
 			var zone := DuelMem.zone(p, z)
-			if (m.u16(zone + 6) & 3) == 2 and (m.u32(zone) & 0xfff) != 0 and f545c40(p, z) == 1:
+			if (m.u16(zone + DuelMem.Z_FLAGS) & 3) == 2 and (m.u32(zone) & 0xfff) != 0 and f545c40(p, z) == 1:
 				call("f54e660", p, z, 0, 0)
 	return 0
 
@@ -85,7 +85,7 @@ func f556820(a: int) -> int:
 	var other := 1 - p
 	if (m.u32(DuelMem.zone(p, 10)) & 0xfff) != 0:
 		var zone := DuelMem.zone(other, 10)
-		if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + 6) & 2) != 0:
+		if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + DuelMem.Z_FLAGS) & 2) != 0:
 			f54e250(other, 10, 0)
 			if f401a70(m.u16(zone) & 0xfff) == 0x14d and f401a70(m.u16(a)) != 0x14d:
 				f54cbb0(0, 0x58f)
@@ -166,7 +166,7 @@ func f556c4c(a: int) -> int:
 	var p := 1 - (m.u8(a + 2) & 1)
 	for z in range(5):
 		var zone := DuelMem.zone(p, z)
-		if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + 6) & 2) == 0:
+		if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + DuelMem.Z_FLAGS) & 2) == 0:
 			call("f54e640", p, z, 1)
 			call("f54ef60", p, m.u16(zone) & 0xfff)
 	return 0x7f
@@ -188,7 +188,7 @@ func f556d40(a: int) -> int:
 		var p := 1 - (m.u8(a + 2) & 1)
 		for z in range(5):
 			var zone := DuelMem.zone(p, z)
-			if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + 6) & 2) == 0: call("f54e640", p, z, 1)
+			if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + DuelMem.Z_FLAGS) & 2) == 0: call("f54e640", p, z, 1)
 	return 0
 
 ## FUN_00556db0: busca y envia al cementerio las cartas id 1003 o 1034.
@@ -241,7 +241,7 @@ func f557ab0(a: int) -> int:
 			var p := m.u8(a + 12 + i * 2)
 			var z := m.u8(a + 13 + i * 2)
 			var zone := DuelMem.zone(p & 1, z)
-			if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + 6) & 2) == 0: f54e250(p, z, 1)
+			if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + DuelMem.Z_FLAGS) & 2) == 0: f54e250(p, z, 1)
 	return 0
 
 ## FUN_00557b30: descarta ambas manos y roba cinco cartas por jugador.
@@ -303,14 +303,15 @@ func f557350(a: int) -> int:
 	if (m.u8(a + 4) & 4) != 0 or (m.u8(a + 10) & 7) != 1: return 0
 	var p := m.u8(a + 12)
 	var z := m.u8(a + 13)
+	var player_bit := 0x8000 if p != 0 else 0
 	var zone := DuelMem.zone(p & 1, z)
 	var index := m.u16(zone) & 0xfff
 	if index == 0: return 0
-	if (m.u8(zone + 6) & 2) == 0:
-		issue((0x8000 if p != 0 else 0) | 0x80, z, 0, 0)
+	if (m.u8(zone + DuelMem.Z_FLAGS) & 2) == 0:
+		issue(player_bit | 0x80, z, 0, 0)
 		call("f54ef60", p, index)
-		issue((0x8000 if p != 0 else 0) | 0xf1, 0xf, 0, 0)
-		if ctype(index) == 0x15: issue((0x8000 if p != 0 else 0) | 0x80, z, 0, 0)
+		issue(player_bit | 0xf1, 0xf, 0, 0)
+		if ctype(index) == 0x15: issue(player_bit | 0x80, z, 0, 0)
 	if ctype(index) != 0x15: f54e250(p, z, 1)
 	return 0
 
@@ -369,7 +370,7 @@ func f557660(a: int, b: int) -> int:
 	var zone := DuelMem.zone(p & 1, z)
 	var index := m.u16(zone) & 0xfff
 	if index == 0: return 0
-	if f401a70(m.u16(a)) in [0x3ff, 0x4bb] and f401a70(index) == 0x4b1 and (m.u16(zone + 6) & 3) == 1:
+	if f401a70(m.u16(a)) in [0x3ff, 0x4bb] and f401a70(index) == 0x4b1 and (m.u16(zone + DuelMem.Z_FLAGS) & 3) == 1:
 		issue((0x8000 if p != 0 else 0) | 0x80, z, 0, 0)
 		f54eed0(p, index, z)
 		return 0
@@ -394,14 +395,15 @@ func f5578f0(a: int) -> int:
 	if (m.u8(a + 4) & 4) != 0 or (m.u8(a + 10) & 7) != 1: return 0
 	var p := m.u8(a + 12)
 	var z := m.u8(a + 13)
+	var player_bit := 0x8000 if p != 0 else 0
 	var zone := DuelMem.zone(p & 1, z)
 	var index := m.u16(zone) & 0xfff
-	if index != 0 and p != (m.u8(a + 2) & 1) and (m.u8(zone + 6) & 2) == 0:
-		issue((0x8000 if p != 0 else 0) | 0x80, z, 0, 0)
+	if index != 0 and p != (m.u8(a + 2) & 1) and (m.u8(zone + DuelMem.Z_FLAGS) & 2) == 0:
+		issue(player_bit | 0x80, z, 0, 0)
 		f54eea0(p, index)
-		issue((0x8000 if p != 0 else 0) | 0xf1, 0xf, 0, 0)
+		issue(player_bit | 0xf1, 0xf, 0, 0)
 		issue((m.u16(a + 2) << 15) | 0x94, (m.u16(a + 2) >> 4) & 0x3f, 0, 0)
-		issue((0x8000 if p != 0 else 0) | 0x80, z, 0, 0)
+		issue(player_bit | 0x80, z, 0, 0)
 	return 0
 
 ## FUN_005579e0: destruye las Espadas de luz reveladora adversarias.
@@ -411,7 +413,7 @@ func f5579e0(a: int) -> int:
 	for z in range(5, 10):
 		var zone := DuelMem.zone(p, z)
 		var index := m.u16(zone) & 0xfff
-		if index != 0 and (m.u8(zone + 6) & 2) != 0 and f401a70(index) == 0x15b:
+		if index != 0 and (m.u8(zone + DuelMem.Z_FLAGS) & 2) != 0 and f401a70(index) == 0x15b:
 			f54e250(p, z, 1)
 			found = true
 	if found: issue((m.u16(a + 2) << 15) | 0x47, 1, 0, 0)
@@ -424,7 +426,7 @@ func f557d10(a: int) -> int:
 	var p := flags & 1
 	var z := (flags >> 4) & 0x3f
 	var zone := DuelMem.zone(p, z)
-	if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + 6) & 2) != 0 and (m.u8(a + 10) & 7) == 1 and m.u8(0xa15fe0) == 0x80:
+	if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + DuelMem.Z_FLAGS) & 2) != 0 and (m.u8(a + 10) & 7) == 1 and m.u8(0xa15fe0) == 0x80:
 		var other := m.u8(a + 12)
 		var target := m.u8(a + 13)
 		if p != other and (m.u32(DuelMem.zone(other & 1, target)) & 0xfff) != 0:
@@ -445,11 +447,11 @@ func f557e80(a: int) -> int:
 		var p := m.u8(a + 6)
 		var z := m.u8(a + 7)
 		var zone := DuelMem.zone(p & 1, z)
-		if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + 6) & 1) == 0 and (flags & 1) != p: call("f54e660", p, z, 0, 0)
+		if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + DuelMem.Z_FLAGS) & 1) == 0 and (flags & 1) != p: call("f54e660", p, z, 0, 0)
 	if (m.u8(a + 10) & 7) == 1:
 		var target := m.u16(a + 12)
 		var zone := DuelMem.zone(target & 1, target >> 8)
-		if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + 6) & 2) != 0 and (flags & 1) == m.u8(a + 12):
+		if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + DuelMem.Z_FLAGS) & 2) != 0 and (flags & 1) == m.u8(a + 12):
 			f54e730(flags & 1, (((flags >> 4) & 0x3f) << 8) | (flags & 1), target)
 			return 0
 		m.set_u8(a + 4, m.u8(a + 4) | 8)
@@ -507,7 +509,7 @@ func f558f10(a: int) -> int:
 	var p := m.u8(a + 12)
 	var z := m.u8(a + 13)
 	var zone := DuelMem.zone(p & 1, z)
-	if (m.u16(zone) & 0xfff) != 0 and (m.u8(zone + 6) & 2) != 0:
+	if (m.u16(zone) & 0xfff) != 0 and (m.u8(zone + DuelMem.Z_FLAGS) & 2) != 0:
 		var amount := f547c60(p, z)
 		f555570(p, z)
 		call("f56e3b0", m.u8(a + 2) & 1, p, z)
@@ -595,7 +597,7 @@ func f55a000(a: int) -> int:
 		var z := m.u8(a + 13)
 		var zone := DuelMem.zone(p & 1, z)
 		var index := m.u16(zone) & 0xfff
-		if index != 0 and ctype(index) == 0x15 and (m.u8(zone + 6) & 2) != 0: f54e250(p, z, 1)
+		if index != 0 and ctype(index) == 0x15 and (m.u8(zone + DuelMem.Z_FLAGS) & 2) != 0: f54e250(p, z, 1)
 	return 0
 
 ## FUN_0055a080: destruye exactamente tres objetivos si siguen presentes los tres.
@@ -623,7 +625,7 @@ func f55a4e0(a: int) -> int:
 	if (m.u8(a + 4) & 4) == 0 and (m.u8(a + 10) & 7) == 1:
 		var target := m.u16(a + 12)
 		var zone := DuelMem.zone(target & 1, target >> 8)
-		if (m.u8(zone + 6) & 2) != 0 and (m.u32(zone) & 0xfff) != 0: call("f54c860", m.u8(a + 2) & 1, m.u16(a), target, 3)
+		if (m.u8(zone + DuelMem.Z_FLAGS) & 2) != 0 and (m.u32(zone) & 0xfff) != 0: call("f54c860", m.u8(a + 2) & 1, m.u16(a), target, 3)
 	return 0
 
 ## FUN_0055afa0: destruye los monstruos marcados con el indicador 0x2000.
@@ -646,7 +648,7 @@ func f55b030(a: int) -> int:
 	var zone := DuelMem.zone(p & 1, z)
 	var index := m.u32(zone) & 0xfff
 	if index != 0:
-		if f401a70(index) == 0x4b1 and (m.u16(zone + 6) & 3) == 1:
+		if f401a70(index) == 0x4b1 and (m.u16(zone + DuelMem.Z_FLAGS) & 3) == 1:
 			issue((0x8000 if p != 0 else 0) | 0x80, z, 0, 0)
 			f54eed0(p, index, z)
 			return 0
@@ -690,7 +692,7 @@ func f55b400(a: int) -> int:
 	if (m.u8(a + 4) & 4) == 0 and (m.u8(a + 10) & 7) == 1:
 		var p := m.u8(a + 12)
 		var z := m.u8(a + 13)
-		if (m.u8(DuelMem.zone(p & 1, z) + 6) & 1) == 0: call("f54e660", p, z, 0, 0)
+		if (m.u8(DuelMem.zone(p & 1, z) + DuelMem.Z_FLAGS) & 1) == 0: call("f54e660", p, z, 0, 0)
 	return 0
 
 ## FUN_0055b5f0: devuelve al propietario la carta indicada en el contexto.
@@ -725,7 +727,7 @@ func f55bbf0(a: int) -> int:
 		for p in [owner, 1 - owner]:
 			for z in range(5):
 				var zone := DuelMem.zone(p, z)
-				if (m.u32(zone) & 0xfff) != 0: call("f54e660", p, z, 1 if (m.u16(zone + 6) & 3) == 1 else 0, 1)
+				if (m.u32(zone) & 0xfff) != 0: call("f54e660", p, z, 1 if (m.u16(zone + DuelMem.Z_FLAGS) & 3) == 1 else 0, 1)
 		issue((m.u16(a + 2) << 15) | 0x48, 1, 0, 0)
 	return 0
 
@@ -752,7 +754,7 @@ func f558310(a: int) -> int:
 	var index := m.u16(zone) & 0xfff
 	match m.u8(0xa15fe0):
 		0x80:
-			if index != 0 and (m.u16(zone + 6) & 3) == 1:
+			if index != 0 and (m.u16(zone + DuelMem.Z_FLAGS) & 3) == 1:
 				call("f54e640", p, z, 1)
 				return 0x7f
 		0x7f:
@@ -778,7 +780,7 @@ func f5584a0(a: int, b: int) -> int:
 		for z in range(5, 11):
 			var zone := DuelMem.zone(owner, z)
 			var index := m.u16(zone) & 0xfff
-			if index != 0 and ctype(index) == 0x15 and (m.u8(zone + 6) & 2) == 0:
+			if index != 0 and ctype(index) == 0x15 and (m.u8(zone + DuelMem.Z_FLAGS) & 2) == 0:
 				call("f54e640", owner, z, 0)
 				call("f54ef30", owner, index)
 				issue((m.u16(a + 2) << 15) | 0xf1, 0xf, 0, 0)
@@ -790,7 +792,7 @@ func f5584a0(a: int, b: int) -> int:
 		var zone := DuelMem.zone(p & 1, z)
 		var index := m.u16(zone) & 0xfff
 		if index != 0 and (p != owner or z != ((m.u16(a + 2) >> 4) & 0x3f)) and ctype(index) == 0x15:
-			if (m.u8(zone + 6) & 2) == 0:
+			if (m.u8(zone + DuelMem.Z_FLAGS) & 2) == 0:
 				call("f54e640", p, z, 0)
 				call("f54ef30", owner, index)
 				issue((m.u16(a + 2) << 15) | 0xf1, 0xf, 0, 0)
@@ -809,7 +811,7 @@ func f5587f0(a: int) -> int:
 	var z := (flags >> 4) & 0x3f
 	var zone := DuelMem.zone(owner, z)
 	var target := m.u16(a + 12)
-	if (m.u32(zone) & 0xfff) != 0 and f401a70(m.u32(zone) & 0xfff) in [0x2da, 0x536] and (m.u8(zone + 6) & 2) != 0 and (m.u16(DuelMem.zone(target & 1, target >> 8)) & 0xfff) != 0:
+	if (m.u32(zone) & 0xfff) != 0 and f401a70(m.u32(zone) & 0xfff) in [0x2da, 0x536] and (m.u8(zone + DuelMem.Z_FLAGS) & 2) != 0 and (m.u16(DuelMem.zone(target & 1, target >> 8)) & 0xfff) != 0:
 		f54ca50(target & 0xff, target >> 8, 0)
 		issue((flags << 15) | 0x8d, slot, 1, 0)
 		call("f54c860", owner, (slot << 8) | owner, (z << 8) | owner, 5)
@@ -887,7 +889,7 @@ func f559cf0(a: int) -> int:
 	var targets: Array[int] = []
 	for z in range(5):
 		var zone := DuelMem.zone(p, z)
-		if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + 6) & 2) != 0:
+		if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + DuelMem.Z_FLAGS) & 2) != 0:
 			var atk := f547c60(p, z)
 			if atk < lowest:
 				lowest = atk
@@ -1002,7 +1004,7 @@ func f55b450(a: int) -> int:
 	for p in [1 - owner, owner]:
 		for z in range(11):
 			var zone := DuelMem.zone(p, z)
-			if (m.u32(zone) & 0xfff) == 0 or (m.u8(zone + 6) & 2) != 0: continue
+			if (m.u32(zone) & 0xfff) == 0 or (m.u8(zone + DuelMem.Z_FLAGS) & 2) != 0: continue
 			marked[p * 11 + z] = 1
 			issue((m.u16(a + 2) << 15) | 8, p, z << 8, 0)
 			issue((p << 15) | 0x80, z, 0, 0)
@@ -1032,7 +1034,7 @@ func f55b740(a: int) -> int:
 			var targets: Array[int] = []
 			for slot in range(5):
 				var zone := DuelMem.zone(p & 1, slot)
-				if (m.u32(zone) & 0xfff) == 0 or (m.u16(zone + 6) & 3) != 2: continue
+				if (m.u32(zone) & 0xfff) == 0 or (m.u16(zone + DuelMem.Z_FLAGS) & 3) != 2: continue
 				var atk := f547c60(p, slot)
 				if atk > highest:
 					highest = atk
@@ -1050,22 +1052,22 @@ func f55b740(a: int) -> int:
 	if id == 0x420:
 		for slot in range(5):
 			var zone := DuelMem.zone(p & 1, slot)
-			if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + 6) & 1) == 0:
+			if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + DuelMem.Z_FLAGS) & 1) == 0:
 				f555570(p, slot)
 				call("f56e3b0", owner, p, slot)
 		return 1
 	var zone := DuelMem.zone(p & 1, z)
 	if id == 0x44a:
-		if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + 6) & 2) != 0:
+		if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + DuelMem.Z_FLAGS) & 2) != 0:
 			call("f54f0d0", owner, f547c60(p, z))
 			return 1
 		return 0
 	if id == 0x4be:
-		if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + 6) & 2) != 0:
+		if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + DuelMem.Z_FLAGS) & 2) != 0:
 			issue((0x8000 if p != 0 else 0) | 0x3b, z, 0, 0)
 			f54ef90(p, f547c60(p, z))
 	elif id == 0x587:
-		if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + 6) & 2) != 0:
+		if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + DuelMem.Z_FLAGS) & 2) != 0:
 			call("f54c860", owner, m.u16(a), m.u16(a + 6), 3)
 			return 1
 	else: return 0
@@ -1198,7 +1200,7 @@ func f557ff0(a: int) -> int:
 				var zone := DuelMem.zone(p, z)
 				var index := m.u16(zone) & 0xfff
 				if index == 0: continue
-				var hidden := (m.u8(zone + 6) & 2) == 0
+				var hidden := (m.u8(zone + DuelMem.Z_FLAGS) & 2) == 0
 				issue((m.u16(a + 2) << 15) | 8, p, z << 8, 0)
 				if hidden:
 					issue((p << 15) | 0x80, z, 0, 0)
@@ -1252,7 +1254,7 @@ func f558ac0(a: int) -> int:
 			var z := m.u8(0xa16115)
 			var zone := DuelMem.zone(p & 1, z)
 			var index := m.u16(zone) & 0xfff
-			if index == 0 or (p == owner and z == source) or (m.u8(zone + 6) & 2) == 0: return 0x7d
+			if index == 0 or (p == owner and z == source) or (m.u8(zone + DuelMem.Z_FLAGS) & 2) == 0: return 0x7d
 			var kind := ctype(index)
 			if id == 0x482:
 				if kind == 0x15: return 0x7d
