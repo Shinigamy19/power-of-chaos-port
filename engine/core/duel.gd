@@ -405,22 +405,22 @@ func zone_owner(p: int, z: int) -> int:
 
 ## Cantidad de vinculos (equipos, continuas) asociados a la carta de la zona.
 func zone_link_count(p: int, z: int) -> int:
-	return m.u16(DuelMem.zone(p, z) + 0x88)
+	return m.u16(DuelMem.zone(p, z) + DuelMem.Z_LINK_COUNT)
 
 
 ## Referencia del vinculo l (jugador en el byte bajo, zona en el byte alto).
 func zone_link_target(p: int, z: int, l: int) -> int:
-	return m.u16(DuelMem.zone(p, z) + 8 + l * 2)
+	return m.u16(DuelMem.zone(p, z) + DuelMem.Z_LINK_AT + l * 2)
 
 
 ## Tipo del vinculo l.
 func zone_link_kind(p: int, z: int, l: int) -> int:
-	return m.u8(DuelMem.zone(p, z) + 0x48 + l * 2)
+	return m.u8(DuelMem.zone(p, z) + DuelMem.Z_LINK_KIND + l * 2)
 
 
 ## Byte auxiliar de la entrada (+0x8f): bit 2 = no se le puede equipar/afectar.
 func zone_extra(p: int, z: int) -> int:
-	return m.u8(DuelMem.zone(p, z) + 0x8f)
+	return m.u8(DuelMem.zone(p, z) + DuelMem.Z_EXTRA)
 
 
 ## ATK y DEF actuales de la carta en la zona (FUN_00546470), con signo.

@@ -36,6 +36,13 @@ const P_FUSION_N := 0x05    ## u8 cartas en el mazo de fusion
 const P_BANISH_N := 0x06    ## u8 cartas excluidas (el byte siguiente lleva banderas)
 const P_ZONES := 0x18       ## 11 zonas de 0x94 bytes: 0-4 monstruos, 5-9 magia/trampa, 10 campo
 const ZONE_SIZE := 0x94
+## Desplazamientos dentro de una entrada de zona (DuelMem.zone(p, z) + ...).
+const Z_LINK_COUNT := 0x88  ## u16 vinculos asociados (equipos, continuas)
+const Z_LINK_AT := 8        ## u16[?] referencia de cada vinculo: jugador en el byte bajo, zona en el alto
+const Z_LINK_KIND := 0x48   ## u8[?] tipo de cada vinculo
+const Z_AUX := 0x8e         ## u8 bits auxiliares
+const Z_EXTRA := 0x8f       ## u8 bits auxiliares (bit 2 = no se le puede equipar/afectar)
+const Z_CONTROL := 0x90    ## u16 control/estado: bit 1 = la controla el rival (5422b0/5423a0, 54c6e0)
 const P_HAND := 0x674       ## u32[80]
 const P_DECK := 0x7b4       ## u32[80], la carta de arriba es la 0
 const P_GRAVE := 0x8f4      ## u32[80]

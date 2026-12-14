@@ -574,7 +574,7 @@ func f5422b0(p: int, z: int, entry_addr: int, a4: int, a5: int) -> int:
 	m.set_u16(DuelMem.PLACE_SEQ, m.u16(DuelMem.PLACE_SEQ) + 1)
 	m.set_u16(zone + 6, ((((a5 & 1) | 0x900) << 1) | (a4 & 1) | (m.u16(zone + 6) & 0xfffc)))
 	var not_owner := 1 if (p != ((m.u32(entry_addr) >> 12) & 1)) else 0
-	m.set_u16(zone + 0x90, m.u16(zone + 0x90) ^ ((((not_owner << 1) ^ m.u8(zone + 0x90)) & 2)))
+	m.set_u16(zone + DuelMem.Z_CONTROL, m.u16(zone + DuelMem.Z_CONTROL) ^ ((((not_owner << 1) ^ m.u8(zone + DuelMem.Z_CONTROL)) & 2)))
 	if (a4 == 0 and a5 != 0):
 		var flags := 0xa1195a + (p & 1) * PS
 		m.set_u16(flags, m.u16(flags) & ~(1 << (z & 0x1f)))
@@ -601,11 +601,11 @@ func f5423a0(p: int, z: int, entry_addr: int, a4: int) -> int:
 	f541cb0(zone, entry_addr)
 	m.set_u16(zone + 4, m.u16(DuelMem.PLACE_SEQ))
 	m.set_u16(DuelMem.PLACE_SEQ, m.u16(DuelMem.PLACE_SEQ) + 1)
-	m.set_u8(zone + 0x90, m.u8(zone + 0x90) & 0xfe)
+	m.set_u8(zone + DuelMem.Z_CONTROL, m.u8(zone + DuelMem.Z_CONTROL) & 0xfe)
 	m.set_u16(zone + 6, ((a4 & 1) << 1) | (m.u16(zone + 6) & 0xffc0))
 	m.set_u16(zone + 0x8e, (m.u8(zone + 0x8e) & 0x1f) | 0x1e0)
 	var not_owner := 1 if p != ((m.u32(entry_addr) >> 12) & 1) else 0
-	m.set_u16(zone + 0x90, (not_owner << 1) | (m.u16(zone + 0x90) & 0xfff9))
+	m.set_u16(zone + DuelMem.Z_CONTROL, (not_owner << 1) | (m.u16(zone + DuelMem.Z_CONTROL) & 0xfff9))
 	if a4 == 0 and ctype(index) == 0x16:
 		var t := ctype(index)
 		if t > 0x14 and t < 0x17 and csub(index) == 5:
@@ -630,7 +630,7 @@ func f542e60(p: int, card_id: int, skip: int) -> int:
 		var zone := DuelMem.zone(p, z)
 		var ix := m.u16(zone) & 0xfff
 		if ix != 0 and z != skip and (m.u8(zone + 6) & 2) != 0 and (m.u8(zone + 0x8f) & 4) == 0:
-			if ctype(ix) < 0x15 or (m.u8(zone + 0x90) & 1) == 0:
+			if ctype(ix) < 0x15 or (m.u8(zone + DuelMem.Z_CONTROL) & 1) == 0:
 				if s16(f401a70(ix)) == s16(card_id):
 					# Consumidor69820: consultar identidad propia, no solo el ID.
 					count += 1
