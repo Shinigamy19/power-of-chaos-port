@@ -20,74 +20,83 @@ func _refresh() -> void:
 		remove_button(button)
 		button.queue_free()
 	_buttons.clear()
-	var spanish := Assets.lang == "s"
-	get_ok_button().text = "Cerrar" if spanish else "Close"
+	get_ok_button().text = Assets.pick("Cerrar", "Close", "閉じる")
 	var lines := PackedStringArray()
 	if not CloudSync.available():
 		match CloudSync.unavailable_reason():
 			"desktop_secret":
-				lines.append("Falta el secreto de tu cliente OAuth de escritorio. Completalo en PoC Data/cloud.cfg ([client] desktop_id y desktop_secret, sacados de Google Cloud Console) y volvé a abrir esta ventana." if spanish
-						else "Your desktop OAuth client secret is missing. Fill PoC Data/cloud.cfg ([client] desktop_id and desktop_secret from Google Cloud Console) and reopen this window.")
+				lines.append(Assets.pick("Falta el secreto de tu cliente OAuth de escritorio. Completalo en PoC Data/cloud.cfg ([client] desktop_id y desktop_secret, sacados de Google Cloud Console) y volvé a abrir esta ventana.",
+						"Your desktop OAuth client secret is missing. Fill PoC Data/cloud.cfg ([client] desktop_id and desktop_secret from Google Cloud Console) and reopen this window.",
+						"デスクトップ用 OAuth クライアントのシークレットがありません。PoC Data/cloud.cfg の [client] desktop_id と desktop_secret（Google Cloud Console から）を設定して、このウィンドウを開き直してください。"))
 			"android_client":
-				lines.append("La autorización de Drive no está disponible en esta compilación de Android." if spanish
-						else "Drive authorization is not available in this Android build.")
+				lines.append(Assets.pick("La autorización de Drive no está disponible en esta compilación de Android.",
+						"Drive authorization is not available in this Android build.",
+						"この Android ビルドでは Drive の認証を利用できません。"))
 			"storage":
-				lines.append("No se puede escribir en la carpeta de datos del juego." if spanish
-						else "The game data folder is not writable.")
+				lines.append(Assets.pick("No se puede escribir en la carpeta de datos del juego.",
+						"The game data folder is not writable.",
+						"ゲームのデータフォルダに書き込めません。"))
 			_:
-				lines.append("Google Drive no está disponible en esta versión." if spanish
-						else "Google Drive is unavailable in this build.")
+				lines.append(Assets.pick("Google Drive no está disponible en esta versión.",
+						"Google Drive is unavailable in this build.",
+						"このバージョンでは Google Drive を利用できません。"))
 		if CloudSync.linked():
-			_add("Desconectar" if spanish else "Disconnect", "unlink")
+			_add(Assets.pick("Desconectar", "Disconnect", "切断"), "unlink")
 	else:
 		match CloudSync.state:
 			"off":
-				lines.append("Sincroniza cartas, barajas y resultados entre PC y Android con tu Google Drive. El juego solo puede ver los archivos que crea él mismo." if spanish
-						else "Sync cards, decks and results between PC and Android through your Google Drive. The game can only see the files it creates.")
-				_add("Conectar" if spanish else "Connect", "link")
+				lines.append(Assets.pick("Sincroniza cartas, barajas y resultados entre PC y Android con tu Google Drive. El juego solo puede ver los archivos que crea él mismo.",
+						"Sync cards, decks and results between PC and Android through your Google Drive. The game can only see the files it creates.",
+						"Google Drive でカード、デッキ、戦績を PC と Android の間で同期します。ゲームは自分が作成したファイルだけを見られます。"))
+				_add(Assets.pick("Conectar", "Connect", "接続"), "link")
 			"linking":
 				if CloudSync.uses_android_auth():
-					lines.append("Elige una cuenta de Google y permite el acceso a Drive." if spanish
-							else "Choose a Google account and grant Drive access.")
+					lines.append(Assets.pick("Elige una cuenta de Google y permite el acceso a Drive.",
+							"Choose a Google account and grant Drive access.",
+							"Google アカウントを選んで Drive へのアクセスを許可してください。"))
 				elif CloudSync.browser_mode:
-					lines.append("Se abrió tu navegador con la página de Google: elige tu cuenta y permite el acceso. Esta ventana se actualizará sola." if spanish
-							else "Your browser opened Google's page: choose your account and allow access. This window updates by itself.")
+					lines.append(Assets.pick("Se abrió tu navegador con la página de Google: elige tu cuenta y permite el acceso. Esta ventana se actualizará sola.",
+							"Your browser opened Google's page: choose your account and allow access. This window updates by itself.",
+							"ブラウザで Google のページが開きました。アカウントを選んでアクセスを許可してください。このウィンドウは自動で更新されます。"))
 					if CloudSync.verification_url != "":
-						_add("Abrir de nuevo" if spanish else "Open again", "open")
+						_add(Assets.pick("Abrir de nuevo", "Open again", "もう一度開く"), "open")
 				elif CloudSync.user_code == "":
-					lines.append("Conectando con Google…" if spanish else "Contacting Google…")
+					lines.append(Assets.pick("Conectando con Google…", "Contacting Google…", "Google に接続中…"))
 				else:
 					if _copied_code != CloudSync.user_code:
 						_copied_code = CloudSync.user_code
 						DisplayServer.clipboard_set(CloudSync.user_code)
-					lines.append_array(["1. Abre %s" % CloudSync.verification_url, "2. Escribe este código (ya copiado):",
-						"        %s" % CloudSync.user_code, "3. Elige tu cuenta, permite el acceso y vuelve al juego. La sincronización comenzará automáticamente."] if spanish
-						else ["1. Open %s" % CloudSync.verification_url, "2. Enter this code (already copied):",
-						"        %s" % CloudSync.user_code, "3. Choose your account, allow access, and return to the game. Sync will start automatically."])
-					_add("Abrir página" if spanish else "Open page", "open")
-				_add("Cancelar" if spanish else "Cancel", "cancel")
+					lines.append_array([Assets.pick("1. Abre %s", "1. Open %s", "1. %s を開く") % CloudSync.verification_url,
+						Assets.pick("2. Escribe este código (ya copiado):", "2. Enter this code (already copied):", "2. このコードを入力（コピー済み）:"),
+						"        %s" % CloudSync.user_code,
+						Assets.pick("3. Elige tu cuenta, permite el acceso y vuelve al juego. La sincronización comenzará automáticamente.",
+								"3. Choose your account, allow access, and return to the game. Sync will start automatically.",
+								"3. アカウントを選んでアクセスを許可し、ゲームに戻ってください。同期は自動で始まります。")])
+					_add(Assets.pick("Abrir página", "Open page", "ページを開く"), "open")
+				_add(Assets.pick("Cancelar", "Cancel", "キャンセル"), "cancel")
 			"conflict":
-				lines.append("Esta partida y la de Drive cambiaron por separado. ¿Cuál conservar? La descartada sigue disponible: aquí como respaldo .bak y en Drive en su historial de versiones." if spanish
-						else "This save and the Drive save changed separately. Which one to keep? The other stays available: here as a .bak backup and in Drive's version history.")
+				lines.append(Assets.pick("Esta partida y la de Drive cambiaron por separado. ¿Cuál conservar? La descartada sigue disponible: aquí como respaldo .bak y en Drive en su historial de versiones.",
+						"This save and the Drive save changed separately. Which one to keep? The other stays available: here as a .bak backup and in Drive's version history.",
+						"このセーブデータと Drive のデータは別々に変更されました。どちらを残しますか？破棄した方は利用可能なままです: こちらは .bak バックアップ、Drive はバージョン履歴。"))
 				lines.append("")
-				lines.append(_describe(CloudSync.conflict.local, "Este dispositivo" if spanish else "This device", spanish))
-				lines.append(_describe(CloudSync.conflict.remote, "Drive", spanish))
-				_add("Usar la de Drive" if spanish else "Use Drive save", "remote")
-				_add("Usar la de este dispositivo" if spanish else "Use this device", "local")
+				lines.append(_describe(CloudSync.conflict.local, Assets.pick("Este dispositivo", "This device", "この端末")))
+				lines.append(_describe(CloudSync.conflict.remote, "Drive"))
+				_add(Assets.pick("Usar la de Drive", "Use Drive save", "Drive のデータを使う"), "remote")
+				_add(Assets.pick("Usar la de este dispositivo", "Use this device", "この端末のデータを使う"), "local")
 			_:
 				match CloudSync.state:
 					"syncing":
-						lines.append("Sincronizando…" if spanish else "Syncing…")
+						lines.append(Assets.pick("Sincronizando…", "Syncing…", "同期中…"))
 					"error":
-						lines.append(("Error: " if spanish else "Error: ") + CloudSync.detail)
+						lines.append(Assets.pick("Error: ", "Error: ", "エラー: ") + CloudSync.detail)
 					_:
-						lines.append(("Conectado. Última sincronización: %s" if spanish else "Connected. Last sync: %s")
-								% (_date(CloudSync.last_sync) if CloudSync.last_sync > 0 else ("nunca" if spanish else "never")))
+						lines.append(Assets.pick("Conectado. Última sincronización: %s", "Connected. Last sync: %s", "接続済み。最後の同期: %s")
+								% (_date(CloudSync.last_sync) if CloudSync.last_sync > 0 else Assets.pick("nunca", "never", "なし")))
 						if CloudSync.detail != "":
 							lines.append(CloudSync.detail)
 				if CloudSync.state != "syncing":
-					_add("Sincronizar ahora" if spanish else "Sync now", "sync")
-					_add("Desconectar" if spanish else "Disconnect", "unlink")
+					_add(Assets.pick("Sincronizar ahora", "Sync now", "今すぐ同期"), "sync")
+					_add(Assets.pick("Desconectar", "Disconnect", "切断"), "unlink")
 		if CloudSync.state == "off" and CloudSync.detail != "":
 			lines.append(CloudSync.detail)
 	dialog_text = "\n".join(lines)
@@ -114,9 +123,10 @@ func _action(action: StringName) -> void:
 			CloudSync.resolve_conflict(action)
 
 
-static func _describe(side: Dictionary, label: String, spanish: bool) -> String:
-	return ("%s (%s, %s): %d cartas, %d distintas, %d victorias, %d derrotas" if spanish
-			else "%s (%s, %s): %d cards, %d distinct, %d wins, %d losses") % [label, side.device, _date(side.time),
+func _describe(side: Dictionary, label: String) -> String:
+	return Assets.pick("%s (%s, %s): %d cartas, %d distintas, %d victorias, %d derrotas",
+			"%s (%s, %s): %d cards, %d distinct, %d wins, %d losses",
+			"%s (%s, %s): %d 枚のカード、%d 種類、%d 勝、%d 敗") % [label, side.device, _date(side.time),
 			side.cards, side.distinct, side.wins, side.losses]
 
 

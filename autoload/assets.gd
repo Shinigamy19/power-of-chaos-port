@@ -71,6 +71,14 @@ func set_language(value: String) -> bool:
 	return true
 
 
+## Texto corto en el idioma activo: español, inglés o japonés (el resto usa inglés).
+func pick(es: String, en: String, ja: String) -> String:
+	match lang:
+		"s": return es
+		"j": return ja
+	return en
+
+
 func system_language(locale: String = OS.get_locale_language()) -> String:
 	return {"es": "s", "en": "e", "de": "g", "fr": "f", "it": "i", "ja": "j"}.get(locale.replace("-", "_").get_slice("_", 0).to_lower(), "e")
 

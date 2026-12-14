@@ -188,7 +188,7 @@ func _build_corner() -> void:
 
 ## Sincronizar: panel de Android (packs en zip, progreso y Drive) con el idioma del port.
 func _open_sync() -> void:
-	_sync_panel.lang = "es" if Assets.lang == "s" else "en"
+	_sync_panel.lang = {"s": "es", "j": "ja"}.get(Assets.lang, "en")
 	_sync_panel._refresh()  # mide con su contenido real antes de abrir
 	_sync_panel.popup_centered()
 
@@ -672,19 +672,18 @@ func _draw_column_backdrop() -> void:
 
 
 func _sync_banner_text() -> String:
-	var spanish := Assets.lang == "s"
 	var dots := ".".repeat(int(fmod(_time * 2.5, 3.0)) + 1)
 	match CloudSync.state:
 		"syncing":
-			return ("Sincronizando con Google Drive" if spanish else "Syncing with Google Drive") + dots
+			return Assets.pick("Sincronizando con Google Drive", "Syncing with Google Drive", "Google Drive と同期中") + dots
 		"conflict":
-			return "Conflicto de partida en Drive" if spanish else "Drive save conflict"
+			return Assets.pick("Conflicto de partida en Drive", "Drive save conflict", "Drive のセーブが競合")
 		"error":
-			return "Sin conexión con Drive · Pulsa el icono de nube" if spanish else "Drive sync error · Click the cloud icon"
+			return Assets.pick("Sin conexión con Drive · Pulsa el icono de nube", "Drive sync error · Click the cloud icon", "Drive に接続できません · クラウドアイコンを押してください")
 		"linking":
-			return ("Vinculando con Google Drive" if spanish else "Linking Google Drive") + dots
+			return Assets.pick("Vinculando con Google Drive", "Linking Google Drive", "Google Drive と連携中") + dots
 		_:
-			return ("Sincronizando" if spanish else "Syncing") + dots
+			return Assets.pick("Sincronizando", "Syncing", "同期中") + dots
 
 
 func _draw_sync_banner() -> void:

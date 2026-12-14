@@ -340,18 +340,17 @@ func _import_pack() -> void:
 
 
 func _request_reset() -> void:
-	var spanish := Assets.lang == "s"
-	_reset_dialog.title = "Reiniciar juego" if spanish else "Reset game"
-	_reset_dialog.dialog_text = ("¿Volver al estado inicial?\nSe reiniciarán cartas, barajas, resultados, progreso, repeticiones y ajustes.\nLas tres barajas iniciales quedarán listas. Tus recursos importados se conservan.\nSe guardará una copia de seguridad del estado anterior."
-		if spanish else "Return to the initial state?\nCards, decks, results, progress, replays and settings will be reset.\nAll three starter decks will be ready. Imported resources are preserved.\nA backup of the previous state will be kept.")
-	_reset_dialog.ok_button_text = "Reiniciar" if spanish else "Reset"
-	_reset_dialog.cancel_button_text = "Cancelar" if spanish else "Cancel"
+	_reset_dialog.title = Assets.pick("Reiniciar juego", "Reset game", "ゲームをリセット")
+	_reset_dialog.dialog_text = Assets.pick("¿Volver al estado inicial?\nSe reiniciarán cartas, barajas, resultados, progreso, repeticiones y ajustes.\nLas tres barajas iniciales quedarán listas. Tus recursos importados se conservan.\nSe guardará una copia de seguridad del estado anterior.",
+		"Return to the initial state?\nCards, decks, results, progress, replays and settings will be reset.\nAll three starter decks will be ready. Imported resources are preserved.\nA backup of the previous state will be kept.",
+		"初期状態に戻しますか？\nカード、デッキ、戦績、進行状況、リプレイ、設定がリセットされます。\n3つのスターターデッキが使えるようになります。インポートしたリソースは残ります。\n以前の状態のバックアップも保存されます。")
+	_reset_dialog.ok_button_text = Assets.pick("Reiniciar", "Reset", "リセット")
+	_reset_dialog.cancel_button_text = Assets.pick("Cancelar", "Cancel", "キャンセル")
 	_reset_dialog.popup_centered()
 	_reset_dialog.get_cancel_button().grab_focus()
 
 
 func _confirm_reset() -> void:
-	var spanish := Assets.lang == "s"
 	var result := SaveData.reset_game()
 	if result.error == "":
 		LauncherSettings.reload_preferences()
@@ -365,8 +364,8 @@ func _confirm_reset() -> void:
 		_dragging = false
 		_focused_row = 0
 		changed.emit()
-	_reset_result.title = ("Juego reiniciado" if spanish else "Game reset") if result.error == "" else ("Error al reiniciar" if spanish else "Reset failed")
-	_reset_result.dialog_text = (("Estado inicial restaurado.\nCopia de seguridad: " if spanish else "Initial state restored.\nBackup: ") + result.backup) if result.error == "" else str(result.error)
+	_reset_result.title = Assets.pick("Juego reiniciado", "Game reset", "ゲームをリセットしました") if result.error == "" else Assets.pick("Error al reiniciar", "Reset failed", "リセットエラー")
+	_reset_result.dialog_text = (Assets.pick("Estado inicial restaurado.\nCopia de seguridad: ", "Initial state restored.\nBackup: ", "初期状態に戻しました。\nバックアップ: ") + result.backup) if result.error == "" else str(result.error)
 	_reset_result.popup_centered()
 
 
@@ -558,10 +557,9 @@ func _draw_panel() -> void:
 	var arm := 6.0
 	for dir: Vector2 in [Vector2(1, 1), Vector2(1, -1)]:
 		draw_line(close_center - dir * arm, close_center + dir * arm, accent, 2.0, true)
-	var spanish := Assets.lang == "s"
 	var names := [Assets.port_label(2)]
-	names.append_array(["Aspecto", "FPS", "Simulación"] if spanish else ["Aspect", "FPS", "Simulation"])
-	var aspects := ["Estirado", "Original sin fondo", "Con overlay"] if spanish else ["Stretched", "Original, no background", "With overlay"]
+	names.append_array([Assets.pick("Aspecto", "Aspect", "アスペクト"), "FPS", Assets.pick("Simulación", "Simulation", "シミュレーション")])
+	var aspects := [Assets.pick("Estirado", "Stretched", "引き伸ばし"), Assets.pick("Original sin fondo", "Original, no background", "元の比率（背景なし）"), Assets.pick("Con overlay", "With overlay", "オーバーレイ")]
 	var values := [str(aspects[LauncherSettings.ASPECTS.find(LauncherSettings.aspect)]),
 		("Display (%d Hz)" % LauncherSettings.display_fps()) if LauncherSettings.frame_rate == 0 else str(LauncherSettings.frame_rate),
 		"Normal" if LauncherSettings.simulation_speed == 1.0 else "2×"]
@@ -579,25 +577,25 @@ func _draw_panel() -> void:
 		else:
 			_draw_selector(box, values[row - 1], hot)
 	if _mobile_controls():
-		_label_mid("Control táctil" if spanish else "Touch controls", Vector2(r.position.x + 36, _control_rect(_reset_row() - 1).get_center().y), 17, accent)
+		_label_mid(Assets.pick("Control táctil", "Touch controls", "タッチ操作"), Vector2(r.position.x + 36, _control_rect(_reset_row() - 1).get_center().y), 17, accent)
 		for mode in ["hold", "menu"]:
 			var box := _mode_rect(mode)
 			var selected: bool = pointer_mode == mode
 			_round_rect(box, Color(accent, 0.16) if selected else Color(0.03, 0.02, 0.02), 6, edge if selected else Color(edge, 0.4))
-			var label := ("Mantener" if spanish else "Hold") if mode == "hold" else ("Menú" if spanish else "Menu")
+			var label := Assets.pick("Mantener", "Hold", "長押し") if mode == "hold" else Assets.pick("Menú", "Menu", "メニュー")
 			var width := _font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
 			_label_mid(label, box.get_center() - Vector2(width / 2.0, 0), 16, accent if selected else edge)
 	var reset_box := _save_rect("reset")
 	var reset_hot := _hover == "reset" or (_focused_row == _reset_row() and _save_choice == "reset")
-	_label_mid("Partida" if spanish else "Save data", Vector2(r.position.x + 36, reset_box.get_center().y), 17, accent)
+	_label_mid(Assets.pick("Partida", "Save data", "セーブデータ"), Vector2(r.position.x + 36, reset_box.get_center().y), 17, accent)
 	_round_rect(reset_box, Color(0.03, 0.02, 0.02), 6, edge if reset_hot else Color(edge, 0.4))
-	var reset_label := "Reiniciar…" if spanish else "Reset…"
+	var reset_label := Assets.pick("Reiniciar…", "Reset…", "リセット…")
 	_label_mid(reset_label, reset_box.get_center() - Vector2(_font.get_string_size(reset_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x / 2.0, 0), 16, accent)
 	if _pack_available():
 		var pack_box := _save_rect("pack")
 		var pack_hot := _hover == "pack" or (_focused_row == _reset_row() and _save_choice == "pack")
 		_round_rect(pack_box, Color(0.03, 0.02, 0.02), 6, edge if pack_hot else Color(edge, 0.4))
-		var pack_label := "Importar .pck…" if spanish else "Import .pck…"
+		var pack_label := Assets.pick("Importar .pck…", "Import .pck…", ".pck をインポート…")
 		_label_mid(pack_label, pack_box.get_center() - Vector2(_font.get_string_size(pack_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x / 2.0, 0), 16, accent)
 
 

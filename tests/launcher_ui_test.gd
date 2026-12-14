@@ -483,5 +483,13 @@ func _run() -> void:
 			and storage.duel_overlay_path("yugi").get_base_dir().get_file() == "overlays"
 			and storage.duel_overlay_path("yugi") != storage.duel_overlay_path("kaiba"))
 
+	# --- textos cortos: español, inglés y japonés ---
+	var previous_lang: String = assets.lang
+	for pair in [["s", "Reiniciar"], ["e", "Reset"], ["j", "リセット"], ["g", "Reset"]]:
+		assets.lang = pair[0]
+		var picked: String = assets.pick("Reiniciar", "Reset", "リセット")
+		_check("pick en %s" % pair[0], picked == pair[1], picked)
+	assets.lang = previous_lang
+
 	print("OK (launcher ui tests)" if _fails == 0 else "FAILED (%d)" % _fails)
 	quit(0 if _fails == 0 else 1)

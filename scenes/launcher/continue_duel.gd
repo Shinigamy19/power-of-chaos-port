@@ -61,8 +61,8 @@ func refresh() -> void:
 		_saved = {}
 	visible = not _saved.is_empty() and Paths.has_game(_saved.game)
 	if visible:
-		var title := "Continuar" if Assets.lang == "s" else "Continue"
-		var you := "Tú" if Assets.lang == "s" else "You"
+		var title := Assets.pick("Continuar", "Continue", "続ける")
+		var you := Assets.pick("Tú", "You", "あなた")
 		text = "%s\n%s: %d LP    %s: %d LP" % [title, you, _saved.lp[0], RIVALS[_saved.game], _saved.lp[1]]
 
 
@@ -76,12 +76,12 @@ func choose_game(open_game: Callable) -> void:
 	if _discard.visible:
 		return
 	_open_game = open_game
-	var spanish := Assets.lang == "s"
-	_discard.title = "Duelo en curso" if spanish else "Duel in progress"
-	_discard.dialog_text = ("Si eliges un juego, perderás el duelo en curso.\n¿Quieres seguir?" if spanish
-			else "Choosing a game will discard the duel in progress.\nDo you want to proceed?")
-	_discard.ok_button_text = "Descartar duelo" if spanish else "Discard duel"
-	_discard.cancel_button_text = "Cancelar" if spanish else "Cancel"
+	_discard.title = Assets.pick("Duelo en curso", "Duel in progress", "対戦中")
+	_discard.dialog_text = Assets.pick("Si eliges un juego, perderás el duelo en curso.\n¿Quieres seguir?",
+			"Choosing a game will discard the duel in progress.\nDo you want to proceed?",
+			"ゲームを選ぶと、進行中のデュエルは失われます。\n続けますか？")
+	_discard.ok_button_text = Assets.pick("Descartar duelo", "Discard duel", "デュエルを破棄")
+	_discard.cancel_button_text = Assets.pick("Cancelar", "Cancel", "キャンセル")
 	_discard.popup_centered(Vector2i(480, 126))
 	_discard.get_cancel_button().grab_focus()
 
@@ -92,8 +92,9 @@ func _confirm_discard() -> void:
 	if Store.clear(Paths.save_dir) != OK:
 		var dialog := AcceptDialog.new()
 		dialog.title = _discard.title
-		dialog.dialog_text = ("No se pudo descartar el duelo en curso." if Assets.lang == "s"
-				else "The duel in progress could not be discarded.")
+		dialog.dialog_text = Assets.pick("No se pudo descartar el duelo en curso.",
+				"The duel in progress could not be discarded.",
+				"進行中のデュエルを破棄できませんでした。")
 		DialogTheme.apply(dialog)
 		add_child(dialog)
 		dialog.confirmed.connect(dialog.queue_free)

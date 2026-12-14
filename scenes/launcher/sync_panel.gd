@@ -51,6 +51,20 @@ const TEXTS := {
 		"close": "Close",
 		"guide": "You need your own copy of the original PC games. This app does not include or download game files.\n\n1. Install the original game on your PC.\n2. Install Python 3.\n3. In the project's tools folder run:\n   python make_packs.py\n4. It creates poc-packs/poc-yugi.zip, poc-kaiba.zip and poc-joey.zip.\n5. Here, tap Sync > Load game files and pick them.\n\nProgress: Save writes a zip with your save; Restore loads it back (from Drive, for example).",
 	},
+	"ja": {
+		"intro": "ゲームのパックを取り込み、進行状況を保存または復元します。",
+		"packs": "ゲームのファイルを読み込む",
+		"how": "ファイルの入手方法",
+		"save": "進行状況を保存",
+		"restore": "進行状況を復元",
+		"installed": "インストール済み",
+		"saved": "進行状況を保存しました",
+		"restored": "進行状況を復元しました",
+		"failed": "失敗: 無効なファイルです",
+		"overwrite": "現在のセーブデータを置き換えます。",
+		"close": "閉じる",
+		"guide": "オリジナルの PC ゲームのコピーが必要です。このアプリはゲームファイルを含まず、ダウンロードもしません。\n\n1. PC にオリジナルゲームをインストールします。\n2. Python 3 をインストールします。\n3. プロジェクトの tools フォルダで実行:\n   python make_packs.py\n4. poc-packs/poc-yugi.zip、poc-kaiba.zip、poc-joey.zip が作成されます。\n5. ここで「同期 > ゲームのファイルを読み込む」を押して選びます。\n\n進行状況: 保存はセーブデータを zip に書き出し、復元はそれを読み込みます（Drive などから）。",
+	},
 }
 
 
@@ -106,7 +120,7 @@ func _ready() -> void:
 
 
 func _text(key: String) -> String:
-	var table: Dictionary = TEXTS["es" if lang.begins_with("es") else "en"]
+	var table: Dictionary = TEXTS["ja" if lang.begins_with("ja") else ("es" if lang.begins_with("es") else "en")]
 	return str(table.get(key, key))
 
 
