@@ -62,7 +62,7 @@ var import_mode := false
 ## En la pantalla de importacion los titulos sin instalar tambien se eligen
 ## (para traer sus archivos); la biblioteca de Android los deja deshabilitados.
 var plates_enabled_for_missing := false
-var logo_y := 325.0
+var logo_y := 170.0
 var heading_y := 108.0
 const Tips = preload("res://scenes/launcher/tooltip_texts.gd")
 const DialogTheme = preload("res://scenes/launcher/dialog_theme.gd")

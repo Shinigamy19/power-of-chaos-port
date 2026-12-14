@@ -72,8 +72,6 @@ const STORAGE_ERROR := {"s": "Mueve el launcher a una carpeta donde puedas guard
 func _init() -> void:
 	import_mode = true
 	plates_enabled_for_missing = true
-	logo_y = 120.0
-	heading_y = 108.0
 
 
 func _text(key: String) -> String:
