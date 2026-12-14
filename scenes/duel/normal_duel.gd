@@ -301,9 +301,12 @@ func _process(_delta: float) -> void:
 				_duel.frame()
 			_collect_visual_events()
 			_redraw()
+		else:
+			_pump_network(steps)
 		_show_dialog()
 		return
 	if not _duel.list_open.is_empty():
+		_pump_network(steps)
 		_show_list()
 		return
 	var hover := _hover_input()
@@ -355,6 +358,15 @@ func _process(_delta: float) -> void:
 	if before != _duel.executed:
 		_redraw()
 	_save_checkpoint()
+
+
+## Sesion de red con una ventana abierta: el bucle del duelo espera la respuesta, pero
+## los paquetes siguen entrando a 30 Hz (Jo5bd2d0); si no, el rival puede quedar esperando.
+func _pump_network(steps: int) -> void:
+	if not _lan or game not in ["yugi", "kaiba"]:
+		return
+	for _i in range(steps):
+		_duel.f53eda0()
 
 
 ## 540af0/4600f0: un paso del objeto global por tick; el motor consulta el destino.

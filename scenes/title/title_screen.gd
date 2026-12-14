@@ -243,6 +243,12 @@ func _open_menu(menu: String) -> void:
 ## Los menus originales de Yugi y Kaiba no traen la opcion LAN que si tiene Joey:
 ## se agrega como placa propia debajo del menu de duelo.
 func _build_lan_button() -> void:
+	# Acento del juego, el mismo del launcher: Kaiba es azul, no el dorado de Yugi.
+	var themes: Array = preload("res://scenes/launcher/launcher.gd").THEMES
+	var palette: Dictionary = themes[clampi(Game.GAMES.find(game), 0, themes.size() - 1)]
+	var accent: Color = palette["accent"]
+	var edge: Color = palette["edge"]
+	var top: Color = palette["top"]
 	_lan_button = Button.new()
 	_lan_button.text = Assets.pick("Duelo LAN", "LAN duel", "LAN 対戦")
 	_lan_button.custom_minimum_size = Vector2(150, 36)
@@ -250,18 +256,18 @@ func _build_lan_button() -> void:
 	_lan_button.add_theme_font_size_override("font_size", 18)
 	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
 		var style := StyleBoxFlat.new()
-		style.bg_color = Color(0.08, 0.05, 0.04, 0.55) if state == "normal" else Color(0.16, 0.1, 0.08, 0.85)
-		style.border_color = Color(0.83, 0.69, 0.22, 0.45) if state == "normal" else Color(0.83, 0.69, 0.22)
+		style.bg_color = Color(top, 0.55) if state == "normal" else Color(top, 0.9)
+		style.border_color = Color(edge, 0.45) if state == "normal" else edge
 		style.set_border_width_all(1)
 		style.set_corner_radius_all(6)
 		style.content_margin_left = 10
 		style.content_margin_right = 10
 		_lan_button.add_theme_stylebox_override(state, style)
-	# Como las letras horneadas del menu: claro sobre contorno oscuro.
-	_lan_button.add_theme_color_override("font_color", Color("#f4ecd9"))
+	# Como las letras horneadas del menu: acento del juego sobre contorno oscuro.
+	_lan_button.add_theme_color_override("font_color", accent)
 	_lan_button.add_theme_color_override("font_hover_color", Color.WHITE)
 	_lan_button.add_theme_color_override("font_pressed_color", Color.WHITE)
-	_lan_button.add_theme_color_override("font_outline_color", Color("#140b06"))
+	_lan_button.add_theme_color_override("font_outline_color", top.darkened(0.6))
 	_lan_button.add_theme_constant_override("outline_size", 4)
 	_lan_button.pressed.connect(_open_lan)
 	_lan_button.visible = false

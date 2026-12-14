@@ -9,13 +9,27 @@ extends Node2D
 
 var waiting := false
 var _tex: Texture2D
+var _font: Font
+var _text := ""
+var _accent := Color.WHITE
+var _shadow := Color.BLACK
 var _counter := 0
 var _clock := 0.0
 var _blend := NativeBlend.new()
 
+const FONT_SIZE := 17
+
 
 func setup(game: String) -> void:
+	# La imagen del cartel solo existe en Joey (wait_e/f/g/i/s). En Yugi y Kaiba se
+	# dibuja el texto con su tipografia y su acento.
 	_tex = Assets.texture("%s/duel/effect/wait_?.bmp" % game)
+	_font = NativeFont.letters(Assets.lang, 700)
+	_text = Assets.pick("Esperando al rival...", "Waiting for the opponent...", "相手の操作を待っています...")
+	var themes: Array = preload("res://scenes/launcher/launcher.gd").THEMES
+	var palette: Dictionary = themes[clampi(Game.GAMES.find(game), 0, themes.size() - 1)]
+	_accent = palette["accent"]
+	_shadow = Color(palette["top"]).darkened(0.65)
 	z_index = 85
 
 
@@ -33,10 +47,23 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
-	if _tex == null or _counter <= 0xe0:
+	if _counter <= 0xe0:
 		return
-	var w := _tex.get_width()
-	var h := _tex.get_height()
+	var w := 0.0
+	var h := 0.0
+	if _tex != null:
+		w = _tex.get_width()
+		h = _tex.get_height()
+	else:
+		w = _font.get_string_size(_text, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE).x
+		h = float(FONT_SIZE + 6)
 	var t := DuelVisualMath.cos_fx((((_counter * 8 - 0x700) / 2) - 0x80) & 0x1ff)
-	var y := ((h + 0x10) * t >> 16) - h
-	draw_texture(_tex, Vector2(0x20d - w / 2, _blend.at("y", y)))
+	var y := float(int((h + 0x10) * t) >> 16) - h
+	y = _blend.at("y", y)
+	if _tex != null:
+		draw_texture(_tex, Vector2(0x20d - w / 2, y))
+		return
+	var at := Vector2(0x20d - w / 2.0, y + h - 4)
+	for offset in [Vector2(-1, 0), Vector2(1, 0), Vector2(0, -1), Vector2(0, 1)]:
+		draw_string(_font, at + offset, _text, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, _shadow)
+	draw_string(_font, at, _text, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, _accent)
