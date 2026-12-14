@@ -14,13 +14,17 @@ func _zp_source(ctx: int) -> int:
 func _zp_live(ctx: int) -> bool:
 	return (m.u8(ctx + 4) & 4) == 0
 
+## f583470 deja en out el objetivo empaquetado: zona en el byte alto y jugador en el bajo
+## (lo desempaquetan f584160/f584930); -1 si no hay objetivo.
 func _zp_target(ctx: int, slot: int = 0) -> int:
 	var out := m.local(4)
 	return m.u32(out) if f583470(ctx, slot, out) != 0 else -1
 
+## Referencia compacta al objeto con la misma forma (z << 8) | p: zona en los bits 8-12 y
+## jugador en el bit 0.
 func _zp_ref(ctx: int) -> int:
-	var b := m.u8(ctx + 2)
-	return ((b >> 1) << 8 | b) & 0x1f01
+	var bits := m.u8(ctx + 2)
+	return ((bits >> 1) << 8 | bits) & 0x1f01
 
 func f583f40(ctx: int) -> int:
 	var p := ((m.u16(ctx + 2) >> 14) ^ m.u16(ctx + 2)) & 1
@@ -40,25 +44,28 @@ func f583f40(ctx: int) -> int:
 
 func f584040(ctx: int) -> int:
 	var source := _zp_source(ctx)
-	if not _zp_live(ctx) or (m.u16(source) & 0xfff) != m.u16(ctx) or (m.u8(source + 6) & 2) == 0: return 0
+	var live := _zp_live(ctx)
+	var same_entry := (m.u16(source) & 0xfff) == m.u16(ctx)
+	var face_up := (m.u8(source + JoeyMem.Z_FLAGS) & 2) != 0
+	if not live or not same_entry or not face_up: return 0
 	f5b9170((m.u16(ctx + 2) << 15) | 0x94, (m.u8(ctx + 2) >> 1) & 31, 0, 0)
 	for p in range(2):
 		for z in range(5):
 			var at := JoeyMem.zone(p, z)
-			if (m.u32(at) & 0xfff) != 0 and (m.u8(at + 6) & 2) != 0 and (f56f6d0(p, z) & 0xffff) == 2:
+			if (m.u32(at) & 0xfff) != 0 and (m.u8(at + JoeyMem.Z_FLAGS) & 2) != 0 and (f56f6d0(p, z) & 0xffff) == 2:
 				f5747e0(_zp_owner(ctx), _zp_ref(ctx), (z << 8) | p, 6)
 	return 0
 
 func f584160(ctx: int) -> int:
 	if not _zp_live(ctx): return 0
-	var t := _zp_target(ctx)
-	if t < 0: return 0
-	var p := t & 255
-	var z := (t >> 8) & 255
+	var target := _zp_target(ctx)
+	if target < 0: return 0
+	var p := target & 255
+	var z := (target >> 8) & 255
 	var at := JoeyMem.zone(p & 1, z)
 	var index := m.u16(at) & 0xfff
 	if index == 0: return 0
-	if (m.u8(at + 6) & 2) == 0:
+	if (m.u8(at + JoeyMem.Z_FLAGS) & 2) == 0:
 		f575160(p, z, 1)
 		f578430(p, index)
 		f5b9170((int(p != 0) << 15) | 0xf1, 15, 0, 0)
@@ -74,6 +81,7 @@ func f584270(ctx: int) -> int:
 		var entry := m.u32(ctx + 6)
 		var out := m.local(4)
 		m.set_u32(out, entry)
+		# Identidad de la entrada (JoeyMem.ident): propietario (bit 12) + colocacion (bits 24-30) * 2.
 		if _s32(f568ad0(_zp_owner(ctx), ((entry >> 12) & 1) + ((entry >> 24) & 127) * 2)) >= 0:
 			f575d50(ctx, _zp_owner(ctx), out)
 	return 0
@@ -130,12 +138,12 @@ func f584660(ctx: int, _unused: int) -> int:
 
 func f584930(ctx: int) -> int:
 	if not _zp_live(ctx): return 0
-	var t := _zp_target(ctx)
-	if t < 0: return 0
-	var p := t & 255
-	var z := (t >> 8) & 255
+	var target := _zp_target(ctx)
+	if target < 0: return 0
+	var p := target & 255
+	var z := (target >> 8) & 255
 	if f583510(ctx, p, z) != 0:
-		var flags := m.u16(JoeyMem.zone(p & 1, z) + 6)
+		var flags := m.u16(JoeyMem.zone(p & 1, z) + JoeyMem.Z_FLAGS)
 		if (flags & 1) != 0: f5751e0(ctx, p, z, int((flags & 2) == 0), 1)
 	return 0
 
@@ -144,7 +152,7 @@ func f5849d0(ctx: int) -> int:
 	for p in range(2):
 		for z in range(5):
 			var at := JoeyMem.zone(p, z)
-			if (m.u16(at + 6) & 3) == 2 and (m.u32(at) & 0xfff) != 0 and (f56f6d0(p, z) & 0xffff) == 1:
+			if (m.u16(at + JoeyMem.Z_FLAGS) & 3) == 2 and (m.u32(at) & 0xfff) != 0 and (f56f6d0(p, z) & 0xffff) == 1:
 				f5751e0(ctx, p, z, 0, 0)
 	return 0
 
@@ -184,7 +192,7 @@ func _zp_reveal(ctx: int) -> void:
 	var p := 1 - _zp_owner(ctx)
 	for z in range(5):
 		var at := JoeyMem.zone(p, z)
-		if (m.u32(at) & 0xfff) != 0 and (m.u8(at + 6) & 2) == 0: f574f40(ctx, p, z, 1)
+		if (m.u32(at) & 0xfff) != 0 and (m.u8(at + JoeyMem.Z_FLAGS) & 2) == 0: f574f40(ctx, p, z, 1)
 
 func f585170(ctx: int) -> int:
 	if not _zp_live(ctx) or m.u8(0xa55c8a) != 128: return 0
@@ -193,8 +201,8 @@ func f585170(ctx: int) -> int:
 
 func f585200(ctx: int) -> int:
 	if (m.u16(_zp_source(ctx)) & 0xfff) == m.u16(ctx):
-		var t := _zp_target(ctx)
-		if t >= 0: f5747e0(_zp_owner(ctx), _zp_ref(ctx), t, 6 if (f4022e0(m.u16(ctx)) & 0xffff) == 0x4dc else 2)
+		var target := _zp_target(ctx)
+		if target >= 0: f5747e0(_zp_owner(ctx), _zp_ref(ctx), target, 6 if (f4022e0(m.u16(ctx)) & 0xffff) == 0x4dc else 2)
 	return 0
 
 func f5852a0(ctx: int) -> int:
@@ -216,8 +224,8 @@ func f5853b0(ctx: int) -> int:
 	if _zp_live(ctx):
 		var mask := 0
 		for slot in range(2):
-			var t := _zp_target(ctx, slot)
-			if t >= 0 and f57a630(ctx, t) != 0: mask |= 1 << (((t >> 8) + (t << 4)) & 31)
+			var target := _zp_target(ctx, slot)
+			if target >= 0 and f57a630(ctx, target) != 0: mask |= 1 << (((target >> 8) + (target << 4)) & 31)
 		f576940(ctx, mask)
 	return 0
 
@@ -241,9 +249,9 @@ func f585d30(ctx: int) -> int:
 
 func f585d50(ctx: int) -> int:
 	if _zp_live(ctx):
-		var t := _zp_target(ctx)
-		if t >= 0 and (m.u16(JoeyMem.zone(t & 1, (t >> 8) & 255)) & 0xfff) != 0:
-			f577990(ctx, t & 255, (t >> 8) & 255)
+		var target := _zp_target(ctx)
+		if target >= 0 and (m.u16(JoeyMem.zone(target & 1, (target >> 8) & 255)) & 0xfff) != 0:
+			f577990(ctx, target & 255, (target >> 8) & 255)
 	return 0
 
 func f585e40(ctx: int) -> int:
@@ -373,8 +381,10 @@ func f58d590(ctx: int) -> int:
 func f58d5e0(ctx: int) -> int:
 	var ref := m.u16(0xa57844 + (m.u8(0xa577fa) & 1) * 16)
 	if (ref & 16) == 0:
-		var entry := m.u32(JoeyMem.zone(ref & 1, (ref >> 1) & 7))
-		if ((entry >> 12) & 1) + ((entry >> 24) & 127) * 2 == (ref >> 8): f577990(ctx, ref & 1, (ref >> 1) & 7)
+		var p := ref & 1
+		var z := (ref >> 1) & 7
+		var entry := m.u32(JoeyMem.zone(p, z))
+		if ((entry >> 12) & 1) + ((entry >> 24) & 127) * 2 == (ref >> 8): f577990(ctx, p, z)
 	return 0
 
 func f58d930(ctx: int) -> int:
@@ -417,11 +427,11 @@ func f584a90(ctx: int) -> int:
 	var other := JoeyMem.zone(1 - p, 10)
 	var other_index := m.u16(other) & 0xfff
 	if (m.u16(_zp_source(ctx)) & 0xfff) != m.u16(ctx): return 0
-	if other_index != 0 and (m.u8(other + 6) & 2) != 0: f577880(ctx, 1 - p, 10)
+	if other_index != 0 and (m.u8(other + JoeyMem.Z_FLAGS) & 2) != 0: f577880(ctx, 1 - p, 10)
 	for q in range(2):
 		for z in range(5):
 			var at := JoeyMem.zone(q, z)
-			if (m.u32(at) & 0xfff) != 0 and (m.u8(at + 6) & 2) != 0: f5747e0(p, _zp_ref(ctx), (z << 8) | q, 8)
+			if (m.u32(at) & 0xfff) != 0 and (m.u8(at + JoeyMem.Z_FLAGS) & 2) != 0: f5747e0(p, _zp_ref(ctx), (z << 8) | q, 8)
 	if m.u16(ctx) != other_index:
 		f5b9170(((m.u16(ctx + 2) << 15) & 0xffff) | 0x11, f569660(f4022e0(m.u16(ctx))), 1, 0)
 		if (f4022e0(other_index) & 0xffff) == 0x14d:
@@ -429,7 +439,10 @@ func f584a90(ctx: int) -> int:
 			for q in range(2):
 				for z in range(5, 11):
 					var at := JoeyMem.zone(q, z)
-					if (f4022e0(m.u16(at) & 0xfff) & 0xffff) == 0x58f and (m.u8(at + 6) & 2) != 0 and (m.u8(at + 140) & 32) == 0:
+					var card := f4022e0(m.u16(at) & 0xfff) & 0xffff
+					var face_up := (m.u8(at + JoeyMem.Z_FLAGS) & 2) != 0
+					# +140 (0x8c): estado del objeto de zona (JoeyMem.Z_STATUS).
+					if card == 0x58f and face_up and (m.u8(at + 140) & 32) == 0:
 						mask |= 1 << ((q * 16 + z) & 31)
 			f576940(ctx, mask)
 	return 0
@@ -468,7 +481,7 @@ func f5859e0(ctx: int) -> int:
 	var at := JoeyMem.zone(p & 1, z)
 	var index := m.u16(at) & 0xfff
 	if index == 0: return 0
-	if (m.u8(at + 6) & 2) == 0:
+	if (m.u8(at + JoeyMem.Z_FLAGS) & 2) == 0:
 		f575160(p, z, 1)
 		f578430(p, index)
 		f5b9170((int(p != 0) << 15) | 0xf1, 15, 0, 0)
@@ -514,31 +527,33 @@ func f585b10(ctx: int) -> int:
 
 func f585bf0(ctx: int) -> int:
 	if not _zp_live(ctx): return 0
-	var t := _zp_target(ctx)
-	if t >= 0:
-		var at := JoeyMem.zone(t & 1, (t >> 8) & 255)
-		if (m.u32(at) & 0xfff) != 0 and (m.u8(at + 6) & 2) != 0 and (f56f6d0(t & 255, (t >> 8) & 255) & 0xffff) == 1:
-			f577880(ctx, t & 255, (t >> 8) & 255)
+	var target := _zp_target(ctx)
+	if target >= 0:
+		var p := target & 255
+		var z := (target >> 8) & 255
+		var at := JoeyMem.zone(p & 1, z)
+		if (m.u32(at) & 0xfff) != 0 and (m.u8(at + JoeyMem.Z_FLAGS) & 2) != 0 and (f56f6d0(p, z) & 0xffff) == 1:
+			f577880(ctx, p, z)
 	return 0
 
 func f585c80(ctx: int) -> int:
 	if not _zp_live(ctx): return 0
-	var t := _zp_target(ctx)
-	if t < 0 or (m.u16(JoeyMem.zone(t & 1, (t >> 8) & 255)) & 0xfff) == 0: return 0
+	var target := _zp_target(ctx)
+	if target < 0 or (m.u16(JoeyMem.zone(target & 1, (target >> 8) & 255)) & 0xfff) == 0: return 0
 	var card := f4022e0(m.u16(ctx)) & 0xffff
-	if card in [0x3ff, 0x4bb] and f583510(ctx, t & 255, (t >> 8) & 255) == 0: return 0
-	f577880(ctx, t & 255, (t >> 8) & 255)
+	if card in [0x3ff, 0x4bb] and f583510(ctx, target & 255, (target >> 8) & 255) == 0: return 0
+	f577880(ctx, target & 255, (target >> 8) & 255)
 	return 0
 
 func f585e70(ctx: int) -> int:
 	if not _zp_live(ctx): return 0
-	var t := _zp_target(ctx)
-	if t < 0: return 0
-	var p := t & 255
-	var z := (t >> 8) & 255
+	var target := _zp_target(ctx)
+	if target < 0: return 0
+	var p := target & 255
+	var z := (target >> 8) & 255
 	var at := JoeyMem.zone(p & 1, z)
 	var index := m.u16(at) & 0xfff
-	if index != 0 and p != _zp_owner(ctx) and (m.u8(at + 6) & 2) == 0:
+	if index != 0 and p != _zp_owner(ctx) and (m.u8(at + JoeyMem.Z_FLAGS) & 2) == 0:
 		f575160(p, z, 1)
 		f578430(p, index)
 		f5b9170((int(p != 0) << 15) | 0xf1, 15, 0, 0)
@@ -551,12 +566,13 @@ func f585f50(ctx: int) -> int:
 	var mask := 0
 	for z in range(5, 10):
 		var at := JoeyMem.zone(1 - p, z)
-		if (m.u8(at + 6) & 2) != 0 and (f4022e0(m.u16(at) & 0xfff) & 0xffff) == 0x15b:
+		if (m.u8(at + JoeyMem.Z_FLAGS) & 2) != 0 and (f4022e0(m.u16(at) & 0xfff) & 0xffff) == 0x15b:
 			mask |= 1 << ((z + 16 - p * 16) & 31)
 	f576940(ctx, mask)
 	if mask != 0:
-		var mode := (m.u8(0xa577fa) ^ p) & 1
-		if mode == 0 and (m.u8(0xa577fa) & 14) == 8: mode = 2
+		var turn := m.u8(0xa577fa)
+		var mode := (turn ^ p) & 1
+		if mode == 0 and (turn & 14) == 8: mode = 2
 		f579790(p, m.u16(ctx), (mode << 4) | 3)
 	return 0
 
@@ -564,9 +580,9 @@ func f586040(ctx: int) -> int:
 	if not _zp_live(ctx): return 0
 	var mask := 0
 	for slot in range(m.u16(ctx + 4) >> 13):
-		var t := _zp_target(ctx, slot)
-		if t >= 0 and f59dc50(ctx, t & 255, (t >> 8) & 255) != 0:
-			mask |= 1 << (((t >> 8) + (t << 4)) & 31)
+		var target := _zp_target(ctx, slot)
+		if target >= 0 and f59dc50(ctx, target & 255, (target >> 8) & 255) != 0:
+			mask |= 1 << (((target >> 8) + (target << 4)) & 31)
 	f576940(ctx, mask)
 	return 0
 
@@ -597,8 +613,8 @@ func f5861f0(ctx: int) -> int:
 	if _zp_live(ctx):
 		var mask := 0
 		for slot in range(mini(2, m.u16(ctx + 4) >> 13)):
-			var t := _zp_target(ctx, slot)
-			if t >= 0: mask |= 1 << (((t >> 8) + (t << 4)) & 31)
+			var target := _zp_target(ctx, slot)
+			if target >= 0: mask |= 1 << (((target >> 8) + (target << 4)) & 31)
 		f577a40(ctx, mask)
 	return 0
 
