@@ -424,8 +424,9 @@ func _run() -> void:
 	for i in 3:
 		await process_frame
 	_check("Android: hereda las placas", android_launcher._plates.size() == 3)
-	_check("Android: ofrece todos los idiomas de la interfaz",
-			android_launcher._language_keys() == assets.LANGUAGES.keys())
+	_check("Android: ofrece todos los idiomas de la interfaz, portugués incluido",
+			android_launcher._language_keys() == assets.LANGUAGES.keys() \
+			and android_launcher._language_keys().has("p"))
 	var dir := OS.get_environment("TEMP").path_join("poc-android-test-inventory")
 	DirAccess.make_dir_recursive_absolute(dir)
 	var file := FileAccess.open(dir.path_join("inventory.json"), FileAccess.WRITE)
@@ -502,7 +503,7 @@ func _run() -> void:
 
 	# --- textos cortos: español, inglés y japonés ---
 	var previous_lang: String = assets.lang
-	for pair in [["s", "Reiniciar"], ["e", "Reset"], ["j", "リセット"], ["g", "Reset"]]:
+	for pair in [["s", "Reiniciar"], ["e", "Reset"], ["j", "リセット"], ["g", "Reset"], ["p", "Reset"]]:
 		assets.lang = pair[0]
 		var picked: String = assets.pick("Reiniciar", "Reset", "リセット")
 		_check("pick en %s" % pair[0], picked == pair[1], picked)

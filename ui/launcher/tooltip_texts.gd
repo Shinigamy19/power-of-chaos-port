@@ -1,6 +1,6 @@
 extends RefCounted
 ## Ayuda del launcher en el orden de idiomas que usa COPY.
-const LANGUAGES := ["s", "e", "g", "f", "i", "j"]
+const LANGUAGES := ["s", "e", "g", "f", "i", "j", "p"]
 const COPY := {
 	"settings": [
 		"Abrir los ajustes del launcher.",
@@ -9,6 +9,7 @@ const COPY := {
 		"Ouvrir les réglages du lanceur.",
 		"Apri le impostazioni del launcher.",
 		"ランチャーの設定を開きます。",
+		"Abrir as configurações do launcher.",
 	],
 	"mute": [
 		"Silenciar la música del launcher.",
@@ -17,6 +18,7 @@ const COPY := {
 		"Couper la musique du lanceur.",
 		"Silenzia la musica del launcher.",
 		"ランチャーの音楽をミュートします。",
+		"Silenciar a música do launcher.",
 	],
 	"unmute": [
 		"Volver a activar la música del launcher.",
@@ -25,6 +27,7 @@ const COPY := {
 		"Rétablir la musique du lanceur.",
 		"Riattiva la musica del launcher.",
 		"ランチャーの音楽のミュートを解除します。",
+		"Reativar a música do launcher.",
 	],
 	"update": [
 		"Revisar los cambios de la versión %s antes de actualizar.",
@@ -33,6 +36,7 @@ const COPY := {
 		"Consulter les nouveautés de %s avant la mise à jour.",
 		"Leggi le novità di %s prima di aggiornare.",
 		"更新する前に %s の変更内容を確認します。",
+		"Ver as mudanças da versão %s antes de atualizar.",
 	],
 	"cloud": [
 		"Vincular Google Drive o sincronizar tus partidas.",
@@ -41,6 +45,7 @@ const COPY := {
 		"Associer Google Drive ou synchroniser vos sauvegardes.",
 		"Collega Google Drive o sincronizza i salvataggi.",
 		"Google Drive の連携やセーブデータの同期を行います。",
+		"Vincular o Google Drive ou sincronizar suas partidas.",
 	],
 	"exit": [
 		"Cerrar el juego.",
@@ -49,6 +54,7 @@ const COPY := {
 		"Fermer le jeu.",
 		"Chiudi il gioco.",
 		"ゲームを終了します。",
+		"Fechar o jogo.",
 	],
 	"close": [
 		"Cerrar los ajustes.",
@@ -57,6 +63,7 @@ const COPY := {
 		"Fermer les réglages.",
 		"Chiudi le impostazioni.",
 		"設定を閉じます。",
+		"Fechar as configurações.",
 	],
 	"slider": [
 		"Ajustar el volumen de la música del launcher.",
@@ -65,6 +72,7 @@ const COPY := {
 		"Régler le volume de la musique du lanceur.",
 		"Regola il volume della musica del launcher.",
 		"ランチャーの音楽の音量を調整します。",
+		"Ajustar o volume da música do launcher.",
 	],
 	"aspect": [
 		"Elegir entre imagen estirada, proporción original y márgenes decorativos.",
@@ -73,6 +81,7 @@ const COPY := {
 		"Choisir entre image étirée, proportions d’origine et bordures décoratives.",
 		"Scegli tra immagine estesa, proporzioni originali e bordi decorativi.",
 		"引き伸ばし、元の縦横比、装飾付きの余白から選びます。",
+		"Escolher entre imagem esticada, proporção original e margens decorativas.",
 	],
 	"fps": [
 		"Limitar el dibujo a 30 o 60 FPS, o seguir la frecuencia de la pantalla.",
@@ -81,6 +90,7 @@ const COPY := {
 		"Limiter l’affichage à 30 ou 60 FPS, ou suivre la fréquence de l’écran.",
 		"Limita la resa a 30 o 60 FPS oppure segui la frequenza dello schermo.",
 		"描画を 30 または 60 FPS に制限するか、画面のリフレッシュレートに合わせます。",
+		"Limitar o desenho a 30 ou 60 FPS, ou seguir a frequência da tela.",
 	],
 	"speed": [
 		"Jugar a velocidad normal o al doble.",
@@ -89,6 +99,7 @@ const COPY := {
 		"Jouer à vitesse normale ou double.",
 		"Gioca a velocità normale o doppia.",
 		"通常速度または 2 倍速でプレイします。",
+		"Jogar em velocidade normal ou dupla.",
 	],
 	"fast_play": [
 		"Omitir las voces y las reacciones de retrato para agilizar los duelos.",
@@ -97,6 +108,7 @@ const COPY := {
 		"Ignorer les voix et les réactions en portrait pour accélérer les duels.",
 		"Salta voci e reazioni dei ritratti per velocizzare i duelli.",
 		"ボイスとリアクション演出を省略してデュエルを進めます。",
+		"Pular as vozes e as reações de retrato para agilizar os duelos.",
 	],
 	"translations": [
 		"Usar nombres y descripciones mejorados en español cuando estén disponibles.",
@@ -105,6 +117,7 @@ const COPY := {
 		"Utiliser les noms et descriptions de cartes améliorés en espagnol lorsqu’ils sont disponibles.",
 		"Usa i nomi e le descrizioni migliorati in spagnolo, se disponibili.",
 		"利用できる場合に、改良されたスペイン語のカード名と説明を使用します。",
+		"Usar nomes e descrições de cartas aprimorados em espanhol quando disponíveis.",
 	],
 	"hold": [
 		"Mantener pulsado para hacer clic derecho durante el duelo.",
@@ -113,6 +126,7 @@ const COPY := {
 		"Maintenir appuyé pour faire un clic droit pendant un duel.",
 		"Tieni premuto per fare clic destro durante un duello.",
 		"デュエル中、長押しで右クリックします。",
+		"Manter pressionado para clicar com o botão direito durante o duelo.",
 	],
 	"menu": [
 		"Usar el menú táctil para elegir clic izquierdo o derecho durante el duelo.",
@@ -121,6 +135,7 @@ const COPY := {
 		"Choisir entre clic gauche et clic droit dans le menu tactile pendant un duel.",
 		"Scegli il clic sinistro o destro dal menu tattile durante un duello.",
 		"デュエル中、タッチメニューから左クリックまたは右クリックを選びます。",
+		"Usar o menu tátil para escolher clique esquerdo ou direito durante o duelo.",
 	],
 	"reset": [
 		"Restablecer la partida y los ajustes. Se crea una copia de seguridad.",
@@ -129,6 +144,7 @@ const COPY := {
 		"Réinitialiser les sauvegardes et les réglages. Une copie de secours sera créée.",
 		"Ripristina salvataggi e impostazioni. Verrà creata una copia di sicurezza.",
 		"セーブデータと設定を初期化します。バックアップが作成されます。",
+		"Restabelecer a partida e as configurações. Uma cópia de segurança é criada.",
 	],
 	"pack": [
 		"Seleccionar un paquete .pck de recursos del juego.",
@@ -137,6 +153,7 @@ const COPY := {
 		"Sélectionner un fichier .pck contenant les ressources du jeu.",
 		"Seleziona un pacchetto .pck con le risorse di gioco.",
 		"ゲームリソースの .pck ファイルを選びます。",
+		"Selecionar um pacote .pck de recursos do jogo.",
 	],
 	"language": [
 		"Cambiar el idioma del juego.",
@@ -145,6 +162,7 @@ const COPY := {
 		"Changer la langue du jeu.",
 		"Cambia la lingua del gioco.",
 		"ゲームの言語を変更します。",
+		"Mudar o idioma do jogo.",
 	],
 	"import": [
 		"Abrir el importador de recursos y voces.",
@@ -153,6 +171,7 @@ const COPY := {
 		"Ouvrir l’importateur de ressources et de voix.",
 		"Apri lo strumento per importare risorse e voci.",
 		"リソースやボイスのインポート画面を開きます。",
+		"Abrir o importador de recursos e vozes.",
 	],
 	"iso": [
 		"Seleccionar una imagen ISO de %s.",
@@ -161,6 +180,7 @@ const COPY := {
 		"Sélectionner une image ISO de %s.",
 		"Seleziona un’immagine ISO di %s.",
 		"%s の ISO イメージを選びます。",
+		"Selecionar uma imagem ISO de %s.",
 	],
 	"folder": [
 		"Seleccionar la carpeta de instalación o el disco de %s.",
@@ -169,6 +189,7 @@ const COPY := {
 		"Sélectionner le dossier d’installation ou le disque de %s.",
 		"Seleziona la cartella di installazione o il disco di %s.",
 		"%s のインストールフォルダーまたはディスクを選びます。",
+		"Selecionar a pasta de instalação ou o disco de %s.",
 	],
 	"extract": [
 		"Importar los recursos seleccionados para jugar en PC.",
@@ -177,6 +198,7 @@ const COPY := {
 		"Importer les ressources sélectionnées pour jouer sur PC.",
 		"Importa le risorse selezionate per giocare su PC.",
 		"選択したリソースを PC で遊べるようにインポートします。",
+		"Importar os recursos selecionados para jogar no PC.",
 	],
 	"python": [
 		"Indicar el comando o la ruta de Python que usa el importador.",
@@ -185,6 +207,7 @@ const COPY := {
 		"Indiquer la commande ou le chemin Python utilisé pour l’importation.",
 		"Indica il comando o il percorso di Python usato per l’importazione.",
 		"インポートに使う Python のコマンドまたはパスを指定します。",
+		"Indicar o comando ou o caminho do Python usado pelo importador.",
 	],
 	"back": [
 		"Volver a la biblioteca de juegos.",
@@ -193,6 +216,7 @@ const COPY := {
 		"Revenir à la bibliothèque de jeux.",
 		"Torna alla libreria dei giochi.",
 		"ゲームライブラリに戻ります。",
+		"Voltar à biblioteca de jogos.",
 	],
 	"github": [
 		"Abrir el repositorio del proyecto en GitHub.",
@@ -201,6 +225,7 @@ const COPY := {
 		"Ouvrir le dépôt du projet sur GitHub.",
 		"Apri il repository del progetto su GitHub.",
 		"GitHub でプロジェクトのリポジトリを開きます。",
+		"Abrir o repositório do projeto no GitHub.",
 	],
 	"licenses": [
 		"Consultar las licencias de terceros.",
@@ -209,6 +234,7 @@ const COPY := {
 		"Consulter les licences des composants tiers.",
 		"Consulta le licenze di terze parti.",
 		"サードパーティーのライセンスを確認します。",
+		"Consultar as licenças de terceiros.",
 	],
 }
 

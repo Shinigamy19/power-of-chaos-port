@@ -6,8 +6,9 @@ extends Node
 ## - "?" es la letra de idioma; si el recurso no existe en ese idioma se usa el ingles.
 
 const LANG_FALLBACK := "e"
-const LANGUAGES := {"s": "Español", "e": "English", "g": "Deutsch", "f": "Français", "i": "Italiano", "j": "日本語"}
-const TEXT_LANGUAGES := {"s": "spa", "e": "eng", "g": "ger", "f": "fra", "i": "ita", "j": "jpn"}
+const LANGUAGES := {"s": "Español", "e": "English", "g": "Deutsch", "f": "Français", "i": "Italiano", "j": "日本語", "p": "Português"}
+# No hay recursos en portugues en los originales: el texto del juego sigue en ingles.
+const TEXT_LANGUAGES := {"s": "spa", "e": "eng", "g": "ger", "f": "fra", "i": "ita", "j": "jpn", "p": "eng"}
 # Rotulos propios del selector; traducciones del port, no recursos del original.
 const PORT_LABELS := {
 	"s": ["ELIGE JUEGO", "CONFIGURACIÓN", "Música", "Silenciar", "Idioma"],
@@ -16,6 +17,7 @@ const PORT_LABELS := {
 	"f": ["CHOISIR UN JEU", "PARAMÈTRES", "Musique", "Muet", "Langue"],
 	"i": ["SCEGLI GIOCO", "IMPOSTAZIONI", "Musica", "Silenzia", "Lingua"],
 	"j": ["ゲームを選択", "設定", "音楽", "ミュート", "言語"],
+	"p": ["ESCOLHA O JOGO", "CONFIGURAÇÕES", "Música", "Silenciar", "Idioma"],
 }
 
 func port_label(index: int) -> String:
@@ -80,7 +82,7 @@ func pick(es: String, en: String, ja: String) -> String:
 
 
 func system_language(locale: String = OS.get_locale_language()) -> String:
-	return {"es": "s", "en": "e", "de": "g", "fr": "f", "it": "i", "ja": "j"}.get(locale.replace("-", "_").get_slice("_", 0).to_lower(), "e")
+	return {"es": "s", "en": "e", "de": "g", "fr": "f", "it": "i", "ja": "j", "pt": "p"}.get(locale.replace("-", "_").get_slice("_", 0).to_lower(), "e")
 
 
 func preferred_language() -> String:

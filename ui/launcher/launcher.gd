@@ -30,10 +30,10 @@ const COLUMN_TOP := 349.0               # en DESIGN: centra la columna en el rec
 ## Kaiba se escala igual, estirando como el fondo, para no verse chico al lado.
 const LOGO_SPAN := Vector2(0.6, 0.49)
 const PLATE_HEIGHT := 42.0
-const LANG_CODES := {"s": "ES", "e": "EN", "g": "DE", "f": "FR", "i": "IT", "j": "JA"}
+const LANG_CODES := {"s": "ES", "e": "EN", "g": "DE", "f": "FR", "i": "IT", "j": "JA", "p": "PT"}
 ## Etiquetas de las placas por idioma (los titulos de los juegos son nombres propios).
-const ENTER_TEXT := {"s": "ENTRAR", "e": "ENTER", "g": "EINTRETEN", "f": "ENTRER", "i": "ENTRA", "j": "入る"}
-const CHOOSE_TEXT := {"s": "ELEGÍ UN JUEGO", "e": "CHOOSE A GAME", "g": "WÄHLE EIN SPIEL", "f": "CHOISIS UN JEU", "i": "SCEGLI UN GIOCO", "j": "ゲームを選ぶ"}
+const ENTER_TEXT := {"s": "ENTRAR", "e": "ENTER", "g": "EINTRETEN", "f": "ENTRER", "i": "ENTRA", "j": "入る", "p": "ENTRAR"}
+const CHOOSE_TEXT := {"s": "ELEGÍ UN JUEGO", "e": "CHOOSE A GAME", "g": "WÄHLE EIN SPIEL", "f": "CHOISIS UN JEU", "i": "SCEGLI UN GIOCO", "j": "ゲームを選ぶ", "p": "ESCOLHA UM JOGO"}
 
 ## Musica original del juego elegido, la misma de su pantalla de titulo (referencia:
 ## Android AudioDirector.onTitle: menu.wav / m_title.wav / m_menu.wav). El tema propio
@@ -207,7 +207,7 @@ func _open_import() -> void:
 ## Texto de la placa de importacion (Android la cambia por el dialogo de recursos).
 func _import_label() -> String:
 	return _t("Importar / Exportar", "Import / Export", "Importieren / Exportieren",
-			"Importer / Exporter", "Importa / Esporta", "インポート / エクスポート")
+			"Importer / Exporter", "Importa / Esporta", "インポート / エクスポート", "Importar / Exportar")
 
 
 # --- placas y botones (titleButton del web / theme.plate de Android) ------------------------
@@ -290,13 +290,14 @@ func _restyle_control(control: Control) -> void:
 		control.add_theme_stylebox_override(state, style)
 
 
-func _t(es: String, en: String, de := "", fr := "", it := "", ja := "") -> String:
+func _t(es: String, en: String, de := "", fr := "", it := "", ja := "", pt := "") -> String:
 	match Assets.lang:
 		"s": return es
 		"g": return de if de != "" else en
 		"f": return fr if fr != "" else en
 		"i": return it if it != "" else en
 		"j": return ja if ja != "" else en
+		"p": return pt if pt != "" else en
 	return en
 
 
@@ -403,13 +404,13 @@ func _language_updated() -> void:
 		Assets.set_language(Assets.LANG_FALLBACK)
 	_tool_language.text = LANG_CODES.get(Assets.lang, str(Assets.lang).to_upper())
 	_tool_language.tooltip_text = Tips.text("language", Assets.lang)
-	_tool_settings.text = _t("Ajustes", "Settings", "Einstellungen", "Réglages", "Impostazioni", "設定")
+	_tool_settings.text = _t("Ajustes", "Settings", "Einstellungen", "Réglages", "Impostazioni", "設定", "Configurações")
 	_update_sound()
-	_corner_sync.text = _t("Sincronizar", "Sync", "Synchronisieren", "Synchroniser", "Sincronizza", "同期")
-	_corner_info.text = _t("Info", "Info", "Info", "Infos", "Info", "情報")
+	_corner_sync.text = _t("Sincronizar", "Sync", "Synchronisieren", "Synchroniser", "Sincronizza", "同期", "Sincronizar")
+	_corner_info.text = _t("Info", "Info", "Info", "Infos", "Info", "情報", "Info")
 	_corner_import.text = _import_label()
 	_corner_import.tooltip_text = Tips.text("import", Assets.lang)
-	_exit_button.text = _t("Salir", "Exit", "Beenden", "Quitter", "Esci", "終了")
+	_exit_button.text = _t("Salir", "Exit", "Beenden", "Quitter", "Esci", "終了", "Sair")
 	_refresh_tooltips()
 	_continue_duel.refresh()
 	_apply()
@@ -424,13 +425,13 @@ func _refresh_tooltips() -> void:
 	for i in _plates.size():
 		_plates[i].tooltip_text = Game.TITLES[Game.GAMES[i]]
 	_enter.tooltip_text = _t("Abrir el juego elegido", "Open the chosen game", "Gewähltes Spiel öffnen",
-			"Ouvrir le jeu choisi", "Apri il gioco scelto", "選んだゲームを開く")
+			"Ouvrir le jeu choisi", "Apri il gioco scelto", "選んだゲームを開く", "Abrir o jogo escolhido")
 	_tool_settings.tooltip_text = Tips.text("settings", Assets.lang)
 	_tool_language.tooltip_text = Tips.text("language", Assets.lang)
 	_tool_sound.tooltip_text = Tips.text("mute" if not _controls.muted else "unmute", Assets.lang)
 	_corner_sync.tooltip_text = Tips.text("cloud", Assets.lang)
 	_corner_info.tooltip_text = _t("Información y créditos", "Info and credits", "Info und Danksagung",
-			"Infos et crédits", "Info e crediti", "情報とクレジット")
+			"Infos et crédits", "Info e crediti", "情報とクレジット", "Informações e créditos")
 	_corner_import.tooltip_text = Tips.text("import", Assets.lang)
 	_exit_button.tooltip_text = Tips.text("exit", Assets.lang)
 
@@ -441,7 +442,7 @@ func _toggle_sound() -> void:
 
 func _update_sound() -> void:
 	var muted := AudioServer.is_bus_mute(AudioServer.get_bus_index("Master"))
-	_tool_sound.text = _t("Sonido", "Sound", "Ton", "Son", "Audio", "サウンド") + " " \
+	_tool_sound.text = _t("Sonido", "Sound", "Ton", "Son", "Audio", "サウンド", "Som") + " " \
 			+ Assets.pick("ON" if not muted else "OFF", "ON" if not muted else "OFF", "オン" if not muted else "オフ")
 
 
@@ -512,7 +513,8 @@ func _open_game(index: int) -> void:
 			"Fehlen die Daten von %s: importiere sie vor dem Spielen." % Game.TITLES[Game.GAMES[index]],
 			"Il manque les données de %s : importe-les avant de jouer." % Game.TITLES[Game.GAMES[index]],
 			"Servono i dati di %s: importali prima di giocare." % Game.TITLES[Game.GAMES[index]],
-			"%s のデータがありません。プレイ前にインポートしてください。" % Game.TITLES[Game.GAMES[index]])
+			"%s のデータがありません。プレイ前にインポートしてください。" % Game.TITLES[Game.GAMES[index]],
+			"Faltam os dados de %s: importe-os (ISO, pasta ou recursos) antes de jogar." % Game.TITLES[Game.GAMES[index]])
 		_notice.popup_centered()
 		return
 	_leaving = true
