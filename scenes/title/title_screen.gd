@@ -247,19 +247,22 @@ func _build_lan_button() -> void:
 	_lan_button.text = Assets.pick("Duelo LAN", "LAN duel", "LAN 対戦")
 	_lan_button.custom_minimum_size = Vector2(150, 36)
 	_lan_button.add_theme_font_override("font", NativeFont.letters(Assets.lang))
-	_lan_button.add_theme_font_size_override("font_size", 17)
+	_lan_button.add_theme_font_size_override("font_size", 18)
 	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
 		var style := StyleBoxFlat.new()
-		style.bg_color = Color(0.03, 0.02, 0.02, 0.9) if state == "normal" else Color(0.11, 0.075, 0.12, 0.96)
-		style.border_color = Color(0.83, 0.69, 0.22, 0.55) if state == "normal" else Color(0.83, 0.69, 0.22)
+		style.bg_color = Color(0.08, 0.05, 0.04, 0.55) if state == "normal" else Color(0.16, 0.1, 0.08, 0.85)
+		style.border_color = Color(0.83, 0.69, 0.22, 0.45) if state == "normal" else Color(0.83, 0.69, 0.22)
 		style.set_border_width_all(1)
 		style.set_corner_radius_all(6)
 		style.content_margin_left = 10
 		style.content_margin_right = 10
 		_lan_button.add_theme_stylebox_override(state, style)
-	_lan_button.add_theme_color_override("font_color", Color("#ffe9a8"))
+	# Como las letras horneadas del menu: claro sobre contorno oscuro.
+	_lan_button.add_theme_color_override("font_color", Color("#f4ecd9"))
 	_lan_button.add_theme_color_override("font_hover_color", Color.WHITE)
 	_lan_button.add_theme_color_override("font_pressed_color", Color.WHITE)
+	_lan_button.add_theme_color_override("font_outline_color", Color("#140b06"))
+	_lan_button.add_theme_constant_override("outline_size", 4)
 	_lan_button.pressed.connect(_open_lan)
 	_lan_button.visible = false
 	_menu_root.add_child(_lan_button)
@@ -269,9 +272,20 @@ func _update_lan_button() -> void:
 	if _lan_button == null:
 		return
 	var duel_menu: Dictionary = _menus["duel"]
-	var panel_size: Vector2 = duel_menu["frames"][0].get_size()
-	_lan_button.position = Vector2(duel_menu["base_pos"]) \
-			+ Vector2((panel_size.x - _lan_button.size.x) / 2.0, panel_size.y + 8.0)
+	var panel_pos: Vector2 = duel_menu["base_pos"]
+	var panel_size: Vector2 = duel_menu["base"].get_size()
+	var rows_pos: Vector2 = duel_menu["glow_pos"]
+	var rows_size: Vector2 = duel_menu["frames"][0].get_size()
+	var view: Vector2 = get_viewport_rect().size
+	var size: Vector2 = _lan_button.get_combined_minimum_size()
+	# A la derecha del panel, centrada con las filas: debajo no hay alto (el panel casi
+	# llega al borde) y dentro taparia la ultima opcion.
+	var pos := Vector2(panel_pos.x + panel_size.x + 12.0, rows_pos.y + (rows_size.y - size.y) / 2.0)
+	if pos.x + size.x > view.x - 4.0:
+		# Pantalla angosta: debajo de las filas y dentro del borde del panel.
+		pos.x = clampf(panel_pos.x + (panel_size.x - size.x) / 2.0, 4.0, view.x - size.x - 4.0)
+		pos.y = minf(rows_pos.y + rows_size.y + 2.0, view.y - size.y - 2.0)
+	_lan_button.position = pos
 	_lan_button.visible = _phase == "menu" and _menu == "duel" and _menu_root.visible
 
 
