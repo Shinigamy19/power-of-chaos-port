@@ -460,7 +460,8 @@ func enqueue(e: Dictionary, duel: Duel) -> void:
 					[96, "joey/voice/internal/fusion2.wav"],
 				]
 				if e.get("reactions", true):
-					d["sounds"].append([32, "joey/voice/internal/joey_50.wav"] if p == 0 else [16, "joey/voice/internal/joey_12.wav"])
+					# Jo403d70: tras el retrato 12 el rival suena joey_13.wav (no joey_12).
+					d["sounds"].append([32, "joey/voice/internal/joey_50.wav"] if p == 0 else [16, "joey/voice/internal/joey_13.wav"])
 			if game == "yugi":
 				# 0x439d20 (contador = fotograma * 4): fusion1 en 4 (sonido de modo), fusion2 en
 				# 0x180; +0x10 es el jugador (0x43eb90, param_1 de 0x406450): el humano oye
@@ -1080,11 +1081,17 @@ func _battle_event(kind: String, e: Dictionary, p: int) -> void:
 			# 0x402b30: ataque directo, 0x40cc00(atacante) y 0x40cc40(rival, -1) -> estado 4.
 			_battle["state"] = 4
 			_battle["zone"] = int(e.get("a", 0))
+			# 0x402b30: sin zona el contador parte en 0; el maximo es 0x80.
+			if int(_battle["zone"]) < 0: _battle["counter"] = 0
+			_battle["counter"] = mini(int(_battle["counter"]), 0x80)
 		"cmd":
 			match int(e.get("op", 0)):
 				0x33, 0x34:
 					_battle["state"] = 4
 					_battle["zone"] = int(e["args"][0])
+					# 0x402b30: sin zona el contador parte en 0; el maximo es 0x80.
+					if int(_battle["zone"]) < 0: _battle["counter"] = 0
+					_battle["counter"] = mini(int(_battle["counter"]), 0x80)
 				0x56:
 					_battle["state"] = 1
 					_battle["counter"] = 0
@@ -1134,6 +1141,10 @@ func _shade_moving() -> bool:
 func _tick_battle() -> void:
 	if _battle["state"] == 3 and _battle["counter"] < 0x80:
 		_battle["counter"] += 0x10
+	# 0x40ccf0: el estado 4 sigue girando hasta 0x1ff y pasa al estado 5.
+	elif _battle["state"] == 4:
+		_battle["counter"] += 0x10
+		if _battle["counter"] > 0x1ff: _battle["state"] = 5
 
 
 ## FUN_0040ced0: con el objeto activo, atk_icon con alfa 0xa0 sobre cada monstruo del jugador
@@ -1392,12 +1403,15 @@ func _active_finished() -> bool:
 		DuelCardTable.field_turn_at(active.native_turn, frame)
 		return not DuelCardTable.field_turn_busy(active.native_turn)
 	if active.get("wait_voice", false):
+		# Exodia: la mano espera a que termine todos sus fotogramas.
+		if active.get("mode", "") == "exodia_hand" and frame < int(active["frames"]): return false
 		# La demo espera la duración de la voz aunque el dispositivo termine el búfer antes.
 		if _is_kaiba_demo() and Audio.level > 0 and frame < int(active.get("frames", 0)):
 			return false
 		var path: String = active.get("wait_voice_path", active.get("sound", "%s/voice/internal/%s.wav" % [game, active.get("sound_file", "")]))
 		if active.get("mode", "") == "portrait_native":
-			if frame < 33: return false
+			# El retrato dura portrait_ticks fotogramas (33 por defecto).
+			if frame < int(active.get("portrait_ticks", 33)): return false
 			if active.has("sound_after"):
 				if not active.get("sound_after_played", false): return false
 				path = active["sound_after"]
@@ -2020,7 +2034,8 @@ func _render() -> void:
 		shade_progress = 0.0
 	# La ilustracion exterior vive en otro viewport; comparte el estado del dibujo.
 	var margin_alpha := 0.5 * shade_progress / 256.0
-	if active.get("mode", "") in ["fusion", "exodia"] and not active.get("demo_shade", false):
+	# Solo la fusion aclara el margen; Exodia no.
+	if active.get("mode", "") == "fusion" and not active.get("demo_shade", false):
 		margin_alpha = 1.0 - (1.0 - margin_alpha) * 0.5
 	background_shade_changed.emit(margin_alpha, shade_progress if start_shade_draw else -1.0)
 	# Las espadas de ataque son objetos de la mesa: quedan bajo el sombreado y el rótulo de fin,
