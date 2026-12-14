@@ -13,6 +13,7 @@ const ASSETS_ROOT_DEFAULT := "../power-of-chaos-web/assets"
 const TOOLS_DIR_DEFAULT := "../power-of-chaos-android/tools"
 const TutorialScript := preload("res://scripts/tutorial.gd")
 const ImporterScript := preload("res://scripts/importer.gd")
+const InfoScript := preload("res://scripts/info_dialog.gd")
 
 const GAME_KEYS := ["yugi", "kaiba", "joey"]
 const GAME_NAMES := ["Yugi the Destiny", "Kaiba the Revenge", "Joey the Passion"]
@@ -34,6 +35,8 @@ var _screen := "select" # select | menu | play
 var _player: TutorialScript.TutorialPlayer = null
 var _timer := 0.0
 var _importer := ImporterScript.new()
+var _info: AcceptDialog
+var _cloud_dialog: AcceptDialog
 var _import_game := 0
 var _python_edit: LineEdit = null
 
@@ -56,6 +59,10 @@ func _ready() -> void:
 	if OS.get_environment("POC_ASSETS_ROOT") != "":
 		_assets_root = OS.get_environment("POC_ASSETS_ROOT")
 	_importer.finished.connect(_on_import_finished)
+	_info = InfoScript.new()
+	add_child(_info)
+	_cloud_dialog = preload("res://scripts/cloud_dialog.gd").new()
+	add_child(_cloud_dialog)
 	_build_ui()
 	_show_select()
 
@@ -259,10 +266,10 @@ func _show_select() -> void:
 	_clear(_corner)
 	_clear(_tools)
 	var sync := _plate_button(_t("Sincronizar", "Sync"), false)
-	sync.pressed.connect(func() -> void: _message(_t("Sincronización: todavía no está en este port.", "Sync: not in this port yet.")))
+	sync.pressed.connect(_open_cloud)
 	_corner.add_child(sync)
 	var info := _plate_button(_t("Info", "Info"), false)
-	info.pressed.connect(func() -> void: _message("Power of Chaos - Godot\nv0.1.0\nRea Projects"))
+	info.pressed.connect(_open_info)
 	_corner.add_child(info)
 	var import := _plate_button(_t("Importar", "Import"), false)
 	import.pressed.connect(_show_import)
@@ -396,6 +403,20 @@ func _update_sound() -> void:
 
 func _game_dir(game: String) -> String:
 	return "%s/%s/tutorial" % [_assets_root, game]
+
+
+## Info: panel con pestanas como el de Android (juegos y credito).
+func _open_info() -> void:
+	var counts := []
+	for game in GAME_KEYS:
+		counts.append(_tutorial_count(game))
+	_info.open(_lang(), _assets_root, counts, Paths.save_dir)
+
+
+## Sincronizacion: la ventana de Google Drive que ya resuelve el reference.
+func _open_cloud() -> void:
+	_cloud_dialog.lang = _lang()
+	_cloud_dialog.popup_centered()
 
 func _tutorial_count(game: String) -> int:
 	var n := 0
