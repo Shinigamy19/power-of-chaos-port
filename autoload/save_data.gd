@@ -221,7 +221,7 @@ func _commit_import(fresh: Dictionary, keep_deck_header: bool) -> bool:
 ## El motor de Yugi se carga al validar mazos: tiparlo aquí lo compilaba entero (cientos de
 ## milisegundos en PC, varios segundos en Android) antes de mostrar el launcher.
 static func _duel_script() -> Script:
-	return load("res://duel/core/duel.gd")
+	return load("res://engine/core/duel.gd")
 
 
 func _startup_decks(block: PackedByteArray, head: PackedByteArray, paths: Dictionary) -> Dictionary:

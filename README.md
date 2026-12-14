@@ -38,8 +38,8 @@ settings and saves live in the app storage.
 - `autoload/` - global services: paths, assets, audio, card database, save data, launcher
   settings, cloud sync, game flow, platform input, debug tools and LAN.
 - `core/` - shared helpers (digit font, native font, dialog, theme, clock).
-- `duel/` - the duel engine.
-- `scenes/` - launcher, title screens, duel scenes, LAN connection, deck editor, card list,
+- `engine/` - the duel engine.
+- `ui/` - launcher, title screens, duel scenes, LAN connection, deck editor, card list,
   settings and boot.
 - `tests/` - headless tests.
 

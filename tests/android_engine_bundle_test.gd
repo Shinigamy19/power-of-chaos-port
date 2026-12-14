@@ -47,7 +47,7 @@ func _run() -> void:
 	if cache_check:
 		check(paths.has_data() and paths.content_pack_persistent, "second boot reuses persisted PCK without importing")
 		check(root.get_node("CardDB").cards.size() >= 771, "second boot has card database")
-	var setup: Script = load("res://scenes/launcher/android_content_setup.gd")
+	var setup: Script = load("res://ui/launcher/android_content_setup.gd")
 	check(setup != null, "first-run importer is available in the public engine bundle")
 	if setup != null:
 		for lang: String in ["s", "e", "g", "f", "i", "j"]:
@@ -55,7 +55,7 @@ func _run() -> void:
 			screen._lang = lang
 			root.add_child(screen)
 			await process_frame
-			check(screen._choose.text == load("res://scenes/launcher/import_texts.gd").text("pack_choose", lang), "import action is localized")
+			check(screen._choose.text == load("res://ui/launcher/import_texts.gd").text("pack_choose", lang), "import action is localized")
 			check(screen._choose.custom_minimum_size.y >= 60, "import action has a touch-sized target")
 			check(screen._picker.use_native_dialog and screen._picker.access == FileDialog.ACCESS_FILESYSTEM, "Android uses the native system file picker")
 			check(screen._picker.file_mode == FileDialog.FILE_MODE_OPEN_FILE and not screen._picker.filters.is_empty(), "picker selects a single resource pack")

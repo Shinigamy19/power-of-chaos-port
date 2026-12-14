@@ -20,9 +20,9 @@ class WindowShortcuts:
 var _window_shortcuts := WindowShortcuts.new()
 var _mobile_pointer: CanvasLayer
 
-const DUEL_VIEWER_PATH := "res://scenes/duel/replay_viewer.gd"
-const NORMAL_DUEL_PATH := "res://scenes/duel/normal_duel.gd"
-const JOEY_NORMAL_DUEL_PATH := "res://scenes/duel/joey_native_normal.gd"
+const DUEL_VIEWER_PATH := "res://ui/duel/replay_viewer.gd"
+const NORMAL_DUEL_PATH := "res://ui/duel/normal_duel.gd"
+const JOEY_NORMAL_DUEL_PATH := "res://ui/duel/joey_native_normal.gd"
 var _duel_script_requests := {}
 
 var current_game := ""
@@ -160,7 +160,7 @@ func goto(screen: Node) -> void:
 	get_tree().root.content_scale_aspect = LauncherSettings.gameplay_aspect()
 	Engine.time_scale = LauncherSettings.simulation_speed if current_game != "" else 1.0
 	if LauncherSettings.aspect == "overlay" and _is_duel_viewer(screen) and screen.game in ["yugi", "kaiba", "joey"]:
-		_screen_host = load("res://scenes/duel/duel_margins.gd").new(screen)
+		_screen_host = load("res://ui/duel/duel_margins.gd").new(screen)
 		get_tree().root.add_child.call_deferred(_screen_host)
 	else:
 		get_tree().root.add_child.call_deferred(screen)
@@ -241,9 +241,9 @@ func open_launcher() -> void:
 	# Android: biblioteca instalada o importador del PCK privado. PC: biblioteca e importador
 	# de las copias del usuario (content_setup amplía el launcher de escritorio).
 	if Paths.android_platform():
-		goto(load("res://scenes/launcher/launcher_android.gd").new() if Paths.has_data() else load("res://scenes/launcher/android_content_setup.gd").new())
+		goto(load("res://ui/launcher/launcher_android.gd").new() if Paths.has_data() else load("res://ui/launcher/android_content_setup.gd").new())
 	else:
-		goto(load("res://scenes/launcher/content_setup.gd").new())
+		goto(load("res://ui/launcher/content_setup.gd").new())
 
 
 ## Al volver de otra pantalla (`focus` = opcion de la que se viene) no se repite la portada
@@ -256,7 +256,7 @@ func open_title(game: String, focus := "", launcher_cover: CanvasLayer = null) -
 		open_launcher()
 		return
 	current_game = game
-	goto(load("res://scenes/title/title_screen.gd").new(game, focus))
+	goto(load("res://ui/title/title_screen.gd").new(game, focus))
 	if launcher_cover != null:
 		# Cambiar EXPAND a KEEP bajo negro y descubrir solo el primer dibujo del titulo.
 		await get_tree().process_frame
@@ -268,7 +268,7 @@ func open_title(game: String, focus := "", launcher_cover: CanvasLayer = null) -
 ## No se inventa una condición de desbloqueo en el menú comercial.
 func open_ending(game: String, mode := "credits") -> void:
 	current_game = game
-	var scene: Node2D = load("res://scenes/ending/ending_scene.gd").new(game, mode)
+	var scene: Node2D = load("res://ui/ending/ending_scene.gd").new(game, mode)
 	scene.finished.connect(open_title.bind(game), CONNECT_ONE_SHOT)
 	goto(scene)
 
@@ -277,16 +277,16 @@ func open_deck_editor(game: String) -> void:
 	current_game = game
 	if game == "joey":
 		SaveData.init_joey_progress()
-	goto(load("res://scenes/deck_editor/deck_editor.gd").new(game))
+	goto(load("res://ui/deck_editor/deck_editor.gd").new(game))
 
 
 ## Visor de repeticiones del duelo: `what` = "demo" (Repeticion) o "tutorial".
 func open_duel_replay(game: String, what: String) -> void:
 	current_game = game
 	if game in ["yugi", "kaiba"] and what.begins_with("lesson:"):
-		goto(load("res://scenes/duel/tutorial_lesson.gd").new(game, what))
+		goto(load("res://ui/duel/tutorial_lesson.gd").new(game, what))
 	else:
-		goto(load("res://scenes/duel/replay_viewer.gd").new(game, what))
+		goto(load("res://ui/duel/replay_viewer.gd").new(game, what))
 
 
 func open_tutorial(game: String) -> void:
@@ -294,9 +294,9 @@ func open_tutorial(game: String) -> void:
 	# Yugi469550, Kaiba46b730, Joey48dd80.
 	reset_native_tick()
 	if game == "yugi":
-		goto(load("res://scenes/duel/tutorial_menu.gd").new())
+		goto(load("res://ui/duel/tutorial_menu.gd").new())
 	elif game == "kaiba":
-		goto(load("res://scenes/duel/tutorial_menu_kaiba.gd").new())
+		goto(load("res://ui/duel/tutorial_menu_kaiba.gd").new())
 	else:
 		open_duel_replay(game, "tutorial")
 
@@ -388,7 +388,7 @@ func start_normal_duel(game: String, mode := 0) -> void:
 	if LauncherSettings.fast_play:
 		open_janken(game)
 		return
-	var script: GDScript = load("res://scenes/duel/bust_up_scene.gd") if game == "yugi" else load("res://scenes/duel/bust_up_rival.gd")
+	var script: GDScript = load("res://ui/duel/bust_up_scene.gd") if game == "yugi" else load("res://ui/duel/bust_up_rival.gd")
 	var scene: Node2D = script.new(game)
 	scene.finished.connect(open_janken.bind(game), CONNECT_ONE_SHOT)
 	_prepare_normal_duel_script(game)
@@ -397,7 +397,7 @@ func start_normal_duel(game: String, mode := 0) -> void:
 
 func open_janken(game: String) -> void:
 	current_game = game
-	var script: GDScript = load({"yugi": "res://scenes/duel/janken_scene.gd", "kaiba": "res://scenes/duel/janken_kaiba.gd", "joey": "res://scenes/duel/janken_joey.gd"}[game])
+	var script: GDScript = load({"yugi": "res://ui/duel/janken_scene.gd", "kaiba": "res://ui/duel/janken_kaiba.gd", "joey": "res://ui/duel/janken_joey.gd"}[game])
 	var scene: Node2D = script.new()
 	# Joey 44b980: el janken va por red en el modo 3 (duelo LAN).
 	scene.lan = duel_mode == 3 and Lan.active()
@@ -416,7 +416,7 @@ var lan_seed := -1
 ## titulo en la opcion (escena 2); conectada, janken (escena 7); sin sesion, titulo (escena 4).
 func open_lan(game: String) -> void:
 	current_game = game
-	var scene: Node2D = load("res://scenes/lan/lan_connect.gd").new(game)
+	var scene: Node2D = load("res://ui/lan/lan_connect.gd").new(game)
 	scene.finished.connect(func(next: String) -> void:
 		if game == "joey":
 			SaveData.init_joey_progress()
@@ -469,7 +469,7 @@ func record_duel_result(result: int) -> void:
 ## Side, deck_editor.gd con "swap").
 func continue_match(game: String) -> void:
 	current_game = game
-	goto(load("res://scenes/deck_editor/deck_editor.gd").new(game, "swap"))
+	goto(load("res://ui/deck_editor/deck_editor.gd").new(game, "swap"))
 
 
 ## Salida valida de la escena 10 (0x459c10): 0x437f40(2) (siguiente duelo del match) y
@@ -556,7 +556,7 @@ func finish_normal_duel(game: String, winner: int) -> void:
 	if LauncherSettings.fast_play:
 		open_title(game, "duel")
 		return
-	var script: GDScript = load("res://scenes/duel/bust_up_scene.gd") if game == "yugi" else load("res://scenes/duel/bust_up_rival.gd")
+	var script: GDScript = load("res://ui/duel/bust_up_scene.gd") if game == "yugi" else load("res://ui/duel/bust_up_rival.gd")
 	var scene: Node2D = script.new(game, winner)
 	scene.finished.connect(open_title.bind(game, "duel"), CONNECT_ONE_SHOT)
 	goto(scene)
@@ -566,7 +566,7 @@ func open_card_list(game: String) -> void:
 	current_game = game
 	if game == "joey":
 		SaveData.init_joey_progress()
-	goto(load("res://scenes/card_list/card_list.gd").new(game))
+	goto(load("res://ui/card_list/card_list.gd").new(game))
 
 
 ## Reconoce también las subclases sin cargar todo el duelo al arrancar.

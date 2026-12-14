@@ -19,13 +19,14 @@ every step. Branch: master. Delivery: work-unit commits. Test runner: Godot head
 
 ## Tasks
 
-- T1. Add the scene-facing accessor section to `Duel` (`state_counter`, `result_flags`,
-  `turn_player`, `phase`, `outcome`, `session_lost`, `turn_state`, `queue_count`,
-  `hand_count`, `deck_count`, `duel_flags`, `pointer_flags`, `card_at`, `pump_network`) and
-  migrate `scenes/duel/normal_duel.gd`. (this slice)
-- T2. Document and decide the Joey adapter memory discrepancy (S3).
-- T3. Migrate the remaining scene peeks (`duel_affect`, `duel_card_stats`, `replay_viewer`,
-  `tutorial_lesson`).
+- T1. (done, 1252c19) Add the scene-facing accessor section to `Duel` and migrate
+  `ui/duel/normal_duel.gd`.
+- T2. (decided) Keep the adapter's `m` semantics for this layer: unifying it changes Joey's
+  runtime reads, so it needs a functional task with Joey LAN testing. Recorded, not changed.
+- T3. (partially done) Migrated the domain reads in `duel_affect`, `duel_card_stats`,
+  `replay_viewer` and `tutorial_lesson` (`zone_index`, `zone_flags`, `lp`, `hand_count`,
+  `deck_count`). Remaining reads walk card entries by address (link lists at +0x88, +8+l*2,
+  +0x48, the +0x8f bit and the local stat buffer): they need a card-view API of their own.
 - T4. Group the top-level folders by role (engine, ui, platform) once T1-T3 are stable.
 - T5. Engine layer: only with a concrete functional reason; renames for resemblance alone
   are rejected (they change form, not logic, and carry regression risk).

@@ -78,7 +78,7 @@ func add_waves(waves: Array[Node2D]) -> void:
 ## El cursor del original sigue leyendo clics mientras el destino está congelado.
 func click(point: Vector2) -> void:
 	if _waves.is_empty():
-		var layer: Node2D = load("res://scenes/duel/duel_cursor_visual.gd").new(true)
+		var layer: Node2D = load("res://ui/duel/duel_cursor_visual.gd").new(true)
 		layer._fraction = _clock
 		_waves.append(layer)
 		add_child(layer)

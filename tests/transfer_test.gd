@@ -2,7 +2,7 @@ extends SceneTree
 ## Tests del traspaso zip de packs y progreso (espejo de Transfer.kt del port Android).
 ## Uso: godot --headless --path . --script res://tests/transfer_test.gd
 
-const Transfer = preload("res://scenes/launcher/transfer.gd")
+const Transfer = preload("res://ui/launcher/transfer.gd")
 
 var _fails := 0
 var _temp := ""

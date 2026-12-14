@@ -1,6 +1,6 @@
 extends SceneTree
 ## Vista previa del launcher: guarda un PNG de la pantalla y sale.
-## Uso: godot --path . --script res://tests/preview_launcher.gd -- --out=C:/ruta/preview.png --scene=res://scenes/launcher/launcher.gd
+## Uso: godot --path . --script res://tests/preview_launcher.gd -- --out=C:/ruta/preview.png --scene=res://ui/launcher/launcher.gd
 ## `--scene` elige qué pantalla se instancia (por defecto el selector de escritorio).
 
 
@@ -11,7 +11,7 @@ func _init() -> void:
 func _run() -> void:
 	await process_frame
 	var out := "preview.png"
-	var scene_path := "res://scenes/launcher/launcher.gd"
+	var scene_path := "res://ui/launcher/launcher.gd"
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--out="):
 			out = arg.substr("--out=".length())

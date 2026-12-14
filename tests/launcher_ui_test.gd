@@ -47,7 +47,7 @@ func _press(button: Object) -> void:
 func _run() -> void:
 	await process_frame
 	var game := root.get_node("Game")
-	var launcher: Node = load("res://scenes/launcher/launcher.gd").new()
+	var launcher: Node = load("res://ui/launcher/launcher.gd").new()
 	root.add_child(launcher)
 	for i in 3:
 		await process_frame
@@ -85,7 +85,7 @@ func _run() -> void:
 		_check("salir sigue el tema del juego", exit_style.bg_color == launcher.THEMES[1]["top"], str(exit_style.bg_color))
 		_check("el panel de ajustes sigue el tema del juego",
 				launcher._controls.accent == launcher.THEMES[1]["accent"], str(launcher._controls.accent))
-		var dialog_palette = load("res://scenes/launcher/dialog_theme.gd")
+		var dialog_palette = load("res://ui/launcher/dialog_theme.gd")
 		_check("las ventanas siguen el tema del juego",
 				dialog_palette.edge() == launcher.THEMES[1]["edge"], str(dialog_palette.edge()))
 
@@ -231,7 +231,7 @@ func _run() -> void:
 	DirAccess.remove_absolute(enter_dir.path_join("inventory.json"))
 
 	# --- el detalle técnico de los errores también usa nuestra estética ---
-	var dialog_theme = load("res://scenes/launcher/dialog_theme.gd")
+	var dialog_theme = load("res://ui/launcher/dialog_theme.gd")
 	_check("el tema de diálogos estiliza el detalle del error",
 			dialog_theme.theme().has_stylebox("read_only", "TextEdit") \
 			and dialog_theme.theme().has_stylebox("grabber", "VScrollBar"))
@@ -240,7 +240,7 @@ func _run() -> void:
 	await process_frame
 
 	# --- content_setup: la pantalla de importacion vive en la misma columna ---
-	var setup: Node = load("res://scenes/launcher/content_setup.gd").new()
+	var setup: Node = load("res://ui/launcher/content_setup.gd").new()
 	root.add_child(setup)
 	for i in 3:
 		await process_frame
@@ -284,7 +284,7 @@ func _run() -> void:
 			sync_border.border_color == setup.THEMES[1]["edge"].darkened(0.15), str(sync_border.border_color))
 	setup._sync_panel._action("how")
 	await process_frame
-	var theme_script = load("res://scenes/launcher/dialog_theme.gd")
+	var theme_script = load("res://ui/launcher/dialog_theme.gd")
 	_check("la guía de Sincronizar usa nuestro tema",
 			setup._sync_panel._guide.theme == theme_script.theme())
 	setup._sync_panel._guide.hide()
@@ -297,7 +297,7 @@ func _run() -> void:
 	setup._resource_import.open([] as Array[String])
 	await process_frame
 	var option_style: StyleBoxFlat = setup._resource_import._game.get_theme_stylebox("normal")
-	var palette_script = load("res://scenes/launcher/dialog_theme.gd")
+	var palette_script = load("res://ui/launcher/dialog_theme.gd")
 	_check("el diálogo de recursos se abre con la paleta elegida",
 			option_style.border_color == Color(palette_script.edge(), 0.35), str(option_style.border_color))
 	# Reabrir no debe reconstruir el contenido (antes se duplicaban botones y conexiones).
@@ -380,7 +380,7 @@ func _run() -> void:
 	setup._sources["yugi"] = persist_dir
 	setup._persist_sources()
 	setup._press_plate(2)
-	var reopened: Node = load("res://scenes/launcher/content_setup.gd").new()
+	var reopened: Node = load("res://ui/launcher/content_setup.gd").new()
 	root.add_child(reopened)
 	await process_frame
 	_check("content_setup: recuerda la carpeta elegida al reabrir",
@@ -403,7 +403,7 @@ func _run() -> void:
 	await process_frame
 
 	# --- la variante Android hereda la misma interfaz con su biblioteca ---
-	var android_launcher: Node = load("res://scenes/launcher/launcher_android.gd").new()
+	var android_launcher: Node = load("res://ui/launcher/launcher_android.gd").new()
 	root.add_child(android_launcher)
 	for i in 3:
 		await process_frame
@@ -430,7 +430,7 @@ func _run() -> void:
 	await process_frame
 
 	# --- pantalla de instalacion del pack (APK sin contenido) ---
-	var pack_screen: Control = load("res://scenes/launcher/android_content_setup.gd").new()
+	var pack_screen: Control = load("res://ui/launcher/android_content_setup.gd").new()
 	root.add_child(pack_screen)
 	await process_frame
 	_check("instalador del pack con selector de idioma", pack_screen._language is Button)
@@ -469,7 +469,7 @@ func _run() -> void:
 	settings.free()
 
 	# --- los márgenes del duelo ya no usan el arte del reference ---
-	var margins = load("res://scenes/duel/duel_margins.gd")
+	var margins = load("res://ui/duel/duel_margins.gd")
 	_check("los márgenes del duelo no usan arte del reference",
 			not margins.get_script_constant_map().has("BACKGROUNDS"))
 	for title in ["yugi", "kaiba", "joey"]:
