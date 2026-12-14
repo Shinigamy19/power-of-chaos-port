@@ -1,20 +1,46 @@
 class_name DuelPortJ
 extends DuelPortI
 ## Modulo del porte del motor de duelo (ver docs/duel/PORTING.md).
+## Cada `fXXXXXXX` conserva el nombre de la rutina original; los `match` sobre
+## 0xa15fe0 recorren sus estados y devuelven el estado siguiente.
 ## Los efectos que terminan en XOR AX,AX devuelven cero en su contrato ushort;
 ## los bits altos del registro EAX no forman parte del resultado consumido.
+##
+## Direcciones compartidas por el modulo:
+## - 0xa15fe0/0xa15fe1/0xa15fe2: estado del manejador, jugador e indice de la seleccion.
+## - 0xa16178: respuesta del jugador a la ventana (moneda, Si/No, botones).
+## - 0xa161a4/0xa161a8/0xa161ac: jugador, ubicacion y posicion bajo el cursor.
+## - 0xa13408: sus bits 2-5 son la accion que muestra el cursor (f540b90).
+## - 0xa114a8: sus bits 0 y 9 indican seleccion confirmada (f579890).
+## En los comandos issue, el bit 0x8000 marca al jugador 1.
+## El evento `e`: e + 2 es el descriptor (bit 0: jugador; bits 4-9: zona),
+## e + 4 son flags (el bit 2 hace que el manejador no haga nada) y
+## e + 10 & 7 distingue la seleccion (1: una ubicacion en e + 12; 2: dos en
+## e + 12 y e + 14).
 
+## Empaqueta la ubicacion de sacrificio para f57c800: el byte bajo es
+## 0x80 | (jugador << 4) | zona (e + 12 y e + 13) y el byte alto repite el
+## formato con la segunda posicion. 0xf8 deja el bit 7 en 1 y solo conserva
+## el bit 0 del jugador.
 func _j_tribute_location(e: int, second: int = -1) -> int:
 	var first: int = (((m.u8(e + 12) | 0xf8) << 4) | m.u8(e + 13)) & 0xff
 	if second >= 0:
 		first |= (((((m.u8(e + 2) & 1) | 0xf8) << 4) | second) & 0xff) << 8
 	return first
 
+## Candidato a sacrificio: monstruo (ctype < 0x15), invocable de forma normal
+## (f5421c0 == 0) y de nivel 5 o mas (f4457d0). Con nivel 5-6 hace falta una
+## zona de monstruo libre (f543360); con nivel 7+ otro tributo valido (f544280).
 func _j_tribute_candidate(p: int, index: int) -> bool:
 	if ctype(index) >= 0x15 or f5421c0(index) != 0 or f4457d0(index) < 5:
 		return false
 	return f543360(p) != -1 if f4457d0(index) < 7 else f544280(p, -1) > 0
 
+## Manejador de la invocacion por sacrificio: 0x14 elige el tributo de la
+## mano, 0x78 mueve el cursor por la mano o el campo, 0x7f habilita la
+## seleccion si hay tributo o efecto posible, 0x62 resuelve las cartas 0x58,
+## 0x105 y 0x1ff con invoke_original y 0x80 delega en el comando original
+## 0x5543c0.
 func f55f600(e: int, argument: int) -> int:
 	var p: int = m.u8(e + 2) & 1
 	var block: int = DuelMem.pl(p)
@@ -31,7 +57,7 @@ func f55f600(e: int, argument: int) -> int:
 					if f4457d0(index) < 7:
 						if f543360(p) != -1:
 							var mode: int = int(f581cd0(index, 0) == 0)
-							# ASM: location/mode siguen en pila tras f543360(p).
+							# ASM: location y mode siguen en pila tras la llamada f543360(p).
 							f57c800(p, i, f543360(p), _j_tribute_location(e), mode)
 							return 1
 					else:
@@ -87,7 +113,7 @@ func f55f600(e: int, argument: int) -> int:
 						if index != 0 and (m.u8(card + 6) & 2) != 0 and (f401a70(index) & 0xffff) in [0x58, 0x105, 0x1ff]:
 							if f579890() != 0:
 								m.copy(0xa160e6, e, 20)
-								m.set_u16(0xa160e8, (m.u16(0xa160e8) & ~0x3f0) | ((z * 16) & 0x3f0)) # ASM 55fb14: xor word ptr; 0xa160ea se conserva
+								m.set_u16(0xa160e8, (m.u16(0xa160e8) & ~0x3f0) | ((z * 16) & 0x3f0)) # ASM 55fb14: xor word ptr; se sustituyen los bits 4-9 y 0xa160ea se conserva
 								m.set_u16(0xa160e6, index)
 								return 0x62
 							f540b90(3)  # FUN_00540b90: accion del cursor.
@@ -120,6 +146,10 @@ func f55f600(e: int, argument: int) -> int:
 				return 0x14 if p != 0 else 0x7f
 	return 0
 
+## Manejador de efecto que combina textos (0x39/0x13), la lista de la carta
+## 0x4b2 y una moneda: 0x7f lanza la moneda y, si acierta, encadena 0x78-0x6d
+## para elegir objetivo entre las cartas 0x22, 0x4ba y 0x7f2; si falla,
+## aplica dano a p. 0x80 pasa por _j_coin_start.
 func f55ebf0(e: int) -> int:
 	if (m.u8(e + 4) & 4) != 0:
 		return 0
@@ -218,6 +248,11 @@ func f55ebf0(e: int) -> int:
 			return 0
 	return 10
 
+## Manejador de efecto sobre una carta del cementerio: 0x7d copia m.u16(e)
+## del cementerio de p (f544950), emite 0x8/0xd3/0x77 con la zona libre
+## (f543570) y pasa por f54e730 (equipo); 0x7e/0x7f muestran los cuadros
+## 0x43/0x42 y 0x80 exige la carta 0x4da en el cementerio y un monstruo boca
+## arriba como objetivo.
 func f560150(e: int) -> int:
 	if (m.u8(e + 4) & 4) != 0:
 		return 0
@@ -254,6 +289,12 @@ func f560150(e: int) -> int:
 							return 0x7f
 	return 0
 
+## Manejador de las cartas 0x485 y 0x486: 0x80 toma la carta de la zona
+## elegida, la anuncia (f54ef30) y la excluye (f54e340); vuelve a 0x7f si
+## 0x485 pasa f541d10 o si 0x486 elige una magia/trampa (ctype 0x15).
+## 0x7e/0x7f aplican f54f750 al rival y a p; 0x7a/0x7b emiten 0x60 y
+## 0x7c/0x7d (con 0xa1269b distinto de 0) abren la lista del mazo (0xd) del
+## jugador 1 y muestran 0xf9.
 func f55df90(e: int) -> int:
 	if (m.u8(e + 4) & 4) != 0:
 		return 0
@@ -298,6 +339,10 @@ func f55df90(e: int) -> int:
 						return 0x7f
 	return 0
 
+## Manejador de un efecto de equipo (carta 0x4ea): 0x80 busca la carta con
+## f57d250/f5435a0 y guarda sus datos en 0xa1614c; 0x7e confirma la zona
+## libre (f543570) y pasa por f54e730; 0x7d mueve la carta a la primera zona
+## de monstruo libre del otro jugador (f543360) y 0x7f muestra el cuadro 0x43.
 func f560920(e: int) -> int:
 	var p: int = m.u8(e + 2) & 1
 	match m.u8(0xa15fe0):
@@ -330,6 +375,10 @@ func f560920(e: int) -> int:
 							return 0x7f
 	return 0
 
+## Manejador de un efecto que elige 3 cartas de la mano: 0x80 delega en el
+## comando original 0x554e70; si responde, muestra 0x49; 0x7f/0x7d/0x7b
+## eligen con el cursor (0xa161ac) y guardan la posicion en e + 12/14/16;
+## 0x7a elige una al azar y 0x78/0x79 mueven la elegida y descartan las otras dos.
 func f561680(e: int, argument: int) -> int:
 	if (m.u8(e + 4) & 4) != 0:
 		return 0
@@ -385,11 +434,16 @@ func f561680(e: int, argument: int) -> int:
 			issue(m.u16(e + 2) << 15 | 8, p, (slot & 0xff) << 8 | 0xb, 0)
 			m.set_u16(e + (12 if state == 0x7f else (14 if state == 0x7d else 16)), slot)
 			if state == 0x7b:
-				m.set_u8(0xa15fe1, 0x10) # ASM 5618a3: solo el byte alto
+				m.set_u8(0xa15fe1, 0x10) # ASM 5618a3: escribe solo el byte alto de 0xa15fe0
 				m.set_u8(0xa15fe2, 0)
 			return state - 1
 	return 0
 
+## Manejador compartido de varios efectos: 0x1a/0x7e esperan la respuesta y
+## guardan en 0xa1614c la carta del mazo encontrada (f54dbd0); 0x7d prepara
+## la invocacion especial (f57cb60) de 0x45a/0x45b/0x51b y 0x80 aplica su
+## castigo (500 de dano al rival por 0x45a, 1000 de efecto a p por 0x45b);
+## los ids no portados pasan por _unported.
 func f55d3e0(e: int) -> int:
 	if (m.u8(e + 4) & 4) != 0:
 		return 0
@@ -443,6 +497,11 @@ func f55d3e0(e: int) -> int:
 		return m.u8(0xa15fe0) - 1
 	return 100 if m.u8(0xa15fe0) < 100 else 0
 
+## Manejador de las cartas 0x45c y 0x487 (0x45c exige (e + 2) & 0xe == 6):
+## 0x7d alterna el jugador en 0xa15fe1, 0x7e toma la carta 0xa13428 (con
+## 0x1000 xor si 0xa16181 y 0xa133f2 lo piden), emite 0xdf/0xd3 y prepara la
+## invocacion especial (f57cc50 para 0x45c, f57cb60 para 0x487); 0x80
+## arranca desde 0xa133f2.
 func f55d7a0(e: int) -> int:
 	if (m.u8(e + 4) & 4) != 0:
 		return 0
@@ -483,6 +542,12 @@ func f55d7a0(e: int) -> int:
 		return 0x7e
 	return 0x7d
 
+## Manejador de un efecto sobre la mano: 0x80 cuenta los monstruos de cada
+## jugador en e + 12/e + 14 y devuelve los monstruos al mazo (f54e5d0);
+## 0x7c/0x7d preparan el descriptor de invocacion de cada jugador (f57cb60);
+## 0x7f toma la carta de arriba del mazo en 0xa15fe8 y emite 0x61/0x76;
+## 0x7e descarta (f54e680) o coloca con 0xc2 los monstruos invocables de
+## nivel 4 o menos y 0x2fa.
 func f55e3b0(e: int) -> int:
 	if (m.u8(e + 4) & 4) != 0:
 		return 0
@@ -535,10 +600,14 @@ func f55e3b0(e: int) -> int:
 	f54e680(p, m.u8(DuelMem.pl(p & 1) + 2) - 1, int(p != (m.u8(e + 2) & 1)), 1)
 	return 0x7f
 
-## 53fac0 con 401010(index) + 5417e0: mensaje `template` con el nombre de la carta en su "%s".
+## Muestra el mensaje `template` con el nombre de la carta `index` en su "%s":
+## es 53fac0 con 401010(index) mas 5417e0.
 func _j_named_dialog(template: int, index: int) -> void:
 	dialog_format(template, [{"card": index}])
 
+## Manejador de la carta 0x2ea: 0x80 arranca si se puede activar (f56ba50
+## con 0x4d8), muestra el cuadro 0x41 con su nombre solo al jugador 0 y 0x7f
+## espera la respuesta (0xa16178) para volver a 0x7e.
 func f560060(e: int) -> int:
 	var p: int = m.u8(e + 2) & 1
 	match m.u8(0xa15fe0):
@@ -556,6 +625,9 @@ func f560060(e: int) -> int:
 				return 0x7f
 	return 0
 
+## Manejador de la carta 0x2fa: 0x80 muestra el cuadro 0x47 al jugador 0 (o
+## fija la respuesta 1 para el jugador 1) y, con respuesta positiva y la
+## carta en 0xa15fe8, emite 0x60 y 0x6a.
 func f5612e0(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		var p: int = m.u8(e + 2) & 1
@@ -571,19 +643,24 @@ func f5612e0(e: int) -> int:
 			issue(m.s16(e + 2) << 15 | 0x6a, m.u16(0xa15fe8), m.u16(0xa15fea), 0)
 	return 0
 
+## Manejador de la carta 0x57d: 0x80 muestra el cuadro 0x48 y, con la
+## respuesta, emite 0x43 (1000) y 0x4b.
 func f5615d0(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		if m.u8(0xa15fe0) == 0x80:
 			_j_named_dialog(0x48, f401ad0(0x57d))
 			f540d60(1, 0)
 			return 0x7f
-		# Tambien la CPU pasa por el cuadro: el original no distingue el jugador.
+		# La CPU tambien pasa por el cuadro 0x48: el original no distingue el jugador.
 		if m.u16(0xa16178) != 0:
 
 			issue(m.s16(e + 2) << 15 | 0x43, 1000, 1, 0)
 			issue(m.s16(e + 2) << 15 | 0x4b, 1, 0, 0)
 	return 0
 
+## Con dos ubicaciones ocupadas y boca arriba, emite 0x9a con la zona de
+## origen y emite 0x86 (f54c860) con el ATK redondeado (f53fbd0) del
+## monstruo y la ubicacion objetivo.
 func f55e840(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0 and (m.u8(e + 10) & 7) == 2:
 		var p: int = m.u8(e + 12)
@@ -592,10 +669,14 @@ func f55e840(e: int) -> int:
 		var second: int = DuelMem.zone(m.u8(e + 14) & 1, m.u8(e + 15))
 		if (m.u32(first) & 0xfff) != 0 and (m.u8(first + 6) & 2) != 0 and (m.u32(second) & 0xfff) != 0 and (m.u8(second + 6) & 2) != 0:
 			issue((0x8000 if p != 0 else 0) | 0x9a, z, 0, 0)
-			# ASM: los dos argumentos finales sobreviven en pila a ATK/redondeo.
+			# ASM: los dos argumentos finales (e + 14 y 4) sobreviven en pila al calculo de ATK y al redondeo.
 			f54c860(m.u8(e + 2) & 1, f53fbd0(f547c60(p, z)), m.u16(e + 14), 4)
 	return 0
 
+## Actua sobre la carta elegida ((e + 10) & 7 == 1): si la zona no esta vacia
+## y la carta tiene el flag 1 sin el 2, la cambia de orientacion (f54e640) y,
+## si f542150 la marca, la destruye (f555570/f56e3b0) con el bit 0x4000
+## puesto mientras dura; si no, la anuncia (f54ef60) y la cambia de orientacion.
 func f561420(e: int) -> int:
 	if (m.u8(e + 10) & 7) == 1:
 		var p: int = m.u8(e + 12)
@@ -615,6 +696,9 @@ func f561420(e: int) -> int:
 			f54e640(p, z, 0)
 	return 0
 
+## Manejador de las cartas 0x58d, 0x596, 0x599 y 0x5a4: 0x80 abre su lista
+## (f407580 con 0x58d) y avisa con 0x4d o 0x4c segun el id; 0x7e emite el
+## comando propio de cada id (0xdb/0xd2/0xd0/0xd1) y 0x7f vuelve a la lista.
 func f561c70(e: int) -> int:
 	var p: int = m.u8(e + 2) & 1
 	match m.u8(0xa15fe0):
@@ -642,6 +726,10 @@ func f561c70(e: int) -> int:
 					return 0x7f
 	return 0
 
+## Manejador de las cartas 0x598 y 0x5a2: exige (e + 10) & 7 == 2, dos
+## ubicaciones ocupadas del jugador y la ausencia de 0x58a en ambos campos;
+## pasa por f54ea40 cada ubicacion y aplica 1200 de dano al rival (0x598) o
+## 1000 de dano de efecto a p (0x5a2).
 func f561e90(e: int) -> int:
 	if (m.u8(e + 4) & 4) != 0 or f542f30(0, 0x58a) >= 1 or f542f30(1, 0x58a) >= 1 or (m.u8(e + 10) & 7) != 2:
 		return 0
@@ -658,6 +746,8 @@ func f561e90(e: int) -> int:
 		f54f0d0(m.u8(e + 2) & 1, 1000)
 	return 0
 
+## Arranca la moneda comun: el jugador 0 abre la ventana 0x38 (f540d60, tipo
+## 7) y el jugador 1 fija su cara al azar en 0xa16178. Devuelve 0x7f.
 func _j_coin_start(e: int) -> int:
 	if (m.u8(e + 2) & 1) == 0:
 		f5417e0(0x38)
@@ -666,6 +756,9 @@ func _j_coin_start(e: int) -> int:
 		m.set_u16(0xa16178, rng.rand() & 1)
 	return 0x7f
 
+## Manejador de un efecto de moneda: 0x7f lanza la moneda (0xe0), si acierta
+## roba hasta tener 5 cartas en la mano (f54f470) y si falla emite 0x46;
+## 0x80 pasa por _j_coin_start.
 func f560bc0(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		if m.u8(0xa15fe0) == 0x80:
@@ -683,6 +776,8 @@ func f560bc0(e: int) -> int:
 			return 10
 	return 0
 
+## Manejador de un efecto de moneda: 0x7f lanza la moneda (0xe0) y, si
+## acierta, emite 0x3a; 0x80 pasa por _j_coin_start.
 func f561b00(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		if m.u8(0xa15fe0) == 0x80:
@@ -695,6 +790,8 @@ func f561b00(e: int) -> int:
 			return 10
 	return 0
 
+## Recorre las zonas de monstruo de p y emite 0x86 (f54c860) por cada carta
+## boca arriba de tipo efectivo 7 (f545c40) que f54f9f0 admita.
 func f560d60(e: int) -> int:
 	for z in range(5):
 		var p: int = m.u8(e + 2) & 1
@@ -703,6 +800,9 @@ func f560d60(e: int) -> int:
 			f54c860(m.u8(e + 2) & 1, m.u16(e), (z << 8) | (m.u8(e + 2) & 1), 3)
 	return 0
 
+## Manejador de un efecto de mano: 0x80 devuelve al mazo la carta elegida
+## (f54e510), guarda la mano actual en 0xa15fe1 y retira esas cartas
+## (f54d900); 0x7e roba esa cantidad (f54f470) y 0x7f emite 0x60.
 func f560e00(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0 and (m.u8(e + 10) & 7) == 1:
 		var p: int = m.u8(e + 2) & 1
@@ -723,6 +823,9 @@ func f560e00(e: int) -> int:
 					return 0x7f
 	return 0
 
+## Manejador de la carta 0x526: 0x80 abre su lista si hay una carta elegida
+## (f56ba50) y avisa 0x30; 0x7f abre la lista, 0x7e emite 0x65, 0x7d prepara
+## la invocacion especial (f57cc50) y 0x7c emite 0x60.
 func f560f70(e: int) -> int:
 	if (m.u8(e + 4) & 4) != 0:
 		return 0
@@ -747,6 +850,9 @@ func f560f70(e: int) -> int:
 				return 0x7f
 	return 0
 
+## Manejador de las cartas 0x4b3 y 0x4b4: sortea un valor de 1 a 6, emite 0xe2
+## (0x4b3, sobre p) o 0xe3 (0x4b4, sobre el rival) y lo reparte con f54c860
+## por cada monstruo boca arriba del jugador afectado.
 func f55ea40(e: int) -> int:
 	var value: int = rng.rand() % 6 + 1
 	if (m.u8(e + 4) & 4) == 0:
@@ -766,6 +872,9 @@ func f55ea40(e: int) -> int:
 				f54c860(m.u8(e + 2) & 1, m.u16(e), (z << 8) | (p & 0xff), value << 8 | 3)
 	return 0
 
+## Manejador de un efecto de mano: 0x80 guarda en e + 12/e + 14 las cartas de
+## cada jugador y las pasa con f54e680; 0x7f roba a ambos esa cantidad
+## (f54f470); 0x7e/0x7d pasan por f56e280 (descarte por 0x476).
 func f55fec0(e: int) -> int:
 	if (m.u8(e + 4) & 4) != 0:
 		return 0
@@ -792,6 +901,11 @@ func f55fec0(e: int) -> int:
 			return 0x7f
 	return 0
 
+## Reenvia el efecto a su rutina original: copia el evento en 0xa160e6 (20
+## bytes), invierte el bit 0 de 0xa160e8, lee la columna 4 de la tabla de
+## efectos (f56e540/effect_column) en 0xa160fc y solo sigue con los ids
+## permitidos. El estado del original se guarda en 0xa15fe0; si es 0, emite
+## 0xb0.
 func f560540(e: int, copied: int) -> int:
 	if (m.u8(e + 4) & 4) != 0:
 		return 0
@@ -811,6 +925,11 @@ func f560540(e: int, copied: int) -> int:
 	issue(m.s16(e + 2) << 15 | 0xb0, 1, 0, 0)
 	return 0
 
+## Manejador de un efecto de destruccion: marca el bloque del jugador
+## (+0x10 bit 0, +8 sin 0x40) y, con una ubicacion elegida ((e + 10) & 7 ==
+## 1) y f550e00 valido, destruye (f555570/f56e3b0) los monstruos boca arriba
+## del rival cuyo DEF calculada (f547c80) no llega al ATK (f547c60) del
+## monstruo elegido.
 func f560690(e: int) -> int:
 	var owner: int = m.u8(e + 2) & 1
 	m.set_u8(DuelMem.pl(owner) + 0x10, m.u8(DuelMem.pl(owner) + 0x10) | 1)
@@ -825,6 +944,9 @@ func f560690(e: int) -> int:
 				f56e3b0(m.u8(e + 2) & 1, 1 - p, z)
 	return 0
 
+## Manejador de un efecto de conteo: 0x80 emite 0x81 por cada zona ocupada y
+## guarda el total en e + 12/e + 14; 0x7e/0x7f van gastando esos contadores
+## mientras f53e970 (invocacion sin tributos) siga disponible.
 func f55dd80(e: int) -> int:
 	if (m.u8(e + 4) & 4) != 0:
 		return 0
@@ -849,6 +971,8 @@ func f55dd80(e: int) -> int:
 			return 0x7f
 	return 0
 
+## Cambia la orientacion (f54e640) de las cartas con el flag 1 sin el 2 y
+## despues aplica 500 de dano al rival por cada carta con f542150.
 func f55deb0(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		for p in range(2):
@@ -867,6 +991,10 @@ func f55deb0(e: int) -> int:
 			f54ef90(1 - (m.u8(e + 2) & 1), count * 500)
 	return 0
 
+## Manejador de un efecto sobre la mano del otro jugador: exige el
+## descriptor 0x800 y que p no sea el jugador de 0xa133f2; 0x80 guarda el
+## doble de la mano ajena en 0xa15fe1, 0x7f elige una posicion al azar
+## (0xa15fe2) y 0x78 emite 0x8 y f54eea0 con la carta elegida.
 func f55e1f0(e: int) -> int:
 	if (m.u8(e + 4) & 4) != 0:
 		return 0
@@ -896,6 +1024,9 @@ func f55e1f0(e: int) -> int:
 	m.set_u8(0xa15fe2, rng.rand() % hand_count)
 	return 0x78
 
+## Manejador de moneda con recompensa: 0x7f lanza la moneda (0xe0) y emite
+## 0x86 con el resultado; 0x80 abre la ventana 0x38 al jugador 0 o fija la
+## cara al azar para el jugador 1; cualquier otro estado emite 0x94.
 func f55f250(e: int) -> int:
 	if (m.u8(e + 4) & 4) != 0:
 		return 0
@@ -903,7 +1034,7 @@ func f55f250(e: int) -> int:
 	var p: int = descriptor & 1
 	match m.u8(0xa15fe0):
 		0x7f:
-			# 0xa16178: cara elegida en la ventana de moneda (tipo 7) o al azar por la CPU.
+			# 0xa16178: cara elegida en la ventana de moneda (tipo 7) o fijada al azar por la CPU.
 			var result: int = rng.rand() & 1
 			issue(descriptor << 15 | 0xe0, m.u16(0xa16178), result, (descriptor >> 4) & 0x3f)
 			f54c860(p, m.u16(e), ((((descriptor >> 4) & 0xff) << 8) | (descriptor & 0xff)) & 0x3f01, (0x100 if result == m.u16(0xa16178) else 0) | 3)
@@ -918,6 +1049,10 @@ func f55f250(e: int) -> int:
 	issue(descriptor << 15 | 0x94, (descriptor >> 4) & 0x3f, 0, 0)
 	return 0
 
+## Manejador de tres monedas: sortea tres caras, emite 0xe1 con los bits
+## (cara 0, cruz su bit) y, con mas de una cara, destruye (f555570/f56e3b0)
+## la carta de la zona e + 13 del rival; si esa zona del descriptor no esta
+## vacia tambien emite 0x94.
 func f55f350(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		var bits: int = 0
@@ -937,6 +1072,9 @@ func f55f350(e: int) -> int:
 			issue(descriptor << 15 | 0x94, (descriptor >> 4) & 0x3f, 0, 0)
 	return 0
 
+## Manejador de una activacion: sin el flag 4, 0x7f prepara f57cc50 con
+## 0xa11624, 0x80 emite 0x65 si f56ba50 lo permite y cualquier otro estado
+## emite 0x49; con el flag 4 puesto, 0x49 salvo que este el flag 8.
 func f55f440(e: int) -> int:
 	var flags: int = m.u16(e + 4)
 	if (flags & 4) == 0:
@@ -954,6 +1092,10 @@ func f55f440(e: int) -> int:
 		issue(m.u16(e + 2) << 15 | 0x49, 1, 1, 0)
 	return 0
 
+## Manejador de un efecto de equipo: con (e + 10) & 7 == 2 y dos ubicaciones
+## ocupadas, 0x7f mueve el equipo con f54d570 y 0x80 lo asocia con
+## f555570/f56e3b0 si la carta elegida es del rival y la segunda ubicacion
+## pertenece al jugador del evento.
 func f55f520(e: int) -> int:
 	if (m.u8(e + 4) & 4) != 0 or (m.u8(e + 10) & 7) != 2:
 		return 0
@@ -967,6 +1109,10 @@ func f55f520(e: int) -> int:
 		return 0x7f
 	return 0
 
+## Manejador de un efecto que recibe una carta en `entry`: 0x80 pide al
+## rival una accion (0x11) si tiene mano y si no pasa a 0x7e; 0x7f espera a
+## que 0xa13428 quede libre, baja a 0x7e y termina (100) anunciando con 0xb0
+## la magia (ctype 0x16) recibida.
 func f561170(e: int, entry: int) -> int:
 	if (m.u8(e + 4) & 4) != 0:
 		return 0
@@ -989,6 +1135,9 @@ func f561170(e: int, entry: int) -> int:
 		issue(m.s16(e + 2) << 15 | 0xb0, 1, 0, 0)
 	return 100
 
+## Manejador de un cambio de posicion: con (e + 2) & 0xfc00 == 0x2000 y una
+## carta en la ubicacion e + 6/e + 7 que no sea del jugador del evento, la
+## cambia de posicion con f54e660 si tiene el flag 1 sin el 2.
 func f561260(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0 and (m.u16(e + 2) & 0xfc00) == 0x2000:
 		var p: int = m.u8(e + 6)
@@ -1000,6 +1149,8 @@ func f561260(e: int) -> int:
 				f54e660(p, z, 1, 0)
 	return 0
 
+## Recorre los monstruos boca arriba del rival y destruye (f555570/f56e3b0)
+## los que no tienen tipo 0x15-0x18 y llevan 4 en ((f401a20 >> 25) & 0xf).
 func f561500(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		for z in range(5):
@@ -1014,6 +1165,9 @@ func f561500(e: int) -> int:
 					f56e3b0(p, 1 - p, z)
 	return 0
 
+## Con una ubicacion elegida ((e + 10) & 7 == 1) y una magia boca arriba
+## (ctype 0x16) en ella, emite f54c860 con la bandera 2 y termina; si no,
+## destruye (f54e250) la zona del descriptor.
 func f561a40(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		if (m.u8(e + 10) & 7) == 1:
@@ -1025,6 +1179,8 @@ func f561a40(e: int) -> int:
 		f54e250(m.u16(e + 2) & 1, (m.u16(e + 2) >> 4) & 0x3f, 1)
 	return 0
 
+## Manejador de la carta 0x57d: con una ubicacion elegida y la carta boca
+## arriba en ella, emite 0x8 y 0x38 con la ubicacion.
 func f561bc0(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0 and (m.u8(e + 10) & 7) == 1:
 		var card: int = DuelMem.zone(m.u8(e + 12) & 1, m.u8(e + 13))
@@ -1034,6 +1190,8 @@ func f561bc0(e: int) -> int:
 			issue(m.s16(e + 2) << 15 | 0x38, m.u16(e + 12), 1, 0)
 	return 0
 
+## Manejador de la carta 0x59f: 0x80 abre su lista si f56ba50 la admite y
+## avisa 0x4e; 0x7f abre la lista y 0x7e emite 0xd1 con la carta elegida.
 func f562020(e: int) -> int:
 	var p: int = m.u8(e + 2) & 1
 	match m.u8(0xa15fe0):
@@ -1050,6 +1208,8 @@ func f562020(e: int) -> int:
 				return 0x7f
 	return 0
 
+## Si p tiene mas de 3 zonas de monstruo libres, emite 0xa5 por cada una de
+## las 4 primeras y cierra con 0x49.
 func f5603e0(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0 and f543330(m.u8(e + 2) & 1) > 3:
 		var count: int = 0
@@ -1062,6 +1222,9 @@ func f5603e0(e: int) -> int:
 		issue(m.s16(e + 2) << 15 | 0x49, 1, 1, 0)
 	return 0
 
+## Manejador de un efecto de seleccion: 0x7f espera el clic (f57a060) y
+## emite 0x86 con la carta elegida; 0x80 muestra 0x44 si f5431f0 encuentra
+## algo en el otro jugador.
 func f560480(e: int) -> int:
 	if m.u8(0xa15fe0) == 0x7f:
 		if f57a060(0xe00000) != 0 and f579890() != 0:
@@ -1075,6 +1238,9 @@ func f560480(e: int) -> int:
 		return 0x7f
 	return 0
 
+## Manejador de un efecto de equipo: con una ubicacion elegida y una carta
+## boca arriba del otro jugador de tipo efectivo 7 (f545c40), emite 0x87 y
+## 0x86 con el tipo 14 (si el jugador del evento es 1) o 3.
 func f5607a0(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0 and (m.u8(e + 10) & 7) == 1:
 		var p: int = m.u8(e + 12)
@@ -1087,6 +1253,8 @@ func f5607a0(e: int) -> int:
 			f54c860(p, m.u16(e), location, ((m.u8(e + 2) << 8) | kind) & 0x1ff)
 	return 0
 
+## Manejador de descarte: 0x7f pide al rival una accion (f53e830) si tiene
+## mano y 0x80 lo mismo con p; en ambos casos avanza al estado siguiente.
 func f560880(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		var p: int = m.u8(e + 2) & 1
@@ -1100,6 +1268,8 @@ func f560880(e: int) -> int:
 			return 0x7f
 	return 0
 
+## Con (e + 10) & 7 == 2, emite 0x86 por cada una de las dos ubicaciones de
+## e + 12/e + 14 que esten vacias.
 func f5610f0(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0 and (m.u8(e + 10) & 7) == 2:
 		for i in range(2):
@@ -1109,6 +1279,8 @@ func f5610f0(e: int) -> int:
 				f54c860(descriptor & 1, ((((descriptor >> 4) & 0xff) << 8) | (descriptor & 0xff)) & 0x3f01, location, 2)
 	return 0
 
+## Cambia de posicion (f54e660) las cartas boca arriba del rival, salvo que
+## 0x148 este en juego, tengan el flag 1 y su tipo efectivo (f545c40) sea 1.
 func f55e740(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		var protect: bool = f542f30(0, 0x148) != 0 or f542f30(1, 0x148) != 0
@@ -1120,6 +1292,8 @@ func f55e740(e: int) -> int:
 				f54e660(enemy, z, 0, 0)
 	return 0
 
+## Recorre las zonas del rival (0-10): por cada carta boca abajo emite 0x8,
+## 0x80, 0x6e (f54eea0), 0xf1 y 0x80.
 func f55e910(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		for z in range(11):
@@ -1133,6 +1307,9 @@ func f55e910(e: int) -> int:
 				issue((0x8000 if (m.u8(e + 2) & 1) != 1 else 0) | 0x80, z, 0, 0)
 	return 0
 
+## Manejador de un efecto que pasa la carta 0xa13428 entre jugadores:
+## 0x7e emite 199 con ella, 0x7f la guarda en e + 12 y pide accion (6) al
+## rival y 0x80 pide la accion (6) a p.
 func f55eb40(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		var p: int = m.u8(e + 2) & 1
@@ -1150,6 +1327,10 @@ func f55eb40(e: int) -> int:
 				return 0x7f
 	return 0
 
+## Manejador de las cartas 0x455 y 0x462: 0x80 comprueba f56ba50 y muestra
+## 0x31/0x32 (o 0x15 al jugador 0); 0x7e abre la lista, 0x7d comprueba la
+## carta elegida en el mazo (f54dc60) y emite 0x75/0x1f con el tamano de la
+## mano, y 0x7f espera la respuesta (0x33).
 func f55d1b0(e: int) -> int:
 	if (m.u8(e + 4) & 4) != 0:
 		return 0
@@ -1191,6 +1372,11 @@ func f55d1b0(e: int) -> int:
 				return 1
 	return 0
 
+## Manejador de un efecto de cementerio: 0x7c retira una carta (f54da50) y
+## la anuncia (f54ef30), descuenta 0xa15fe1 y pasa a 0x7f o termina (100) si
+## ya no quedan; 0x7d abre la lista 0x47b, 0x7e muestra 0x37 tras la
+## respuesta y 0x80/0x7f comprueban f56ba50 para el jugador 0 (cuadro 0x36)
+## o resuelven la entrada con f57d330/f4073a0 cuando p no es 0.
 func f55dc20(e: int) -> int:
 	if (m.u8(e + 4) & 4) != 0:
 		return 0
@@ -1224,6 +1410,12 @@ func f55dc20(e: int) -> int:
 				return 0x7c
 	return 0
 
+## Manejador de un efecto que alterna invocaciones entre los dos jugadores:
+## 0x80 lo prepara (0xa15fe1 desde 0xa133f2, 5 pasos en 0xa15fe2) y ajusta la
+## zona 0x4800; 0x7f saca la carta de arriba del mazo y decide con sus datos
+## (0x2fa incluida); 0x7d/0x7e preparan la invocacion especial de cada jugador
+## (f57cc50); 0x17 anuncia la carta con 0x65 y 0x7b/0x7c repiten hasta
+## agotar los pasos.
 func f55cb70(e: int) -> int:
 	if (m.u8(e + 4) & 4) != 0:
 		return 0
@@ -1273,7 +1465,7 @@ func f55cb70(e: int) -> int:
 			var z: int = (descriptor >> 4) & 0x3f
 			f54cc10(owner, m.u8(0xa133f2) & 1, 1, 0, 0)
 			if (descriptor & 0xfc00) == 0x4800 and (m.u32(DuelMem.zone(owner, z)) & 0xfff) == 0:
-				# ASM55cc11/55cc1a: (owner * 3) * 4 = 12 bytes por registro de combate.
+				# ASM55cc11/55cc1a: cada registro de combate ocupa 12 bytes, (owner * 3) * 4.
 				m.set_u8(0xa114c4 + owner * 12, m.u8(0xa114c4 + owner * 12) & 0xf7)
 				var zone: int = DuelMem.zone(owner, z)
 				m.set_u8(zone + 0x90, m.u8(zone + 0x90) | 4)
@@ -1287,6 +1479,8 @@ func f55cb70(e: int) -> int:
 			return 0x7f
 	return 0
 
+## Por cada jugador, si la zona 10 (campo) tiene carta, la destruye
+## (f54e250).
 func f560cc0(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		for p in range(2):
@@ -1294,6 +1488,8 @@ func f560cc0(e: int) -> int:
 				f54e250(p, 10, 1)
 	return 0
 
+## Si el descriptor no es 0x4000 delega en f55c030(e, out); si lo es, emite
+## 0x8 y 0x38 con e + 12/e + 13.
 func f560ef0(e: int, out: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		var descriptor: int = m.u16(e + 2)
@@ -1303,6 +1499,8 @@ func f560ef0(e: int, out: int) -> int:
 		issue(m.s16(e + 2) << 15 | 0x38, m.u16(e + 12), 1, 0)
 	return 0
 
+## Con una ubicacion elegida ((e + 10) & 7 == 1), emite 0xab con la zona si
+## hay carta en ella.
 func f561090(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0 and (m.u8(e + 10) & 7) == 1:
 		var p: int = m.u8(e + 12)
@@ -1311,6 +1509,8 @@ func f561090(e: int) -> int:
 			issue((0x8000 if p != 0 else 0) | 0xab, z, 1, 0)
 	return 0
 
+## Con una ubicacion elegida ((e + 10) & 7 == 1), cambia de orientacion
+## (f54e660) la carta de esa zona si existe.
 func f5613d0(e: int) -> int:
 	if (m.u8(e + 10) & 7) == 1:
 		var p: int = m.u8(e + 12)
@@ -1319,34 +1519,42 @@ func f5613d0(e: int) -> int:
 			f54e660(p, z, 0, 0)
 	return 0
 
+## Efecto fijo: p quita 3 cartas de la parte superior del mazo (f54f490) y
+## el rival recibe 800 de dano (f54ef90).
 func f561fb0(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		f54f490(m.u8(e + 2) & 1, 3)
 		f54ef90(1 - (m.u8(e + 2) & 1), 800)
 	return 0
 
+## Efecto fijo: el rival recibe 800 de dano (f54ef90).
 func f561ff0(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		f54ef90(1 - (m.u8(e + 2) & 1), 800)
 	return 0
 
+## Efecto fijo: el rival recibe 500 de dano (f54ef90).
 func f561230(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		f54ef90(1 - (m.u8(e + 2) & 1), 500)
 	return 0
 
+## Devuelve la carta de la ubicacion del descriptor al mazo (f54e510) y
+## emite 0x60.
 func f560b70(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		f54e510(m.u16(e + 2) & 1, (m.u16(e + 2) >> 4) & 0x3f)
 		issue(m.s16(e + 2) << 15 | 0x60, 1, 0, 0)
 	return 0
 
+## Emite 0x4a dos veces, una por cada jugador.
 func f560d00(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		issue(m.s16(e + 2) << 15 | 0x4a, 2, 0, 0)
 		issue((0x8000 if (m.u8(e + 2) & 1) != 1 else 0) | 0x4a, 2, 0, 0)
 	return 0
 
+## Emite 0xa5 (bandera 1) por cada zona de monstruo libre de p.
 func f560000(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		for z in range(5):
@@ -1354,6 +1562,9 @@ func f560000(e: int) -> int:
 				issue(m.u16(e + 2) << 15 | 0xa5, ((((m.u16(e + 2) >> 4) & 0xff) << 8) | z) & 0x3fff, 1, 0)
 	return 0
 
+## Manejador de las cartas 0x470-0x473: con el estado 0x80 emite 0x15/0x16/
+## 0x18/0x17 segun el id y pasa a 0x7f; en cualquier otro caso llama a la
+## rutina original 0x56a9e0.
 func f55d9f0(e: int) -> int:
 	if m.u8(0xa15fe0) == 0x80 and (m.u8(e + 4) & 4) == 0:
 		var op: int = {0x470: 0x15, 0x471: 0x16, 0x472: 0x18, 0x473: 0x17}.get(f401a70(m.u16(e)) & 0xffff, 0)
@@ -1363,6 +1574,9 @@ func f55d9f0(e: int) -> int:
 	invoke_original(0x56a9e0, [0])
 	return 0
 
+## Manejador de las cartas 0x474 y 0x518: 0x474 aplica 500 * (copias en el
+## cementerio + 2) de dano de efecto a p y 0x518 aplica 300 * copias + 700 de
+## dano al rival.
 func f55dae0(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		var id: int = f401a70(m.u16(e)) & 0xffff
@@ -1373,6 +1587,9 @@ func f55dae0(e: int) -> int:
 			f54ef90(1 - p, f544a00(p, id) * 300 + 700)
 	return 0
 
+## Manejador de la carta 0x479: con el estado 0x80 y una ubicacion elegida
+## emite 0x88 y pasa a 0x7f; en otros estados, si el id es 0x479, pasa por
+## f545240 todas las zonas.
 func f55db90(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		if m.u8(0xa15fe0) == 0x80:
@@ -1385,17 +1602,23 @@ func f55db90(e: int) -> int:
 					f545240(p, z)
 	return 0
 
+## Emite 0x8f con la zona del descriptor.
 func f55e370(e: int) -> int:
-	# El emisor Yugi apunta al no-op4039b0.
+	# En Yugi, el emisor de este comando apunta al no-op 4039b0.
 	if (m.u8(e + 4) & 4) == 0:
 		issue(m.u16(e + 2) << 15 | 0x8f, (m.u16(e + 2) >> 4) & 0x3f, m.u16(e + 12), 0)
 	return 0
 
+## Aplica dano de efecto (f54f0d0) a p por m.u16(e + 6).
 func f55e810(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		f54f0d0(m.u8(e + 2) & 1, m.u16(e + 6))
 	return 0
 
+## Cambio de objetivo de una carta de equipo: exige (e + 10) & 7 == 2, dos
+## ubicaciones presentes, f550b10 y f545fb0 validos y que el objetivo actual
+## (f546020) no sea ya e + 14; mueve el objetivo con f54e850 o reescribe el
+## vinculo en la pila 0xa15e82.
 func f55c080(e: int) -> int:
 	if (m.u8(e + 4) & 4) != 0 or (m.u8(e + 10) & 7) != 2:
 		return 0
@@ -1415,6 +1638,8 @@ func f55c080(e: int) -> int:
 				break
 	return 0
 
+## Con (e + 10) & 7 == 2, si el rival tiene la carta m.u16(e + 12) en el
+## cementerio (f544950), emite 0xd5.
 func f55c4e0(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0 and (m.u8(e + 10) & 7) == 2:
 		var index: int = m.u16(e + 12) & 0xfff
@@ -1423,6 +1648,8 @@ func f55c4e0(e: int) -> int:
 			issue(m.s16(e + 2) << 15 | 0xd5, f401a70(index), 0, 0)
 	return 0
 
+## Cuenta los monstruos boca arriba de ambos jugadores (zonas 0-4) y aplica
+## 300 de dano de efecto a p por cada uno (f54f0d0).
 func f55c560(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		var count: int = 0
@@ -1435,6 +1662,9 @@ func f55c560(e: int) -> int:
 			f54f0d0(m.u8(e + 2) & 1, count * 300)
 	return 0
 
+## Con una ubicacion elegida ((e + 10) & 7 == 1), recorre los monstruos de
+## ambos jugadores (rival primero) y destruye (f555570/f56e3b0) los de
+## atributo actual m.u16(e + 12) (f545e70).
 func f55cab0(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0 and (m.u8(e + 10) & 7) == 1:
 		var owner: int = m.u8(e + 2) & 1
@@ -1447,6 +1677,8 @@ func f55cab0(e: int) -> int:
 					f56e3b0(owner, p, z)
 	return 0
 
+## Con el estado 0x80: p roba 1 (f54f470) y el rival recibe 1000 de dano de
+## efecto (f54f0d0).
 func f55bcb0(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0 and m.u8(0xa15fe0) == 0x80:
 		f54f470(m.u8(e + 2) & 1, 1)
@@ -1454,6 +1686,9 @@ func f55bcb0(e: int) -> int:
 		return 0x7f
 	return 0
 
+## Con el estado 0x80: ejecuta f54cc10 y manda al cementerio (f54e250) las
+## cartas de las zonas 5-10 del rival (salvo las de tipo 0x15 si el flag
+## 0x10 esta puesto) y despues las de p. Devuelve 0x7f.
 func f55bd00(e: int) -> int:
 	if (m.u8(e + 4) & 4) != 0 or m.u8(0xa15fe0) != 0x80:
 		return 0
@@ -1468,6 +1703,10 @@ func f55bd00(e: int) -> int:
 			f54e250(p, z, 1)
 	return 0x7f
 
+## Valida la carta del descriptor: sin el flag 8, si es un monstruo boca
+## arriba y 0x42c con una ubicacion elegida, asocia el equipo con f54e730 al
+## objetivo y devuelve solo los bits altos; si el objetivo no vale, marca el
+## flag 8 en el evento. En los demas casos el resultado son los bits altos.
 func f55be00(e: int) -> int:
 	var descriptor: int = m.u16(e + 2)
 	var p: int = descriptor & 1
@@ -1485,6 +1724,8 @@ func f55be00(e: int) -> int:
 				m.set_u8(e + 4, m.u8(e + 4) | 8)
 	return result & 0xffff0000
 
+## Manejador de una invocacion: 0x7f descarta (f54e680) la carta 0xa13428
+## de la mano del rival y devuelve 100; 0x80 pide la accion 6 a p.
 func f55bf00(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		if m.u8(0xa15fe0) == 0x7f:
@@ -1495,6 +1736,8 @@ func f55bf00(e: int) -> int:
 			return 0x7f
 	return 0
 
+## 0x7f pide la accion 1 al rival (f53e830) y 0x80 le acumula la accion 3
+## (f53e8b0).
 func f55bf70(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		if m.u8(0xa15fe0) == 0x7f:
@@ -1505,6 +1748,8 @@ func f55bf70(e: int) -> int:
 			return 0x7f
 	return 0
 
+## Con una ubicacion elegida ((e + 10) & 7 == 1), cambia de orientacion
+## (f54e640) la carta boca arriba de esa zona y devuelve solo los bits altos.
 func f55bfe0(e: int) -> int:
 	var result: int = e
 	if (m.u8(e + 4) & 4) == 0 and (m.u8(e + 10) & 7) == 1:
@@ -1513,6 +1758,8 @@ func f55bfe0(e: int) -> int:
 			result = f54e640(m.u8(e + 12), result, 0)
 	return result & 0xffff0000
 
+## Con una ubicacion elegida ((e + 10) & 7 == 1) y una carta presente, copia
+## la ubicacion en out + 12 y devuelve solo los bits altos.
 func f55c030(e: int, out: int) -> int:
 	var result: int = e
 	if (m.u8(e + 4) & 4) == 0 and (m.u8(e + 10) & 7) == 1:
@@ -1522,6 +1769,9 @@ func f55c030(e: int, out: int) -> int:
 			m.set_u16(out + 12, location)
 	return result & 0xffff0000
 
+## Manejador de una invocacion: 0x7f retira la carta 0xa13428 de la mano
+## (f54d900), toma su entrada (f5419b0) y emite 0x60; 0x80 pide la accion 6
+## a p.
 func f55c180(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		var p: int = m.u8(e + 2) & 1
@@ -1535,6 +1785,8 @@ func f55c180(e: int) -> int:
 			return 0x7f
 	return 0
 
+## Devuelve a la mano (f54e420, argumento 9) las cartas de las zonas 5-10 de
+## cada jugador, empezando por el rival de p, y devuelve solo los bits altos.
 func f55c220(e: int) -> int:
 	var result: int = e
 	if (m.u8(e + 4) & 4) == 0:
@@ -1547,6 +1799,11 @@ func f55c220(e: int) -> int:
 					result = f54e420(target, z, 9)
 	return result & 0xffff0000
 
+## Manejador de un efecto de mazo/mano: 0x80 delega en el original 0x553ac0
+## y muestra 0x2b; 0x7f abre la lista de la carta del evento, 0x7e anuncia y
+## roba (f542a20), 0x7d pasa las 5 primeras cartas del mazo a la accion 0xc
+## (f53e7c0) y 0x7c/0x7b retiran 0xa13428 y mandan 4 cartas del mazo al
+## cementerio (f54f4c0).
 func f55c2a0(e: int, argument: int) -> int:
 	if (m.u8(e + 4) & 4) != 0:
 		return 0
@@ -1579,12 +1836,18 @@ func f55c2a0(e: int, argument: int) -> int:
 				return 0x7f
 	return 0
 
+## Emite 0x45 al jugador del descriptor (f53aa70) y devuelve solo los bits
+## altos.
 func f55c4a0(e: int) -> int:
 	var result: int = e
 	if (m.u8(e + 4) & 4) == 0:
 		result = f53aa70((0x8000 if (m.u8(e + 2) & 1) != 1 else 0) | 0x44, 0, 0, 0)
 	return result & 0xffff0000
 
+## Manejador de un efecto de magia/trampa: 0x80 manda al cementerio la carta
+## elegida (f54e250); 0x7f muestra 0x2d si hay mano, una carta de f544eb0/
+## f544fb0 y una zona libre (f543570); 0x7d emite 0xc5 con la magia/trampa
+## elegida (subtipo distinto de 2) y 0x7e muestra 0x2e tras la respuesta.
 func f55c610(e: int) -> int:
 	if (m.u8(e + 4) & 4) != 0:
 		return 0
@@ -1614,6 +1877,11 @@ func f55c610(e: int) -> int:
 				return 0x7f
 	return 0
 
+## Manejador de las cartas 0x447 y 0x488: si (e + 10) & 7 != 2 o e + 4 trae
+## los flags 0xc, marca el flag 8 y sale; 0x7f emite 0x86 (0x447) o asocia
+## equipo (f54e730, 0x488) entre la ubicacion del descriptor y el objetivo
+## de 0xa15be0; 0x80 prepara f57cb60 si la carta de e + 12 esta en el
+## cementerio (f5449b0) y cuenta las copias marcadas con 0x4000 en 0xa15fe1.
 func f55c800(e: int) -> int:
 	if (m.u16(e + 4) & 0xc) != 0 or (m.u8(e + 10) & 7) != 2:
 		m.set_u16(e + 4, m.u16(e + 4) | 8)
@@ -1642,17 +1910,23 @@ func f55c800(e: int) -> int:
 			return 0x7f
 	return 0
 
+## Emite 0x45 con el descriptor (f53aa70) y devuelve solo los bits altos.
 func f55ca80(e: int) -> int:
 	var result: int = e
 	if (m.u8(e + 4) & 4) == 0:
 		result = f53aa70(m.s16(e + 2) << 15 | 0x45, 0, 0, 0)
 	return result & 0xffff0000
 
+## Emite 0x94 con la zona del descriptor.
 func f55d3b0(e: int) -> int:
 	if (m.u8(e + 4) & 4) == 0:
 		issue(m.u16(e + 2) << 15 | 0x94, (m.u16(e + 2) >> 4) & 0x3f, 0, 0)
 	return 0
 
+## Manejador de una invocacion: 0x80 solo arranca con zona libre (f543330) y
+## sin restricciones (f56e660); 0x7e abre la lista de la carta, 0x7d emite
+## 0x65, 0x7c prepara la invocacion especial (f57cb60) y 0x7b emite 0x60;
+## 0x7f muestra 0x30 tras la respuesta.
 func f55cfe0(e: int) -> int:
 	if (m.u8(e + 4) & 4) != 0:
 		return 0
