@@ -1,6 +1,6 @@
 class_name JoeyPortZQ
 extends JoeyPortZP
-## Etapa 6: resoluciones y selecciÃ³n nativa de efectos (590000-597fff).
+## Etapa 6: resoluciones y selección nativa de efectos (590000-597fff).
 
 
 func _zq_owner(e: int) -> int:
@@ -17,8 +17,8 @@ func _zq_zone(e: int) -> int:
 
 
 func _zq_live(target: int, face: int = -1) -> bool:
-	var at := JoeyMem.zone(target & 1, (target >> 8) & 255)
-	return (m.u32(at) & 0xfff) != 0 and (face < 0 or ((m.u8(at + 6) >> 1) & 1) == face)
+	var entry := JoeyMem.zone(target & 1, (target >> 8) & 255)
+	return (m.u32(entry) & 0xfff) != 0 and (face < 0 or ((m.u8(entry + DuelMem.Z_FLAGS) >> 1) & 1) == face)
 
 
 func _zq_choose(e: int, target: int, card: int) -> int:
@@ -80,7 +80,7 @@ func f5909a0(e: int) -> int:
 	if (flags & 4) == 0 and (flags & 0xe000) == 0x4000:
 		var mask := 0
 		var i := 0
-		while i < (m.u16(e + 4) >> 13):
+		while i < (flags >> 13):
 			var target := f583440(e, i)
 			if f583470(e, i, 0) != 0: mask |= 1 << ((((target >> 8) & 255) + (target << 4)) & 31)
 			i += 1
@@ -100,8 +100,9 @@ func f591210(e: int) -> int:
 	if f583470(e, 0, 0) != 0:
 		var target := f583440(e, 0)
 		if _zq_live(target, 1):
-			var counter := f56cdc0(_zq_owner(e))
-			f5747e0(_zq_owner(e), m.u16(e), target, ((counter & 255) << 8) | 12)
+			var p := _zq_owner(e)
+			var counter := f56cdc0(p)
+			f5747e0(p, m.u16(e), target, ((counter & 255) << 8) | 12)
 	return 0
 
 
@@ -128,11 +129,11 @@ func f592040(card: int) -> int:
 	while i < ((m.u32(0xa55d3c) >> 24) & 3):
 		var used := m.u16(0xa55d40 + i * 2)
 		if used != 0:
-			var id1 := f4022e0(used) & 0xffff
-			var id2 := f4022e0(card) & 0xffff
-			if id1 > 1999: id1 -= 2000
-			if id2 > 1999: id2 -= 2000
-			if id1 == id2: return 1
+			var used_id := f4022e0(used) & 0xffff
+			var card_id := f4022e0(card) & 0xffff
+			if used_id > 1999: used_id -= 2000
+			if card_id > 1999: card_id -= 2000
+			if used_id == card_id: return 1
 		i += 1
 	return 0
 
@@ -142,11 +143,11 @@ func f5920d0(card: int) -> int:
 	while i < ((m.u32(0xa55d3c) >> 24) & 3):
 		var used := m.u16(0xa55d40 + i * 2)
 		if used != 0:
-			var id1 := f4022e0(used) & 0xffff
-			var id2 := f4022e0(card) & 0xffff
-			if id1 > 1999: id1 -= 2000
-			if id2 > 1999: id2 -= 2000
-			if id1 == id2:
+			var used_id := f4022e0(used) & 0xffff
+			var card_id := f4022e0(card) & 0xffff
+			if used_id > 1999: used_id -= 2000
+			if card_id > 1999: card_id -= 2000
+			if used_id == card_id:
 				m.set_u16(0xa55d40 + i * 2, 0)
 				return 0
 		i += 1
@@ -222,6 +223,7 @@ func f594780(e: int, target: int) -> int:
 	return 1
 
 
+## Extension con signo de un byte: b7 es el bit de signo.
 func _zq_s8(value: int) -> int:
 	return (value & 127) - (value & 128)
 
@@ -418,15 +420,15 @@ func f593970(e: int, target: int) -> int:
 
 
 func f595690(e: int, other: int, target: int) -> int:
-	var z := (target >> 8) & 255
+	var target_z := (target >> 8) & 255
 	var source := f583440(e, 0)
 	var source_z := (f583440(e, 0) >> 8) & 255
 	var link := f56fb40(source & 255, source_z) & 0xffff
-	if f56c510(target & 255, z) == 0: return 0
+	if f56c510(target & 255, target_z) == 0: return 0
 	if (m.u8(JoeyMem.zone(source & 1, source_z) + 0x8c) & 2) == 0 or link != 0xffff:
 		if link == (target & 0xffff): return 0
 	elif f583440(other, 0) == (target & 0xffff): return 0
-	return int(f56fc50(source & 255, source_z, target & 255, z) != 0)
+	return int(f56fc50(source & 255, source_z, target & 255, target_z) != 0)
 
 
 func f595ce0(e: int) -> int:
