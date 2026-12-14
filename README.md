@@ -43,6 +43,9 @@ settings and saves live in the app storage.
   settings and boot.
 - `tests/` - headless tests.
 
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the layers, the scene/engine boundary
+and the LAN protocol.
+
 ## Tests
 
 Run any test with Godot headless, for example:

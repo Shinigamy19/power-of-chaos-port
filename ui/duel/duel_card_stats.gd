@@ -65,11 +65,10 @@ func _step_counters() -> void:
 	for p in 2:
 		for z in 11:
 			var key := p * 11 + z
-			var at := DuelMem.zone(p, z)
-			if (_duel.m.u16(at) & 0xfff) == 0:
+			if _duel.zone_index(p, z) == 0:
 				_counters.erase(key)
 				continue
-			var flags := _duel.m.u16(at + 6)
+			var flags := _duel.zone_flags(p, z)
 			var counters := (flags >> 2) & 15
 			var turns := (flags >> 6) & 7
 			if _card_objects != null:
@@ -115,13 +114,7 @@ func step(tick: int) -> void:
 
 ## ATK y DEF reales de la carta de la zona (FUN_00546470).
 func _current(p: int, z: int) -> Array[int]:
-	var buf := _duel.m.local(0x10)
-	_duel.f546470(p, z, buf)
-	return [_s32(_duel.m.u32(buf + 4)), _s32(_duel.m.u32(buf + 8))]
-
-
-static func _s32(v: int) -> int:
-	return v - 0x100000000 if v >= 0x80000000 else v
+	return _duel.card_stats(p, z)
 
 
 ## (a - b) * 7 / 8 + b con la division entera de C (trunca hacia cero).

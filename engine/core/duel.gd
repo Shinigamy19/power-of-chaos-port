@@ -398,6 +398,37 @@ func zone_flags(p: int, z: int) -> int:
 	return m.u16(DuelMem.zone(p, z) + 6)
 
 
+## Cantidad de vinculos (equipos, continuas) asociados a la carta de la zona.
+func zone_link_count(p: int, z: int) -> int:
+	return m.u16(DuelMem.zone(p, z) + 0x88)
+
+
+## Referencia del vinculo l (jugador en el byte bajo, zona en el byte alto).
+func zone_link_target(p: int, z: int, l: int) -> int:
+	return m.u16(DuelMem.zone(p, z) + 8 + l * 2)
+
+
+## Tipo del vinculo l.
+func zone_link_kind(p: int, z: int, l: int) -> int:
+	return m.u8(DuelMem.zone(p, z) + 0x48 + l * 2)
+
+
+## Byte auxiliar de la entrada (+0x8f): bit 2 = no se le puede equipar/afectar.
+func zone_extra(p: int, z: int) -> int:
+	return m.u8(DuelMem.zone(p, z) + 0x8f)
+
+
+## ATK y DEF actuales de la carta en la zona (FUN_00546470), con signo.
+func card_stats(p: int, z: int) -> Array[int]:
+	var buf := m.local(0x10)
+	f546470(p, z, buf)
+	var out: Array[int] = []
+	for offset in [4, 8]:
+		var value := m.u32(buf + offset)
+		out.append(value - 0x100000000 if value >= 0x80000000 else value)
+	return out
+
+
 ## Un paquete de red por llamado (53eda0); 1 si no habia nada.
 func pump_network() -> int:
 	return f53eda0()

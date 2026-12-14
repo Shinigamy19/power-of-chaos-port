@@ -57,11 +57,6 @@ func show_between(fraction: float) -> void:
 	queue_redraw()
 
 
-## Yugi 408360 consulta las zonas de la mesa para reunir sus iconos.
-func _zone(p: int, z: int) -> int:
-	return 0xa1195c + (p & 1) * 0xd54 + z * 0x94
-
-
 func _card(p: int, z: int) -> int:
 	return _duel.zone_index(p, z)
 
@@ -88,12 +83,11 @@ func _link_icon(kind: int, related_zone: int, monster_icon: int, native_joey: bo
 
 
 func _continuous_live(p: int, z: int, joey: JoeyPresentationAdapter) -> bool:
-	var address := _zone(p, z)
-	if (_duel.m.u8(address + 6) & 2) == 0 or (_duel.f401a70(_card(p, z)) & 0xffff) != 0x148:
+	if (_duel.zone_flags(p, z) & 2) == 0 or (_duel.f401a70(_card(p, z)) & 0xffff) != 0x148:
 		return false
 	if joey != null:
 		return (joey.joey_zone_status[p * 12 + z] & 0x20) == 0
-	return (_duel.m.u8(address + 0x8f) & 4) == 0
+	return (_duel.zone_extra(p, z) & 4) == 0
 
 
 ## Lista [p, z, icono] en orden de dibujo. Kaiba 4085a0 y Joey 40e260.
@@ -104,16 +98,14 @@ func _collect() -> Array:
 	var hz: int = int(_hovered["i"]) + group
 	if hz >= 0xb or _card(hp, hz) == 0:
 		return out
-	var m := _duel.m
-	var base := _zone(hp, hz)
 	var joey := _duel as JoeyPresentationAdapter
 	var native_joey := joey != null
 	var side_flip := joey.local_native_player if native_joey else 0
 	if group == 0:
 		# Joey 40e260 dibuja aura y campo antes de los vínculos salientes.
 		var outgoing := [] if native_joey else out
-		for l in m.u16(base + 0x88):
-			var target := m.u16(base + 8 + l * 2)
+		for l in _duel.zone_link_count(hp, hz):
+			var target := _duel.zone_link_target(hp, hz, l)
 			var tp := target & 1
 			var tz := (target >> 8) & 0xff
 			if _card(tp, tz) == 0:
@@ -121,7 +113,7 @@ func _collect() -> Array:
 			var monster_icon := 2
 			if hz < 5:
 				monster_icon = _kind_for(_duel.f401a70(_card(tp, tz)), native_joey)
-			var icon := _link_icon(m.u8(base + 0x48 + l * 2), tz, monster_icon, native_joey)
+			var icon := _link_icon(_duel.zone_link_kind(hp, hz, l), tz, monster_icon, native_joey)
 			if icon >= 0:
 				outgoing.append([tp, tz, icon])
 		for side in 2:
@@ -148,23 +140,21 @@ func _collect() -> Array:
 		for side in 2:
 			var p := side ^ side_flip
 			for z in 5:
-				var a := _zone(p, z)
 				if _duel.zone_index(p, z) != 0 and (_duel.zone_flags(p, z) & 2) != 0 and _duel._s32(_duel.f545a70(p, z)) >= 0:
 					out.append([p, z, 3])
 	var own := (hz << 8) | hp
 	var icon_default := 2
 	if hz < 5:
-		icon_default = _kind_for(_duel.f401a70(m.u32(base) & 0xfff), native_joey)
+		icon_default = _kind_for(_duel.f401a70(_duel.zone_index(hp, hz)), native_joey)
 	for side in 2:
 		var p := side ^ side_flip
 		for z in 0xb:
-			var a := _zone(p, z)
-			if (m.u32(a) & 0xfff) == 0:
+			if _duel.zone_index(p, z) == 0:
 				continue
-			for l in m.u16(a + 0x88):
-				if m.u16(a + 8 + l * 2) != own:
+			for l in _duel.zone_link_count(p, z):
+				if _duel.zone_link_target(p, z, l) != own:
 					continue
-				var icon := _link_icon(m.u8(a + 0x48 + l * 2), hz, icon_default, native_joey)
+				var icon := _link_icon(_duel.zone_link_kind(p, z, l), hz, icon_default, native_joey)
 				if icon >= 0:
 					out.append([p, z, icon])
 			if (_duel.zone_flags(p, z) & 2) != 0 and (_duel.f545c40(p, z) & 0xffff) == 1:
