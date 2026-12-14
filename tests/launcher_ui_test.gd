@@ -256,6 +256,11 @@ func _run() -> void:
 	_check("el diálogo de recursos sigue nuestra estética",
 			resource_dialog._game.has_theme_stylebox_override("normal") \
 			and resource_dialog._game.has_theme_icon_override("arrow"))
+	_check("el contenido del diálogo de recursos es desplazable",
+			resource_dialog._box.get_parent() is ScrollContainer \
+			and resource_dialog._box.get_parent().vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED)
+	_check("el título del diálogo de recursos va arriba",
+			resource_dialog._box.get_child(0) == resource_dialog._heading)
 	_check("content_setup: el indicador de carga no se muestra sin importar", not setup._spinner.visible)
 	_check("content_setup: el estado ocupa la fila",
 			setup._status.size_flags_horizontal == Control.SIZE_EXPAND_FILL)

@@ -75,8 +75,15 @@ func _ready() -> void:
 	DialogTheme.apply(confirm, true)
 	review.wrap_controls = false
 	review.borderless = true
-	_style()
-	review.add_child(_box)
+	# El contenido va en un ScrollContainer acotado: en pantallas chicas el dialogo
+	# entero no entra y las etiquetas con autowrap se estiran.
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var screen := get_tree().root.get_visible_rect().size
+	scroll.custom_minimum_size = Vector2(minf(REVIEW_SIZE.x - 40.0, screen.x - 120.0),
+			minf(REVIEW_SIZE.y - 40.0, screen.y - 220.0))
+	review.add_child(scroll)
+	scroll.add_child(_box)
 	_box.add_theme_constant_override("separation", 8)
 	_heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_heading.add_theme_font_size_override("font_size", 23)
@@ -85,6 +92,8 @@ func _ready() -> void:
 	_box.add_child(_game)
 	_game_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_game_hint.add_theme_font_size_override("font_size", 13)
+	# Recien ahora: lo que se construye se apila debajo del titulo y el selector.
+	_style()
 
 
 ## Todo el color de la ventana sale de la paleta del juego elegido y se refresca al abrir.
