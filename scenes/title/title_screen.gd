@@ -246,6 +246,7 @@ func _build_lan_button() -> void:
 	_lan_button = Button.new()
 	_lan_button.text = Assets.pick("Duelo LAN", "LAN duel", "LAN 対戦")
 	_lan_button.custom_minimum_size = Vector2(150, 36)
+	_lan_button.add_theme_font_override("font", NativeFont.letters(Assets.lang))
 	_lan_button.add_theme_font_size_override("font_size", 17)
 	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
 		var style := StyleBoxFlat.new()
