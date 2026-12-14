@@ -1,9 +1,8 @@
 extends AcceptDialog
 ## Ventana de informacion del selector, con el contenido del panel Info de Android:
-## pestana de juegos (coleccion, catalogo y carpeta del pack por juego) y pestana de
-## credito (aviso, perfil de GitHub, sitio de contacto y donaciones).
+## a la izquierda los juegos (coleccion, catalogo y carpeta del pack por juego) y a la
+## derecha el credito (aviso, perfil de GitHub, sitio de contacto y donaciones).
 
-const TEXT_ON_LIT := Color("#1a1004")
 const DialogTheme = preload("res://scenes/launcher/dialog_theme.gd")
 
 
@@ -55,7 +54,11 @@ const LABELS := {
 	"j": {"collection": "コレクション", "cards": "枚", "no_pack": "パックなし", "files": "ファイルの場所:", "made_by": "制作:", "github": "GitHub プロフィール", "donate": "支援", "close": "閉じる", "version": "バージョン", "updates": "GitHub からの更新", "licenses": "ライセンス"},
 }
 
-var _tabs := TabContainer.new()
+## Marco del contenido: una placa por columna, la de juegos a la izquierda.
+var _frame := PanelContainer.new()
+var _columns := HBoxContainer.new()
+var _games := VBoxContainer.new()
+var _creator := VBoxContainer.new()
 
 
 func _ready() -> void:
@@ -66,49 +69,28 @@ func _ready() -> void:
 	var screen := get_tree().root.get_visible_rect().size
 	max_size = Vector2i(screen)
 	DialogTheme.apply(self)
-	_style_tabs()
 	# El contenido va en un ScrollContainer acotado: las etiquetas con autowrap
 	# reportan su altura mínima a 1 carácter de ancho y sin esto la ventana crece
 	# a miles de píxeles.
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size = Vector2(minf(540.0, screen.x - 160.0), minf(screen.y - 220.0, 420.0))
+	scroll.custom_minimum_size = Vector2(minf(560.0, screen.x - 160.0), minf(screen.y - 220.0, 420.0))
 	add_child(scroll)
-	scroll.add_child(_tabs)
+	scroll.add_child(_frame)
+	_frame.add_child(_columns)
+	_columns.add_theme_constant_override("separation", 16)
+	# Juegos a la izquierda (con mas ancho por las rutas) y creador a la derecha.
+	_games.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_games.size_flags_stretch_ratio = 1.15
+	_creator.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for column: VBoxContainer in [_games, _creator]:
+		column.add_theme_constant_override("separation", 8)
+	_columns.add_child(_games)
+	var separator := VSeparator.new()
+	_columns.add_child(separator)
+	_columns.add_child(_creator)
 	about_to_popup.connect(_fill)
 	_fill()
-
-
-## Pestañas estilo placa: la elegida dorada con texto oscuro y las demás oscuras.
-func _style_tabs() -> void:
-	_tabs.add_theme_stylebox_override("tab_selected", _tab_style(true))
-	_tabs.add_theme_stylebox_override("tab_hovered", _tab_style(true))
-	_tabs.add_theme_stylebox_override("tab_unselected", _tab_style(false))
-	_tabs.add_theme_stylebox_override("tab_disabled", _tab_style(false))
-	var content := StyleBoxFlat.new()
-	content.bg_color = Color(0.035, 0.025, 0.02, 0.85)
-	content.border_color = Color(_edge(), 0.22)
-	content.set_border_width_all(1)
-	content.set_corner_radius_all(8)
-	content.set_content_margin_all(16)
-	_tabs.add_theme_stylebox_override("panel", content)
-	_tabs.add_theme_color_override("font_selected_color", TEXT_ON_LIT)
-	_tabs.add_theme_color_override("font_unselected_color", _accent())
-	_tabs.add_theme_color_override("font_hovered_color", TEXT_ON_LIT)
-	_tabs.add_theme_font_size_override("font_size", 17)
-
-
-func _tab_style(lit: bool) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = _edge() if lit else Color(0.05, 0.035, 0.03, 0.9)
-	style.border_color = _edge() if lit else Color(_edge(), 0.4)
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(6)
-	style.content_margin_left = 18
-	style.content_margin_right = 18
-	style.content_margin_top = 6
-	style.content_margin_bottom = 6
-	return style
 
 
 func _lang() -> String:
@@ -121,68 +103,73 @@ func _label(key: String) -> String:
 
 ## Se reconstruye al abrir: la coleccion y el pack cambian con el uso.
 func _fill() -> void:
-	_style_tabs()  # la paleta cambia con el juego elegido
-	for child in _tabs.get_children():
-		_tabs.remove_child(child)
-		child.queue_free()
-	_tabs.add_child(_games_tab())
-	_tabs.add_child(_creator_tab())
-	for index in _tabs.get_tab_count():
-		_tabs.set_tab_title(index, TABS[_lang()][index])
+	_frame.add_theme_stylebox_override("panel", _content_style())  # la paleta cambia con el juego elegido
+	for column: VBoxContainer in [_games, _creator]:
+		for child in column.get_children():
+			column.remove_child(child)
+			child.queue_free()
+	_fill_games()
+	_fill_creator()
 	get_ok_button().text = _label("close")
 
 
-func _games_tab() -> Control:
-	var box := VBoxContainer.new()
-	box.name = "Games"
-	box.add_theme_constant_override("separation", 10)
+## Placa oscura con el filete del tema, como el panel de ajustes.
+func _content_style() -> StyleBoxFlat:
+	var content := StyleBoxFlat.new()
+	content.bg_color = Color(0.035, 0.025, 0.02, 0.85)
+	content.border_color = Color(_edge(), 0.22)
+	content.set_border_width_all(1)
+	content.set_corner_radius_all(8)
+	content.set_content_margin_all(16)
+	return content
+
+
+func _fill_games() -> void:
+	_title(_games, TABS[_lang()][0])
 	var collection: Dictionary = SaveData.data.get("collection", {})
 	var owned := 0
 	for key in collection:
 		owned += int(collection[key])
-	_heading(box, "%s: %d %s" % [_label("collection"), owned, _label("cards")])
+	_heading(_games, "%s: %d %s" % [_label("collection"), owned, _label("cards")])
 	for game in Game.GAMES:
 		if Paths.has_game(game):
 			var pool := CardDB.obtainable_in(game).size()
-			_heading(box, "%s - %d %s" % [Game.TITLES[game], pool, _label("cards")])
-			_path(box, "%s %s" % [_label("files"), ProjectSettings.globalize_path(Paths.data_dir.path_join(game))])
+			_heading(_games, "%s - %d %s" % [Game.TITLES[game], pool, _label("cards")])
+			_path(_games, "%s %s" % [_label("files"), ProjectSettings.globalize_path(Paths.data_dir.path_join(game))])
 		else:
-			_heading(box, "%s - %s" % [Game.TITLES[game], _label("no_pack")])
-	return _tab_margin(box)
+			_heading(_games, "%s - %s" % [Game.TITLES[game], _label("no_pack")])
 
 
-func _creator_tab() -> Control:
-	var box := VBoxContainer.new()
-	box.name = "Creator"
-	box.add_theme_constant_override("separation", 8)
-	_heading(box, "%s Shinigamy19" % _label("made_by"))
-	_text(box, str(ABOUT[_lang()]))
-	_heading(box, "%s %s" % [_label("version"), Updates.current])
-	_link(box, _label("updates"), Updates.REPOSITORY + "/releases")
-	_action_link(box, _label("licenses"), _open_licenses)
-	_link(box, _label("github"), AUTHOR_URL)
-	_link(box, "shinigamy19.tech", CONTACT_URL)
-	_heading(box, _label("donate"))
-	_text(box, str(DONATE_TEXT[_lang()]))
+func _fill_creator() -> void:
+	_title(_creator, TABS[_lang()][1])
+	_heading(_creator, "%s Shinigamy19" % _label("made_by"))
+	_text(_creator, str(ABOUT[_lang()]))
+	_heading(_creator, "%s %s" % [_label("version"), Updates.current])
+	_link(_creator, _label("updates"), Updates.REPOSITORY + "/releases")
+	_action_link(_creator, _label("licenses"), _open_licenses)
+	_link(_creator, _label("github"), AUTHOR_URL)
+	_link(_creator, "shinigamy19.tech", CONTACT_URL)
+	_heading(_creator, _label("donate"))
+	_text(_creator, str(DONATE_TEXT[_lang()]))
 	for channel in DONATE_CHANNELS:
-		_link(box, channel[0], channel[1])
-	return _tab_margin(box)
+		_link(_creator, channel[0], channel[1])
 
 
-## Margen interno de cada pestaña: separa el contenido del marco del panel.
-func _tab_margin(box: Control) -> MarginContainer:
-	var margin := MarginContainer.new()
-	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 10)
-	margin.add_child(box)
-	return margin
+## Titulo de cada columna (Juegos / Creador).
+func _title(box: VBoxContainer, value: String) -> void:
+	var label := Label.new()
+	label.text = value
+	label.add_theme_color_override("font_color", _edge())
+	label.add_theme_font_size_override("font_size", 21)
+	box.add_child(label)
 
 
 func _heading(box: VBoxContainer, value: String) -> void:
 	var label := Label.new()
 	label.text = value
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.add_theme_color_override("font_color", _accent())
-	label.add_theme_font_size_override("font_size", 17)
+	label.add_theme_font_size_override("font_size", 15)
 	box.add_child(label)
 
 

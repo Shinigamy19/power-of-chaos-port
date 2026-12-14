@@ -152,7 +152,7 @@ func _run() -> void:
 			if child is AcceptDialog and child.visible:
 				info_open = true
 				_check("el panel de Info usa nuestra estética", child.theme != null \
-						and child._tabs.has_theme_stylebox_override("tab_selected"))
+						and child._frame.has_theme_stylebox_override("panel"))
 				_check("el panel de Info entra en pantalla",
 						child.get_contents_minimum_size().x <= root.get_visible_rect().size.x,
 						str(child.get_contents_minimum_size()))
@@ -303,10 +303,10 @@ func _run() -> void:
 	setup._open_info()
 	await process_frame
 	for child in setup.get_children():
-		if child is AcceptDialog and child.get("_tabs") != null and child.visible:
+		if child is AcceptDialog and child.get("_frame") != null and child.visible:
 			_check("el panel de Info sigue la paleta del juego",
-					child._tabs.get_theme_stylebox("tab_unselected").border_color == Color(palette_script.edge(), 0.4),
-					str(child._tabs.get_theme_stylebox("tab_unselected").border_color))
+					child._frame.get_theme_stylebox("panel").border_color == Color(palette_script.edge(), 0.22),
+					str(child._frame.get_theme_stylebox("panel").border_color))
 			child.queue_free()
 	await process_frame
 	await process_frame
