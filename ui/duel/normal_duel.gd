@@ -296,7 +296,7 @@ func _process(_delta: float) -> void:
 		# 53dbf0/Jo5bc700 ejecutan la cola antes del bloqueo de cuadro. Los selectores 8/9 y
 		# efectos de Joey como Time Wizard (encola 0x94 al abrir tipo 7) vacian la cola aqui.
 		if int(_duel.dialog_open.get("type", 0)) in [8, 9] \
-				or (_duel is JoeyPresentationAdapter and ((_duel as JoeyPresentationAdapter).engine.m.u16(JoeyMem.QUEUE_COUNT) > 0 or _duel.is_running())):
+				or (_duel is JoeyPresentationAdapter and ((_duel as JoeyPresentationAdapter).native_queue_count() > 0 or _duel.is_running())):
 			for _i in range(steps):
 				_duel.frame()
 			_collect_visual_events()
@@ -412,7 +412,7 @@ func _start_result() -> void:
 		_visual.end_banner = ""
 		_visual._render()
 	_result = DuelResult.new()
-	var surrendered: bool = _duel is JoeyPresentationAdapter and (_duel.engine.m.u16(JoeyMem.MODE) & 0x40) != 0
+	var surrendered: bool = _duel is JoeyPresentationAdapter and ((_duel as JoeyPresentationAdapter).native_mode() & 0x40) != 0
 	_result.setup(game, winner, _duel.duel_flags(), surrendered)
 	# Estado 7 de 0x435410: match sin decidir -> escena 10 y siguiente duelo; si no, la salida
 	# de Yugi con el resultado global. La musica la gestiona Game: en Yugi sigue sonando.

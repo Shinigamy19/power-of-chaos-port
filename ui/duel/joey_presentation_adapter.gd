@@ -235,6 +235,15 @@ func net_waiting() -> bool:
 	return game_mode == GAME_NETWORK and engine.f5bdad0() != 0
 
 
+## Contadores del motor nativo que consulta la escena compartida.
+func native_queue_count() -> int:
+	return engine.m.u16(JoeyMem.QUEUE_COUNT)
+
+
+func native_mode() -> int:
+	return engine.m.u16(JoeyMem.MODE)
+
+
 func _view_player(p: int) -> int:
 	return p ^ local_native_player
 

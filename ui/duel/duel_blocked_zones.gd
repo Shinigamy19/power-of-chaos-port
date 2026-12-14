@@ -27,7 +27,7 @@ static func blocked(duel: Duel, p: int, z: int) -> bool:
 		if duel.zone_link_kind(p, z, index) != 2: continue
 		var link := duel.zone_link_target(p, z, index)
 		var source := DuelMem.zone(link & 1, (link >> 8) & 255)
-		var card := duel.m.u16(source) & 4095
+		var card := duel.zone_index(link & 1, (link >> 8) & 255)
 		if card == 0 or duel.cards.id_of(card) != 0x528: continue
 		# 569e10: Colapso del terreno boca arriba, sin bits de anulacion1/5.
 		var flags := duel.m.u8(source + 0x90)

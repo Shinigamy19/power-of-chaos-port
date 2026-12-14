@@ -80,10 +80,9 @@ static func normalize(event: Dictionary, duel: Duel) -> Dictionary:
 		var hand := mode == "joey_hand_shuffle"
 		var count := duel.hand_count(p)
 		for i in d["objects"]:
-			var at := duel.f5419b0(p, 11 if hand else 0, int(i))
 			var center: Vector2 = d.get("centers", {}).get(i, Geometry.hand(p, i, count) if hand else Geometry.zone(p, i))
 			var flags := int(d["visual_flags"][i]) if not hand else 0
-			var card := duel.f401a70(duel.m.u32(at) & 0xfff)
+			var card := duel.f401a70(duel.card_at(p, DuelMem.LOC_HAND if hand else 0, int(i)))
 			objects.append({"center":center, "card":card, "before":d["before"][i] if hand else card,
 				"angle":(p * 2 + (flags & 1)) * 128, "face":p == 0 if hand else bool(flags & 2)})
 			hide.append(center)
