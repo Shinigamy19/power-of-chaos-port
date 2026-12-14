@@ -901,14 +901,21 @@ func _open_native_dialog() -> void:
 	engine.ui_busy = true
 
 
+## La ventana OK de Joey (43f120) contesta 1 al pulsar OK: 43f630 deja +0x10 = 1 y
+## 43e280 lo pasa a 5bfcc0. Efectos como la Flauta del Dragon (587f90) siguen
+## eligiendo carta solo si a558b4 queda distinto de 0, asi que con 0 se cortaban.
+func _native_answer(value: int) -> int:
+	return 1 if int(dialog_open.get("type", -1)) == 0 else value
+
+
 func answer_dialog(value: int) -> void:
-	engine.f5bfcc0(value)
+	engine.f5bfcc0(_native_answer(value))
 	dialog_open = {}
 	engine.ui_busy = false
 
 
 func dialog_close(value: int) -> void:
-	engine.f5bfcc0(value)
+	engine.f5bfcc0(_native_answer(value))
 	dialog_open["closing"] = true
 	engine.ui_busy = true
 
