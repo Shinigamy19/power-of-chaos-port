@@ -98,7 +98,7 @@ func captures_board_hover(point: Vector2) -> bool:
 
 ## Yugi 4308f0 publica la miniatura de posición al mismo panel que las cartas del tablero.
 func position_preview(point: Vector2) -> int:
-	if game != "yugi" or type != 6 or _feedback > 0: return -2
+	if game not in ["yugi", "joey"] or type != 6 or _feedback > 0: return -2
 	var item := _pick(point - position)
 	if item < 0: return -2
 	return -1 if item == 1 and data.get("defense_face_down", false) else int(data.get("card", 0))
@@ -368,7 +368,7 @@ func _activate_item(index: int) -> void:
 
 
 func _process(delta: float) -> void:
-	if _t == 0 and type in [8, 9]:
+	if type in [8, 9] and (_t == 0 or (game == "yugi" and _t == 0x20)):
 		_selection_press_bits |= duel.pressed_bits()
 	_clock += NativeClock.ticks(delta)
 	while _clock >= 1.0:
@@ -482,7 +482,7 @@ func _input(event: InputEvent) -> void:
 		return
 	if _feedback > 0 or _t != 0 or (_icons != null and _icons.complete): return
 	# Kaiba espera seis ticks de deslizamiento para el botón. El marco admite arrastre.
-	if game == "kaiba" and _native_tick - _opened_tick < 6 and event is InputEventMouseButton \
+	if game == "kaiba" and type not in [0, 1] and _native_tick - _opened_tick < 6 and event is InputEventMouseButton \
 			and _pick(event.position - position) >= 0: return
 	if event is InputEventKey and event.pressed and not event.echo and type not in [8, 9]:
 		# La ventana consume el evento antes de que llegue al autoload: anotar su actividad.
@@ -490,7 +490,7 @@ func _input(event: InputEvent) -> void:
 		_keys |= preload("res://core/duel_input.gd").slots(event, game)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion:
-		if not PointerGlide.drove(event.position):
+		if (not _glide.is_empty() and event.position.round() != Vector2(_glide["at"]).round()) or not PointerGlide.drove(event.position):
 			PointerGlide.cancel()
 			_glide = {}
 		if _dragging:
