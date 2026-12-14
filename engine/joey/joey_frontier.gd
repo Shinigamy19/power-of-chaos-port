@@ -40,6 +40,7 @@ func _deferred(address: int, args: Array, value: int) -> int:
 
 
 ## Bytes en hexadecimal de un bufer pasado a una diferida (DEFERRED_POINTERS); lo da JoeyBase.
+## Las diferidas de esta frontera leen siempre 20 bytes: el bloque al que apunta su argumento.
 func _deferred_bytes(_address: int, _size: int) -> String:
 	return ""
 
@@ -2460,6 +2461,8 @@ func f5bd2d0() -> int:
 	return _deferred(0x5bd2d0, [], 0)
 
 
+## En los eventos, "*" sustituye a un argumento puntero, cuyo valor el oraculo normaliza;
+## las rutinas portadas guardan los operandos reales en la metadata del evento.
 func f5bde30(a0: int, a1: int) -> int:
 	return _frontier(0x5bde30, ["*", a1], 0)
 
