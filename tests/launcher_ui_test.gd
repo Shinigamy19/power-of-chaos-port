@@ -270,6 +270,17 @@ func _run() -> void:
 	var sync_border: StyleBoxFlat = setup._sync_panel.theme.get_stylebox("embedded_border", "Window")
 	_check("el panel de Sincronizar toma el tema del juego elegido",
 			sync_border.border_color == setup.THEMES[1]["edge"].darkened(0.15), str(sync_border.border_color))
+	setup._sync_panel._action("how")
+	await process_frame
+	var theme_script = load("res://scenes/launcher/dialog_theme.gd")
+	_check("la guía de Sincronizar usa nuestro tema",
+			setup._sync_panel._guide.theme == theme_script.theme())
+	setup._sync_panel._guide.hide()
+	setup._sync_panel._action("restore")
+	await process_frame
+	_check("el confirmar de restaurar usa nuestro tema",
+			setup._sync_panel._confirm.theme == theme_script.theme())
+	setup._sync_panel._confirm.hide()
 	setup._sync_panel.hide()
 	setup._resource_import.open([] as Array[String])
 	await process_frame

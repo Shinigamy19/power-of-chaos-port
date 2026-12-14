@@ -98,9 +98,11 @@ func _ready() -> void:
 	get_parent().add_child(_saver)
 	_confirm.confirmed.connect(_restore)
 	get_parent().add_child(_confirm)
+	DialogTheme.apply(_confirm, true)
 	_guide.dialog_autowrap = true
 	_guide.min_size = Vector2i(560, 0)
 	get_parent().add_child(_guide)
+	DialogTheme.apply(_guide)
 
 
 func _text(key: String) -> String:
