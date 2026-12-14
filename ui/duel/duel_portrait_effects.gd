@@ -103,7 +103,7 @@ static func normalize(event: Dictionary, duel: Duel) -> Dictionary:
 				if type == 0x15:
 					# Yugi_18..20; con el bit 0 de DAT_00a133f2, Yugi_18 o Yugi_20.
 					var r := visual_rand(duel)
-					return _voice(d, 0x2f + (r % 3 if (duel.m.u16(0xa133f2) & 1) == 0 else (r & 1) * 2))
+					return _voice(d, 0x2f + (r % 3 if duel.turn_player() == 0 else (r & 1) * 2))
 				if type == 0x16: return _voice(d, 0x4a if duel.f53b880(index) == 2 else 0x33)  # Yugi_45 / Yugi_22
 				return {}
 			if type != 22: return {}
@@ -141,7 +141,7 @@ static func normalize(event: Dictionary, duel: Duel) -> Dictionary:
 		"reaction_lp":
 			var delta: int = int(d.get("delta", 0))
 			if p != 1 or delta >= 0: return {}
-			var life := duel.m.u16(DuelMem.pl(1))
+			var life := duel.lp(1)
 			if -delta <= 2000 and life > 4000:
 				layout = "reaction_d1" if -delta <= 1500 else "reaction_d3"
 				voice = "yugi_%02d" % (33 + (2 if (visual_rand(duel) & 1) == 0 else 0)) if -delta <= 1500 else "yugi_34"
@@ -237,7 +237,7 @@ static func _joey(d: Dictionary, duel: Duel) -> Dictionary:
 			if card == 0x420: return _jo_reaction(d, 5, 0x37)
 			var type := duel.cards.type_of(index)
 			if type == 21:
-				var flags := duel.m.u8(0xa133f2)
+				var flags := duel.result_flags() & 0xff
 				var count := 6 if (flags & 1) != p and (flags & 14) == 6 else 3
 				var choice := visual_rand(duel) % count
 				return _jo_reaction(d, [2,0,2,1,5,10][choice], [0x33,0x36,0x38,0x34,0x37,0x39][choice])
@@ -249,7 +249,7 @@ static func _joey(d: Dictionary, duel: Duel) -> Dictionary:
 			return _jo_reaction(d, 4, 0x58) if duel.f445810(index) >= 2000 and duel.f4457d0(index) > 4 else {}
 		"reaction_flip": # Jo403700: contador de turnos, no reloj visual ni comandos.
 			if p != 1: return {}
-			var turn := duel.m.u16(0xa133f0)
+			var turn := duel.state_counter()
 			var old := int(_joey_flip_turns.get(duel.get_instance_id(), -8))
 			if turn >= old and turn < old + 8: return {}
 			_joey_flip_turns[duel.get_instance_id()] = turn
@@ -264,7 +264,7 @@ static func _joey(d: Dictionary, duel: Duel) -> Dictionary:
 			if type == 22: return _jo_reaction(d, 4, 0x57)
 		"reaction_lp": # Jo403900, tabla5da3c0=[10,10,6,6,12,12].
 			var delta := int(d.get("delta", 0))
-			var life := int(d.get("native_life_before", duel.m.u16(DuelMem.pl(p))))
+			var life := int(d.get("native_life_before", duel.lp(p)))
 			if p != 1 or delta >= 0 or life == 0: return {}
 			var choice := 0
 			if life + delta < 1: choice = 5
@@ -342,7 +342,7 @@ static func _kaiba(d: Dictionary, duel: Duel) -> Dictionary:
 				if type == 22: return _portrait(d, "reaction09", "ka%02d" % (voice_id - 0x20))
 				return _ka_voice(d, voice_id)
 			if type == 21:
-				var variant := (visual_rand(duel) & 1) * 2 if duel.m.u8(0xa133f2) & 1 else visual_rand(duel) % 3
+				var variant := (visual_rand(duel) & 1) * 2 if duel.turn_player() != 0 else visual_rand(duel) % 3
 				return _portrait(d, "reaction05", "ka%02d" % (18 + variant))
 			if type == 22:
 				# 401c80: Ka45 si 56e150 (Yu53b880, subtipo) vale 2; antes se miraba el modo de juego
@@ -351,7 +351,7 @@ static func _kaiba(d: Dictionary, duel: Duel) -> Dictionary:
 				return _portrait(d, "reaction09", voice)
 		"reaction_lp": # 4028e0, selección determinista exacta sin RNG.
 			var delta: int = int(d.get("delta", 0))
-			var life := duel.m.u16(DuelMem.pl(1))
+			var life := duel.lp(1)
 			if p != 1 or delta >= 0 or life == 0: return {}
 			var damage := -delta
 			var selection: int

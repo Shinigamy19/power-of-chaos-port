@@ -23,7 +23,7 @@ static func normalize(event: Dictionary, duel: Duel) -> Dictionary:
 		d["zone"] = z
 		# Si el evento trae las banderas (colocar desde la mano: el comando 0xc4/0xc5 las da en
 		# su argumento b y aun no ha puesto la carta en la zona) se usan esas.
-		var flags: int = int(d["flags"]) if d.has("flags") else duel.m.u8(DuelMem.zone(p, z) + 6)
+		var flags: int = int(d["flags"]) if d.has("flags") else (duel.zone_flags(p, z) & 0xff)
 		d["flags"] = flags
 		d["angle"] = ((flags & 1) + p * 2) * 128
 		d["center"] = Geometry.zone(p, z, str(d.get("game", "")))
@@ -43,7 +43,7 @@ static func normalize(event: Dictionary, duel: Duel) -> Dictionary:
 		var z: int = clampi(int(d.get("zone", 0)), 0, 10 if d.get("game", "") == "joey" or d.get("kind", "") == "joey_relocate_appear" else 4)
 		d["zone"] = z
 		# 44fcc0 carries the destination orientation before the rules place the card.
-		var flags := int(d.get("flags", duel.m.u8(DuelMem.zone(p, z) + 6)))
+		var flags := int(d.get("flags", (duel.zone_flags(p, z) & 0xff)))
 		if d.get("kind", "") in ["special_summon", "joey_relocate_appear"]:
 			flags = ((int(d.get("a", 0)) >> 9) & 1) | (((int(d.get("a", 0)) >> 8) & 1) << 1)
 		d["flags"] = flags
@@ -78,7 +78,7 @@ static func normalize(event: Dictionary, duel: Duel) -> Dictionary:
 		var objects: Array = []
 		var hide: Array = []
 		var hand := mode == "joey_hand_shuffle"
-		var count := duel.m.u8(DuelMem.pl(p) + DuelMem.P_HAND_N)
+		var count := duel.hand_count(p)
 		for i in d["objects"]:
 			var at := duel.f5419b0(p, 11 if hand else 0, int(i))
 			var center: Vector2 = d.get("centers", {}).get(i, Geometry.hand(p, i, count) if hand else Geometry.zone(p, i))
@@ -90,11 +90,11 @@ static func normalize(event: Dictionary, duel: Duel) -> Dictionary:
 		d["shuffle_objects"] = objects
 		d["hide"] = hide
 	elif mode == "hand_shuffle":
-		var count := duel.m.u8(DuelMem.pl(p) + DuelMem.P_HAND_N)
+		var count := duel.hand_count(p)
 		var cards: Array[int] = []
 		var initial: Array[Vector2] = []
 		for index in count:
-			cards.append(duel.cards.id_of(duel.m.u16(DuelMem.pl(p) + DuelMem.P_HAND + index * 4) & 0xfff))
+			cards.append(duel.cards.id_of(duel.card_at(p, DuelMem.LOC_HAND, index)))
 			initial.append(Geometry.hand(p, index, count))
 		var positions: Array = []
 		for tick in 33:
@@ -119,24 +119,24 @@ static func normalize(event: Dictionary, duel: Duel) -> Dictionary:
 		if d.get("native_activation", false):
 			# 450260 recibe el objeto visual; la zona lógica puede estar ya retirada.
 			exists = true
-			d["center"] = Geometry.location(p, loc, slot, duel.m.u8(DuelMem.pl(p) + 2), str(d.get("game", "")))
+			d["center"] = Geometry.location(p, loc, slot, duel.hand_count(p), str(d.get("game", "")))
 			if loc == 11:
 				d["hand_slot"] = slot
 				d["effect_size"] = Geometry.HAND_SIZE
 		elif loc < 11:
 			var z := loc + slot if loc in [0, 5] else loc
 			if z < 11:
-				exists = (duel.m.u16(DuelMem.zone(p, z)) & 0xfff) == index
+				exists = duel.zone_index(p, z) == index
 				if exists:
-					d["flags"] = duel.m.u8(DuelMem.zone(p, z) + 6)
+					d["flags"] = (duel.zone_flags(p, z) & 0xff)
 					d["center"] = Geometry.zone(p, z, str(d.get("game", "")))
 		elif loc == 14:
 			exists = duel.f544a00(p, card) != 0
 			if exists: d["center"] = Geometry.GRAVE[p]
 		elif loc == 11:
-			var count := duel.m.u8(DuelMem.pl(p) + 2)
+			var count := duel.hand_count(p)
 			for hand_index in count:
-				if (duel.m.u16(DuelMem.pl(p) + DuelMem.P_HAND + hand_index * 4) & 0xfff) == index:
+				if (duel.card_at(p, DuelMem.LOC_HAND, hand_index)) == index:
 					exists = true
 					d["center"] = Geometry.hand(p, hand_index, count)
 					d["hand_slot"] = hand_index
@@ -156,8 +156,8 @@ static func normalize(event: Dictionary, duel: Duel) -> Dictionary:
 		var z: int = d.get("zone", 0)
 		var off_field: bool = d.get("native_pile_destroy", false)
 		var hand: bool = off_field and int(d.get("loc", 0)) == 11
-		var flags: int = int(d.flags) if off_field else duel.m.u8(DuelMem.zone(p, z) + 6)
-		if not d.has("card"): d["card"] = duel.cards.id_of(duel.m.u16(DuelMem.zone(p, z)) & 0xfff)
+		var flags: int = int(d.flags) if off_field else (duel.zone_flags(p, z) & 0xff)
+		if not d.has("card"): d["card"] = duel.cards.id_of(duel.zone_index(p, z))
 		d["flags"] = flags
 		d["hide"] = [d["center"]]
 		var texture: Texture2D = CardDB.card_texture(d["card"], not hand) if flags & 2 else Assets.texture("common/card/card_ura.png" if hand else "common/mini/card_ura.png")
@@ -204,12 +204,11 @@ static func normalize(event: Dictionary, duel: Duel) -> Dictionary:
 			var hit := (result & 2) != 0 or (result & 0x1c) == 4 if d.get("native_impact", false) else (result & 6) != 0
 			if z < 0 or not hit: continue
 			var card_side: int = defender if side == opposing_side else side
-			var at := DuelMem.zone(card_side, z)
-			var flags := duel.m.u8(at + 6)
-			shakes.append({"card": duel.cards.id_of(duel.m.u16(at) & 0xfff), "pos": Geometry.zone(card_side, z), "angle": ((flags & 1) + card_side * 2) * 128, "face": bool(flags & 2)})
+			var flags := duel.zone_flags(card_side, z) & 0xff
+			shakes.append({"card": duel.cards.id_of(duel.zone_index(card_side, z)), "pos": Geometry.zone(card_side, z), "angle": ((flags & 1) + card_side * 2) * 128, "face": bool(flags & 2)})
 		d["shake_cards"] = shakes
 		d["reflection_size"] = Geometry.FIELD_SIZE
-		if d["target_zone"] >= 0 and (duel.m.u8(DuelMem.zone(defender, d["target_zone"]) + 6) & 1): d["reflection_size"] = Vector2(Geometry.FIELD_SIZE.y, Geometry.FIELD_SIZE.x)
+		if d["target_zone"] >= 0 and (duel.zone_flags(defender, d["target_zone"]) & 1): d["reflection_size"] = Vector2(Geometry.FIELD_SIZE.y, Geometry.FIELD_SIZE.x)
 	var duration := timings(d)
 	if duration > 0: d["frames"] = duration
 	return d

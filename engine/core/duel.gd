@@ -444,6 +444,16 @@ func moving_card_flags() -> int:
 	return m.u8(DuelMem.MOVING_CARD + 6)
 
 
+## Bits de entrada pulsados en este fotograma (0xa114a8).
+func pressed_bits() -> int:
+	return m.u32(0xa114a8)
+
+
+## Valor de terreno del campo (0xa133ec), 4 bits bajos.
+func field_terrain() -> int:
+	return m.u16(0xa133ec) & 15
+
+
 ## Un paquete de red por llamado (53eda0); 1 si no habia nada.
 func pump_network() -> int:
 	return f53eda0()

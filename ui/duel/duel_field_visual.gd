@@ -3,7 +3,6 @@ extends Node2D
 const Math = preload("res://ui/duel/duel_visual_math.gd")
 const JoeyTransition = preload("res://ui/duel/duel_joey_field_transition.gd")
 const KaibaTransition = preload("res://ui/duel/duel_kaiba_field_transition.gd")
-const TERRAIN_ADDR := 0xa133ec
 const NAMES := ["normal", "mori", "kouya", "yama", "sougen", "umi", "yami", "sanctu", "gaia", "water", "burn", "desert", "shine", "dark", "fusion"]
 # field.txt: 2 entradas auxiliares y pares animación/fondo por terreno.
 # 435cc0 resuelve el fondo con índice 2 + terreno * 2; no usa otra edición.
@@ -56,7 +55,7 @@ func _init() -> void:
 	add_child(_field)
 
 static func terrain(duel: Duel) -> int:
-	return duel.m.u16(TERRAIN_ADDR) & 15
+	return duel.field_terrain()
 
 static func resource_name(id: int) -> String:
 	return "fie_%s" % NAMES[id] if id >= 0 and id < NAMES.size() else "fie_normal"

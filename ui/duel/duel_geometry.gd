@@ -43,4 +43,4 @@ static func location(p: int, loc: int, i: int = 0, count: int = 1, game := "") -
 
 static func packed(value: int, duel: Duel, game := "") -> Vector2:
 	var p := value & 1
-	return location(p, (value >> 1) & 15, (value >> 5) & 511, duel.m.u8(DuelMem.pl(p) + 2), game)
+	return location(p, (value >> 1) & 15, (value >> 5) & 511, duel.hand_count(p), game)

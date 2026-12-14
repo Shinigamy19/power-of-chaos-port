@@ -23,16 +23,15 @@ static func blocked(duel: Duel, p: int, z: int) -> bool:
 	if duel is JoeyPresentationAdapter:
 		return duel.engine.f569e10(p ^ duel.local_native_player, z) == 0
 	if (duel.m.u8(DuelMem.pl(p) + 0x12) & (1 << z)) != 0: return true
-	var at := DuelMem.zone(p, z)
-	for index in duel.m.u16(at + 0x88):
-		if duel.m.u8(at + 0x48 + index * 2) != 2: continue
-		var link := duel.m.u16(at + 8 + index * 2)
+	for index in duel.zone_link_count(p, z):
+		if duel.zone_link_kind(p, z, index) != 2: continue
+		var link := duel.zone_link_target(p, z, index)
 		var source := DuelMem.zone(link & 1, (link >> 8) & 255)
 		var card := duel.m.u16(source) & 4095
 		if card == 0 or duel.cards.id_of(card) != 0x528: continue
 		# 569e10: Colapso del terreno boca arriba, sin bits de anulacion1/5.
 		var flags := duel.m.u8(source + 0x90)
-		if (duel.m.u8(source + 6) & 2) != 0 and (flags & 0x22) == 0: return true
+		if (duel.zone_flags(link & 1, (link >> 8) & 255) & 2) != 0 and (flags & 0x22) == 0: return true
 	return false
 
 static func mask_for(duel: Duel) -> int:

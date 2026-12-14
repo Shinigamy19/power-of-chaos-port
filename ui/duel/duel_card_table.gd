@@ -65,18 +65,17 @@ func tick_piles() -> void:
 # --- lectura de la memoria del motor ---------------------------------------------------------
 
 static func memory_zone(duel: Duel, p: int, z: int) -> Dictionary:
-	var at := DuelMem.zone(p, z)
-	var index := duel.m.u16(at) & 0xfff
+	var index := duel.zone_index(p, z)
 	if index == 0: return {}
-	var flags := duel.m.u8(at + 6)
+	var flags := duel.zone_flags(p, z) & 0xff
 	return {"card": duel.cards.id_of(index), "face": (flags & 2) != 0, "defense": z < 5 and (flags & 1) != 0,
-			"owner": (duel.m.u16(at) >> 12) & 1}
+			"owner": duel.zone_owner(p, z)}
 
 
 static func memory_hand(duel: Duel, p: int) -> Array:
 	var out := []
-	for i in duel.m.u8(DuelMem.pl(p) + DuelMem.P_HAND_N):
-		var index := duel.m.u16(DuelMem.pl(p) + DuelMem.P_HAND + i * 4) & 0xfff
+	for i in duel.hand_count(p):
+		var index := duel.card_at(p, DuelMem.LOC_HAND, i)
 		# 0xc4/0xc5 vacian el hueco antes del vuelo: ya no es un objeto de la mano.
 		if index == 0: continue
 		out.append({"card": duel.cards.id_of(index), "face": true, "defense": false, "owner": p})

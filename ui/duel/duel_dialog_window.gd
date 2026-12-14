@@ -369,7 +369,7 @@ func _activate_item(index: int) -> void:
 
 func _process(delta: float) -> void:
 	if _t == 0 and type in [8, 9]:
-		_selection_press_bits |= duel.m.u32(0xa114a8)
+		_selection_press_bits |= duel.pressed_bits()
 	_clock += NativeClock.ticks(delta)
 	while _clock >= 1.0:
 		_clock -= 1.0
