@@ -410,10 +410,19 @@ func _run() -> void:
 	pack_screen.queue_free()
 	await process_frame
 
+	# --- ajustes: el aspecto predeterminado es "Estirado" ---
+	var settings_script = load("res://autoload/launcher_settings.gd")
+	var settings = settings_script.new()
+	_check("el aspecto predeterminado es estirado", settings.aspect == "stretch", settings.aspect)
+	settings.free()
+
 	# --- los márgenes del duelo ya no usan el arte del reference ---
 	var margins = load("res://scenes/duel/duel_margins.gd")
 	_check("los márgenes del duelo no usan arte del reference",
 			not margins.get_script_constant_map().has("BACKGROUNDS"))
+	for title in ["yugi", "kaiba", "joey"]:
+		_check("el margen de %s rellena con el campo del juego original" % title,
+				margins.game_background(title) == "%s/duel/field/fie_normal.png" % title)
 
 	print("OK (launcher ui tests)" if _fails == 0 else "FAILED (%d)" % _fails)
 	quit(0 if _fails == 0 else 1)

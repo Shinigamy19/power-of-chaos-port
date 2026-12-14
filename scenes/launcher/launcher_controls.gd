@@ -561,7 +561,7 @@ func _draw_panel() -> void:
 	var spanish := Assets.lang == "s"
 	var names := [Assets.port_label(2)]
 	names.append_array(["Aspecto", "FPS", "Simulación"] if spanish else ["Aspect", "FPS", "Simulation"])
-	var aspects := ["Estirado", "Original sin fondo", "Overlay"] if spanish else ["Stretched", "Original, no background", "Overlay"]
+	var aspects := ["Estirado", "Original sin fondo", "Con overlay"] if spanish else ["Stretched", "Original, no background", "With overlay"]
 	var values := [str(aspects[LauncherSettings.ASPECTS.find(LauncherSettings.aspect)]),
 		("Display (%d Hz)" % LauncherSettings.display_fps()) if LauncherSettings.frame_rate == 0 else str(LauncherSettings.frame_rate),
 		"Normal" if LauncherSettings.simulation_speed == 1.0 else "2×"]

@@ -2,7 +2,7 @@ extends Node
 ## Preferencias del port, independientes de los recursos y de la partida.
 const ASPECTS := ["stretch", "original", "overlay"]
 const FRAME_RATES := [30, 60, 0] # 0: frecuencia del monitor actual.
-var aspect := "overlay"
+var aspect := "stretch"
 var frame_rate := 0
 var simulation_speed := 1.0
 var fast_play := false
@@ -18,8 +18,8 @@ func _ready() -> void:
 func reload_preferences() -> void:
 	var config := ConfigFile.new()
 	config.load(Paths.settings_path())
-	aspect = str(config.get_value("launcher", "aspect", "overlay"))
-	if aspect not in ASPECTS: aspect = "overlay"
+	aspect = str(config.get_value("launcher", "aspect", "stretch"))
+	if aspect not in ASPECTS: aspect = "stretch"
 	frame_rate = int(config.get_value("launcher", "fps", 0))
 	if frame_rate not in FRAME_RATES: frame_rate = 0
 	simulation_speed = float(config.get_value("launcher", "simulation_speed", 1.0))

@@ -13,6 +13,11 @@ var _window: Window
 func _init(duel: Node) -> void:
 	_duel = duel
 
+## Arte del juego original para rellenar los margenes cuando no hay fondo propio.
+## Es el campo de duelo nativo de cada juego (el mismo que dibuja el tablero).
+static func game_background(game: String) -> String:
+	return "%s/duel/field/fie_normal.png" % game
+
 func _ready() -> void:
 	_window = get_tree().root
 	_window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
@@ -21,9 +26,17 @@ func _ready() -> void:
 		var image := Image.load_from_file(custom)
 		if image != null and not image.is_empty():
 			_background.texture = ImageTexture.create_from_image(image)
-			_background.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	if _background.texture == null and is_instance_valid(_duel):
+		# Sin fondo propio: el margen se rellena con arte del juego original, por juego.
+		var game := str(_duel.get("game"))
+		var native := game_background(game)
+		if game != "" and Assets.exists(native):
+			_background.texture = Assets.texture(native)
+			# Atenuado: acompana al tablero en vez de competir con el.
+			_background.modulate = Color(0.45, 0.45, 0.45)
+	_background.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	if _background.texture == null:
-		_background.visible = false  # sin arte del reference: el margen queda oscuro
+		_background.visible = false  # sin fondo ni arte: el margen queda oscuro
 	_background.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_background.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
