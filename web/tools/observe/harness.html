@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Sin esto, las rutas relativas de assets del juego (assets/<game>/...) se
+     resuelven contra /tools/observe/ y dan 404. El port debe verse con arte. -->
+<base href="/">
+<title>PoC observation harness — original vs web</title>
+<style>
+  :root { --bg:#12141a; --fg:#e8e8e8; --accent:#ffd700; --line:#3a4150; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.4 ui-monospace, Consolas, monospace; }
+  header { padding:10px 14px; border-bottom:1px solid var(--line); display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:14px; margin:0; color:var(--accent); }
+  button { background:#232a38; color:var(--fg); border:1px solid var(--line); padding:5px 9px; cursor:pointer; font:inherit; }
+  button:hover { border-color:var(--accent); }
+  select, input { font:inherit; background:#232a38; color:var(--fg); border:1px solid var(--line); padding:4px; }
+  main { display:grid; grid-template-columns:1fr 1fr; gap:8px; padding:8px; }
+  figure { margin:0; }
+  figcaption { padding:3px 0; color:#9aa7bd; font-size:11px; }
+  canvas { width:100%; height:auto; background:#000; image-rendering:pixelated; border:1px solid var(--line); }
+  #comparison { grid-column:1 / -1; }
+  #state { grid-column:1 / -1; max-height:180px; overflow:auto; white-space:pre; background:#0a0c10; border:1px solid var(--line); padding:8px; font-size:11px; }
+  .hint { color:#76839a; font-size:11px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>PoC HARNESS</h1>
+  <select id="game"><option value="0">Yugi</option><option value="1">Kaiba</option><option value="2">Joey</option></select>
+  <button id="boot">boot</button>
+  <select id="frame"></select>
+  <button id="loadFrame">load original</button>
+  <span class="hint">steps:</span>
+  <button data-cmd="phase">phase</button>
+  <button data-cmd="endTurn">endTurn</button>
+  <button data-cmd="battle">battle</button>
+  <button data-cmd="main2">main2</button>
+  <button data-cmd="ai">ai×1</button>
+  <button data-cmd="aiN" data-arg="4">ai×4</button>
+  <button data-cmd="render">render</button>
+  <span class="hint">RPS:</span>
+  <button data-cmd="rpsview" data-arg="choose">pick</button>
+  <button data-cmd="rpsview" data-arg="pickHold">hold</button>
+  <button data-cmd="rpsview" data-arg="reveal">reveal</button>
+  <button data-cmd="rpsview" data-arg="turn">turn</button>
+  <span class="hint">compare:</span>
+  <button data-cmp="side">side</button>
+  <button data-cmp="blend">blend 50%</button>
+</header>
+<main>
+  <figure><figcaption>WEB PORT (1280×720)</figcaption><canvas id="port" width="1280" height="720"></canvas></figure>
+  <figure><figcaption>ORIGINAL (1280×720 from 800×600)</figcaption><canvas id="original" width="1280" height="720"></canvas></figure>
+  <figure><figcaption>COMPARISON — left port / right original (or blend)</figcaption><canvas id="comparison" width="2560" height="720"></canvas></figure>
+  <pre id="state">{}</pre>
+</main>
+<script type="module" src="/dist-harness/tools/observe/harness-entry.js"></script>
+<script type="module">
+  const $ = (s) => document.querySelector(s);
+  const H = () => window.__H;
+  $('#boot').onclick = async () => { await H().boot(Number($('#game').value)); H().compare('side'); };
+  $('#loadFrame').onclick = async () => { await H().original($('#frame').value); H().compare('side'); };
+  document.querySelectorAll('[data-cmd]').forEach(b => b.onclick = () => {
+    const cmd = b.dataset.cmd, arg = b.dataset.arg;
+    H().step(cmd, arg === undefined ? [] : (cmd === 'aiN' ? [Number(arg)] : [arg]));
+  });
+  document.querySelectorAll('[data-cmp]').forEach(b => b.onclick = () => H().compare(b.dataset.cmp));
+  // populate frame selector once the manifest is ready
+  const wait = setInterval(async () => {
+    if (!H()) return;
+    const m = await H().originals();
+    if (!m?.length) return;
+    const sel = $('#frame');
+    sel.innerHTML = m.map(f => `<option value="${f.id}">${f.id} — ${f.note}</option>`).join('');
+    await H().original(m[0].id);
+    await H().boot(0);
+    H().compare('side');
+    clearInterval(wait);
+  }, 200);
+</script>
+</body>
+</html>

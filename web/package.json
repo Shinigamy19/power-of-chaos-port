@@ -1,0 +1,16 @@
+{
+  "name": "power-of-chaos-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "build": "tsc --noEmit",
+    "observe:frames": "node tools/observe/extract-original.mjs",
+    "observe:build": "tsc -p tsconfig.harness.json"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vitest": "^2.0.0"
+  }
+}
