@@ -226,7 +226,7 @@ func _save_checkpoint(force := false) -> void:
 	var lp := _shown_lp()
 	if 0 in lp:
 		return
-	var signature := [_duel.executed, _duel.m.u16(0xa133f0), _duel.m.u16(0xa133f2), _ph_phase, lp]
+	var signature := [_duel.executed, _duel.state_counter(), _duel.result_flags(), _ph_phase, lp]
 	if force or signature != _checkpoint_signature:
 		var err := Checkpoint.save(self)
 		if err == OK:
@@ -281,7 +281,7 @@ func _process(_delta: float) -> void:
 	_save_checkpoint()
 	if _finished:
 		# 53eda0 sin sesion (bit 4 de a133f2): el rival se fue; vuelta al titulo (escena 4).
-		if _lan and (_duel.m.u8(0xa133f2) & 0x10) != 0 and _duel.winner() == 0:
+		if _lan and _duel.session_lost() and _duel.winner() == 0:
 			set_process(false)
 			Game.lan_lost(game)
 			return
@@ -366,7 +366,7 @@ func _pump_network(steps: int) -> void:
 	if not _lan or game not in ["yugi", "kaiba"]:
 		return
 	for _i in range(steps):
-		_duel.f53eda0()
+		_duel.pump_network()
 
 
 ## 540af0/4600f0: un paso del objeto global por tick; el motor consulta el destino.
@@ -413,7 +413,7 @@ func _start_result() -> void:
 		_visual._render()
 	_result = DuelResult.new()
 	var surrendered: bool = _duel is JoeyPresentationAdapter and (_duel.engine.m.u16(JoeyMem.MODE) & 0x40) != 0
-	_result.setup(game, winner, _duel.m.u32(0xa114b4), surrendered)
+	_result.setup(game, winner, _duel.duel_flags(), surrendered)
 	# Estado 7 de 0x435410: match sin decidir -> escena 10 y siguiente duelo; si no, la salida
 	# de Yugi con el resultado global. La musica la gestiona Game: en Yugi sigue sonando.
 	_result.finished.connect(func() -> void:
@@ -430,14 +430,14 @@ func _help_pos(h: Dictionary) -> Vector2:
 	var loc: int = h["loc"]
 	var i: int = h["i"]
 	if loc == 11:
-		var n := _duel.m.u8(DuelMem.pl(p) + 2)
+		var n := _duel.hand_count(p)
 		return _hand_positions.get(p * 256 + i, DuelGeometry.hand(p, i, n))
 	return DuelGeometry.location(p, loc, i)
 
 
 ## El turno del humano espera su entrada: fase principal o de batalla sin comandos en curso.
 func _waiting_for_player() -> bool:
-	return (_duel.m.u16(0xa133f2) & 1) == 0 and not _duel.is_running() 			and _duel.m.u16(DuelMem.QUEUE_COUNT) == 0 and _duel.m.u8(0xa16180) >= 2 			and _duel.m.u8(0xa16180) < 8
+	return _duel.turn_player() == 0 and not _duel.is_running() 			and _duel.queue_count() == 0 and _duel.turn_state() >= 2 			and _duel.turn_state() < 8
 
 func _attackers_available() -> int:
 	var available := 0
@@ -462,7 +462,7 @@ func _hover_input() -> Dictionary:
 	var i: int = target["i"]
 	var card := 0
 	if loc != 13:
-		card = _duel.m.u16(_duel.f5419b0(p, loc, i)) & 0xfff
+		card = _duel.card_at(p, loc, i)
 	return {"p": p, "loc": loc, "i": i, "card": card}
 
 
@@ -592,7 +592,7 @@ func _collect_events() -> void:
 		_detail_event(data)
 		if data.get("kind", "") == "cursor" and _duel.ui_key_cursor:
 			# FUN_0053f7e0 -> FUN_00540bd0/00540af0: el teclado desliza el puntero.
-			var at := DuelGeometry.location(int(data["p"]) & 1, int(data["loc"]), int(data["i"]), _duel.m.u8(DuelMem.pl(int(data["p"]) & 1) + 2))
+			var at := DuelGeometry.location(int(data["p"]) & 1, int(data["loc"]), int(data["i"]), _duel.hand_count(int(data["p"]) & 1))
 			if game == "joey" and int(data["loc"]) == DuelMem.LOC_BANISH:
 				at = DuelGeometry.JOEY_EXCLUDED[int(data["p"]) & 1]
 			if int(data["loc"]) == 11: at += DuelGeometry.hand_cursor_offset(int(data["p"]) & 1)
@@ -611,10 +611,10 @@ func _redraw() -> void:
 		return
 	super._redraw()
 	for p in 2:
-		if _duel.m.u8(0xa11947 + p * DuelMem.PLAYER_SIZE) > 0:
+		if _duel.deck_count(p) > 0:
 			_register_card(DuelGeometry.DECK[p], CARD_SIZE, p, 13, 0, 0, false)
 	_draw_phase_panel()
-	var turn := _duel.m.u16(0xa133f2)
+	var turn := _duel.result_flags()
 	var phase := (turn >> 1) & 7
 	_info.text = "Turno: %s · %s" % ["CPU" if turn & 1 else "tuyo", PHASES[phase] if phase < 6 else "-"]
 	_refresh_cursor()
@@ -626,9 +626,9 @@ func _redraw() -> void:
 func _phase_glow() -> int:
 	if _duel == null or _finished or not _duel.dialog_open.is_empty() or not _hover_card.is_empty():
 		return -1
-	if (_duel.m.u16(0xa133f2) & 1) != 0 or not _waiting_for_player() or (_visual != null and _visual.busy()):
+	if _duel.turn_player() != 0 or not _waiting_for_player() or (_visual != null and _visual.busy()):
 		return -1
-	if (_duel.m.u8(0xa13408) & 2) != 0:
+	if (_duel.pointer_flags() & 2) != 0:
 		return -1
 	var hover := _phase_hover()
 	if _ph_phase == 2 and hover == 3 and _duel.f571d30(0) != 0:

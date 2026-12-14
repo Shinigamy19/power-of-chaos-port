@@ -312,3 +312,77 @@ func frame() -> bool:
 func winner() -> int:
 	f53d730(1)
 	return (m.u16(0xa133f2) & 0x60) >> 5
+
+
+# --- Accesos que usa la escena ---------------------------------------------------------------
+# La escena describe el estado con estos nombres en vez de leer direcciones del motor.
+# Devuelven exactamente lo que la escena leia antes (restructura sin cambio de comportamiento).
+# Nota: el adaptador de Joey no asigna la memoria del motor nativo a `m` (ver
+# odd/tasks/restructure.md, S3); unificarlo es una tarea aparte.
+
+## Contador de estado del fotograma (0xa133f0), parte de la firma del checkpoint.
+func state_counter() -> int:
+	return m.u16(0xa133f0)
+
+
+## Banderas de 0xa133f2 completas (las usa el panel de puntos de vida).
+func result_flags() -> int:
+	return m.u16(0xa133f2)
+
+
+## Bit 0 de a133f2: lado al que le toca el turno.
+func turn_player() -> int:
+	return m.u16(0xa133f2) & 1
+
+
+## Bits 1-3 de a133f2: fase mostrada (0-7).
+func phase() -> int:
+	return (m.u16(0xa133f2) >> 1) & 7
+
+
+## Bits 5-6 de a133f2: resultado (0 sin decidir, 1 gana el jugador 0, 2 el 1, 3 empate).
+func outcome() -> int:
+	return (m.u16(0xa133f2) & 0x60) >> 5
+
+
+## Bit 4 de a133f2: la sesion de red se perdio.
+func session_lost() -> bool:
+	return (m.u8(0xa133f2) & 0x10) != 0
+
+
+## Estado del turno (byte bajo de 0xa16180).
+func turn_state() -> int:
+	return m.u8(0xa16180)
+
+
+## Comandos pendientes en la cola local.
+func queue_count() -> int:
+	return m.u16(DuelMem.QUEUE_COUNT)
+
+
+func hand_count(p: int) -> int:
+	return m.u8(DuelMem.pl(p) + DuelMem.P_HAND_N)
+
+
+func deck_count(p: int) -> int:
+	return m.u8(DuelMem.pl(p) + DuelMem.P_DECK_N)
+
+
+## Banderas del modo y el resultado (0xa114b4); la escena las pasa a la pantalla de resultado.
+func duel_flags() -> int:
+	return m.u32(0xa114b4)
+
+
+## Banderas del objeto de entrada bajo el cursor (0xa13408).
+func pointer_flags() -> int:
+	return m.u8(0xa13408)
+
+
+## Indice de la carta en una ubicacion (0 si la ubicacion esta vacia).
+func card_at(p: int, loc: int, i: int) -> int:
+	return m.u16(f5419b0(p, loc, i)) & 0xfff
+
+
+## Un paquete de red por llamado (53eda0); 1 si no habia nada.
+func pump_network() -> int:
+	return f53eda0()
