@@ -2,6 +2,18 @@ class_name DuelDecl
 extends DuelBase
 ## GENERADO por re/scripts/gen_decl.py; no editar a mano.
 ## Declaraciones de todas las funciones portadas o pendientes del motor (ver PORTING.md).
+##
+## Cada funcion se llama f<direccion>, con la direccion hexadecimal de la original en
+## Yugi_Pc.exe (f401a20 = 0x401a20), y devuelve int como la original.
+## - Pendientes: el cuerpo delega en _unported(<direccion>), que anota la llamada y termina
+##   el comando en curso (ver DuelBase._unported).
+## - Portadas: el cuerpo ya esta implementado; avanza el paso del comando (step/next_step)
+##   y/o emite eventos de presentacion con present(...), y cierra con finish().
+## DuelPrims y los modulos de porte que descienden de el (duel_port_*.gd) pueden
+## sobrescribir estas declaraciones con implementaciones completas.
+##
+## Los parametros conservan el nombre de su papel en el original cuando se conoce; el
+## prefijo _ los marca como no usados por el cuerpo (convencion de GDScript).
 
 func f401a20(_index: int) -> int:
 	return _unported(0x401a20)
@@ -114,6 +126,8 @@ func f4034c0() -> int:
 func f4035a0() -> int:
 	return _unported(0x4035a0)
 
+## FUN_00403680: guarda el paso actual, avanza al siguiente y, si el paso guardado ya
+## llego al limite a (cmd_a), termina el comando.
 func f403680() -> int:
 	var previous := step()
 	next_step()
@@ -126,6 +140,7 @@ func f4036c0() -> int:
 func f403760() -> int:
 	return _unported(0x403760)
 
+## FUN_00403940: presenta "battle_cursor" con la zona a y "battle_aim"; termina.
 func f403940() -> int:
 	present("battle_cursor", {"zone": cmd_a()})
 	present("battle_aim")
@@ -165,36 +180,46 @@ func f404270(_gain: int) -> int:
 func f404430() -> int:
 	return _unported(0x404430)
 
+## FUN_00404480: muestra el retrato del tutorial en el lado a; termina.
 func f404480() -> int:
 	present("tutorial_portrait", {"side": cmd_a(), "visible": true})
 	finish()
 	return 0
 
+## FUN_004044e0: oculta el retrato del tutorial; termina.
 func f4044e0() -> int:
 	present("tutorial_portrait", {"visible": false})
 	finish()
 	return 0
 
+## FUN_00404530: presenta la burbuja del tutorial con el texto a, la posicion b y
+## manual = (c == 0); termina.
 func f404530() -> int:
 	present("tutorial_bubble", {"text": cmd_a(), "position": cmd_b(), "manual": cmd_c() == 0})
 	finish()
 	return 0
 
+## FUN_00404660: cierra la burbuja del tutorial; termina.
 func f404660() -> int:
 	present("tutorial_bubble_close")
 	finish()
 	return 0
 
+## FUN_004046b0: presenta el foco del tutorial con a, b y c; "rectangle" es cierto si el
+## jugador del comando no es 0; termina.
 func f4046b0() -> int:
 	present("tutorial_spotlight", {"rectangle": cmd_player() != 0, "a": cmd_a(), "b": cmd_b(), "c": cmd_c()})
 	finish()
 	return 0
 
+## FUN_004047d0: cierra el foco del tutorial; termina.
 func f4047d0() -> int:
 	present("tutorial_spotlight_close")
 	finish()
 	return 0
 
+## FUN_00404820: presenta la accion del cursor del tutorial: accion a, jugador p,
+## ubicacion (b & 15) e indice (c & 511); termina.
 func f404820() -> int:
 	present("tutorial_cursor_action", {"action": cmd_a(), "p": cmd_player(), "loc": cmd_b() & 15, "i": cmd_c() & 511})
 	finish()
@@ -206,6 +231,7 @@ func f404890() -> int:
 func f4049b0() -> int:
 	return _unported(0x4049b0)
 
+## FUN_00404a10: cambia el fondo del tutorial al indice a; termina.
 func f404a10() -> int:
 	present("tutorial_background", {"index": cmd_a()})
 	finish()
