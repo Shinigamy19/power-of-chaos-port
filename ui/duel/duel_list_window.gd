@@ -494,7 +494,7 @@ func _draw() -> void:
 	# tabla de cosenos 0xa0f2c0. Con t = 0, k = 256: la ventana entera en su sitio.
 	var tt := t if t <= 0 else -t
 	var grow := DuelVisualMath.cos_fx(((tt + 0x100) / 2 - 0x80) & 0x1ff) >> 8
-	var from := Vector2i(DuelGeometry.location(p & 1, loc, 0, duel.m.u8(DuelMem.pl(p & 1) + 2)))
+	var from := Vector2i(DuelGeometry.location(p & 1, loc, 0, duel.hand_count(p & 1)))
 	if game == "joey" and loc == DuelMem.LOC_BANISH: from = Vector2i(DuelGeometry.JOEY_EXCLUDED[p & 1])
 	var c := Vector2i((center.x - from.x) * grow >> 8, (center.y - from.y) * grow >> 8) + from
 	var s := Vector2i((size.x * grow) >> 8, (size.y * grow) >> 8)
@@ -611,7 +611,7 @@ func _draw_top() -> void:
 		if hovered == i or _blinking(i):
 			# card_waku#s (propio) o #s2 segun el bit 12 de la entrada (0, 0, indice): es lo
 			# que lee el original para un objeto de la lista (su +0x24 vale indice << 5).
-			var owner := (duel.m.u32(duel.f5419b0(0, 0, index)) >> 12) & 1
+			var owner := duel.zone_owner(0, index)
 			var frame := Assets.texture("%s/duel/card/%s.png" % [game, "card_waku#s2" if owner != 0 else "card_waku#s"])
 			if frame != null:
 				_top_layer.draw_texture(frame, Vector2(at) - frame.get_size() / 2)

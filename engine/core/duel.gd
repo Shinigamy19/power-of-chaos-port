@@ -398,6 +398,11 @@ func zone_flags(p: int, z: int) -> int:
 	return m.u16(DuelMem.zone(p, z) + 6)
 
 
+## Jugador dueno de la carta de la zona (bits 12+ de la entrada).
+func zone_owner(p: int, z: int) -> int:
+	return (m.u32(DuelMem.zone(p, z)) >> 12) & 1
+
+
 ## Cantidad de vinculos (equipos, continuas) asociados a la carta de la zona.
 func zone_link_count(p: int, z: int) -> int:
 	return m.u16(DuelMem.zone(p, z) + 0x88)
