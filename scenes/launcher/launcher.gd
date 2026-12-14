@@ -403,13 +403,13 @@ func _language_updated() -> void:
 		Assets.set_language(Assets.LANG_FALLBACK)
 	_tool_language.text = LANG_CODES.get(Assets.lang, str(Assets.lang).to_upper())
 	_tool_language.tooltip_text = Tips.text("language", Assets.lang)
-	_tool_settings.text = _t("Ajustes", "Settings")
+	_tool_settings.text = _t("Ajustes", "Settings", "Einstellungen", "Réglages", "Impostazioni", "設定")
 	_update_sound()
-	_corner_sync.text = _t("Sincronizar", "Sync")
-	_corner_info.text = _t("Info", "Info")
+	_corner_sync.text = _t("Sincronizar", "Sync", "Synchronisieren", "Synchroniser", "Sincronizza", "同期")
+	_corner_info.text = _t("Info", "Info", "Info", "Infos", "Info", "情報")
 	_corner_import.text = _import_label()
 	_corner_import.tooltip_text = Tips.text("import", Assets.lang)
-	_exit_button.text = _t("Salir", "Exit")
+	_exit_button.text = _t("Salir", "Exit", "Beenden", "Quitter", "Esci", "終了")
 	_refresh_tooltips()
 	_continue_duel.refresh()
 	_apply()
@@ -438,7 +438,8 @@ func _toggle_sound() -> void:
 
 func _update_sound() -> void:
 	var muted := AudioServer.is_bus_mute(AudioServer.get_bus_index("Master"))
-	_tool_sound.text = _t("Sonido", "Sound") + " " + ("OFF" if muted else "ON")
+	_tool_sound.text = _t("Sonido", "Sound", "Ton", "Son", "Audio", "サウンド") + " " \
+			+ Assets.pick("ON" if not muted else "OFF", "ON" if not muted else "OFF", "オン" if not muted else "オフ")
 
 
 ## Actualizaciones: el pie ya no ocupa la pantalla; Info enlaza al release de GitHub.

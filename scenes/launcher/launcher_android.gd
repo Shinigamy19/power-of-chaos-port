@@ -36,7 +36,7 @@ func _language_updated() -> void:
 
 func _import_label() -> String:
 	return _resource_import.text("resources") if _resource_import != null \
-			else _t("Recursos", "Resources")
+			else _t("Recursos", "Resources", "Ressourcen", "Ressources", "Risorse", "リソース")
 
 
 func _open_import() -> void:

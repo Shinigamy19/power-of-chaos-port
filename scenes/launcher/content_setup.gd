@@ -268,8 +268,8 @@ func _language_updated() -> void:
 	if not _busy:
 		_status.text = _copy(5)
 	_back.text = _copy(6)
-	_all_games.text = _t("Carpeta de los 3 juegos", "All-games folder")
-	_hint.text = _t("Sugerencia: los archivos del juego están en ", "Hint: the game files are in ") \
+	_all_games.text = _t("Carpeta de los 3 juegos", "All-games folder", "Ordner aller 3 Spiele", "Dossier des 3 jeux", "Cartella dei 3 giochi", "3つのゲームのフォルダ")
+	_hint.text = _t("Sugerencia: los archivos del juego están en ", "Hint: the game files are in ", "Tipp: die Spieldateien liegen in ", "Astuce : les fichiers du jeu sont dans ", "Suggerimento: i file del gioco sono in ", "ヒント: ゲームのファイルはここにあります: ") \
 			+ INSTALL_HINT.replace("/", "\\")
 	for i in _rows.size():
 		var game: String = Game.GAMES[i]
