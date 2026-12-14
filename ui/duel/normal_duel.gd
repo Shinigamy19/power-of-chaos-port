@@ -379,6 +379,7 @@ func _step_pointer() -> void:
 
 var _help: DuelHelp
 var _result: DuelResult
+var _checkpoint_warning: PocDialog
 
 
 ## Repeticion de este duelo (lo que graba 0x436f60): mazos, opciones, semilla y los comandos
@@ -397,15 +398,26 @@ func make_replay() -> Ydr:
 
 ## 0x4379d0 -> escena de resultado (0x435410) cuando el duelo termina y acaba el cartel.
 func _start_result() -> void:
-	if _result != null or not _duel.unported_calls.is_empty() or _duel.winner() == 0:
+	if _result != null or _checkpoint_warning != null or not _duel.unported_calls.is_empty() or _duel.winner() == 0:
 		return
+	var winner := _duel.winner()
+	# 0x53d9d0 -> 0x437440: resultado del duelo y, en match, el global.
+	Game.record_duel_result(winner)
+	_commit_result(winner)
+
+
+## 0x437440: limpia el checkpoint del duelo y crea la escena de resultado. Si la limpieza
+## falla no se avanza (ni Side ni premios con el duelo anterior todavia activo): se pide
+## reintentar con el aviso de guardado.
+func _commit_result(winner: int) -> void:
 	if checkpoint_enabled:
 		var err := Checkpoint.Store.clear(Paths.save_dir)
 		if err != OK:
 			push_warning("Duel checkpoint: " + error_string(err))
-	var winner := _duel.winner()
-	# 0x53d9d0 -> 0x437440: resultado del duelo y, en match, el global.
-	Game.record_duel_result(winner)
+			_checkpoint_warning = preload("res://ui/duel/save_retry_dialog.gd").new()
+			_checkpoint_warning.closed.connect(_retry_commit.bind(winner), CONNECT_ONE_SHOT)
+			add_child(_checkpoint_warning)
+			return
 	# 0x435410: el cartel pasa a la escena de resultado (que lo encoge si gana; en match,
 	# siempre, junto al tablero).
 	if winner == 1 or Game.duel_mode == 1:
@@ -422,6 +434,15 @@ func _start_result() -> void:
 		else:
 			Game.finish_normal_duel(game, Game.match_outcome if Game.duel_mode in [0, 1, 3] else winner))
 	add_child(_result)
+
+
+## Cierra el aviso del checkpoint: reintentar limpia otra vez; descartar continua sin el
+## (el archivo anterior queda como estaba y no se bloquea el resultado por el).
+func _retry_commit(id: String, winner: int) -> void:
+	_checkpoint_warning = null
+	if id != "retry":
+		checkpoint_enabled = false
+	_commit_result(winner)
 
 
 ## Posicion actual del objeto de la carta (0x410020): la mano usa su posicion animada.
