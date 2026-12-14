@@ -429,6 +429,16 @@ func card_stats(p: int, z: int) -> Array[int]:
 	return out
 
 
+## Jugador dueno de la carta en movimiento (bits 12+).
+func moving_card_owner() -> int:
+	return (m.u16(DuelMem.MOVING_CARD) >> 12) & 1
+
+
+## Banderas de la carta en movimiento.
+func moving_card_flags() -> int:
+	return m.u8(DuelMem.MOVING_CARD + 6)
+
+
 ## Un paquete de red por llamado (53eda0); 1 si no habia nada.
 func pump_network() -> int:
 	return f53eda0()

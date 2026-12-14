@@ -111,7 +111,7 @@ func reset(duel: Duel) -> void:
 	for p in 2:
 		# Ka45fa40 inicializa +24 del objeto visual en8000 antes del comando10.
 		# El motor sigue en cero; se respetan LP explicitos de escenarios/reanudacion.
-		var core_lp := duel.m.u16(DuelMem.pl(p))
+		var core_lp := duel.lp(p)
 		displayed_lp[p] = 8000 if game == "kaiba" and duel.executed == 0 and core_lp == 0 else core_lp
 	_clear()
 
@@ -210,7 +210,7 @@ func hand(p: int, i: int, count: int) -> Vector2:
 	return hand_positions.get(p * 256 + i, DuelGeometry.hand(p, i, count))
 
 func packed_position(value: int, duel: Duel) -> Vector2:
-	if ((value >> 1) & 15) == 11: return hand(value & 1, (value >> 5) & 511, duel.m.u8(DuelMem.pl(value & 1) + 2))
+	if ((value >> 1) & 15) == 11: return hand(value & 1, (value >> 5) & 511, duel.hand_count(value & 1))
 	var loc := (value >> 1) & 15
 	if loc in DuelCardTable.PILES:
 		return pile_object_position(value & 1, loc, (value >> 5) & 511)
@@ -282,7 +282,7 @@ func enqueue(e: Dictionary, duel: Duel) -> void:
 		var effect := e.duplicate(true)
 		effect["centers"] = {}
 		for i in e["objects"]:
-			effect["centers"][i] = hand(p,i,duel.m.u8(DuelMem.pl(p)+DuelMem.P_HAND_N)) if kind == "joey_hand_shuffle" else zone(p,i)
+			effect["centers"][i] = hand(p,i,duel.hand_count(p)) if kind == "joey_hand_shuffle" else zone(p,i)
 		effect["mode"] = kind
 		effect["native_lifetime"] = 32 # 418b60: state5 counter512 decrements16.
 		effect = BasicEffects.normalize(effect, duel)
@@ -292,13 +292,13 @@ func enqueue(e: Dictionary, duel: Duel) -> void:
 			# Las cartas se barajan entre los objetos de esas zonas: cada uno toma la de memoria.
 			for z in e["objects"]:
 				if int(z) < 11 and not table.field[p][int(z)].is_empty():
-					table.field[p][int(z)]["card"] = duel.f401a70(duel.m.u32(DuelMem.zone(p, int(z))) & 0xfff)
+					table.field[p][int(z)]["card"] = duel.f401a70(duel.zone_index(p, int(z)))
 		else:
 			# C6 changes images in the existing slot objects. Moving those objects
 			# by card ID would make the hand reflow cross unrelated positions.
 			for i in e["objects"]:
 				if int(i) < table.hand[p].size():
-					table.hand[p][int(i)]["card"] = duel.f401a70(duel.m.u32(duel.f5419b0(p, 11, int(i))) & 0xfff)
+					table.hand[p][int(i)]["card"] = duel.f401a70(duel.card_at(p, 11, int(i)))
 			table.revision += 1
 		_render_frame()
 		return
@@ -499,7 +499,7 @@ func enqueue(e: Dictionary, duel: Duel) -> void:
 		"draw":
 			d["mode"] = "move"
 			d["from_pos"] = DuelGeometry.DECK[p]
-			d["to_pos"] = hand(p, maxi(0, duel.m.u8(DuelMem.pl(p) + 2) - 1), duel.m.u8(DuelMem.pl(p) + 2))
+			d["to_pos"] = hand(p, maxi(0, duel.hand_count(p) - 1), duel.hand_count(p))
 			d["hidden"] = hidden_hand and p == 1
 			# 548e80: la memoria ya tiene la carta en la mano; el objeto sale del mazo al final.
 			d["src"] = [p, DuelMem.LOC_DECK, 0]
@@ -515,7 +515,7 @@ func enqueue(e: Dictionary, duel: Duel) -> void:
 			d["hidden"] = hidden_hand and src_p == 1 and src_loc not in [14, 15]
 			if src_loc < 11:
 				var src_z: int = src_loc + ((e["from"] >> 5) & 511) if src_loc in [0, 5] else src_loc
-				if src_z < 11 and (duel.m.u8(DuelMem.zone(src_p, src_z) + 6) & 2): d["hidden"] = false
+				if src_z < 11 and (duel.zone_flags(src_p, src_z) & 2): d["hidden"] = false
 			if e.has("source_flags"): d["hidden"] = (int(e["source_flags"]) & 2) == 0
 			d["src"] = _word_loc(int(e["from"]))
 			d["dst"] = _word_loc(int(e["to"]))
@@ -523,7 +523,7 @@ func enqueue(e: Dictionary, duel: Duel) -> void:
 			d["dst_defense"] = int(d["dst"][1]) < 5 and (int(e["to"]) & 0x4000) != 0
 		"hand_to_monster", "hand_to_spell":
 			d["mode"] = "move"
-			var count := duel.m.u8(DuelMem.pl(p) + 2)
+			var count := duel.hand_count(p)
 			var i: int = (e["b"] & 0xff) >> 4
 			d["from_pos"] = hand(p, i, count)
 			d["to_pos"] = d["center"]
@@ -557,9 +557,9 @@ func enqueue(e: Dictionary, duel: Duel) -> void:
 		"zone_to_grave", "field_to_hand", "field_to_deck", "field_to_banish", "card_to_banish", "zone_to", "zone_lift":
 			d["mode"] = "move"
 			d["from_pos"] = d["center"]
-			var owner := (duel.m.u16(DuelMem.MOVING_CARD) >> 12) & 1
+			var owner := duel.moving_card_owner()
 			d["to_pos"] = DuelGeometry.GRAVE[owner]
-			if kind == "field_to_hand": d["to_pos"] = hand(owner, duel.m.u8(DuelMem.pl(owner) + 2), duel.m.u8(DuelMem.pl(owner) + 2) + 1)
+			if kind == "field_to_hand": d["to_pos"] = hand(owner, duel.hand_count(owner), duel.hand_count(owner) + 1)
 			if kind == "field_to_deck": d["to_pos"] = DuelGeometry.DECK[owner]
 			if kind.contains("banish"): d["to_pos"] = DuelGeometry.location(p, 15)
 			if kind == "zone_to" and e.get("b", 0) != 0: d["to_pos"] = DuelGeometry.location(p, 15)
@@ -570,7 +570,7 @@ func enqueue(e: Dictionary, duel: Duel) -> void:
 				elif target_z == 13: d["to_pos"] = DuelGeometry.DECK[target_p]
 				elif target_z == 14: d["to_pos"] = DuelGeometry.GRAVE[target_p]
 				else: d["to_pos"] = DuelGeometry.location(target_p, target_z)
-			d["hidden"] = hidden_hand and p == 1 and (duel.m.u8(DuelMem.MOVING_CARD + 6) & 2) == 0
+			d["hidden"] = hidden_hand and p == 1 and (duel.moving_card_flags() & 2) == 0
 			d["src"] = [p, int(e.get("zone", 0)), 0]
 			var dst_p := owner
 			var dst_loc := DuelMem.LOC_GRAVE
@@ -605,8 +605,7 @@ func enqueue(e: Dictionary, duel: Duel) -> void:
 			d["to_pos"] = zone(e["b"] & 1, e["b"] >> 8)
 			d["cards"] = []
 			for packed in [e["a"], e["b"]]:
-				var at := DuelMem.zone(packed & 1, packed >> 8)
-				d["cards"].append({"id": duel.cards.id_of(duel.m.u16(at) & 0xfff), "flags": duel.m.u8(at + 6), "p": packed & 1})
+					d["cards"].append({"id": duel.cards.id_of(duel.zone_index(packed & 1, packed >> 8)), "flags": duel.zone_flags(packed & 1, packed >> 8) & 0xff, "p": packed & 1})
 			d["hide"] = [d["from_pos"], d["to_pos"]]
 		"cmd84":
 			d["mode"] = "move"
@@ -618,15 +617,14 @@ func enqueue(e: Dictionary, duel: Duel) -> void:
 			d["hide"] = []
 			d["frames"] = 24 # 43a970: contador+8 hasta0xc0.
 		"zone_counter":
-			var flags := duel.m.u16(DuelMem.zone(p, e["zone"]) + 6)
+			var flags := duel.zone_flags(p, e["zone"])
 			d["value"] = (flags >> 2) & 15 if e.get("counter_type", 3) == 3 else (flags >> 6) & 7
 			# El comando espera (0x4138b0) a que el objeto de la carta acabe su estado 3/4:
 			# +0x1c de 0x200 a 0 de 0x10 en 0x10 (32 fotogramas). Lo dibuja DuelCardStats.
 			d["frames"] = 32
 		"flip", "change_position":
-			var at := DuelMem.zone(p, e["zone"])
-			d["card"] = duel.cards.id_of(duel.m.u16(at) & 0xfff)
-			d["flags"] = duel.m.u8(at + 6)
+			d["card"] = duel.cards.id_of(duel.zone_index(p, e["zone"]))
+			d["flags"] = duel.zone_flags(p, e["zone"]) & 0xff
 			d["hide"] = [d["center"]]
 			d["frames"] = 8
 			if game == "yugi" and not d.has("native_target_flags"):
@@ -658,11 +656,11 @@ func enqueue(e: Dictionary, duel: Duel) -> void:
 		"zone_move":
 			d["mode"] = "move"
 			var a: int = e.get("from", (int(e.get("zone", 0)) << 8) | p)
-			var owner := (duel.m.u16(DuelMem.MOVING_CARD) >> 12) & 1
+			var owner := duel.moving_card_owner()
 			var b: int = e.get("to", (14 << 8) | owner)
 			d["from_pos"] = zone(a & 1, (a >> 8) & 255)
 			d["to_pos"] = DuelGeometry.location(b & 1, (b >> 8) & 255, 0, 1, game)
-			d["hidden"] = (int(e.get("source_flags", duel.m.u8(DuelMem.zone(a & 1, (a >> 8) & 255) + 6))) & 2) == 0
+			d["hidden"] = (int(e.get("source_flags", duel.zone_flags(a & 1, (a >> 8) & 255))) & 2) == 0
 			d["src"] = [a & 1, (a >> 8) & 255, 0]
 			d["dst"] = [b & 1, (b >> 8) & 255, -1 if ((b >> 8) & 255) == DuelMem.LOC_HAND else 0]
 		"lp_total":
@@ -689,7 +687,7 @@ func enqueue(e: Dictionary, duel: Duel) -> void:
 				if not e.get("both", 0) and q != p: continue
 				for z in 11:
 					var at := DuelMem.zone(q, z)
-					if (duel.m.u16(at) & 0xfff) != index or (duel.m.u8(at + 6) & 2) == 0 or (duel.m.u8(at + 0x90) & 1) != 0:
+					if duel.zone_index(q, z) != index or (duel.zone_flags(q, z) & 2) == 0 or (duel.m.u8(at + 0x90) & 1) != 0:
 						continue
 					var loc := 0 if z < 5 else (5 if z < 10 else 10)
 					subs.append(BasicEffects.normalize({"kind": "card_effect", "mode": "card_effect", "p": q, "card": int(e.get("card", 0)), "loc": loc, "c": z - loc if loc < 10 else 0, "center": zone(q, z)}, duel))
@@ -734,7 +732,7 @@ func enqueue(e: Dictionary, duel: Duel) -> void:
 			if e.has("native_music_mode"): mode = int(e["native_music_mode"])
 			if duel.tutorial_interactive: mode = 6
 			d["mode"] = "music"
-			d["music"] = preload("res://ui/duel/duel_music.gd").path(game, mode, [duel.m.u16(DuelMem.pl(0)), duel.m.u16(DuelMem.pl(1))])
+			d["music"] = preload("res://ui/duel/duel_music.gd").path(game, mode, [duel.lp(0), duel.lp(1)])
 			# Con un retrato que pone su musica (music_once: m_sum, m_summon...) activo o pendiente, la
 			# pista del duelo vuelve al terminar el retrato (Joey: 33 ticks despues de m_sum en el
 			# cotejo por valores de la tanda variada, 30-10-2026).
@@ -953,7 +951,7 @@ func enqueue(e: Dictionary, duel: Duel) -> void:
 			d["hide"] = [d["center"]]
 			d["frames"] = 17
 	if d["mode"] == "card_effect" and int(d.get("loc", -1)) == 11 and not d.get("large_activation", true):
-		var count := duel.m.u8(DuelMem.pl(p) + 2)
+		var count := duel.hand_count(p)
 		d["center"] = hand(p, int(d["hand_slot"]), count)
 		d["hide"] = [d["center"]]
 	elif d["mode"] == "card_effect" and not d.get("large_activation", true) and int(d.get("loc", -1)) in DuelCardTable.PILES:
@@ -992,13 +990,12 @@ func enqueue(e: Dictionary, duel: Duel) -> void:
 ## - pasos 3-4: esperan a esos objetos y a la voz (objeto 0x401bc0 sin sonido propio).
 func _exodia_hand(p: int, duel: Duel) -> Dictionary:
 	const PIECES := [0x14, 0x12, 0x10, 0x11, 0x13]
-	var q := DuelMem.pl(p) - DuelMem.pl(0)
-	var count := duel.m.u8(DuelMem.pl(p) + 2)
+	var count := duel.hand_count(p)
 	var ghosts: Array = []
 	for k in PIECES.size():
 		var wanted := duel.cards.index_of(PIECES[k])
 		for i in count:
-			if (duel.m.u16(0xa11fb8 + q + i * 4) & 0xfff) == wanted:
+			if duel.card_at(p, DuelMem.LOC_HAND, i) == wanted:
 				ghosts.append({"start": 16 * k, "slot": i, "card": PIECES[k]})
 				break
 	# Y406a30/Ka406cf0: casos 0-1 (2 ticks), caso 2 (0x2800/0x80 = 80 ticks; pieza 4 nace en 64),
@@ -1148,7 +1145,7 @@ func _render_battle() -> void:
 		return
 	var p: int = _battle["p"]
 	for i in 5:
-		if (_duel_ref.m.u16(DuelMem.zone(p, i)) & 0xfff) == 0:
+		if _duel_ref.zone_index(p, i) == 0:
 			continue
 		if st >= 3 and st <= 5 and i == int(_battle["zone"]):
 			continue
@@ -1171,7 +1168,7 @@ func _new_sacrifice(p: int, z: int, duel: Duel) -> Dictionary:
 		var radius: int = (PortraitEffects.visual_rand(duel) & 31) + 16
 		points.append(center + Vector2((DuelVisualMath.cos_fx(index * 64) * radius) >> 16,
 				(DuelVisualMath.cos_fx(index * 64 - 128) * radius) >> 16))
-	var defense := z < 5 and (duel.m.u8(DuelMem.zone(p, z) + 6) & 1) != 0
+	var defense := z < 5 and (duel.zone_flags(p, z) & 1) != 0
 	return {"counter": 0, "rot": 0, "release": false, "center": center, "defense": defense, "points": points}
 
 
@@ -2244,7 +2241,7 @@ func _draw_chain(entry: Dictionary, counter: int) -> void:
 	var p: int = entry["p"]
 	var loc: int = entry["location"]
 	var center := zone(p, loc) if loc < 11 else packed_position((loc << 1) | p, _duel_ref)
-	if loc == 11 and _duel_ref.m.u8(DuelMem.pl(p) + 2) == 0:
+	if loc == 11 and _duel_ref.hand_count(p) == 0:
 		center = Vector2(525, 600 if p == 0 else 0)
 	var tick := counter / 4 if counter <= 128 else (counter - 128) / 4
 	var index := mini(tick, 25) if counter <= 128 else maxi(1, 15 - tick)

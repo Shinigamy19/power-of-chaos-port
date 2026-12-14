@@ -26,7 +26,10 @@ every step. Branch: master. Delivery: work-unit commits. Test runner: Godot head
 - T3. (done) Migrated every scene read with a domain meaning: `duel_affect` no longer does
   address math (its `_zone` duplicate is gone) and uses `zone_index`, `zone_flags`,
   `zone_link_count/target/kind` and `zone_extra`; `duel_card_stats` uses `card_stats`;
-  `replay_viewer` and `tutorial_lesson` use `hand_count`, `lp` and `deck_count`.
+  `duel_presentation` uses `lp`, `hand_count`, `zone_index`, `zone_flags`, `card_at`,
+  `moving_card_owner` and `moving_card_flags` (only the +0x90 byte remains, its meaning not
+  yet established); `replay_viewer` and `tutorial_lesson` use `hand_count`, `lp` and
+  `deck_count`.
 - T4. (done, f353f9e) `duel/` moved to `engine/` and `scenes/` to `ui/`, with every
   `res://` reference updated and the global class cache regenerated.
 - T5. Document the architecture (`docs/ARCHITECTURE.md`) and keep the engine layer for a
