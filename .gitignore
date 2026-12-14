@@ -1,2 +1,5 @@
 .godot/
 translations/spanish-card-catalog.json
+
+# Imported trees: build output not covered by their own .gitignore files
+server/node_modules/

@@ -1,16 +1,34 @@
 # Power of Chaos - Godot port
 
-Unofficial Godot port of the duel engine behind Yu-Gi-Oh! Power of Chaos: Yugi the Destiny,
-Kaiba the Revenge and Joey the Passion, for desktop and Android.
+Unofficial Godot port of the Yu-Gi-Oh! Power of Chaos trilogy (Yugi the Destiny, Kaiba
+the Revenge and Joey the Passion) for desktop and Android. It ports the original duel
+engine and presentation to Godot and reads the resources of your own copies of the games
+at runtime.
 
-This repository contains source code only. It distributes no data from the original games:
-no card artwork, voices, music, text or executables. You need your own copies of the games to play.
+This repository distributes no data from the original games: no card artwork, voices,
+music, text or executables. You need your own copies of the games to play.
+
+## What is in this repository
+
+| Path | What it is |
+| --- | --- |
+| `.` (root) | The main port: launcher, duel engine, LAN duels, deck editor, card list and headless tests. |
+| `android/` | Native Android port: Kotlin app with a C++ core, built with Gradle. Its history starts on 2026-10-21. |
+| `web/` | TypeScript browser port. |
+| `server/` | Room relay for crossplay. |
+| `godot/` | An earlier Godot desktop project. |
+
+The root is the playable project. The four folders are separate projects kept as
+reference and decoding evidence, each with its own build and toolchain (Gradle for
+`android/`, npm for `web/` and `server/`, and the Godot editor for `godot/`); you do not
+need them to play or develop the root port.
 
 ## Requirements
 
 - Godot 4.7 or newer (GL Compatibility renderer).
 - Your own copies of the Power of Chaos games, converted to a local resource folder
-  (`PoC Data`). The port reads those resources at runtime; they are never part of this repository.
+  (`PoC Data`). The port reads those resources at runtime; they are never part of this
+  repository.
 
 ## Running
 
@@ -18,37 +36,41 @@ no card artwork, voices, music, text or executables. You need your own copies of
 2. Open `project.godot` in Godot and run the project.
 3. Pick a game whose resources are available.
 
-On Android the resources come from a content pack (`.pck`) imported once in the launcher;
-settings and saves live in the app storage.
+## Android export
+
+The Android build ships the app, not the game data: the launcher imports a content pack
+(`.pck`) built from your converted resources once, and settings and saves live in the
+app storage. `export_presets.cfg` contains the Windows launcher and Android tablet
+presets.
 
 ## Features
 
 - One launcher for the three games, each with its own theme.
-- Duels with the original rules and presentation, deck editor, card list, collection,
+- Duels with the original rules and presentation, plus the deck editor, card list,
   replays and options.
-- LAN duels between two instances over ENet.
-- Display settings: stretched, original 4:3 or decorative overlay, FPS cap, normal or 2x
-  simulation speed, and optional fast play.
-- Languages: Spanish, English, German, French, Italian and Japanese.
+- LAN duels between two instances over ENet, with UDP session discovery.
+- Display settings: aspect, FPS cap, simulation speed and fast play.
+- Localized UI through `Assets.pick`; optional improved Spanish card text.
 - Optional Google Drive sync for saves and replays.
-- Android touch controls in Hold and Menu modes.
+- Mouse on desktop and touch controls on Android.
 
 ## Project layout
 
-- `autoload/` - global services: paths, assets, audio, card database, save data, launcher
-  settings, cloud sync, game flow, platform input, debug tools and LAN.
-- `core/` - shared helpers (digit font, native font, dialog, theme, clock).
-- `engine/` - the duel engine.
-- `ui/` - launcher, title screens, duel scenes, LAN connection, deck editor, card list,
-  settings and boot.
-- `tests/` - headless tests.
+- `autoload/` - global services registered in `project.godot`: paths, assets, audio,
+  card database, save data, launcher settings, cloud sync, game flow, platform input,
+  debug tools and LAN.
+- `core/` - small shared helpers with no game state.
+- `engine/` - the duel engine: game rules and the ported original routines.
+- `ui/` - every screen the player sees: boot, launcher, titles, duel, LAN, deck editor
+  and card list.
+- `tests/` - headless checks.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the layers, the scene/engine boundary
-and the LAN protocol.
+`docs/ARCHITECTURE.md` describes the layers, the scene/engine boundary and the LAN
+protocol.
 
 ## Tests
 
-Run any test with Godot headless, for example:
+Headless, one script per check, for example:
 
 ```
 godot --headless --path . --script res://tests/launcher_ui_test.gd
@@ -56,15 +78,21 @@ godot --headless --path . --script res://tests/native_font_test.gd
 godot --headless --path . --script res://tests/lan_duel_test.gd
 ```
 
-`lan_duel_test.gd` plays complete mirrored LAN duels between two in-process engines and
-checks for stalls and desyncs; it needs the converted resources installed.
+`tests/duel_trace.gd` is the deterministic oracle: it plays a seeded duel with
+automatic answers and writes a fingerprint of engine memory every few frames. Run it
+before and after a refactor and diff the two traces; equal traces mean the change
+preserved exact behavior.
+
+The Android bundle tests check an exported package and expect a `-- --report=<path>`
+argument.
 
 ## Legal
 
-Unofficial fan project, not affiliated with or endorsed by Konami. Yu-Gi-Oh! and Power of
-Chaos are trademarks of their respective owners. No original game assets are included or
-distributed from this repository: you must own the games to use this port.
+Unofficial fan project, not affiliated with or endorsed by Konami. Yu-Gi-Oh! and Power
+of Chaos are trademarks of their respective owners. This repository distributes no
+original game data: no artwork, voices, music, text or executables. You must own the
+games to use this port.
 
 ## Version
 
-0.1.0-alpha.80
+0.1.0-alpha.84
