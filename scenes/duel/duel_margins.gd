@@ -21,7 +21,7 @@ static func game_background(game: String) -> String:
 func _ready() -> void:
 	_window = get_tree().root
 	_window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
-	var custom := Paths.duel_background_path()
+	var custom := Paths.duel_background_path(str(_duel.get("game")) if is_instance_valid(_duel) else "")
 	if FileAccess.file_exists(custom):
 		var image := Image.load_from_file(custom)
 		if image != null and not image.is_empty():

@@ -93,8 +93,16 @@ func settings_path() -> String:
 	return storage_dir.path_join("content.cfg")
 
 
-func duel_background_path() -> String:
-	return storage_dir.path_join("duel-background.webp")
+func duel_background_path(game := "") -> String:
+	# El overlay propio del juego gana sobre el global.
+	if game != "":
+		var own := duel_overlay_path(game)
+		if FileAccess.file_exists(own): return own
+	return duel_overlay_path()
+
+func duel_overlay_path(game := "") -> String:
+	return storage_dir.path_join("duel-background.webp") if game == "" \
+			else storage_dir.path_join("overlays").path_join("%s.webp" % game)
 
 
 func resources_path() -> String:

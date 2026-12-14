@@ -13,7 +13,7 @@ const LANGUAGES := ["s", "e", "g", "f", "i", "j"]
 const LABELS := {
 	"resources": ["Importar más recursos", "Import more resources", "Weitere Ressourcen importieren", "Importer plus de ressources", "Importa altre risorse", "リソースを追加でインポート"],
 	"game": ["Juego · automático para repeticiones", "Game · auto-detect for replays", "Spiel · Wiederholungen automatisch erkennen", "Jeu · détection des rediffusions", "Gioco · rilevamento automatico dei replay", "ゲーム（リプレイは自動検出）"],
-	"game_hint": ["Elige el juego para las voces o para asignar una repetición.", "Choose a game for voices or to assign a replay.", "Wähle ein Spiel für Stimmen oder eine Wiederholung.", "Choisis un jeu pour les voix ou pour classer une rediffusion.", "Scegli un gioco per le voci o per assegnare un replay.", "音声やリプレイの対象ゲームを選択します。"],
+	"game_hint": ["Elige el juego para las voces, las repeticiones o tu overlay.", "Choose a game for voices, replays or your overlay.", "Wähle ein Spiel für Stimmen, Wiederholungen oder dein Overlay.", "Choisis un jeu pour les voix, les rediffusions ou ton overlay.", "Scegli un gioco per voci, replay o il tuo overlay.", "音声、リプレイ、オーバーレイの対象ゲームを選択します。"],
 	"replay_game": ["Juego para las repeticiones", "Replay destination", "Spiel für Wiederholungen", "Jeu de la rediffusion", "Gioco del replay", "リプレイのゲーム"],
 	"automatic": ["Auto", "Auto", "Auto", "Auto", "Auto", "自動"],
 	"voice": ["Importar voces", "Import voices", "Stimmen importieren", "Importer des voix", "Importa voci", "音声をインポート"],
@@ -152,6 +152,7 @@ func _style() -> void:
 			choice.custom_minimum_size.y = 40
 			choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			choice.pressed.connect(_game.select.bind(index))
+			choice.pressed.connect(_update_voice)
 			choices.add_child(choice)
 			_replay_choices.append(choice)
 	_box.add_child(_status)
@@ -286,6 +287,15 @@ func _game_id() -> String:
 func _update_voice() -> void:
 	_voice.disabled = not _voice_games.has(_game_id())
 	_voice.modulate.a = 0.48 if _voice.disabled else 1.0
+	_refresh_restore()
+
+
+## El boton de restaurar actua sobre el overlay del juego elegido (o el global).
+func _refresh_restore() -> void:
+	if not _buttons.has("default_background"): return
+	var restore: Button = _buttons["default_background"]
+	restore.disabled = Paths.storage_error or not FileAccess.file_exists(Paths.duel_overlay_path(_game_id()))
+	restore.modulate.a = 0.48 if restore.disabled else 1.0
 
 
 func _choose_voice() -> void:
@@ -314,9 +324,7 @@ func _return_to_review() -> void:
 
 
 func _show_review() -> void:
-	var restore: Button = _buttons["default_background"]
-	restore.disabled = Paths.storage_error or not FileAccess.file_exists(Paths.duel_background_path())
-	restore.modulate.a = 0.48 if restore.disabled else 1.0
+	_refresh_restore()
 	_status.visible = not _status.text.is_empty()
 	var dialog_size := REVIEW_SIZE
 	if _status.visible:
@@ -350,7 +358,9 @@ func _selected(path: String) -> void:
 
 
 func _destination_label(plan: Dictionary) -> String:
-	if plan.kind == "background": return text("background_name")
+	if plan.kind == "background":
+		return text("background_name") if not plan.has("game") \
+				else "%s · %s" % [Game.TITLES[plan.game], text("background_name")]
 	return plan.target.get_file() if not plan.has("game") else "%s · %s" % [Game.TITLES[plan.game], plan.target.get_file()]
 
 
@@ -382,7 +392,9 @@ func _prepare(kind: String, path: String, selected_game: String, name := "") -> 
 		"background":
 			plan["raw"] = _background_bytes(path)
 			if plan.raw.is_empty(): return {}
-			target = Paths.duel_background_path()
+			# Con un juego elegido el overlay es suyo; en automatico, el global.
+			if Game.GAMES.has(selected_game): plan["game"] = selected_game
+			target = Paths.duel_overlay_path(selected_game if Game.GAMES.has(selected_game) else "")
 		"ydc":
 			if extension != "ydc": return {}
 			var deck := Ydc.load(path)
@@ -453,7 +465,7 @@ func _commit() -> void:
 
 
 func _restore_background() -> void:
-	var target := Paths.duel_background_path()
+	var target := Paths.duel_overlay_path(_game_id())
 	var restored := not Paths.storage_error and DirAccess.remove_absolute(target) == OK
 	_status.text = text("background_restored") if restored else text("invalid") % target.get_file()
 	_show_review()

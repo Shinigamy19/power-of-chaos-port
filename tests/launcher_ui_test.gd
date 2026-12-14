@@ -423,6 +423,13 @@ func _run() -> void:
 	for title in ["yugi", "kaiba", "joey"]:
 		_check("el margen de %s rellena con el campo del juego original" % title,
 				margins.game_background(title) == "%s/duel/field/fie_normal.png" % title)
+	# --- overlay propio por juego (Importar mas recursos) ---
+	var storage := root.get_node("Paths")
+	_check("el overlay global vive en la raiz del perfil", storage.duel_background_path() == storage.duel_overlay_path())
+	_check("cada juego tiene su propio archivo de overlay",
+			storage.duel_overlay_path("yugi").get_file() == "yugi.webp"
+			and storage.duel_overlay_path("yugi").get_base_dir().get_file() == "overlays"
+			and storage.duel_overlay_path("yugi") != storage.duel_overlay_path("kaiba"))
 
 	print("OK (launcher ui tests)" if _fails == 0 else "FAILED (%d)" % _fails)
 	quit(0 if _fails == 0 else 1)
