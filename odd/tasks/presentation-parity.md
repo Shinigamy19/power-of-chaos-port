@@ -29,6 +29,11 @@ trace oracle cannot see.
   `Y4378a0` opens): Yugi, `loc == -1`, `mode == 1`. Quick candidate changes do not repaint.
 - [x] Destiny board lasts 177 ticks in Kaiba (`Ka43e760` starts at -4, `Ka43c000` adds 4
   before the first draw, `Ka439770` is still busy at 704; 177 reaches 708 and frees it).
+- [x] Dialog details: position preview also for Joey, the discard selector accepts the press
+  on the last opening tick (Yugi), Kaiba's six-tick glide gate skips OK and Yes/No windows,
+  and one pixel of real motion interrupts the cursor glide.
+- [x] Kaiba `reaction09`: `401e40` checks the type after choosing a voice; only traps get a
+  portrait and own-voice cards play clips.
 
 ### Pending presentation timing (`ui/duel/duel_presentation.gd`)
 
@@ -99,3 +104,46 @@ trace oracle cannot see.
 - L1. User request: compare the latest upstream release and port what is missing.
 - L2. First slice: list preview debounce and destiny board timing ported; the Exodia
   opening item blocked on an engine field; the rest listed above for later sessions.
+
+## Mapped from the latest reference pass (duel_presentation)
+
+Each mapped hunk was verified against our file. Status: A = absent, P = partial.
+
+1. Chain-busy query wiring (`chain_objects_busy_query` in `reset()`) - A.
+2. Joey: op 0x79 explosion does not block the overlay loop - A.
+3. `_joey_counted` modes (`summon`, `special`, `chain_disable`) and Joey `next_turn`
+   busy release when the command is 3 - P.
+4. Joey busy: special op 0xa5 joins 0x70/0x71 - P.
+5. Early release in `busy()` for `lp_hold` (ops 0x42/0x43, step 1), Kaiba
+   `reaction_flip` voice, `destiny_board`, Exodia tail (2 ticks in Joey, 1 otherwise)
+   and Joey `portrait_native` at frame 32 - A.
+6. 0xe9 fusion reaction: Joey waits one tick and silent voices have zero duration - P.
+7. Reaction portrait enqueue rules (voice duration when muted, Yugi 0xe6 shortcut,
+   `native_lifetime` 32/33, `cmd_c5` immediate draw) - P.
+8. Joey fusion rival voice is `joey_13`, not `joey_12` - A.
+9. `opening_ticks` machinery (destiny board 8, cmd 0x05 8/9, `_begin` frame offset, shade
+   draw) - A. Needs the engine field first (see Blocked).
+10. cmd 0x08: Joey grave blink and `card_blink` exclusions - P.
+11. cmd 0x1f `hand_reveal` and its render branch - A.
+12. `destroy_effect` 0x79 as an overlay with its sound - A.
+13. `_exodia_hand`: ghost start +2 and `wait_voice` - P.
+14. Battle counter clamp (0x80) and state-4 ticking to 0x1ff - P.
+15. Pause sacrifice marks while a group-2 portrait is active - A.
+16. Portrait overlay outlives `native_lifetime` while the voice plays - A.
+17. `skip_creation_draw` erase, timed sounds for shuffle/coin/dice/exodia/destiny board
+    and `_effect_frame()` (Joey coin/dice and Kaiba coin draw one tick ahead) - P.
+18. `_restore_yugi_duel_music`, `music_restored` flag for fusion/portrait, summon portrait
+    +32 - A.
+19. Kaiba `m_summon` music resume after the portrait - A.
+20. `_active_finished`: `exodia_hand` full frames and `portrait_ticks` - P.
+21. Joey 0x8e grave move: extra 31-tick wait - A.
+22. `_begin` demo-shade conditions widened (Yugi summon/gofu/fusion, Joey fusion) - P.
+23. `_begin` banner shade for op 0x04 in every game - P.
+24. `_summon_exit_material` snapshot for the summon-portrait exit - A.
+25. `_render` margin alpha: Exodia no longer brightens (fusion only) - P.
+26. `_draw_card_blink` grave-pile branch - A.
+27. `_draw_hand_card_blink(p, i, revealed)` - P.
+
+Items 18 and 24 depend on the music helper; 9 depends on the engine `opening_ticks`
+field. The rest are self-contained but visual: apply one at a time and play test.
+
