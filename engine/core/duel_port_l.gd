@@ -11,6 +11,7 @@ func f569940(e: int, text_buffer: int) -> int:
 	m.set_u8(text_buffer, 0)
 	var context := m.u16(e + 2) >> 10
 	var dialog := -1
+	# Contexto (m.u16(e + 2) >> 10) -> id de mensaje fijo del cuadro.
 	var fixed := {1: 0x102, 3: 0xfb, 10: 0xb2, 11: 0xb3, 12: 0xb4, 18: 0xb5, 19: 0xb8, 20: 0xbf, 21: 0xc0, 22: 0xc1, 23: 0xc2, 24: 0xc3, 25: 0xc4, 27: 199, 28: 200, 30: 0xcb}
 	if fixed.has(context):
 		dialog = fixed[context]
@@ -43,6 +44,8 @@ func f569940(e: int, text_buffer: int) -> int:
 	return 0
 
 ## FUN_0056b290: confirma un material ritual y actualiza los niveles restantes.
+## Entrada actual: 0xa15e6c + indice (0xa15fc0) * 0x14; el byte +2 guarda el jugador.
+## Devuelve 1 cuando el nivel pendiente (0xa15fe1) llega a 0.
 func f56b290() -> int:
 	var e := 0xa15e6c + m.u16(0xa15fc0) * 0x14
 	var p := m.u8(e + 2) & 1
@@ -61,6 +64,8 @@ func f56b290() -> int:
 					f54e680(p, index, 0, 1)
 	return int(m.u8(0xa15fe1) == 0)
 
+## Ajusta el nivel ritual pendiente tras elegir un material: resta el nivel aportado al
+## restante (0xa15fe1, sin bajar de 0) y recorta el limite (0xa15fe2) al nivel del material.
 func _l_ritual_level(level: int) -> void:
 	m.set_u8(0xa15fe1, maxi(0, m.u8(0xa15fe1) - level))
 	m.set_u8(0xa15fe2, mini(m.u8(0xa15fe2), level))
@@ -120,6 +125,8 @@ func f56b5f0(e: int) -> int:
 	return 0
 
 ## FUN_005703c0: abre y ejecuta la fusion de la carta 0x60b.
+## Paso en 0xa1340d: 0 fija 0xa15fe0 = 0x80; con paso 0 o 1 lanza f564250 y, si devuelve 0,
+## avanza el paso; cualquier otro paso borra el bit 1 de 0xa13408 (accion terminada).
 func f5703c0() -> int:
 	var step := m.u8(0xa1340d)
 	if step == 0:
@@ -136,6 +143,9 @@ func f5703c0() -> int:
 	return 0
 
 ## FUN_00568d80: devuelve del cementerio tantas cartas como nivel del objetivo.
+## Pasos en 0xa15fe5: 0 inicia el selector 0x6d; 1 valida la carta (nivel <= f544b70(p))
+## y emite 0x564e40; 2 pide el mensaje 0xa4; 3 abre la lista 0x5fc; 4 emite 0xd4 con la
+## elegida y descuenta el contador 0xa15fe6; 5 repite (mensaje 0xa5) hasta agotarlo.
 func f568d80(e: int) -> int:
 	var p := m.u8(e + 2) & 1
 	match m.u8(0xa15fe5):
@@ -175,6 +185,10 @@ func f568d80(e: int) -> int:
 	return 0
 
 ## FUN_00567f30: objetivo que puede servir de tributo; CPU usa su selector original.
+## CPU (p != 0): elige zona con f57d7d0 (si f544210 la rechaza, prueba 4..0) y llama a
+## 0x564ef0. Humano: abre el selector 0x96 y, con la mascara 0xf00000, acepta si el cursor
+## valida (f543390) un monstruo boca arriba 0x58/0x105/0x1ff o (f544210) una carta de la
+## mano con tipo < 0x15, f5421c0 == 0, nivel > 4 y el flag 0x10 de +8 libre.
 func f567f30(e: int) -> int:
 	var p := m.u8(e + 2) & 1
 	if m.u8(0xa15fe5) == 0:
@@ -297,15 +311,21 @@ func _l_target_begin(e: int, dialog: int) -> bool:
 	m.set_u8(0xa15fe5, 1)
 	return true
 
+## Cancela el selector si el jugador pulso cancelar (mascara 0x102 de 0xa114a8, clic
+## derecho): devuelve el estado del selector (0xa15fe5) a 0.
 func _l_target_cancel() -> bool:
 	if (m.u32(0xa114a8) & 0x102) == 0:
 		return false
 	m.set_u8(0xa15fe5, 0)
 	return true
 
+## Localizacion del cursor empaquetada: byte alto = zona (0xa161a8 + 0xa161ac) & 0xff,
+## byte bajo = jugador (0xa161a4) & 0xff.
 func _l_target_location() -> int:
 	return ((m.u32(0xa161a8) + m.u32(0xa161ac)) & 0xff) << 8 | (m.u32(0xa161a4) & 0xff)
 
+## Acepta la seleccion actual: delega en la rutina original 0x564ef0 con el jugador y la
+## zona bajo el cursor.
 func _l_target_accept(e: int) -> int:
 	return invoke_original(0x564ef0, [e, m.u32(0xa161a4), m.u32(0xa161a8) + m.u32(0xa161ac)])
 
@@ -477,6 +497,9 @@ func f568bc0(e: int, option: int) -> int:
 			return 1
 	return _l_two_targets(e, 0xe000e, 0xa1, 0xa2, true)
 
+## Seleccion de dos objetivos consecutivos con la misma mascara (pasos 0..3 en 0xa15fe5):
+## en los pasos 0 y 2 muestra el aviso first/second y en 1 y 3 valida el objetivo elegido;
+## el segundo no puede coincidir con el guardado en e + 12. El parametro _checked no se usa.
 func _l_two_targets(e: int, mask: int, first: int, second: int, _checked: bool) -> int:
 	var step := m.u8(0xa15fe5)
 	if step == 0 or step == 2:
@@ -532,6 +555,7 @@ func f570040(activate: int, chained: int, effect: int) -> int:
 					f54cbb0(1, 0x58f)
 			m.set_u8(0xa13411, 10)
 		f56e0b0(p)
+		# packed: activate en el bit 8, 0xa13410 en los bits 4-7 y zona (0xa13411) en 0-3.
 		var packed := (((activate & 0xff) << 8) | (m.u8(0xa13410) << 4) | (m.u8(0xa13411) & 0xf)) & 0x1ff
 		issue((m.u16(0xa1340e) & 0xff01) << 7 | 0xc5, f401a70(index), packed, 0)
 	elif step != 1:
@@ -599,7 +623,7 @@ func f56adf0(p: int) -> int:
 			total += _l_level(m.u16(DuelMem.zone(p & 1, z)) & 0xfff)
 	return total
 
-## FUN_0056aef0.
+## FUN_0056aef0: nivel ritual pendiente (byte 0xa15fe1).
 func f56aef0() -> int:
 	return m.u8(0xa15fe1)
 
@@ -766,7 +790,7 @@ func f56a9e0() -> int:
 
 
 ## FUN_0056e530: efecto continuo sin accion inmediata (p.ej. Regreso seguro).
-## El original devuelve0; no debe registrarse como rutina sin portar.
+## El original devuelve 0; no debe registrarse como rutina sin portar.
 func f56e530() -> int:
 	return 0
 
@@ -774,6 +798,7 @@ func f56e530() -> int:
 func f56e540(index: int) -> int:
 	var id := f401a70(index) & 0xffff
 	var low := 0
+	# Rango 0..0x1ad; la busqueda arranca en el punto medio (0xd6).
 	var high := 0x1ad
 	var at := 0xd6
 	var current := m.u16(0x5abe48)
@@ -882,6 +907,7 @@ func f56e600(p: int) -> int:
 
 
 ## FUN_00569500: restringe las respuestas humanas segun el tipo de accion precedente.
+## kind es el tipo de la accion (m.u16(0xa160ac) >> 10); para p != 0 siempre devuelve 1.
 func f569500(p: int, index: int, kind: int) -> int:
 	if p != 0:
 		return 1
@@ -908,6 +934,8 @@ func f569500(p: int, index: int, kind: int) -> int:
 
 
 ## FUN_005691b0: valida una respuesta desde el campo y rellena su descriptor.
+## Solo cartas de tipo >= 0x15; al aceptar escribe el id en entry, el jugador/zona en
+## entry + 2 y delega en f551a40. Devuelve 0 si la carta no puede responder.
 func f5691b0(entry: int, p: int, z: int) -> int:
 	var a := DuelMem.zone(p & 1, z)
 	var flags := m.u8(a + 6)
@@ -938,6 +966,7 @@ func f5691b0(entry: int, p: int, z: int) -> int:
 
 
 ## FUN_00569370: valida una respuesta desde la mano en el turno de su propietario.
+## Solo trampas (0x16) colocables; rellena entry/entry + 2 y llama a f551a40(entry, 0, 1).
 func f569370(entry: int, p: int, hand: int) -> int:
 	var index := m.u16(0xa11fb8 + (p & 1) * 0xd54 + hand * 4) & 0xfff
 	if f5435a0(p, index) == 0 or ctype(index) != 0x16 or (m.u16(0xa133f2) & 1) != p:
@@ -950,6 +979,8 @@ func f569370(entry: int, p: int, hand: int) -> int:
 
 
 ## FUN_005697e0: hay alguna respuesta rapida valida en campo o mano.
+## Exige velocidad > 1 (f551990), validacion de f5691b0/f569370 y permiso de f569500;
+## revisa las zonas 5..9 y, en el turno propio, la mano.
 func f5697e0(p: int) -> int:
 	for z in range(5, 10):
 		var index := m.u16(DuelMem.zone(p & 1, z)) & 0xfff
@@ -970,6 +1001,7 @@ func f5697e0(p: int) -> int:
 
 
 ## FUN_00569440: mascara del menu para una respuesta desde campo o mano.
+## loc 5 = campo (zona index + 5) y 0xb = mano; devuelve 8 si la respuesta es valida.
 func f569440(entry: int, p: int, loc: int, index: int) -> int:
 	if loc == 5:
 		return 8 if f5691b0(entry, p, index + 5) != 0 else 0
@@ -1249,6 +1281,7 @@ func _l_summon_done(mode: int, special: bool, zone: int, tributes: int) -> void:
 	_l_action_end()
 
 
+## Marca la accion como terminada: borra el bit 1 de 0xa13408.
 func _l_action_end() -> void:
 	m.set_u32(0xa13408, m.u32(0xa13408) & 0xfffffffd)
 
@@ -1294,6 +1327,7 @@ func f56e6e0(mode: int, alternate: int) -> int:
 	match state:
 		0:
 			var id := f401a70(index)
+			# Id de carta -> paso inicial de la invocacion especial en 0xa1340d.
 			var special := {0x4e9: 0x50, 0x175: 0x1e, 0x34d: 0x28, 0x5ea: 0x32, 0x5eb: 0x3c,
 					0x5ec: 0x46, 0x5ed: 0x46, 0x5ee: 0x46, 0x5ef: 0x46}
 			if special.has(id):
@@ -1417,6 +1451,7 @@ func f56e6e0(mode: int, alternate: int) -> int:
 				return 0
 			var owner := cur_p & 1
 			var a := DuelMem.zone(owner, cur_i)
+			# Carta de sacrificio exigida: base 0x172 + contador de materiales.
 			var required := (m.u8(0xa1340e) & 15) + 0x172
 			if (m.u16(a) & 0xfff) == 0 or (m.u8(a + 6) & 2) == 0 or f401a70(m.u16(a) & 0xfff) != required or f579890() == 0:
 				return 0
@@ -1440,6 +1475,7 @@ func f56e6e0(mode: int, alternate: int) -> int:
 			_l_summon_step(-1)
 			return 0
 		0x28:
+			# Carta requerida segun el contador de materiales (0xa1340e & 15).
 			var required: int = [0x2e1, 0x2f4, 800][m.u8(0xa1340e) & 15]
 			var e := m.u16(0xa1340e) & 0xff0f
 			if f542f30(0, 0x58a) == 0 and f542f30(1, 0x58a) == 0 and f543010(0, required) > 0:
@@ -1455,6 +1491,7 @@ func f56e6e0(mode: int, alternate: int) -> int:
 			_l_summon_step()
 			return 0
 		0x29:
+			# Carta requerida segun el contador de materiales (0xa1340e & 15).
 			var required: int = [0x2e1, 0x2f4, 800][m.u8(0xa1340e) & 15]
 			var mask := 1 if (m.u8(0xa1340e) & 0x10) != 0 else 0
 			if (m.u8(0xa1340e) & 0x20) != 0:
@@ -1498,7 +1535,8 @@ func f56e6e0(mode: int, alternate: int) -> int:
 			if kind >= 0:
 				dialog_format(0xd8 if _l_field_material() else 0xd9, [{"msg": kind}])
 			else:
-				# PENDIENTE: el original pasa un bufer sin inicializar; no ocurre con estos ids.
+				# Caso no alcanzado: el original pasa un bufer sin inicializar; no ocurre
+				# con estos ids.
 				f5417e0(0)
 			_l_summon_step()
 			return 0
@@ -1585,6 +1623,8 @@ func f56e6e0(mode: int, alternate: int) -> int:
 	_l_action_end()
 	return 0
 
+## Avanza la fase de la ventana remota: suma 0x200 al contador de 0xa16092 (bits 9 en
+## adelante) y conserva los bits bajos mediante XOR.
 func _l_remote_advance() -> void:
 	var flags := m.u16(0xa16092)
 	m.set_u16(0xa16092, (((flags & 0xfe00) + 0x200) ^ (flags & 0x1ff)) & 0xffff)
