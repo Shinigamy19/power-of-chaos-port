@@ -59,8 +59,9 @@ func _run() -> void:
 	duel.auto_answer = 0
 	var decks: Array[Dictionary] = [deck.duplicate(true), deck.duplicate(true)]
 	duel.start_normal(decks, 0, int(_opt("seed")))
-	# La escena lee `m`, pero en Joey el estado real vive en el motor nativo del adaptador.
-	var mem: DuelMem = duel.engine.m if duel is JoeyPresentationAdapter else duel.m
+	# La escena lee `m`, pero en Joey el estado real vive en el motor nativo del adaptador
+	# (JoeyMem, con la misma interfaz de bytes pero otra clase: sin anotar de tipo).
+	var mem = duel.engine.m if duel is JoeyPresentationAdapter else duel.m
 	var shared: bool = not (duel is JoeyPresentationAdapter)
 	var lines := PackedStringArray()
 	var every := maxi(1, int(_opt("every")))
