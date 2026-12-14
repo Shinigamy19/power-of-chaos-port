@@ -1,12 +1,25 @@
 class_name JoeyDecl
 extends RefCounted
+## Tabla base de declaraciones del motor nativo de Joey.
+##
 ## GENERADO por re/scripts/gen_joey_decl.py: no editar a mano. Declaraciones de las funciones
-## de Joey_Pc.exe que puede llamar el motor nativo; los modulos portados las sobrescriben.
+## de Joey_Pc.exe que puede llamar el motor nativo; los modulos portados las sobrescriben
+## conservando el nombre y la aridad.
+##
+## Cada declaracion se llama f<direccion>, con la direccion en hexadecimal: f402290 declara
+## la rutina 0x402290 (FUN_00402290 en el desensamblado) y pasa esa misma direccion a
+## _unported. Los parametros son posicionales (_a0, _a1, ... en el orden de la rutina
+## original; el prefijo _ indica que el stub no los usa) y el retorno es int. El stub base no
+## ejecuta la rutina: la anota en unported_calls y devuelve 0. Las declaraciones van en orden
+## ascendente de direccion y ninguna se repite.
 
 ## Direcciones de rutinas llamadas sin portar (diagnostico y pruebas).
+## Cada direccion se anota una sola vez, en el orden de la primera llamada a su stub.
 var unported_calls: Array[int] = []
 
 
+## Anota address en unported_calls si no estaba y devuelve 0. Es el cuerpo comun de todos
+## los stubs f<direccion>: la rutina original no se ejecuta.
 func _unported(address: int) -> int:
 	if not unported_calls.has(address):
 		unported_calls.append(address)
