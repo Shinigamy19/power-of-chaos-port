@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- LAN duels (S18/T55): raw TCP sockets + UDP discovery. INTERNET is
+         required even for same-Wi-Fi connections; no server is involved. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <application
+        android:label="Power of Chaos"
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+
+        <!-- Launcher: game/opponent select (S6/T6a). The former
+             MainActivity scaffold was removed; nativeVersion lives on
+             NativeEngine now. -->
+        <activity
+            android:name=".ui.GameSelectActivity"
+            android:exported="true"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- exported=true is required so the S9 verification harness can
+             start the duel from adb (demo auto-play); it declares no
+             intent filter, so only explicit component starts reach it. -->
+        <activity
+            android:name=".ui.DuelActivity"
+            android:exported="true"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- Deck editor (S6/T6b): two-pane landscape screen. -->
+        <activity
+            android:name=".ui.DeckEditorActivity"
+            android:exported="true"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- Tournament: Side Deck swap between the duels of a match. -->
+        <activity
+            android:name=".ui.SideSwapActivity"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- Shared collection screen (S6/S10/T6b). -->
+        <activity
+            android:name=".ui.CollectionActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- Per-game title menu with the original chrome art (S11.1/T11b). -->
+        <activity
+            android:name=".ui.TitleActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- Pre-duel character speech (S12.3/T25): the original's
+             bust-up scene shown before the RPS screen. -->
+        <activity
+            android:name=".ui.StartActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- Rock-paper-scissors first-player screen (S11.6/T11b). -->
+        <activity
+            android:name=".ui.OptionsActivity"
+            android:exported="false"
+            android:screenOrientation="landscape" />
+        <activity
+            android:name=".ui.RpsActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- LAN lobby (S18/T55): host/join a two-phone duel. exported=true
+             (like DuelActivity) so the device harness can open the lobby from
+             adb; it declares no intent filter, so only explicit starts reach it. -->
+        <activity
+            android:name=".ui.LanLobbyActivity"
+            android:exported="true"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- S22.1: minimal replay viewer (saved replay files). -->
+        <activity
+            android:name=".ui.ReplayActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- Modo Tutorial: menú de guiones + reproducción guiada. -->
+        <activity
+            android:name=".ui.TutorialActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+    </application>
+
+</manifest>

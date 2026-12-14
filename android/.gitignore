@@ -1,0 +1,33 @@
+# Gradle / Android build outputs
+.gradle/
+.kotlin/
+build/
+.cxx/
+.externalNativeBuild/
+local.properties
+
+# Host-toolchain CMake build of the C++ core (+ CTest), used for core/tests
+core/build*/
+build-vs/
+
+# Python tooling
+__pycache__/
+*.pyc
+
+# Extracted Konami game assets - generated locally, never committed (~700 MB/game)
+assets-raw/
+assets-built/
+poc-packs/
+
+# Parity corpus: device screenshots + raw frame dumps (generated, and they
+# contain Konami art, so they never enter the repository)
+/parity/
+
+# IDE
+.idea/
+*.iml
+.vs/
+
+# Deck editor face-down placeholder: a crop of an original capture
+# (Konami art); optional at runtime (loader falls back to null)
+app/src/main/assets/kaban_ghost.bmp
