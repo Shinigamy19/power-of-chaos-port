@@ -9,3 +9,6 @@ android/**/*.import
 
 # Identidad del build (la genera la publicacion, no se versiona).
 build_info.json
+
+# Credenciales locales (nunca se publican).
+.env
