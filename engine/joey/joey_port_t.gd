@@ -2,47 +2,76 @@ class_name JoeyPortT
 extends JoeyPortS
 ## Etapa 4, bloque B. Flujo y registros de combate del ejecutable de Joey.
 ## Fuentes: re/out/joey/funcs/005a1200.c..005a4090.c y 005b7c50.c/005b8210.c.
+##
+## Las funciones se llaman f<direccion> y las auxiliares propias _jt_*. Estado
+## compartido que leen y escriben estas rutinas:
+## - BATTLE (a57840, _JT_B, u32): registro del combate. Bit 0 jugador atacante, bit 1
+##   defensor; marcas 0x4 (sin monstruo defensor: 5b8210 no compara y da todo el
+##   ataque como dano), 0x8 y 0x10 (trabajo ya hecho en 5a1a00 y 5a1e50), 0x20
+##   (5b8210 anula el ataque), 0x40 (corta los avisos en 5a2740 y termina 5a22c0) y
+##   0x80 (la pone 5a0f00 al repetir); zona de ataque en los bits 8-10 y de defensa en
+##   los 11-13. El u16 de +2 es el indice de la carta asociada (5a2d60 lo pasa a
+##   4022e0 y 567620).
+## - PHASE_STEP (a577fc, _JT_STEP, u16): byte bajo, paso de la maquina de estados;
+##   byte alto, se conserva al cambiar de paso.
+## - TURN (a577fa, u16): byte bajo jugador del turno, byte alto fase; 5a4090 elige la
+##   rutina de la fase en la tabla 5efa68.
 
+## BATTLE y PHASE_STEP (ver la cabecera): registro del combate y contador de pasos.
 const _JT_B := 0xa57840
 const _JT_STEP := 0xa577fc
 
 
+## Mitad de value con la formula del binario: (value * 5 + 4) / 10 en division de C
+## (trunca hacia cero), recortada a 32 bits; para valores positivos es la mitad hacia
+## abajo. 5a1a00 la usa como dano (578460) a partir de los LP (pl + 4).
 func f5be070(value: int) -> int:
 	return _cdiv(_s32(value * 5 + 4), 10) & 0xffffffff
 
 
+## Avanza un paso: suma 1 al byte bajo de _JT_STEP.
 func _jt_next() -> void:
 	m.set_u8(_JT_STEP, m.u8(_JT_STEP) + 1)
 
 
+## Fija el paso (byte bajo de _JT_STEP) en n.
 func _jt_step(n: int) -> void:
 	m.set_u8(_JT_STEP, n)
 
 
+## Fija la fase del turno (byte alto de TURN) en n; es el indice de la tabla 5efa68.
 func _jt_turn(n: int) -> void:
 	m.set_u8(JoeyMem.TURN + 1, n)
 
 
+## 1 si el jugador p lo controla la CPU: su bit en el campo de 2 bits de MODE (bits 1-2).
 func _jt_ai(p: int) -> bool:
 	return ((m.u32(JoeyMem.MODE) >> 1 & 3) >> (p & 31) & 1) != 0
 
 
+## Zona de ataque: bits 8-10 de BATTLE.
 func _jt_atk() -> int:
 	return m.u32(_JT_B) >> 8 & 7
 
 
+## Zona de defensa: bits 11-13 de BATTLE.
 func _jt_def() -> int:
 	return m.u32(_JT_B) >> 11 & 7
 
 
+## Jugador defensor: bit 1 de BATTLE.
 func _jt_other() -> int:
 	return m.u32(_JT_B) >> 1 & 1
 
 
+## Pareja de combate para los eventos 0x12/0x13: defensa << 24 | defensor << 16 |
+## ataque << 8 | atacante.
 func _jt_pair() -> int:
 	return (_jt_def() << 8 | _jt_other()) << 16 | _jt_atk() << 8 | m.u8(_JT_B) & 1
 
 
+## Joey 5a1200: emite los comandos 0x32 (1, 0, 0) y 0x53 (0, 0, 0) con el bit 15 del
+## opcode si p != 0 (como _jq_op), y devuelve 1.
 func f5a1200(p: int) -> int:
 	var flag := 0x8000 if p != 0 else 0
 	f5b9170(flag | 0x32, 1, 0, 0)
@@ -50,6 +79,23 @@ func f5a1200(p: int) -> int:
 	return 1
 
 
+## Joey 5a1240: declaracion de ataque; los pasos estan en el byte bajo de PHASE_STEP.
+## Fija el atacante en el bit 0 de BATTLE (XOR con p) y guarda el u16 en work.
+## Paso 0: rearma ventanas (5798f0(0, 0)), recalcula la mascara de zonas atacables en
+##   pl(p) + 0xe (5a0d60 con a55d64), limpia las marcas 0x4/0x20/0x40, fija la
+##   seleccion pendiente (5bdbd0) si p es el jugador local y anuncia 0x56 con esa
+##   mascara; pasa al paso 1.
+## Paso 1: CPU: 5b1310 decide; sin objetivo vuelve al paso 0 con fase 12, y si hay
+##   objetivo copia la zona desde a579a6 (bits 4-6) y termina (1). Humano: 5a0cd0 y
+##   481a10 dan la entrada; las entradas 4/5 responden no/si (a558b4 = 0/1) y pasan al
+##   paso 10; una accion valida (1/2) muestra 0xdc/0xdd, fija 5bf9a0(3, 2) y pasa al
+##   paso 10.
+## Paso 10: compara la respuesta con la eleccion valida 0x246 en 0/1: un 2 vuelve al
+##   paso 1; una diferencia fuera de -1..1 se descarta; si no, guarda en el bit 15 de
+##   a57800 si la respuesta esta por encima (delta 1), pasa a la fase 12 del turno y,
+##   con delta 0, retira el vinculo 0x246 (5797c0).
+## Cualquier otro paso: limpia 0x8/0x10/0x80 de BATTLE, llama a 413af0 con la zona
+##   de ataque y termina (1).
 func f5a1240(p: int) -> int:
 	m.set_u16(_JT_B, m.u16(_JT_B) ^ ((m.u8(_JT_B) ^ p) & 1))
 	var work := m.u16(_JT_B)
@@ -109,6 +155,24 @@ func f5a1240(p: int) -> int:
 	return 0
 
 
+## Joey 5a1580: resolucion del ataque declarado; empareja atacante y defensor.
+## Paso 0: si 56bf20 da 1 (no hay choque posible) marca 0x4 y salta al paso 4.
+##   Si la carta no es especial (56c460 == 0) y el rival tiene monstruos vinculados a
+##   0x422 (56dcc0), avisa 0x1e y, con una sola copia, fija su zona como defensa
+##   (56d740) y salta al paso 4; con varias, paso 2. Si 56bfd0 (ataque directo) da 0,
+##   paso 2; si da 1, el humano ve 0xdf y espera en el paso 1 y la CPU marca 0x4 y va
+##   al paso 4.
+## Paso 1: espera la respuesta (a558b4): 0 avanza al paso 2; distinto de 0 marca 0x4
+##   y va al paso 4.
+## Paso 2: humano: 413b20 y paso 3. CPU: 5b1320 elige objetivo; sin el vuelve al paso
+##   0 con fase 1 anunciando 0x35; si a579a6 tiene el bit 1 marca 0x4 y va al
+##   paso 4; si no, copia la zona de defensa de a579a6 (bits 7-9), anuncia 0x33 con
+##   ataque, defensa y defensor + 1, y termina (1).
+## Paso 3: 5929d0 y sondeo del tablero (5aa440 con 0xf00000, 56bd80, 5aa480); si no
+##   hay eleccion valida y se pulsa 0x102, vuelve al paso 0 con fase 1 (avisando 0x35
+##   si BATTLE tiene 0x80); con eleccion valida copia la zona de a5504c en la defensa.
+## Paso 4: anuncia 0x34 si hay bloqueo (0x4, dejando la defensa en 5) o 0x33 en ataque
+##   normal, y termina (1). Otros pasos: 1.
 func f5a1580(p: int) -> int:
 	m.set_u16(_JT_B, m.u16(_JT_B) ^ (((p + 1) * -2 ^ m.u8(_JT_B)) & 2))
 	match m.u8(_JT_STEP):
@@ -187,6 +251,21 @@ func f5a1580(p: int) -> int:
 	return 0
 
 
+## Joey 5a1a00: activa al monstruo atacante y resuelve lo que pida su carta.
+## Lee al entrar la entrada (u16) de la zona de ataque de p.
+## Paso 0: con 0x8 ya hecho termina (1). Si 56b730 dice que no puede atacar, anuncia
+##   0x35, fija la fase 1 y espera. Si no: 5a0e30 (contadores e identidades), marca
+##   0x8 y segun el id (4022e0): 0x2e8/0x2f9 piden objetivo (humano: aviso 0xe0 y paso
+##   100; CPU: 5aed60 elige y 577b30 lo manda al cementerio, o anuncia 0x35 y vuelve
+##   al paso 0), 0x226 aplica 1000 de dano, 0x2d6/0x2d7/0x2d8/0x2fe aplican 500 y
+##   0x16e muestra 0x38 + 5bf9a0(7, 0) (humano) o pone a558b4 = 0 (CPU) y pasa al
+##   paso 200.
+## Paso 100: espera una eleccion del tablero (5aa440 con 0xf000f0), comprueba 56a140
+##   y que no sea la propia carta, y manda la elegida (q, a5504c + a55048) al
+##   cementerio (577b30); avanza al 101.
+## Paso 101: 1 cuando 5a0f00 valida.
+## Paso 200: sortea 0 o 1 (5bddb0(2)), avisa 0xe0 con a558b4, el sorteo y la zona, y
+##   si el sorteo no coincide con a558b4 aplica medio LP (5be070) de dano; termina (1).
 func f5a1a00(p: int) -> int:
 	var entry := m.u16(JoeyMem.zone(p, _jt_atk()))
 	match m.u8(_JT_STEP):
@@ -242,6 +321,18 @@ func f5a1a00(p: int) -> int:
 	return 1
 
 
+## Joey 5a1f30: prepara el combate y avisa sus eventos.
+## Paso 0: 5a0e30 (contadores e identidades de las cartas implicadas).
+## Paso 1: si 0x602 esta en juego, 579790 lo anuncia con la identidad de la carta
+##   atacante (402460 y JoeyMem.ident).
+## Paso 2: recorre las magias/trampas del rival (zonas 5-9) y avisa la carta 1099
+##   (0x44b) que cumpla la comprobacion de banderas (flags >> 1 & ~(estado >> 5) &
+##   ~(estado >> 1) & 1) y que 56dc10 vea como objetivo: 578390 la revela y 5747e0
+##   emite 0x86 con la zona y el tipo 6.
+## Paso 3: si 5a0f00 pide repetir, espera. Si no: 5798f0(1, 1) cambia el bit 1 de
+##   las reglas (a577ec), abre la cadena de 0x590 (5ba490) para cada copia del
+##   rival y anuncia el evento 0x12 con la pareja de combate (598590).
+## Otros pasos: 1 cuando 5a0f00 deja de pedir repeticion.
 func f5a1f30(p: int) -> int:
 	var other := _jt_other()
 	match m.u8(_JT_STEP):
@@ -274,6 +365,20 @@ func f5a1f30(p: int) -> int:
 	return 0
 
 
+## Joey 5a22c0: resolucion del combate; no recibe parametros.
+## Lee al entrar el u16 de BATTLE (work), la pareja, y las entradas de las zonas de
+## ataque y defensa (attack/defense) antes de modificarlas.
+## Paso 0: 5798f0(0, 1) y anuncia 0x35 con la zona de ataque.
+## Paso 1: limpia la mitad alta de BATTLE y, si no hay bloqueo (work & 4) ni la
+##   defensa esta boca arriba (bandera 2), la voltea (574f70), la anuncia (578430) y
+##   guarda su indice (12 bits) en la mitad alta de BATTLE.
+## Paso 2: si la carta atacante es 0x540 y no tiene vinculo (56b440), avisa 0x94; si
+##   la defensa es 0x4b1 y no tiene vinculo, con la bandera 0x1 de su zona emite 0x86;
+##   con 0x40 termina (1).
+## Paso 3: si no hay bloqueo y el defensor no es el atacante, y la carta de defensa es
+##   0x5f2 (o 0x4db/0x2df/0x492 con BATTLE+2 ocupado), abre su cadena (5ba490);
+##   anuncia siempre el evento 0x13 con la pareja.
+## Otros pasos: 1.
 func f5a22c0() -> int:
 	var work := m.u32(_JT_B)
 	var pair := _jt_pair()
@@ -311,11 +416,23 @@ func f5a22c0() -> int:
 	return 0
 
 
+## Empaqueta en 5 bits las banderas de un registro de combate: bit 4 = bit 7 del byte
+## en a, bit 3 = bit 6, bit 2 = (u32(a + 12) != 0), bit 1 = bit 4 y bit 0 = bit 5.
 func _jt_flags(a: int) -> int:
 	var f := m.u8(a)
 	return (((((f >> 7) << 1 | f >> 6 & 1) << 1 | int(m.u32(a + 12) != 0)) << 1 | f >> 4 & 1) << 1 | f >> 5 & 1) & 0xff
 
 
+## Joey 5a2740: fases del combate ya declarado.
+## Paso 0: anuncia 0x30 con los indices a57846/a57856; 5b7c50 calcula los registros;
+##   si no esta cortado (0x40), anuncia el evento 13 con dos u32 del registro (el +4
+##   o +8 de a57854 - p * 16, segun su bandera 0x20, y el ataque a57848 + p * 16).
+## Paso 1: 5b8210 resuelve el dano.
+## Paso 2: anuncia 0x31 con las cantidades a57850 y a57860 acotadas a 0xffff y las
+##   banderas empaquetadas (_jt_flags) de a57854 y a57844.
+## Paso 3: si la cabecera del registro de cada lado tiene la bandera 0x10, anuncia
+##   0x3c con su zona (el bit 15 del opcode es el jugador).
+## Otros pasos: 1.
 func f5a2740(p: int) -> int:
 	match m.u8(_JT_STEP):
 		0:
@@ -339,6 +456,20 @@ func f5a2740(p: int) -> int:
 	return 0
 
 
+## Joey 5a2990: efectos de cartas de la mano durante el combate.
+## a = a57844 + p * 16 y b = a57854 - p * 16 son los dos registros del choque.
+## Paso 0: si no hay bloqueo, ((u8(b) >> 6 & 1) ^ other) == 1 - p y b tiene dano
+##   pendiente (u32(b + 12) != 0), recorre la mano del rival (0x6d4) buscando 0x39 o
+##   0x76d, monta la estructura local de 20 bytes (indice, q | 0x356, identidad * 0x20)
+##   y prueba su efecto (57eac0); si aplica pasa al paso 10.
+## Paso 1: 579810 suspende los avisos, 578540 reparte el dano pendiente de cada
+##   lado entre a y b, y 579890 los reanuda.
+## Paso 2: 59d090.
+## Paso 10: 5bcf40(other, 0x39).
+## Paso 11: si a57822 lo pide, recorre la mano del rival y para su 0x39/0x76d:
+##   anuncia 0x72 (5783c0), limpia b + 12, avisa 0xea, la descarta (575a10), 59d040 y
+##   vuelve al paso 1.
+## Otros pasos: 1.
 func f5a2990(p: int) -> int:
 	var a := 0xa57844 + p * 16
 	var b := 0xa57854 - p * 16
@@ -383,6 +514,9 @@ func f5a2990(p: int) -> int:
 	return 0
 
 
+## Joey 5a1e50: disparo unico. Si BATTLE ya tiene 0x10 termina (1); si no lo marca y,
+## cuando el monstruo no es especial (56c460), aplica 0x427 (578bb0 con el numero) y
+## 0x42a (500 de dano por copia, 578460) avisando 0x1e en cada caso.
 func f5a1e50(p: int) -> int:
 	var other := _jt_other()
 	if m.u32(_JT_B) & 0x10:
@@ -400,6 +534,10 @@ func f5a1e50(p: int) -> int:
 	return 1
 
 
+## Joey 5a0e30: foto del combate para detectar cambios (la compara 5a0f00): deja en
+## a57984 el numero de zonas del rival que el atacante puede batir (56bd80) << 8 |
+## zonas de monstruo ocupadas del rival (569d50), y en a57986/a57988 las identidades
+## (JoeyMem.ident) de las cartas atacante y defensora.
 func f5a0e30() -> int:
 	var n := 0
 	for z in range(5):
@@ -412,6 +550,7 @@ func f5a0e30() -> int:
 	return 0
 
 
+## Cancela el combate: quita 0x4 de BATTLE, vuelve al paso 0 y fija la fase 1; devuelve 1.
 func _jt_cancel() -> int:
 	m.set_u32(_JT_B, m.u32(_JT_B) & 0xfffffffb)
 	m.set_u16(_JT_STEP, m.u16(_JT_STEP) & 0xff00)
@@ -419,6 +558,9 @@ func _jt_cancel() -> int:
 	return 1
 
 
+## Repite el combate: vuelve al paso 0, cambia 0x4 por 0x80 en BATTLE, fija la fase 2,
+## llama a 413af0 con la zona de ataque (work >> 8 & 7) y marca el bit 0x11 del estado
+## de esa zona (579990); devuelve 1.
 func _jt_replay() -> int:
 	var work := m.u32(_JT_B)
 	m.set_u16(_JT_STEP, m.u16(_JT_STEP) & 0xff00)
@@ -429,6 +571,15 @@ func _jt_replay() -> int:
 	return 1
 
 
+## Joey 5a0f00: valida el combate preparado; 0 si nada cambio y 1 si hay que cancelar
+## o repetir.
+## - Cancela (_jt_cancel) si la identidad del atacante no es la de la foto (a57986) o
+##   si ya no puede atacar (56b730; antes anuncia 0x35).
+## - Con bloqueo (0x4), repite (_jt_replay) si al rival le quedan monstruos y el
+##   atacante ya no puede atacar (56bf20 y 56bfd0). Sin bloqueo, repite si la defensa
+##   esta vacia o su identidad no es a57988, o si la defensa no tiene el vinculo 0x422
+##   (56d740) y otra zona si.
+## - Si los contadores (ataques posibles y monstruos) coinciden con la foto, 0.
 func f5a0f00() -> int:
 	var p := m.u32(_JT_B) & 1
 	if m.u32(0xa57984) >> 16 != JoeyMem.ident(m.u32(JoeyMem.zone(p, _jt_atk()))):
@@ -459,6 +610,15 @@ func f5a0f00() -> int:
 	return _jt_replay()
 
 
+## Joey 5a2d60: efectos al resolver el choque entre las cartas de los registros
+## a = a57844 + p * 16 y b = a57854 - p * 16 (rival).
+## Si la atacante no tiene un vinculo que la cubra (56b440): 0x18e/0x188 avisan 0x97
+## con la zona de defensa, 0xff abren cadena con la entrada empaquetada y 0x5f3 (con
+## 0x10 en la defensa y zona ocupada) revela y emite 0x86.
+## Si la defensa esta cubierta, termina (1). Para la defensa: 0x261 (tipo efectivo del
+## atacante != 2) y 0x189 (!= 7) avisan, 0xff/0x419 abren cadena, 0x5f3 (con 0x10 en
+## la atacante y zona ocupada) repite con ella. Si BATTLE+2 tiene una carta de la
+## lista de 567620, prueba 57ee80 y abre su cadena con 0xad.
 func f5a2d60(p: int) -> int:
 	if m.u32(_JT_B) & 4:
 		return 1
@@ -501,6 +661,9 @@ func f5a2d60(p: int) -> int:
 	return 1
 
 
+## Joey 5a3a10: si la defensa tiene el vinculo 0x4b1 lo quita (574900) y, con la
+## bandera 0x1 de su zona, la revela (578390) y llama a 575190. Despues rearma
+## ventanas (5798f0(0, 0)), limpia el paso y fija la fase 1; devuelve 0.
 func f5a3a10(p: int) -> int:
 	var other := _jt_other()
 	if f56db30(other, _jt_def(), 0x4b1) != 0:
@@ -514,6 +677,8 @@ func f5a3a10(p: int) -> int:
 	return 0
 
 
+## Joey 5a4010: quita de ambos lados los vinculos hacia las magias/trampas 0x590
+## (574b50) y marca el bit 0x12 de las banderas de p (579930); devuelve 1.
 func f5a4010(p: int) -> int:
 	for q in range(2):
 		for z in range(5, 10):
@@ -523,6 +688,10 @@ func f5a4010(p: int) -> int:
 	return 1
 
 
+## Joey 5a4090: despacha la fase del turno. La tabla 5efa68 se indexa con el byte alto
+## de TURN y da la direccion de la rutina (0 termina, 1). Las rutinas reciben p salvo
+## 5a22c0; si devuelven distinto de 0 se limpia el paso y se suma 0x100 a la fase del
+## turno conservando su byte bajo.
 func f5a4090(p: int) -> int:
 	var target := m.u32(0x5efa68 + (m.u16(JoeyMem.TURN) >> 8) * 4)
 	if target == 0:
@@ -531,10 +700,30 @@ func f5a4090(p: int) -> int:
 	var result := f5a22c0() if target == 0x5a22c0 else int(callv("f%06x" % target, [p]))
 	if result != 0:
 		m.set_u16(_JT_STEP, m.u16(_JT_STEP) & 0xff00)
+		# Suma 0x100 a la fase (byte alto) y conserva el jugador del byte bajo.
 		m.set_u16(JoeyMem.TURN, ((m.u16(JoeyMem.TURN) & 0xff00) + 0x100) ^ m.u16(JoeyMem.TURN) & 0xff)
 	return 0
 
 
+## Joey 5a3af0: limpieza y preparacion antes de la batalla, por fases (byte bajo del
+## paso).
+## 0: anuncia 0x16.
+## 1: por jugadores en orden de turno y zonas de monstruo 0-4: los 0x540 que 569790
+##    acepta (boca arriba, sin los bits 1/5 del estado ni bloqueo) y sin las banderas
+##    0x201 se revelan, se descartan (575190), se desvinculan (574900) y se emite 0x86
+##    (5747e0 con 0x2c).
+## 2: los 0x49e se avisan (578400) y se destruyen (577840).
+## 3: los 0x52f boca arriba cuya referencia apunta a una carta en el cementerio
+##    (f5687d0: ubicacion 0xe) y con hueco de magia/trampa libre (56a400) se anuncian,
+##    se mueven (576110 emite 0x90 y 5749b0 modo 4) y se desvinculan (574900); sale
+##    con 0.
+## 4: con vinculo 0x53c se intenta abrir su cadena (5ba490); si no se abre se retira
+##    (5797c0); en ambos casos sale sin avanzar.
+## 5: quita los vinculos 0x3de de las zonas de monstruo ocupadas (574900).
+## 6: junta en una mascara los bits ((q << 4) + z) de las zonas ocupadas con 0x3b1 y
+##    las destruye (5777f0) por el lado 1 - p.
+## Otros: retira 0x602 y, si hay 0x246, tambien, limpia la fase de TURN y vuelve al
+##    paso 0; si no, termina (1).
 func f5a3af0(p: int) -> int:
 	var phase := m.u8(_JT_STEP)
 	match phase:
@@ -610,6 +799,20 @@ func f5a3af0(p: int) -> int:
 	return 0
 
 
+## Joey 5a31a0: resuelve las cartas destruidas en el combate.
+## a = a57844 + p * 16 y b = a57854 - p * 16. La cabecera fa/fb de cada registro lleva
+## el jugador en el bit 0, la zona en los bits 1-3, una bandera en el bit 4 y la
+## identidad en los bits 8-15 (por eso la zona es fa >> 1 & 7). src/dst son la zona o
+## las cartas separadas a57864/a578f4 cuando la cabecera lleva 0x10; dead_a/dead_b
+## marcan carta destruida y valid_a/valid_b que la identidad guardada coincide con la
+## de la zona.
+## Paso 0: efectos de las muertas: se mira la otra carta y, si es valida, 0x4e6-0x4e8
+##   se revelan y emiten 0x86 (tipo 11), 0x2f9 emite 0x86 (tipo 3), 0x52f (con la
+##   atacante monstruo) emite 0x86 (tipo 11) y 0x53c se anuncia (579790).
+## Paso 1: suspende avisos (579810), avisa el efecto al cementerio de cada muerta
+##   (577cf0 con tipo 15 si es 0x780-0x783 o hay 0x453, 14 si no), quita los vinculados
+##   a 0x2da (574eb0), aplica 0x5ff y 0x199 (578400/577840/578390) y reanuda (579890).
+## Otros pasos: 1.
 func f5a31a0(p: int) -> int:
 	var a := 0xa57844 + p * 16
 	var b := 0xa57854 - p * 16
@@ -685,6 +888,8 @@ func f5a31a0(p: int) -> int:
 	return 0
 
 
+## Aplica 5be050 (redondeo (x * 5 + 5) / 10) n veces, con n tratado como s32, y
+## devuelve el resultado como s32.
 func _jt_half_n(value: int, n: int) -> int:
 	while _s32(n) > 0:
 		value = f5be050(value)
@@ -692,6 +897,23 @@ func _jt_half_n(value: int, n: int) -> int:
 	return _s32(value)
 
 
+## Joey 5b7c50: calcula los dos registros de combate (a57844 + q * 16) antes de
+## resolver el choque.
+## Para las ranuras q = 0 y 1 (el jugador q, con la zona de ataque si q es el
+## atacante y la de defensa si no) guarda en el registro la cabecera (jugador |
+## zona << 1 | bandera << 4 | identidad << 8), el indice de la carta, limpia +4/+8/+12
+## y copia las estadisticas efectivas de 56dd30 en un bloque local de 24 bytes (dos de
+## 12: s32 ATK, s32 DEF y otro valor, indexados por jugador).
+## Despues aplica los modificadores de las cartas reveladas: 0x1dd (atributo de la
+## defensa 6) y 0x4e5 (tipo efectivo del rival 15) suman o restan mitades de 1000/2000
+## (el signo lo da el bit 0x100000 de a577ec y el numero de mitades es el de vinculos
+## 0x44b que cuenta 56d740); 0x11f (atributo del atacante 1) divide a la mitad la
+## defensa del defensor (5be050) y 0x4e5 de la defensa suma mitades de 2000 a su
+## ataque y a su defensa. Luego suma al ataque del atacante equipos 0x291 (56d790) *
+## mitad del ataque del defensor.
+## Con announce != 0 revela (578390) cada 0x291 de tipo 1 vinculado al atacante.
+## Termina dejando en a57848/a5784c el ataque y la defensa de cada registro
+## recortados a >= 0.
 func f5b7c50(announce: int) -> int:
 	var attacker := m.u32(_JT_B) & 1
 	var defender := _jt_other()
@@ -702,7 +924,7 @@ func f5b7c50(announce: int) -> int:
 		var a := 0xa57844 + q * 16
 		var zone := JoeyMem.zone(p, z)
 		var entry := m.u32(zone)
-		m.set_u16(a, (((m.u8(zone + 6) & 1) << 4 | z) << 1 | p) ^ JoeyMem.ident(entry) * 0x100)
+		m.set_u16(a, (((m.u8(zone + 6) & 1) << 4 | z) << 1 | p) ^ JoeyMem.ident(entry) * 0x100) # Cabecera: jugador | zona << 1 | bandera << 4 | identidad << 8.
 		m.set_u16(a + 2, m.u16(zone) & 0xfff)
 		m.set_u32(a + 4, 0)
 		m.set_u32(a + 8, 0)
@@ -760,6 +982,16 @@ func f5b7c50(announce: int) -> int:
 	return 0
 
 
+## Efectos de supervivencia de una carta del choque (a es su registro, p su jugador,
+## z su zona, opponent el rival, opposite_record el registro contrario):
+## - 0x4cf se salva (quita 0x10, y el dano si no hay banderas 0xc0) si es su turno
+##   ((u8(TURN) & 1) == p y (u8(TURN) & 14) == 6) y, al atacar con announce, se
+##   revela (578390) y se emite 0x86 (5747e0) con 12.
+## - 0x199, solo al atacar, si el atributo del rival (56f9e0) es 2: emite 0x86 (con
+##   announce).
+## - 0x4e3 se salva si el registro contrario supera 0x76b en +4.
+## - 0x2da/0x536 se salvan si estan marcadas (0x10) y no tienen vinculo 0xffff
+##   (56d560), emitiendo 0x86 (con announce).
 func _jt_survive(a: int, p: int, z: int, opponent: int, opposite_record: int, announce: int, attacking: bool) -> void:
 	var card := f4022e0(m.u16(a + 2)) & 0xffff
 	if card == 0x4cf:
@@ -783,6 +1015,16 @@ func _jt_survive(a: int, p: int, z: int, opponent: int, opposite_record: int, an
 				f5747e0(p, f402460(0x2da), (z << 8 | p) & 0x7ff, 3)
 
 
+## Joey 5b8210: resuelve el dano del choque entre el registro a (atacante) y el b
+## (defensor) que calculo 5b7c50.
+## attack = ATK de a; defense = ATK o DEF de b (si la defensa esta en modo defensa,
+## bit 0x20 de b). Si son iguales y se ataca, marca 0x10 en ambos (se destruyen). Si
+## la defensa es menor, el dano (diferencia) va a b + 12 o, en modo defensa, se
+## reparte segun los efectos 0x53d/0x521/0x604. Si la defensa es mayor, el dano va a
+## a + 12. Con bloqueo (0x4) todo el ataque va a b + 12.
+## Acota los danos a 0xffff, los anula por la bandera 0x400000 del jugador y por
+## 0x58f (si 56b220(0x14d)), aplica los efectos de supervivencia (_jt_survive) de
+## cada carta no cubierta y, con announce, avisa 0x49e. Devuelve 0.
 func f5b8210(announce: int) -> int:
 	var attacker := m.u32(_JT_B) & 1
 	var defender := _jt_other()
