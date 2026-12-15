@@ -1,0 +1,2 @@
+Mods engine routing and exact plate reasons; import panel layout and Info closing fixed on touch.
+Revision: CI workflow, updater helper test and codec CLI tools. Online duel session in the web port. Japanese font on the remaining screens.
