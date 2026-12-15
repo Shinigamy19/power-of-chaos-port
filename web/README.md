@@ -63,6 +63,24 @@ bundles are skipped in that case, with `[needs extracted assets]` in their name
 `src/room-relay.ts` is the browser client for the room relay in `server/`: it
 builds the relay URLs, lists waiting rooms and speaks the `room`/`peer`/`bye`
 control protocol over a WebSocket, forwarding every other frame verbatim to the
-peer. The duel session that would play over it (and the LAN menu entry) is not
-wired yet.
+peer.
+
+`src/online-session.ts` is the duel session that plays over it:
+
+- **Handshake** (like the LAN mode of the Godot port): the host shares the duel
+  seed, its duelist and its deck in a `hello`; the guest answers with its own
+  duelist and deck. Both peers then build the same seeded duel.
+- **Action relay**: only inputs travel. One action is sent per input window,
+  owned by the turn player, or by the window owner while a response window is
+  open; the peer applies exactly the same engine call.
+- **Desync guard**: after every action each peer sends a digest of the duel
+  state (players, board, windows, pending choices and the RNG position). The
+  first mismatch stops the session.
+
+Not wired yet (the next unit): the lobby UI, and a two-deck duel start.
+`newDuel` still reads the first seat's deck from local storage, so
+`duelFromHandshake` refuses to start when the local saved deck is not the
+host's; the engine needs a start from two explicit decks. The engine also keys
+players by `Game`, so both duelists must pick different characters.
+
 
