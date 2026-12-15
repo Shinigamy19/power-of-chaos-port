@@ -25,6 +25,62 @@ static func s8(v: int) -> int:
 	return v - 0x100 if v >= 0x80 else v
 
 
+# --- Utilidades del estado ----------------------------------------------------------------
+
+## Desplazamiento del bloque de un jugador dentro del estado (solo cuenta el bit 0).
+static func _player_offset(p: int) -> int:
+	return (p & 1) * PS
+
+
+## Compacta una lista de entradas u32: desde `from`, mueve cada entrada una posicion a la
+## izquierda mientras queden entradas bajo el contador `count_at` (el hueco ya descontado).
+func _shift_entries(base: int, count_at: int, from: int) -> void:
+	var i := from
+	var at := base + from * 4
+	while i < m.u8(count_at):
+		f541cb0(at, at + 4)
+		i += 1
+		at += 4
+
+
+## Las entradas vacias o de la Fusion/Side (id 0x780-1999) no se guardan en las pilas.
+func _is_extra_deck_entry(entry: int) -> bool:
+	if (entry & 0xfff) == 0:
+		return true
+	var card_id := f401a70(entry & 0xfff)
+	return card_id > 0x77f and card_id < 2000
+
+
+## Anade la entrada al final de una pila (lista u32 con contador u8) del jugador `q` y
+## devuelve la posicion que ocupo.
+func _append_entry(pile_base: int, count_at: int, q: int, entry_addr: int) -> int:
+	var n := m.u8(count_at)
+	f541cb0(pile_base + n * 4 + q, entry_addr)
+	m.set_u8(count_at, n + 1)
+	return n
+
+
+## Pone el bit `mask` de `value` a 1 si `on` y a 0 si no, sin tocar el resto de bits.
+static func _with_bit(value: int, mask: int, on: bool) -> int:
+	return (value & ~mask) | (mask if on else 0)
+
+
+## Pone el campo `mask` de `value` al valor `field` (ya desplazado), sin tocar el resto.
+static func _with_field(value: int, mask: int, field: int) -> int:
+	return (value & ~mask) | (field & mask)
+
+
+## Sella la zona con el siguiente numero de colocacion (+4) y avanza el contador global.
+func _stamp_place_sequence(zone: int) -> void:
+	m.set_u16(zone + 4, m.u16(DuelMem.PLACE_SEQ))
+	m.set_u16(DuelMem.PLACE_SEQ, m.u16(DuelMem.PLACE_SEQ) + 1)
+
+
+## Marca en +0x90 si la carta de la zona la controla el rival (bit 1).
+func _mark_control(zone: int, not_owner: bool) -> void:
+	m.set_u16(zone + DuelMem.Z_CONTROL, _with_bit(m.u16(zone + DuelMem.Z_CONTROL), 2, not_owner))
+
+
 # --- Tabla de efectos ---------------------------------------------------------------------
 
 ## Tabla de efectos de Yugi (56e540): 0x1ae filas de 24 bytes: u16 id, +4 resolucion,
@@ -85,30 +141,24 @@ func f541950(index: int) -> int:
 	return (f401a20(index) >> 0x12) & 3
 
 
+## Parejas de ids que cuentan como la misma carta (arte alternativo).
+const EQUIVALENT_IDS := {
+	0x22: [0x22, 0x4ba], 0x4ba: [0x22, 0x4ba],
+	0x3d: [0x3d, 0x4e1], 0x4e1: [0x3d, 0x4e1],
+	0x3eb: [0x3eb, 0x40a], 0x40a: [0x3eb, 0x40a],
+}
+
+
 ## FUN_00541c10: dos cartas "iguales" (mismo id, arte alternativo o parejas conocidas).
 func f541c10(a: int, b: int) -> int:
-	var u1 := f401a70(a)
-	var u2 := f401a70(b)
-	if u1 > 1999:
-		u1 -= 2000
-	if u2 > 1999:
-		u2 -= 2000
-	if u1 == u2:
-		return 1
-	if u1 < 0x40b:
-		if u1 != 0x40a:
-			if u1 == 0x22:
-				return 1 if u2 == 0x22 or u2 == 0x4ba else 0
-			if u1 == 0x3d:
-				return 1 if u2 == 0x3d or u2 == 0x4e1 else 0
-			if u1 != 0x3eb:
-				return 0
-		return 1 if u2 == 0x3eb or u2 == 0x40a else 0
-	if u1 == 0x4ba:
-		return 1 if u2 == 0x22 or u2 == 0x4ba else 0
-	if u1 != 0x4e1:
-		return 0
-	return 1 if u2 == 0x3d or u2 == 0x4e1 else 0
+	var u1 := _card_id_for_compare(f401a70(a))
+	var u2 := _card_id_for_compare(f401a70(b))
+	return 1 if u1 == u2 or u2 in EQUIVALENT_IDS.get(u1, []) else 0
+
+
+## Arte alternativo de una carta: los ids 2000+ se comparan con su id base.
+static func _card_id_for_compare(card_id: int) -> int:
+	return card_id - 2000 if card_id > 1999 else card_id
 
 
 ## FUN_00541ce0
@@ -121,7 +171,7 @@ func f541ce0(card_id: int) -> int:
 
 ## FUN_005419b0: direccion de la entrada `i` de la ubicacion `loc` del jugador p.
 func f5419b0(p: int, loc: int, i: int) -> int:
-	var q := (p & 1) * PS
+	var q := _player_offset(p)
 	match loc:
 		0xb:
 			return 0xa11fb8 + q + i * 4
@@ -159,7 +209,7 @@ func f541cc0(a: int, b: int) -> int:
 
 ## FUN_00541b90: resta a un u16 por jugador sin bajar de 0 (puntos de vida).
 func f541b90(base: int, p: int, amount: int) -> int:
-	var at := base + (p & 1) * PS
+	var at := base + _player_offset(p)
 	if amount < m.u16(at):
 		m.set_u16(at, m.u16(at) - amount)
 	else:
@@ -219,52 +269,52 @@ func f540410() -> int:
 
 ## FUN_00542b50: copia el mazo de la partida (0xa112c0) a las listas del duelo.
 func f542b50(p: int) -> int:
-	var q := (p & 1) * PS
+	var q := _player_offset(p)
 	var owner := (p & 1) << 12
 	m.clear(0xa120f8 + p * PS, 0x140)
 	var deck := DuelMem.DECKS + p * DuelMem.DECK_SIZE
-	var n := m.u16(deck + 0xdc)
-	m.set_u8(0xa11947 + q, 0)
-	for i in n:
-		var at := 0xa120f8 + q + i * 4
-		m.set_u32(at, (m.u16(deck + i * 2) & 0xfff) | (m.u32(at) & 0xffffe000) | owner)
-		m.set_u8(0xa11947 + q, m.u8(0xa11947 + q) + 1)
-	n = m.u16(deck + 0xe0)
-	m.set_u8(0xa11949 + q, 0)
-	for i in n:
-		var at := 0xa12378 + q + i * 4
-		m.set_u32(at, (m.u16(deck + 0xbe + i * 2) & 0xfff) | (m.u32(at) & 0xffffe000) | owner)
-		m.set_u8(0xa11949 + q, m.u8(0xa11949 + q) + 1)
+	_load_duel_list(0xa120f8 + q, 0xa11947 + q, deck, 0, 0xdc, owner)
+	_load_duel_list(0xa12378 + q, 0xa11949 + q, deck, 0xbe, 0xe0, owner)
 	return 0
+
+
+## Copia `m.u16(deck + size_off)` entradas del mazo de la partida a una lista del duelo,
+## conservando las banderas altas de cada entrada y su propietario.
+func _load_duel_list(list_base: int, count_at: int, deck: int, deck_off: int, size_off: int, owner: int) -> void:
+	m.set_u8(count_at, 0)
+	for i in m.u16(deck + size_off):
+		var at := list_base + i * 4
+		m.set_u32(at, (m.u16(deck + deck_off + i * 2) & 0xfff) | (m.u32(at) & 0xffffe000) | owner)
+		m.set_u8(count_at, m.u8(count_at) + 1)
 
 
 ## FUN_005426d0: baraja con n * mult intercambios; al jugador 1 le sube las piezas de Exodia.
 func f5426d0(p: int, mult: int) -> int:
-	var q := (p & 1) * PS
+	var q := _player_offset(p)
 	var count_at := 0xa11947 + q
 	if m.u8(count_at) == 0:
 		return 0
-	var swaps := m.u8(count_at) * mult
-	while swaps > 0:
-		var a := rng.rand()
-		var n := m.u8(count_at)
-		var b := rng.rand()
-		var ai := a % n
-		var bi := b % n
-		var aa := 0xa120f8 + q + ai * 4
-		var ba := 0xa120f8 + q + bi * 4
-		f541cc0(aa, ba)
-		swaps -= 1
+	_shuffle_deck(q, count_at, m.u8(count_at) * mult)
 	if p != 0:
 		for piece in range(0x10, 0x15):
 			f542630(1, piece, 0x14)
 	return 0
 
 
+## Intercambia dos posiciones al azar del mazo `swaps` veces (el n se relee en cada vuelta).
+func _shuffle_deck(q: int, count_at: int, swaps: int) -> void:
+	while swaps > 0:
+		var a := rng.rand()
+		var n := m.u8(count_at)
+		var b := rng.rand()
+		f541cc0(0xa120f8 + q + (a % n) * 4, 0xa120f8 + q + (b % n) * 4)
+		swaps -= 1
+
+
 ## FUN_00542630: lleva la primera carta con ese id a una posicion al azar entre las `limit` de arriba.
 func f542630(p: int, card_id: int, limit: int) -> int:
 	p &= 1
-	var q := p * PS
+	var q := _player_offset(p)
 	var n := m.u8(0xa11947 + q)
 	if n == 0:
 		return 0
@@ -285,7 +335,7 @@ func f542630(p: int, card_id: int, limit: int) -> int:
 ## FUN_00542520: pone la carta encima del mazo.
 func f542520(p: int, entry_addr: int) -> int:
 	p &= 1
-	var q := p * PS
+	var q := _player_offset(p)
 	var n := m.u8(0xa11947 + q)
 	var at := 0xa120f8 + q + n * 4
 	while n != 0:
@@ -300,7 +350,7 @@ func f542520(p: int, entry_addr: int) -> int:
 
 ## FUN_005425a0: pone la carta debajo del mazo.
 func f5425a0(p: int, entry_addr: int) -> int:
-	var q := (p & 1) * PS
+	var q := _player_offset(p)
 	f541cb0(0xa120f8 + q + m.u8(0xa11947 + q) * 4, entry_addr)
 	m.set_u8(0xa11947 + q, m.u8(0xa11947 + q) + 1)
 	return 0
@@ -308,7 +358,7 @@ func f5425a0(p: int, entry_addr: int) -> int:
 
 ## FUN_005425e0: devuelve la carta al mazo de fusion.
 func f5425e0(p: int, entry_addr: int) -> int:
-	var q := (p & 1) * PS
+	var q := _player_offset(p)
 	f541cb0(0xa12378 + m.u8(0xa11949 + q) * 4 + q, entry_addr)
 	m.set_u8(0xa11949 + q, m.u8(0xa11949 + q) + 1)
 	return 0
@@ -316,7 +366,7 @@ func f5425e0(p: int, entry_addr: int) -> int:
 
 ## FUN_00542790: saca la carta `i` del mazo y la copia en out_addr. 1 si habia carta.
 func f542790(p: int, i: int, out_addr: int) -> int:
-	var q := (p & 1) * PS
+	var q := _player_offset(p)
 	var count_at := 0xa11947 + q
 	if i >= m.u8(count_at):
 		return 0
@@ -325,27 +375,19 @@ func f542790(p: int, i: int, out_addr: int) -> int:
 	var n := m.u8(count_at)
 	m.set_u8(count_at, n - 1)
 	if i < ((n - 1) & 0xff):
-		while i < m.u8(count_at):
-			f541cb0(at, at + 4)
-			i += 1
-			at += 4
+		_shift_entries(0xa120f8 + q, count_at, i)
 	return 1
 
 
 ## FUN_00542810: saca del mazo la entrada igual a la de entry_addr.
 func f542810(p: int, entry_addr: int) -> int:
 	p &= 1
-	var q := p * PS
+	var q := _player_offset(p)
 	var n := m.u8(0xa11947 + q)
 	for i in n:
 		if m.u32(entry_addr) == m.u32(0xa120f8 + q + i * 4):
 			m.set_u8(0xa11947 + q, n - 1)
-			var j := i
-			var at := 0xa120f8 + q + j * 4
-			while j < m.u8(0xa11947 + q):
-				f541cb0(at, at + 4)
-				j += 1
-				at += 4
+			_shift_entries(0xa120f8 + q, 0xa11947 + q, i)
 			return 1
 	return 0
 
@@ -353,7 +395,7 @@ func f542810(p: int, entry_addr: int) -> int:
 ## FUN_005428a0: saca del mazo la primera carta con ese id y la copia en out_addr.
 func f5428a0(p: int, card_id: int, out_addr: int) -> int:
 	p &= 1
-	var q := p * PS
+	var q := _player_offset(p)
 	if m.u8(0xa11947 + q) == 0:
 		return 0
 	var i := 0
@@ -362,10 +404,7 @@ func f5428a0(p: int, card_id: int, out_addr: int) -> int:
 			var at := 0xa120f8 + q + i * 4
 			f541cb0(out_addr, at)
 			m.set_u8(0xa11947 + q, m.u8(0xa11947 + q) - 1)
-			while i < m.u8(0xa11947 + q):
-				f541cb0(at, at + 4)
-				i += 1
-				at += 4
+			_shift_entries(0xa120f8 + q, 0xa11947 + q, i)
 			return 1
 		i += 1
 		if i >= m.u8(0xa11947 + q):
@@ -384,17 +423,12 @@ func f542960(p: int) -> int:
 ## FUN_00542990: saca del mazo de fusion la entrada igual a la de entry_addr.
 func f542990(p: int, entry_addr: int) -> int:
 	p &= 1
-	var q := p * PS
+	var q := _player_offset(p)
 	var n := m.u8(0xa11949 + q)
 	for i in n:
 		if m.u32(entry_addr) == m.u32(0xa12378 + q + i * 4):
 			m.set_u8(0xa11949 + q, n - 1)
-			var j := i
-			var at := 0xa12378 + q + j * 4
-			while j < m.u8(0xa11949 + q):
-				f541cb0(at, at + 4)
-				j += 1
-				at += 4
+			_shift_entries(0xa12378 + q, 0xa11949 + q, i)
 			return 1
 	return 0
 
@@ -404,34 +438,26 @@ func f542990(p: int, entry_addr: int) -> int:
 ## FUN_00544c50: anade la carta a la mano (las de fusion vuelven a su mazo; las de id
 ## 1920-1999 no se anaden).
 func f544c50(p: int, entry_addr: int) -> int:
-	var q := (p & 1) * PS
-	var n := m.u8(0xa11946 + q)
 	var entry := m.u32(entry_addr)
-	if (entry & 0xfff) == 0:
-		return 0
-	if f401a70(entry & 0xfff) >= 0x780 and f401a70(entry & 0xfff) < 2000:
+	if _is_extra_deck_entry(entry):
 		return 0
 	if f541950(entry & 0xfff) == 2:
 		f5425e0((entry >> 12) & 1, entry_addr)
 		return 0
-	f541cb0(0xa11fb8 + n * 4 + q, entry_addr)
-	m.set_u8(0xa11946 + q, m.u8(0xa11946 + q) + 1)
+	var q := _player_offset(p)
+	_append_entry(0xa11fb8, 0xa11946 + q, q, entry_addr)
 	return 0
 
 
 ## FUN_00544d10: saca de la mano la entrada igual a la de entry_addr.
 func f544d10(p: int, entry_addr: int) -> int:
 	p &= 1
-	var q := p * PS
+	var q := _player_offset(p)
 	var i := 0
 	while i < m.u8(0xa11946 + q):
 		if m.u32(0xa11fb8 + q + i * 4) == m.u32(entry_addr):
 			m.set_u8(0xa11946 + q, m.u8(0xa11946 + q) - 1)
-			var at := 0xa11fb8 + q + i * 4
-			while i < m.u8(0xa11946 + q):
-				f541cb0(at, at + 4)
-				i += 1
-				at += 4
+			_shift_entries(0xa11fb8 + q, 0xa11946 + q, i)
 			return 1
 		i += 1
 	return 0
@@ -439,7 +465,7 @@ func f544d10(p: int, entry_addr: int) -> int:
 
 ## FUN_00544db0: posicion en la mano de la entrada igual a la de entry_addr, o -1.
 func f544db0(p: int, entry_addr: int) -> int:
-	var q := (p & 1) * PS
+	var q := _player_offset(p)
 	for i in m.u8(0xa11946 + q):
 		if m.u32(0xa11fb8 + q + i * 4) == m.u32(entry_addr):
 			return i
@@ -448,19 +474,14 @@ func f544db0(p: int, entry_addr: int) -> int:
 
 ## FUN_00544e00: compacta la mano quitando los huecos (entradas con indice 0).
 func f544e00(p: int) -> int:
-	var q := (p & 1) * PS
+	var q := _player_offset(p)
 	var count_at := 0xa11946 + q
 	var i := 0
 	var at := 0xa11fb8 + q
 	while i < m.u8(count_at):
 		if (m.u32(at) & 0xfff) == 0:
 			m.set_u8(count_at, m.u8(count_at) - 1)
-			var j := i
-			var at2 := at
-			while j < m.u8(count_at):
-				f541cb0(at2, at2 + 4)
-				j += 1
-				at2 += 4
+			_shift_entries(0xa11fb8 + q, count_at, i)
 		else:
 			i += 1
 			at += 4
@@ -472,54 +493,42 @@ func f544e00(p: int) -> int:
 ## FUN_00544300: manda la carta al cementerio de su propietario.
 func f544300(entry_addr: int) -> int:
 	var entry := m.u32(entry_addr)
-	var owner := (entry >> 12) & 1
-	var q := owner * PS
-	var n := m.u8(0xa11948 + q)
-	if (entry & 0xfff) == 0:
+	if _is_extra_deck_entry(entry):
 		return 0
-	if f401a70(entry & 0xfff) > 0x77f and f401a70(entry & 0xfff) < 2000:
-		return 0
+	var q := _player_offset((entry >> 12) & 1)
 	m.set_u32(entry_addr, m.u32(entry_addr) & 0xfffbffff)
-	f541cb0(0xa12238 + n * 4 + q, entry_addr)
-	m.set_u8(0xa11948 + q, m.u8(0xa11948 + q) + 1)
+	_append_entry(0xa12238, 0xa11948 + q, q, entry_addr)
 	return 0
 
 
 ## FUN_005443a0: excluye la carta (con informacion 0).
 func f5443a0(entry_addr: int) -> int:
 	var entry := m.u32(entry_addr)
+	if _is_extra_deck_entry(entry):
+		return 0
 	var owner := (entry >> 12) & 1
-	var count_at := 0xa1194a + owner * PS
-	var n := m.u8(count_at)
-	if (entry & 0xfff) == 0:
-		return 0
-	if f401a70(entry & 0xfff) > 0x77f and f401a70(entry & 0xfff) < 2000:
-		return 0
+	var q := _player_offset(owner)
+	var count_at := 0xa1194a + q
 	m.set_u32(entry_addr, m.u32(entry_addr) & 0xfffbffff)
-	f541cb0(0xa124b8 + n * 4 + owner * PS, entry_addr)
-	m.set_u16(0xa125f8 + (m.u8(count_at) + owner * 0x6aa) * 2, 0)
-	m.set_u8(count_at, m.u8(count_at) + 1)
+	var slot := _append_entry(0xa124b8, count_at, q, entry_addr)
+	m.set_u16(0xa125f8 + (slot + owner * 0x6aa) * 2, 0)
 	return 0
 
 
 ## FUN_005446c0: quita la carta `i` del cementerio.
 func f5446c0(p: int, i: int) -> int:
-	var q := (p & 1) * PS
+	var q := _player_offset(p)
 	var count_at := 0xa11948 + q
 	if i >= m.u8(count_at):
 		return 0
 	m.set_u8(count_at, m.u8(count_at) - 1)
-	var at := 0xa12238 + q + i * 4
-	while i < m.u8(count_at):
-		f541cb0(at, at + 4)
-		i += 1
-		at += 4
+	_shift_entries(0xa12238 + q, count_at, i)
 	return 1
 
 
 ## FUN_00544740: saca la carta `i` del cementerio y la copia en out_addr.
 func f544740(p: int, i: int, out_addr: int) -> int:
-	var q := (p & 1) * PS
+	var q := _player_offset(p)
 	var count_at := 0xa11948 + q
 	if i >= m.u8(count_at):
 		return 0
@@ -528,16 +537,13 @@ func f544740(p: int, i: int, out_addr: int) -> int:
 	var n := m.u8(count_at)
 	m.set_u8(count_at, n - 1)
 	if i < ((n - 1) & 0xff):
-		while i < m.u8(count_at):
-			f541cb0(at, at + 4)
-			i += 1
-			at += 4
+		_shift_entries(0xa12238 + q, count_at, i)
 	return 1
 
 
 ## FUN_005447d0: quita del cementerio (buscando desde arriba) la entrada igual a la de entry_addr.
 func f5447d0(p: int, entry_addr: int) -> int:
-	var q := (p & 1) * PS
+	var q := _player_offset(p)
 	var i := m.u8(0xa11948 + q) - 1
 	while i >= 0:
 		if m.u32(entry_addr) == m.u32(0xa12238 + q + i * 4):
@@ -548,7 +554,7 @@ func f5447d0(p: int, entry_addr: int) -> int:
 
 ## FUN_00544830: quita del cementerio la primera carta con ese indice.
 func f544830(p: int, index: int) -> int:
-	var q := (p & 1) * PS
+	var q := _player_offset(p)
 	for i in m.u8(0xa11948 + q):
 		if (m.u32(0xa12238 + q + i * 4) & 0xfff) == (index & 0xffff):
 			return f5446c0(p, i)
@@ -567,16 +573,14 @@ func f542c40(p: int, z: int) -> int:
 ## FUN_005422b0: coloca una carta en la zona de monstruo z.
 ## a4 va al bit 0 de las banderas de la zona y a5 al bit 1 (significado pendiente).
 func f5422b0(p: int, z: int, entry_addr: int, a4: int, a5: int) -> int:
-	var zone := 0xa1195c + z * 0x94 + (p & 1) * PS
+	var zone := 0xa1195c + z * 0x94 + _player_offset(p)
 	m.clear(zone, 0x94)
 	f541cb0(zone, entry_addr)
-	m.set_u16(zone + 4, m.u16(DuelMem.PLACE_SEQ))
-	m.set_u16(DuelMem.PLACE_SEQ, m.u16(DuelMem.PLACE_SEQ) + 1)
+	_stamp_place_sequence(zone)
 	m.set_u16(zone + 6, ((((a5 & 1) | 0x900) << 1) | (a4 & 1) | (m.u16(zone + 6) & 0xfffc)))
-	var not_owner := 1 if (p != ((m.u32(entry_addr) >> 12) & 1)) else 0
-	m.set_u16(zone + DuelMem.Z_CONTROL, m.u16(zone + DuelMem.Z_CONTROL) ^ ((((not_owner << 1) ^ m.u8(zone + DuelMem.Z_CONTROL)) & 2)))
-	if (a4 == 0 and a5 != 0):
-		var flags := 0xa1195a + (p & 1) * PS
+	_mark_control(zone, p != ((m.u32(entry_addr) >> 12) & 1))
+	if a4 == 0 and a5 != 0:
+		var flags := 0xa1195a + _player_offset(p)
 		m.set_u16(flags, m.u16(flags) & ~(1 << (z & 0x1f)))
 	if f541ce0(f401a70(m.u16(entry_addr) & 0xfff)) != 0:
 		m.set_u8(zone + 0x8e, m.u8(zone + 0x8e) | 8)
@@ -591,7 +595,7 @@ func csub(index: int) -> int:
 ## FUN_005423a0: coloca una carta en la zona de magia/trampa z (0-4); las magias de campo
 ## van a la zona 10. a4 va al bit 1 de las banderas de la zona.
 func f5423a0(p: int, z: int, entry_addr: int, a4: int) -> int:
-	var q := (p & 1) * PS
+	var q := _player_offset(p)
 	var zone := 0xa11c40 + z * 0x94 + q
 	var index := m.u16(entry_addr) & 0xfff
 	if ctype(index) == 0x16:
@@ -618,23 +622,20 @@ func f5423a0(p: int, z: int, entry_addr: int, a4: int) -> int:
 ## FUN_00542e60: cuantas cartas boca arriba con ese id hay en el campo de p (monstruos si el
 ## id es de monstruo, magia/trampa si no), sin contar la zona `skip`.
 func f542e60(p: int, card_id: int, skip: int) -> int:
-	var index := f401ad0(card_id)
-	var z0 := 0
-	var z1 := 4
-	if ctype(index) >= 0x15:
-		z0 = 5
-		z1 = 10
+	var spell_like := ctype(f401ad0(card_id)) >= 0x15
+	var last := 10 if spell_like else 4
 	var count := 0
-	var z := z0
-	while z <= z1:
+	for z in range(0, last + 1):
 		var zone := DuelMem.zone(p, z)
 		var ix := m.u16(zone) & 0xfff
-		if ix != 0 and z != skip and (m.u8(zone + 6) & 2) != 0 and (m.u8(zone + 0x8f) & 4) == 0:
-			if ctype(ix) < 0x15 or (m.u8(zone + DuelMem.Z_CONTROL) & 1) == 0:
-				if s16(f401a70(ix)) == s16(card_id):
-					# Consumidor69820: consultar identidad propia, no solo el ID.
-					count += 1
-		z += 1
+		if ix == 0 or z == skip or (m.u8(zone + 6) & 2) == 0 or (m.u8(zone + 0x8f) & 4) != 0:
+			continue
+		# Las magias/trampas del rival no cuentan como propias.
+		if ctype(ix) >= 0x15 and (m.u8(zone + DuelMem.Z_CONTROL) & 1) != 0:
+			continue
+		# Consumidor69820: consultar identidad propia, no solo el ID.
+		if s16(f401a70(ix)) == s16(card_id):
+			count += 1
 	return count
 
 
@@ -668,7 +669,7 @@ func f543a30(p: int, card_id: int) -> int:
 
 ## FUN_00545060: cartas con ese id en la mano de p.
 func f545060(p: int, card_id: int) -> int:
-	var q := (p & 1) * PS
+	var q := _player_offset(p)
 	var count := 0
 	for i in m.u8(0xa11946 + q):
 		if s16(f401a70(m.u16(0xa11fb8 + q + i * 4) & 0xfff)) == s16(card_id):
@@ -687,17 +688,15 @@ func f545620(p: int, z: int, card_id: int) -> int:
 		var kind := m.u8(zone + 0x48 + i * 2)
 		var lz := (link >> 8) & 0xff
 		var other := m.u16(DuelMem.zone(link & 1, lz)) & 0xfff
-		if (card_id != 0x15c and card_id != 0x422 and card_id != 0x4dc) \
-				or (m.u8(DuelMem.zone(link & 1, lz) + 0x8f) & 4) == 0:
-			match kind:
-				1, 2, 10:
-					pass
-				3, 0xd, 0xe:
-					other = link
-				_:
-					continue
-			if s16(f401a70(other)) == s16(card_id):
-				count += 1
+		if (card_id == 0x15c or card_id == 0x422 or card_id == 0x4dc) \
+				and (m.u8(DuelMem.zone(link & 1, lz) + 0x8f) & 4) != 0:
+			continue
+		if kind == 3 or kind == 0xd or kind == 0xe:
+			other = link
+		elif kind != 1 and kind != 2 and kind != 10:
+			continue
+		if s16(f401a70(other)) == s16(card_id):
+			count += 1
 	return count
 
 
@@ -722,62 +721,89 @@ func f53d6c0(p: int) -> int:
 ## FUN_0053d730: comprueba si el duelo ha terminado; fija el ganador en los bits 5-6 de
 ## 0xa133f2 (1 = gana el jugador 0, 2 = el 1, 3 = empate) y devuelve 1 si ha terminado.
 func f53d730(force: int) -> int:
+	if not _result_check_due(force):
+		return 0
+	# En red solo decide el lado al que le toca el turno.
+	if (m.u32(0xa16180) & 0x100) != 0 and (m.u16(0xa133f2) & 1) != 0:
+		return 0
+	if _finish_by_lp():
+		return 1
+	return _finish_by_card_flags()
+
+
+## La comprobacion de victoria solo se hace en los estados de turno del original (o si
+## `force` la pide).
+func _result_check_due(force: int) -> bool:
 	var state := m.u8(0xa16180)
-	var checking := false
+	var checking: bool
 	if (m.u32(0xa114b4) & 0x200) == 0:
 		checking = state > 1 and state < 9
 	else:
 		checking = state == 2
-	if not checking and force == 0:
-		return 0
-	if (m.u32(0xa16180) & 0x100) != 0 and (m.u16(0xa133f2) & 1) != 0:
-		return 0
+	return checking or force != 0
+
+
+## Marca el ganador en los bits 5-6 de 0xa133f2: 0 = jugador 0 (bit 5), 1 = jugador 1 (bit 6).
+static func _mark_winner(turn: int, winner: int) -> int:
+	return (turn & ~0x60) | (0x20 if winner == 0 else 0x40)
+
+
+## Resultado por puntos de vida: fija las banderas y devuelve true si alguno llego a 0.
+func _finish_by_lp() -> bool:
 	var lp0 := m.u16(0xa11944)
 	var lp1 := m.u16(0xa12698)
-	var turn := m.u16(0xa133f2)
-	if lp0 == 0 or lp1 == 0:
-		turn |= 0x60
-		if lp1 < lp0:
-			turn = (turn & 0xffbf) | 0x20
-		if lp0 < lp1:
-			turn = (turn & 0xffdf) | 0x40
-		m.set_u16(0xa133f2, turn)
-		m.set_u8(0xa133ec, m.u8(0xa133ec) | 0x10)
-		return 1
-	var f0 := m.u16(0xa1194a)
-	var f1 := m.u16(0xa1269e)
-	var loser_flag := 0
-	var p0_lost := false
-	if (f0 & 0x100) == 0 and (f1 & 0x100) == 0:
-		f0 = f0 ^ ((((1 if f53d660(0) != 0 else 0) << 9) ^ f0) & 0x200)
-		m.set_u16(0xa1194a, f0)
-		f1 = f1 ^ ((((1 if f53d660(1) != 0 else 0) << 9) ^ f1) & 0x200)
-		m.set_u16(0xa1269e, f1)
-		var s := (f0 & 0x200) >> 9
-		if s == 0 and (f1 & 0x200) == 0:
-			f0 = f0 ^ ((((1 if f53d6c0(0) != 0 else 0) << 10) ^ f0) & 0x400)
-			m.set_u16(0xa1194a, f0)
-			f1 = f1 ^ ((((1 if f53d6c0(1) != 0 else 0) << 10) ^ f1) & 0x400)
-			m.set_u16(0xa1269e, f1)
-			s = (f0 & 0x400) >> 10
-			if s == 0 and (f1 & 0x400) == 0:
-				return 0
-			loser_flag = f1 & 0x400
-		else:
-			loser_flag = f1 & 0x200
-		turn |= 0x60
-		if loser_flag == 0:
-			turn = (turn & 0xffbf) | 0x20
-		p0_lost = s == 0
-	else:
-		turn |= 0x60
-		if (f0 & 0x100) == 0:
-			turn = (turn & 0xffbf) | 0x20
-		p0_lost = (f1 & 0x100) == 0
-	if p0_lost:
-		turn = (turn & 0xffdf) | 0x40
+	if lp0 != 0 and lp1 != 0:
+		return false
+	var turn := m.u16(0xa133f2) | 0x60
+	if lp1 < lp0:
+		turn = _mark_winner(turn, 0)
+	if lp0 < lp1:
+		turn = _mark_winner(turn, 1)
+	_set_result(turn)
+	return true
+
+
+## Banderas comunes al cerrar el duelo: resultado en 0xa133f2 y aviso en 0xa133ec.
+func _set_result(turn: int) -> void:
 	m.set_u16(0xa133f2, turn)
 	m.set_u8(0xa133ec, m.u8(0xa133ec) | 0x10)
+
+
+## Refresca un bit de banderas del jugador y lo escribe: valor nuevo.
+func _refresh_flag(at: int, value: int, mask: int, on: bool) -> int:
+	value = _with_bit(value, mask, on)
+	m.set_u16(at, value)
+	return value
+
+
+## Resultado por Exodia o por las cartas de victoria del campo; 1 si decidio el duelo.
+func _finish_by_card_flags() -> int:
+	var f0 := m.u16(0xa1194a)
+	var f1 := m.u16(0xa1269e)
+	var turn := m.u16(0xa133f2) | 0x60
+	if (f0 & 0x100) != 0 or (f1 & 0x100) != 0:
+		# Un jugador ya esta marcado como perdedor (0x100): decide esa marca.
+		if (f0 & 0x100) == 0:
+			turn = _mark_winner(turn, 0)
+		if (f1 & 0x100) == 0:
+			turn = _mark_winner(turn, 1)
+		_set_result(turn)
+		return 1
+	f0 = _refresh_flag(0xa1194a, f0, 0x200, f53d660(0) != 0)
+	f1 = _refresh_flag(0xa1269e, f1, 0x200, f53d660(1) != 0)
+	var flag := 0x200
+	if (f0 & 0x200) == 0 and (f1 & 0x200) == 0:
+		f0 = _refresh_flag(0xa1194a, f0, 0x400, f53d6c0(0) != 0)
+		f1 = _refresh_flag(0xa1269e, f1, 0x400, f53d6c0(1) != 0)
+		flag = 0x400
+		if (f0 & 0x400) == 0 and (f1 & 0x400) == 0:
+			return 0
+	var loser_flag := f1 & flag
+	if loser_flag == 0:
+		turn = _mark_winner(turn, 0)
+	if (f0 & flag) == 0:
+		turn = _mark_winner(turn, 1)
+	_set_result(turn)
 	return 1
 
 

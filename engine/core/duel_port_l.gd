@@ -717,7 +717,7 @@ func f56db20(p: int, z: int) -> int:
 	var a := DuelMem.zone(p & 1, z)
 	if (m.u16(a + 6) & 0x1000) == 0 and (m.u8(a + 6) & 0x3c) < 0x10:
 		f54eed0(p, m.u16(a) & 0xfff, z)
-		issue((0x8000 if p != 0 else 0) | 0x8b, z, 1, 0)
+		issue(_player_bit(p) | 0x8b, z, 1, 0)
 		var target := ((z & 0xff) << 8) | (p & 0xff)
 		for owner in 2:
 			for zone in 5:
@@ -830,7 +830,7 @@ func f56dde0(p: int) -> int:
 			if (m.u32(a) & 0xfff) != 0 and (m.u16(a + 6) & 3) == 2 and f545c40(owner, z) == 1:
 				targets.append(Vector2i(owner, z))
 	if not targets.is_empty():
-		issue((0x8000 if p != 0 else 0) | 0x1e, 0x148, 1, 0)
+		issue(_player_bit(p) | 0x1e, 0x148, 1, 0)
 		for target in targets:
 			f54e660(target.x, target.y, 0, 0)
 	return int(not targets.is_empty())
@@ -860,15 +860,15 @@ func f56dc40(p: int) -> int:
 func f56e0b0(p: int) -> int:
 	var count := f542f30(1 - p, 0x436) + f542f30(p, 0x436)
 	if count > 0:
-		issue((0x8000 if p != 0 else 0) | 0x1e, 0x436, 1, 0)
-		issue((0x8000 if p != 0 else 0) | 0x43, count * 500, 1, 0)
+		issue(_player_bit(p) | 0x1e, 0x436, 1, 0)
+		issue(_player_bit(p) | 0x43, count * 500, 1, 0)
 	return 0
 
 
 ## FUN_0056e1c0: destruye monstruos equipados cuando la carta 0x464 esta activa.
 func f56e1c0(p: int, z: int) -> int:
 	if (f543010(0, 0x464) > 0 or f543010(1, 0x464) > 0) and f543cf0(p, z) > 0:
-		issue((0x8000 if p != 0 else 0) | 0x1e, 0x464, 1, 0)
+		issue(_player_bit(p) | 0x1e, 0x464, 1, 0)
 		f54e250(p, z, 1)
 	return 0
 
@@ -877,7 +877,7 @@ func f56e1c0(p: int, z: int) -> int:
 func f56e280(p: int, amount: int) -> int:
 	var count := f542f30(p, 0x476)
 	if count * amount > 0:
-		issue((0x8000 if p != 0 else 0) | 0x1e, 0x476, 0, 0)
+		issue(_player_bit(p) | 0x1e, 0x476, 0, 0)
 		f53e830(1 - p, count * amount, 0, 1)
 	return 0
 
@@ -894,7 +894,7 @@ func f56e460(p: int) -> int:
 		if ctype(m.u16(0xa124b8 + other * 0xd54 + i * 4) & 0xfff) < 0x15:
 			count += 1
 	if count > 0:
-		issue((0x8000 if p != 0 else 0) | 0x1e, 0x5fd, 0, 0)
+		issue(_player_bit(p) | 0x1e, 0x5fd, 0, 0)
 		f54ef90(1 - p, count * copies * 100)
 	return 0
 
@@ -1157,7 +1157,7 @@ func f56dd40(p: int) -> int:
 	var own := f543a30(p, 0xa5)
 	var other := f543a30(1 - p, 0xa5)
 	if own > 0:
-		issue((0x8000 if p != 0 else 0) | 0x1e, 0xa5, 0, 0)
+		issue(_player_bit(p) | 0x1e, 0xa5, 0, 0)
 		f54f0d0(p, own * 500)
 	if other > 0:
 		issue((0x8000 if p == 0 else 0) | 0x1e, 0xa5, 0, 0)
@@ -1180,7 +1180,7 @@ func f56dfd0() -> int:
 func f56e050(p: int, amount: int) -> int:
 	var count := f542f30(p, 0x40e)
 	if count * amount > 0:
-		issue((0x8000 if p != 0 else 0) | 0x1e, 0x40e, 0, 0)
+		issue(_player_bit(p) | 0x1e, 0x40e, 0, 0)
 		f54ef90(1 - p, count * amount * 500)
 	return 0
 
@@ -1207,14 +1207,14 @@ func f56e120() -> int:
 func f56e230(p: int) -> int:
 	var count := f542f30(p, 0x475)
 	if count > 0:
-		issue((0x8000 if p != 0 else 0) | 0x1e, 0x475, 0, 0)
+		issue(_player_bit(p) | 0x1e, 0x475, 0, 0)
 		f54f470(p, count * 2)
 	return 0
 
 
 ## FUN_0056e350: emite entrada o salida de exclusion para una carta.
 func f56e350(p: int, index: int, mode: int) -> int:
-	issue((0x8000 if p != 0 else 0) | (0xd9 if mode != 0 else 0xd8), index, int(mode != 0), 0)
+	issue(_player_bit(p) | (0xd9 if mode != 0 else 0xd8), index, int(mode != 0), 0)
 	return 0
 
 
@@ -1223,7 +1223,7 @@ func f56e3b0(p: int, owner: int, z: int) -> int:
 	var index := m.u16(DuelMem.zone(owner & 1, z)) & 0xfff
 	if f401a70(index) == 0x5ea and p != owner and f543010(0, 0x453) < 1 and f543010(1, 0x453) < 1 and z < 5:
 		f54eed0(owner, index, z)
-		issue((0x8000 if owner != 0 else 0) | 0x4c, 1, 0, 0)
+		issue(_player_bit(owner) | 0x4c, 1, 0, 0)
 	return 0
 
 

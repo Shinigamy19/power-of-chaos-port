@@ -40,18 +40,18 @@ func f54dcf0(p: int, z: int) -> int:
 			f54cbb0(p, 0x58f)
 			f54cbb0(1 - p, 0x58f)
 			if (m.u8(0xa11f2a + q) & 2) != 0:
-				issue((0x8000 if p != 0 else 0) | 0x11, 0, 0, 0)
+				issue(_player_bit(p) | 0x11, 0, 0, 0)
 			return 0
 	elif cid == 0x447:
 		var r := f544000(p, z)
 		if (r & 0xffff) != 0xffff and (m.u8(zone + 0x8f) & 4) == 0:
 			f54e250(r & 0xff, (r >> 8) & 0xff, 1)
 	elif cid == 0x48a:
-		issue((0x8000 if p != 0 else 0) | 0x90, z, 0, 0)
+		issue(_player_bit(p) | 0x90, z, 0, 0)
 	if z != 10:
 		return 0
 	if (m.u8(0xa11f2a + q) & 2) != 0:
-		issue((0x8000 if p != 0 else 0) | 0x11, 0, 0, 0)
+		issue(_player_bit(p) | 0x11, 0, 0, 0)
 	return 0
 
 
@@ -77,7 +77,7 @@ func f54de00(p: int, z: int, a3: int, a4: int) -> int:
 		return 0
 	m.set_u16(zone + 0x90, fl | 4)
 	f54dcf0(p, z)
-	var pbit := 0x8000 if p != 0 else 0
+	var pbit := _player_bit(p)
 	if (f401a70(ix) & 0xffff) >= 0x780 and (f401a70(ix) & 0xffff) < 0x7d0:
 		issue(pbit | 0x79, z, a3, 0)
 		f54ca50(p, z, 1)
@@ -174,7 +174,7 @@ func f54e250(p: int, z: int, a3: int) -> int:
 func f54ef90(p: int, amount: int) -> int:
 	if amount == 0:
 		return 0
-	issue((0x8000 if p != 0 else 0) | 0x43, amount, 0, 1)
+	issue(_player_bit(p) | 0x43, amount, 0, 1)
 	f56a380(p, 0xf, ((p & 0xffff) << 16) | (amount & 0xffff))
 	return 0
 
@@ -329,7 +329,7 @@ func f56e2e0(p: int, a2: int) -> int:
 	var n := f542f30(1 - p, 0x51a)
 	n += f542f30(p, 0x51a)
 	if n > 0:
-		issue((0x8000 if p != 0 else 0) | 0x1e, 0x51a, 1, 0)
+		issue(_player_bit(p) | 0x1e, 0x51a, 1, 0)
 		f54ef90(p, n * a2 * 300)
 	return 0
 

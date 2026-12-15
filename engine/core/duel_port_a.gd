@@ -50,6 +50,17 @@ func _a_grave_top(p: int) -> int:
 	return maxi(visual_card_index(p, 14), 0)
 
 
+## Voltea la carta de la zona (bit 1 de las banderas): si queda boca arriba recibe número de
+## colocación. Devuelve las banderas nuevas.
+func _flip_zone_card(zone: int) -> int:
+	var f := m.u16(zone + 6)
+	f = f ^ ((((~(f >> 1)) << 1) ^ f) & 2)
+	m.set_u16(zone + 6, f)
+	if (f & 2) != 0:
+		_stamp_place_sequence(zone)
+	return f
+
+
 # --- Reacciones (bust-ups) ------------------------------------------------------------------
 
 ## FUN_00401ca0: crea el bust-up de reacción a una carta jugada (`p` jugador, `card_id` id de
@@ -190,17 +201,13 @@ func f402d30() -> int:
 		present_card_turn(2, p, cmd_a(), m.u8(zone + 6))
 		next_step()
 	elif s == 2:
-		var f := m.u16(zone + 6)
-		f = f ^ ((((~(f >> 1)) << 1) ^ f) & 2)
-		m.set_u16(zone + 6, f)
+		var f := _flip_zone_card(zone)
 		if (f & 2) != 0:
-			m.set_u16(zone + 4, m.u16(DuelMem.PLACE_SEQ))
-			m.set_u16(DuelMem.PLACE_SEQ, m.u16(DuelMem.PLACE_SEQ) + 1)
 			finish()
 			return 0
 		m.set_u16(zone + 6, f & 0xfe03)
 		var cid := f401a70(m.u32(zone) & 0xfff) & 0xffff
-		if cid == 0x458 or cid == 0x62 or cid == 0x1cd or cid == 0x45c:
+		if cid in [0x458, 0x62, 0x1cd, 0x45c]:
 			m.set_u8(zone + 7, m.u8(zone + 7) | 0x10)
 		finish()
 	return 0
@@ -222,7 +229,7 @@ func f402f20() -> int:
 func f402fa0() -> int:
 	var a := cmd_a()
 	var v := m.u16(0xa133ec)
-	m.set_u16(0xa133ec, v ^ (((v & 0xff) ^ a) & 0xf))
+	m.set_u16(0xa133ec, _with_field(v, 0xf, a))
 	if step() == 0:
 		next_step()
 		present("cmd11", {"a": a})
@@ -309,7 +316,7 @@ func f4034c0() -> int:
 			var v := ((f >> 2) & 0xf) + cmd_b()
 			if v >= 0x10:
 				v = 0xf
-			m.set_u16(zone + 6, f ^ (((v * 4) ^ f) & 0x3c))
+			m.set_u16(zone + 6, _with_field(f, 0x3c, v * 4))
 			present("zone_counter", {"p": p, "zone": z, "counter_type": 3})
 		next_step()
 	elif s == 1:
@@ -336,7 +343,7 @@ func f4035a0() -> int:
 	if s == 0:
 		if visual_card_index(p, z) >= 0:
 			var f := m.u16(zone + 6)
-			m.set_u16(zone + 6, f ^ (((v << 6) ^ f) & 0x1c0))
+			m.set_u16(zone + 6, _with_field(f, 0x1c0, v << 6))
 			present("zone_counter", {"p": p, "zone": z, "counter_type": 4})
 		next_step()
 	elif s == 1:
@@ -392,16 +399,12 @@ func f403760() -> int:
 ## la entrada con byte de tipo `b` (f407570) y guarda su id de carta en 0xa16178. Si ninguna
 ## entrada tiene ese tipo, termina sin guardar nada.
 func f4039c0() -> int:
-	var b := cmd_b()
 	if cmd_a() == 1:
-		var i := 0
-		if f4073e0() > 0:
-			while f407570(i) != b:
-				i += 1
-				if i >= f4073e0():
-					finish()
-					return 0
-			m.set_u16(0xa16178, f401a70(f4073f0(i)))
+		var b := cmd_b()
+		for i in f4073e0():
+			if f407570(i) == b:
+				m.set_u16(0xa16178, f401a70(f4073f0(i)))
+				break
 	finish()
 	return 0
 
@@ -495,12 +498,7 @@ func f4040f0() -> int:
 			present_card_turn(2, p, z, m.u8(zone + 6))
 			next_step()
 		2:
-			var f := m.u16(zone + 6)
-			f = (f ^ ((((~(f >> 1)) << 1) ^ f) & 2))
-			m.set_u16(zone + 6, f)
-			if (f & 2) != 0:
-				m.set_u16(zone + 4, m.u16(DuelMem.PLACE_SEQ))
-				m.set_u16(DuelMem.PLACE_SEQ, m.u16(DuelMem.PLACE_SEQ) + 1)
+			_flip_zone_card(zone)
 			# FUN_00402630: bust-up de reaccion.
 			present("reaction_flip", {"p": p, "card": f401a70(index)})
 			next_step()
@@ -770,7 +768,7 @@ func f406540() -> int:
 	var b := cmd_b()
 	if step() == 0 and z < 0xb and (m.u32(DuelMem.zone(p, z)) & 0xfff) != 0:
 		var at := DuelMem.zone(p, z) + 0x8e
-		m.set_u16(at, m.u16(at) ^ (((b << 10) ^ m.u16(at)) & 0x400))
+		m.set_u16(at, _with_bit(m.u16(at), 0x400, b != 0))
 		if b != 0 and cmd_c() == 0:
 			# FUN_0043d9b0: efecto de anulacion (duel/chain/disable.txt) sobre la carta; el
 			# comando espera a que termine (primer bucle de 0x406540).
@@ -878,6 +876,10 @@ func f407190() -> int:
 # Cabeza u16 en 0xa11620 (bit 0 jugador, resto tipo), resultado en 0xa11622, entradas u32 en
 # 0xa11624, tipos u16 en 0xa11824, contador en 0xa11924 e información de excluidas en 0xa125f8.
 
+## Listas que copia 57580: ubicación -> [tipo de la lista, base de las entradas, contador u8].
+const _LIST_SOURCES := {0xc: [8, 0xa12378, 0xa11949], 0xd: [2, 0xa120f8, 0xa11947],
+		0xe: [4, 0xa12238, 0xa11948], 0xf: [0x10, 0xa124b8, 0xa1194a]}
+
 ## FUN_004073e0: número de entradas de la lista de selección (u16 en 0xa11924).
 func f4073e0() -> int:
 	return m.u16(0xa11924)
@@ -918,31 +920,14 @@ func f407580(p: int, loc: int, a3: int, a4: int) -> int:
 	if loc == -1:
 		f56ba50(p, a3, a4)
 	else:
-		var src := -1
-		var kind := 0
-		match loc:
-			0xc:
-				m.set_u16(0xa11924, m.u8(0xa11949 + q))
-				src = 0xa12378 + q
-				kind = 8
-			0xd:
-				m.set_u16(0xa11924, m.u8(0xa11947 + q))
-				src = 0xa120f8 + q
-				kind = 2
-			0xe:
-				m.set_u16(0xa11924, m.u8(0xa11948 + q))
-				src = 0xa12238 + q
-				kind = 4
-			0xf:
-				m.set_u16(0xa11924, m.u8(0xa1194a + q))
-				src = 0xa124b8 + q
-				kind = 0x10
 		# Con otro loc el original copia desde la dirección loc con el contador que hubiera en
 		# 0xa11924; no se usa.
-		if src >= 0:
+		var source: Array = _LIST_SOURCES.get(loc, [])
+		if not source.is_empty():
+			m.set_u16(0xa11924, m.u8(int(source[2]) + q))
 			for i in m.u16(0xa11924):
-				f541cb0(0xa11624 + i * 4, src + i * 4)
-				m.set_u16(0xa11824 + i * 2, kind)
+				f541cb0(0xa11624 + i * 4, int(source[1]) + q + i * 4)
+				m.set_u16(0xa11824 + i * 2, int(source[0]))
 	var mode := 0
 	if loc == -1:
 		mode = 3 if a3 == 0xaa else 2 if a3 == 0x439 else 1
@@ -972,7 +957,8 @@ func f407440(i: int) -> int:
 	if (entry & 0x80000) != 0:
 		bits |= 0x20
 	var prop := f401a20(entry & 0xfff)
-	if ((prop >> 20) & 0x1f) != 0 and ((prop >> 20) & 0x1f) < 0x15 and kind in [0x10, 4]:
+	var card_type := (prop >> 20) & 0x1f
+	if card_type != 0 and card_type < 0x15 and kind in [0x10, 4]:
 		if call("f5421c0", entry & 0xfff) != 0 and (entry & 0xc000) == 0:
 			bits |= 0x40
 		if (entry & 0x100000) != 0:

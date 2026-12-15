@@ -33,7 +33,7 @@ func _k_zone(p: int, z: int) -> int:
 ## de la cadena de selección (f4073b0) como argumentos.
 func _k_selected_command(e: int, opcode: int, p: int) -> void:
 	var entry := f4073b0()
-	issue((0x8000 if p != 0 else 0) | opcode, m.u16(entry), m.u16(entry + 2), 0)
+	issue(_player_bit(p) | opcode, m.u16(entry), m.u16(entry + 2), 0)
 
 ## FUN_005620d0: sustituye el equipo asociado al primer objetivo (e+12/e+13). Si esa zona
 ## está vacía marca el bit 8 en e+4 (objetivo desaparecido) y termina; con dos objetivos
@@ -247,7 +247,7 @@ func f5629d0(e: int) -> int:
 			var remote := (m.u8(0xa16181) & 1) != 0 and (m.u8(0xa133f2) & 1) != 0
 			if remote:
 				entry ^= 0x1000
-			issue((0x8000 if p != 0 else 0) | 0xd3, entry, entry >> 16, 0)
+			issue(_player_bit(p) | 0xd3, entry, entry >> 16, 0)
 			if remote:
 				entry ^= 0x1000
 			var tmp := m.local(4)
@@ -348,7 +348,7 @@ func f562ec0(e: int) -> int:
 	if stage > 3:
 		return 0
 	var id := 0x605 + stage
-	var flag := 0x8000 if p else 0
+	var flag := _player_bit(p)
 	for i in range(m.u8(0xa11947 + p * 0xd54)):
 		if s16(f401a70(m.u16(0xa120f8 + p * 0xd54 + i * 4) & 0xfff)) == id:
 			issue(flag | 0x8b, z, 1, 0)
@@ -374,7 +374,7 @@ func f563170(e: int) -> int:
 		var z := m.u8(e + 13)
 		var a := _k_zone(p, z)
 		if (m.u8(a + 6) & 2) and (m.u32(a) & 0xfff):
-			issue((0x8000 if m.u8(e + 6) != 0 else 0) | 0x35, m.u8(e + 7), 1, 0)
+			issue(_player_bit(m.u8(e + 6)) | 0x35, m.u8(e + 7), 1, 0)
 			issue(_k_opcode(e, 8), p, z << 8, 0)
 			if m.u8(a + 6) & 1:
 				f54e660(p, z, 0, 0)

@@ -66,6 +66,15 @@ var _answer_visits := {}
 func scripted_answer() -> int:
 	if auto_answer != AUTO_SCRIPT:
 		return auto_answer
+	var options := _scripted_options()
+	var visits: int = _answer_visits.get(_incoming_pos, 0)
+	_answer_visits[_incoming_pos] = visits + 1
+	return options[visits % options.size()]
+
+
+## Opciones del recorrido automatico de un menu: primero los saltos hacia delante, luego
+## seguir de largo y al final los saltos hacia atras.
+func _scripted_options() -> Array[int]:
 	var forward: Array[int] = []
 	var backward: Array[int] = []
 	var i := _incoming_pos
@@ -74,13 +83,7 @@ func scripted_answer() -> int:
 			break
 		i += 1
 	while i < _incoming.size() and (_incoming[i][0] & 0xfff) == 0xf8:
-		var label := _incoming[i][1]
-		var label_at := -1
-		for j in _incoming.size():
-			if _incoming[j][0] == 0xfa and _incoming[j][1] == label:
-				label_at = j
-				break
-		(forward if label_at > i else backward).append(_incoming[i][2])
+		(forward if _label_position(_incoming[i][1]) > i else backward).append(_incoming[i][2])
 		i += 1
 	var through := 0
 	while through in forward or through in backward:
@@ -89,9 +92,15 @@ func scripted_answer() -> int:
 	options.append_array(forward)
 	options.append(through)
 	options.append_array(backward)
-	var visits: int = _answer_visits.get(_incoming_pos, 0)
-	_answer_visits[_incoming_pos] = visits + 1
-	return options[visits % options.size()]
+	return options
+
+
+## Posicion del comando 0xfa con esa etiqueta, o -1.
+func _label_position(label: int) -> int:
+	for j in _incoming.size():
+		if _incoming[j][0] == 0xfa and _incoming[j][1] == label:
+			return j
+	return -1
 
 
 ## Transporte del duelo en red (D17): lo pone la escena (autoload Lan) o una prueba. Objeto con
@@ -219,6 +228,11 @@ var unported_calls := {}
 var _original_arities := {}
 
 
+## Bit 15 del opcode: el jugador `p` en el campo alto de los comandos.
+static func _player_bit(p: int) -> int:
+	return 0x8000 if p != 0 else 0
+
+
 func _init(tables: CardTables) -> void:
 	cards = tables
 
@@ -334,22 +348,9 @@ func exec_commands() -> bool:
 		return true
 	var phase := m.u8(0xa13412)
 	if phase == 0:
-		var n := m.u16(DuelMem.QUEUE_COUNT)
-		if n == 0:
+		if not _pop_command():
 			return false
-		command_popping.emit()
-		m.copy(DuelMem.CMD, DuelMem.QUEUE, 8)
-		n -= 1
-		m.set_u16(DuelMem.QUEUE_COUNT, n)
-		if n > 0:
-			m.copy(DuelMem.QUEUE, DuelMem.QUEUE + 8, n * 8)
-		m.set_u32(0xa15a44, m.u32(0xa15a44) | 0x4000)
-		m.set_u32(DuelMem.CMD_STATE, m.u32(DuelMem.CMD_STATE) | DuelMem.CMD_RUNNING)
-		# (bit 8 de 0xa16180: duelo en red, el original envia aqui el comando al rival)
-		m.set_u32(DuelMem.CMD_STATE, m.u32(DuelMem.CMD_STATE) & 0xf01fc000)
-		executed += 1
 		phase = 1
-		m.set_u8(0xa13412, phase)
 	if phase == 1:
 		dispatch()
 		if is_running():
@@ -358,16 +359,41 @@ func exec_commands() -> bool:
 		m.set_u8(0xa13412, phase)
 	if phase != 2:
 		return false
-	if (m.u32(0xa15a44) & 0x4000) != 0:
-		m.set_u16(0xa15942, 0)
-		m.set_u8(0xa13412, 0)
-		if commands_from_outside() and not is_running():
-			if m.u16(DuelMem.QUEUE_COUNT) != 0:
-				return true
-			fetch_incoming()
-		if m.u16(DuelMem.QUEUE_COUNT) == 0:
-			return false
+	return _after_command()
+
+
+## Saca el comando de cabeza de la cola a DuelMem.CMD y lo deja en ejecucion.
+func _pop_command() -> bool:
+	var n := m.u16(DuelMem.QUEUE_COUNT)
+	if n == 0:
+		return false
+	command_popping.emit()
+	m.copy(DuelMem.CMD, DuelMem.QUEUE, 8)
+	n -= 1
+	m.set_u16(DuelMem.QUEUE_COUNT, n)
+	if n > 0:
+		m.copy(DuelMem.QUEUE, DuelMem.QUEUE + 8, n * 8)
+	m.set_u32(0xa15a44, m.u32(0xa15a44) | 0x4000)
+	m.set_u32(DuelMem.CMD_STATE, m.u32(DuelMem.CMD_STATE) | DuelMem.CMD_RUNNING)
+	# (bit 8 de 0xa16180: duelo en red, el original envia aqui el comando al rival)
+	m.set_u32(DuelMem.CMD_STATE, m.u32(DuelMem.CMD_STATE) & 0xf01fc000)
+	executed += 1
+	m.set_u8(0xa13412, 1)
 	return true
+
+
+## Tras ejecutar el comando: si la cola quedo vacia en un duelo con comandos de fuera, pide
+## el siguiente. Devuelve si queda trabajo.
+func _after_command() -> bool:
+	if (m.u32(0xa15a44) & 0x4000) == 0:
+		return true
+	m.set_u16(0xa15942, 0)
+	m.set_u8(0xa13412, 0)
+	if commands_from_outside() and not is_running():
+		if m.u16(DuelMem.QUEUE_COUNT) != 0:
+			return true
+		fetch_incoming()
+	return m.u16(DuelMem.QUEUE_COUNT) != 0
 
 
 ## Despachador (FUN_0053aca0); lo implementa DuelCmds.
@@ -558,12 +584,25 @@ func visual_card_index(p: int, loc: int) -> int:
 		return int(card_visual_query.call(p, loc))
 	if loc >= 0 and loc < 11:
 		var index := m.u16(DuelMem.zone(p, loc)) & 0xfff
-		if index == 0: return int(headless_detached.get("%d:%d" % [p & 1, loc], -1))
+		if index == 0:
+			return _detached_index(p, loc)
 		return index
 	if loc == 14:
-		var count := m.u8(DuelMem.pl(p) + DuelMem.P_GRAVE_N)
-		return m.u16(DuelMem.pl(p) + DuelMem.P_GRAVE + (count - 1) * 4) & 0xfff if count > 0 else 0
+		return _grave_top_index(p)
 	return -1
+
+
+## Indice que la presentacion sin objetos deja en la zona tras retirar la carta logica.
+func _detached_index(p: int, loc: int) -> int:
+	return int(headless_detached.get("%d:%d" % [p & 1, loc], -1))
+
+
+## Indice de la carta de arriba del cementerio, o 0 si esta vacio.
+func _grave_top_index(p: int) -> int:
+	var count := m.u8(DuelMem.pl(p) + DuelMem.P_GRAVE_N)
+	if count == 0:
+		return 0
+	return m.u16(DuelMem.pl(p) + DuelMem.P_GRAVE + (count - 1) * 4) & 0xfff
 
 
 ## Las esperas de animacion (FUN_00403c70 y similares) siempre terminan al momento en el

@@ -89,7 +89,7 @@ func f572070(p: int) -> int:
 	if m.u8(0xa133f4) != 0:
 		issue((m.u16(0xa133f2) << 15) | 0x53, 0, 0, 0)
 		return 1
-	issue((0x8000 if p != 0 else 0) | 0x32, 1, 0, 0)
+	issue(_player_bit(p) | 0x32, 1, 0, 0)
 	m.set_u8(0xa133f4, m.u8(0xa133f4) + 1)
 	return 0
 
@@ -259,7 +259,7 @@ func f5770d0(p: int) -> int:
 	for z in range(5):
 		if ((1 << z) & m.u8(DuelMem.pl(owner) + 0x12) & 0x1f) != 0 and (m.u32(DuelMem.zone(owner, z)) & 0xfff) == 0:
 			f54ef00(p, f401ad0(0x527))
-			issue((0x8000 if p != 0 else 0) | 0xac, z, 1, 0)
+			issue(_player_bit(p) | 0xac, z, 1, 0)
 	for z in range(5):
 		var a := DuelMem.zone(owner, z)
 		var index := m.u16(a) & 0xfff
@@ -305,7 +305,7 @@ func f5770d0(p: int) -> int:
 			# Confirmado en C: compara el parametro jugador con 99, no los LP.
 			if p > 99 and m.u16(DuelMem.pl(owner)) != 0:
 				f54eed0(p, index, z)
-				issue((0x8000 if p != 0 else 0) | 0x43, 100, 1, 0)
+				issue(_player_bit(p) | 0x43, 100, 1, 0)
 		elif id == 0x51f:
 			f54eed0(p, index, z)
 			f54ef90(p, 500)
@@ -562,7 +562,7 @@ func f5761c0(p: int) -> int:
 	if f542f30(0, 0x52a) == 0 and f542f30(1, 0x52a) == 0:
 		vulnerable = false
 	elif vulnerable:
-		issue((0x8000 if p != 0 else 0) | 0x1e, 0x52a, 1, 0)
+		issue(_player_bit(p) | 0x1e, 0x52a, 1, 0)
 	for z in range(5):
 		var a := DuelMem.zone(p & 1, z)
 		var index := m.u16(a) & 0xfff
@@ -573,7 +573,7 @@ func f5761c0(p: int) -> int:
 		if eligible and (m.u8(a + 7) & 0x80) == 0 and vulnerable:
 			f54e250(p, z, 1)
 		else:
-			issue((0x8000 if p != 0 else 0) | 0xa8, z, 1, 0)
+			issue(_player_bit(p) | 0xa8, z, 1, 0)
 	return 0
 
 ## FUN_00575ff0: efecto opcional de id 552 (0x228) al terminar el turno (500 LP).
@@ -600,7 +600,7 @@ func f575ff0(p: int) -> int:
 		2:
 
 			if m.u16(0xa16178) != 0:
-				issue((0x8000 if p != 0 else 0) | 0x43, 500, 1, 0)
+				issue(_player_bit(p) | 0x43, 500, 1, 0)
 				f53baa0(f401ad0(0x228) | ((m.u8(0xa133ff) & 0x1f | p << 15 | 0x840) << 16), 0)
 			m.set_u8(0xa133ff, m.u8(0xa133ff) + 1)
 			if m.u8(0xa133ff) < 5:
@@ -620,12 +620,12 @@ func f572fc0(p: int) -> int:
 		var attacker := (flags >> 1) & 1
 		var count := f542f30(attacker, 0x427)
 		if count > 0:
-			issue((0x8000 if attacker != 0 else 0) | 0x1e, 0x427, 0, 0)
+			issue(_player_bit(attacker) | 0x1e, 0x427, 0, 0)
 			f54f4c0(p, count, 1)
 		count = f542f30(1, 0x42a) + f542f30(0, 0x42a)
 		if count > 0:
-			issue((0x8000 if p != 0 else 0) | 0x1e, 0x42a, 1, 0)
-			issue((0x8000 if p != 0 else 0) | 0x43, count * 500, 1, 0)
+			issue(_player_bit(p) | 0x1e, 0x42a, 1, 0)
+			issue(_player_bit(p) | 0x43, count * 500, 1, 0)
 	return 1
 
 ## FUN_00573090: captura objetivos y abre la respuesta a la declaracion de ataque.
@@ -677,7 +677,7 @@ func f572b00(p: int) -> int:
 		0:
 			if (flags & 0x10) != 0: return 1
 			if f571810(p, z, 1) == 0:
-				issue((0x8000 if p != 0 else 0) | 0x35, z, 1, 0)
+				issue(_player_bit(p) | 0x35, z, 1, 0)
 				m.set_u16(0xa133f2, (m.u16(0xa133f2) & 0x80ff) | 0x80)
 				return 0
 			for owner in range(2):
@@ -710,9 +710,9 @@ func f572b00(p: int) -> int:
 				m.set_u8(0xa133f4, 200)
 				return 0
 			elif id == 0x226:
-				issue((0x8000 if p != 0 else 0) | 0x43, 1000, 1, 0)
+				issue(_player_bit(p) | 0x43, 1000, 1, 0)
 			elif id in [0x2d6, 0x2d7, 0x2d8, 0x2fe]:
-				issue((0x8000 if p != 0 else 0) | 0x43, 500, 1, 0)
+				issue(_player_bit(p) | 0x43, 500, 1, 0)
 		100:
 			if f57a060(0xf0) != 0 and z != m.u32(0xa161ac) and f579890() != 0:
 				f54ea40(p, m.u32(0xa161ac))
@@ -730,8 +730,8 @@ func f572b00(p: int) -> int:
 		200:
 			# 0xa16178: cara elegida en la ventana de la moneda.
 			var coin := rng.rand() & 1
-			issue((0x8000 if p != 0 else 0) | 0xe0, m.u16(0xa16178), coin, z)
-			if coin != m.u16(0xa16178): issue((0x8000 if p != 0 else 0) | 0x43, (m.u16(DuelMem.pl(p & 1)) * 5 + 4) / 10, 1, 0)
+			issue(_player_bit(p) | 0xe0, m.u16(0xa16178), coin, z)
+			if coin != m.u16(0xa16178): issue(_player_bit(p) | 0x43, (m.u16(DuelMem.pl(p & 1)) * 5 + 4) / 10, 1, 0)
 	return 1
 
 ## FUN_00576e40: fase principal del humano. Las cartas se juegan con el cursor (0x571530); el
@@ -866,7 +866,7 @@ func f576350() -> int:
 						var target := ref >> 8
 						var equipped := DuelMem.zone(owner, target)
 						if (m.u8(equipped + 0x8f) & 4) == 0:
-							issue((0x8000 if (ref & 0xff) != 0 else 0) | 0x8b, target, 1, 0)
+							issue(_player_bit((ref & 0xff)) | 0x8b, target, 1, 0)
 							if (m.u8(equipped + 6) & 0x3c) > 3:
 								f54eed0(ref & 0xff, f401ad0(0x60c), target)
 								f54e420(ref & 0xff, target, 0)
@@ -910,7 +910,7 @@ func f574c50(p: int) -> int:
 		var index := flags >> 16
 		var allowed: int = call("f551c40", owner, index, (flags >> 11) & 7)
 		if (f401a70(index) != 0x2fa or (m.u8(0xa114d0 - p * 6) & 8) == 0) and allowed != 0:
-			issue((0x8000 if owner != 0 else 0) | 0xad, f401a70(index), 1, 0)
+			issue(_player_bit(owner) | 0xad, f401a70(index), 1, 0)
 			f53baa0((((flags & 0x3800) | owner << 26 | 0x1220000) << 5 | index) & 0xffffffff, 0)
 	return 1
 
@@ -927,12 +927,12 @@ func f575750(p: int) -> int:
 	var target := (flags >> 8) & 7
 	if f571810(p, target, 0) == 0:
 		if active:
-			issue((0x8000 if p != 0 else 0) | 0x1e, 0x602, 1, 0)
+			issue(_player_bit(p) | 0x1e, 0x602, 1, 0)
 			return 1
 	elif active:
 		for z in range(5):
 			if z != target and f571810(p, z, 0) != 0:
-				issue((0x8000 if p != 0 else 0) | 0x35, z, 1, 0)
+				issue(_player_bit(p) | 0x35, z, 1, 0)
 	m.set_u8(0xa133f4, 0)
 	m.set_u16(0xa133f2, (m.u16(0xa133f2) & 0x80ff) | 0x80)
 	return 0
@@ -997,7 +997,7 @@ func f575880(p: int) -> int:
 				f54ef00(p, f401ad0(0x53c))
 				m.set_u8(0xa133f4, 6)
 				return 0
-			issue((0x8000 if m.u8(0xa133f5) != 0 else 0) | 0xda, m.u8(0xa133f6), 1, 0)
+			issue(_player_bit(m.u8(0xa133f5)) | 0xda, m.u8(0xa133f6), 1, 0)
 		6:
 			var owner := 1 - m.u8(0xa133f5)
 			if owner != 0 and (m.u8(0xa16181) & 1) == 0:
@@ -1013,18 +1013,18 @@ func f575880(p: int) -> int:
 			var i := m.u8(0xa133f6)
 			if m.u8(0xa13428) != 0:
 				var a := 0xa12238 + (owner & 1) * PS + i * 4
-				issue((0x8000 if owner != 0 else 0) | 0xd3, m.u16(a), m.u16(a + 2), 0)
+				issue(_player_bit(owner) | 0xd3, m.u16(a), m.u16(a + 2), 0)
 				f541cb0(0xa133f8, a)
 				m.set_u8(0xa133f4, 8)
 				return 0
-			issue((0x8000 if owner != 0 else 0) | 0xda, i, 1, 0)
+			issue(_player_bit(owner) | 0xda, i, 1, 0)
 		8:
 			m.set_u32(0xa133f8, m.u32(0xa133f8) & 0xefffffff)
 			call("f57cc50", 1 - m.u8(0xa133f5), 0xa133f8, 1, 0x20, 0xe, m.u8(0xa133f5))
 		_:
 			var a := DuelMem.pl(p & 1)
 			if (m.u8(a + 8) & 0x40) != 0:
-				issue((0x8000 if p != 0 else 0) | 0x47, 0, 0, 0)
+				issue(_player_bit(p) | 0x47, 0, 0, 0)
 				m.set_u16(0xa133f2, m.u16(0xa133f2) & 0x807f)
 				m.set_u8(0xa133f4, 0)
 				return 0
@@ -1050,7 +1050,7 @@ func f575d50(p: int) -> int:
 			if (m.u16(a + 0x8e) & 2) != 0:
 				var slot := f543360(1 - owner)
 				var source := (z << 8) | owner
-				issue((0x8000 if p != 0 else 0) | 0xa4, source, 0, 0)
+				issue(_player_bit(p) | 0xa4, source, 0, 0)
 				if slot >= 0: f54d570(p, source, (slot << 8) | (1 - owner))
 				else: f54e250(owner, z, 1)
 				return 0

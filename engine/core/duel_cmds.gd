@@ -269,14 +269,14 @@ func f53ac40(op: int, a: int, b: int, c: int) -> int:
 ## FUN_0054c880: emite 0x87 con el bit 15 puesto si `p` no es 0 (el decompilado pierde los
 ## argumentos; ver el desensamblado).
 func f54c880(p: int, a: int, b: int, c: int) -> int:
-	issue((0x8000 if p != 0 else 0) | 0x87, a, b, c)
+	issue(_player_bit(p) | 0x87, a, b, c)
 	return 0
 
 
 ## FUN_0054eed0: emite 0x72 con el id de la carta: bit 15 si `p` no es 0, `a` =
 ## f401a70(index), `b` como segundo argumento y `c` a 0.
 func f54eed0(p: int, index: int, b: int) -> int:
-	issue((0x8000 if p != 0 else 0) | 0x72, f401a70(index), b, 0)
+	issue(_player_bit(p) | 0x72, f401a70(index), b, 0)
 	return 0
 
 
@@ -364,12 +364,27 @@ func f406450() -> int:
 ## Termina el comando.
 func f54bab0() -> int:
 	var p := cmd_player()
+	_clear_turn_start_marks(p)
+	_decay_turn_counters()
+	_mark_turn_start_face_up_ids()
+	_mark_spell_trap_zone_flags(p)
+	_process_turn_monsters(p)
+	_raise_banish_counters(p)
+	finish()
+	return 0
+
+
+## Limpia el bit 3 de 0xa1194c en los dos jugadores (el rival primero).
+func _clear_turn_start_marks(p: int) -> void:
 	# `other` es el rival: (-p - 1) & 1 pasa 0 a 1 y 1 a 0.
 	var other := (-p - 1) & 1
-	# Limpia el bit 3 (0x08) de 0xa1194c en los dos jugadores, el rival primero.
-	m.set_u8(0xa1194c + other * PS, m.u8(0xa1194c + other * PS) & 0xf7)
-	m.set_u8(0xa1194c + p * PS, m.u8(0xa1194c + p * PS) & 0xf7)
-	# Bits 14-15 de +6 de cada jugador: contador de 2 bits que baja uno si no es 0.
+	for pl: int in [other, p]:
+		m.set_u8(0xa1194c + pl * PS, m.u8(0xa1194c + pl * PS) & 0xf7)
+
+
+## Bits 14-15 de +6 de cada jugador: contador de 2 bits que baja uno si no es 0; si a alguno
+## le queda a 0 se limpian los bits altos de los dos.
+func _decay_turn_counters() -> void:
 	var counter_p := m.u16(0xa1194a)
 	if (counter_p >> 14) != 0:
 		counter_p = (((counter_p >> 14) - 1) * 0x4000) | (counter_p & 0x3fff)
@@ -378,28 +393,42 @@ func f54bab0() -> int:
 	if (counter_rival >> 14) != 0:
 		counter_rival = (((counter_rival >> 14) - 1) * 0x4000) | (counter_rival & 0x3fff)
 		m.set_u16(0xa1269e, counter_rival)
-	# Si a alguno le queda el contador a 0 se limpian los bits altos de los dos.
 	if (m.u32(0xa1194a) & 0xc000) == 0 or (m.u32(0xa1269e) & 0xc000) == 0:
 		m.set_u16(0xa1194a, counter_p & 0x3fff)
 		m.set_u16(0xa1269e, counter_rival & 0x3fff)
+
+
+## A las cartas boca arriba con id 0x2da, 0xf, 0x1ac, 0x243, 0x2e6, 0x458 o 0x536 les marca
+## el bit 0x10 de +7 de su zona.
+func _mark_turn_start_face_up_ids() -> void:
 	for pl in 2:
 		for z in 5:
 			var zone := DuelMem.zone(pl, z)
-			if (m.u8(zone + 6) & 2) != 0:
-				var cid := f401a70(m.u16(zone) & 0xfff)
-				if cid in [0x2da, 0xf, 0x1ac, 0x243, 0x2e6, 0x458, 0x536]:
-					m.set_u8(zone + 7, m.u8(zone + 7) | 0x10)
-	# c1/c0: cartas 0x49c boca arriba de cada jugador; deciden el bit 2 de +0x8f.
+			if (m.u8(zone + 6) & 2) == 0:
+				continue
+			var cid := f401a70(m.u16(zone) & 0xfff)
+			if cid in [0x2da, 0xf, 0x1ac, 0x243, 0x2e6, 0x458, 0x536]:
+				m.set_u8(zone + 7, m.u8(zone + 7) | 0x10)
+
+
+## Magias/trampas boca abajo (zonas 5-10): marca el bit 2 de +0x8f si son del jugador en turno
+## o si no hay ninguna 0x49c boca arriba en el campo.
+func _mark_spell_trap_zone_flags(p: int) -> void:
 	for pl in 2:
+		# c1/c0: cartas 0x49c boca arriba de cada jugador; deciden el bit 2 de +0x8f.
 		var c1 := f542f30(1, 0x49c)
 		var c0 := f542f30(0, 0x49c)
 		for z in range(5, 11):
 			var zone := DuelMem.zone(pl, z)
-			if (m.u16(zone) & 0xfff) != 0 and (m.u8(zone + 6) & 2) == 0:
-				var t := ctype(m.u16(zone) & 0xfff)
-				if t == 0x15 or (t == 0x16 and (pl == p or c1 + c0 == 0)):
-					m.set_u8(zone + 0x8f, m.u8(zone + 0x8f) | 2)
-	# Monstruos propios: limpia el bit 1 de +7 y trata los ids 0x267, 0x540 y 0x5e9.
+			if (m.u16(zone) & 0xfff) == 0 or (m.u8(zone + 6) & 2) != 0:
+				continue
+			var t := ctype(m.u16(zone) & 0xfff)
+			if t == 0x15 or (t == 0x16 and (pl == p or c1 + c0 == 0)):
+				m.set_u8(zone + 0x8f, m.u8(zone + 0x8f) | 2)
+
+
+## Monstruos propios: limpia el bit 1 de +7 y trata los ids 0x267, 0x540 y 0x5e9.
+func _process_turn_monsters(p: int) -> void:
 	for z in 5:
 		var zone := DuelMem.zone(p, z)
 		var ix := m.u16(zone) & 0xfff
@@ -410,22 +439,23 @@ func f54bab0() -> int:
 			continue
 		var cid := s16(f401a70(ix))
 		if cid == 0x267:
-			issue((0x8000 if p != 0 else 0) | 0x8b, z, 1, 0)
+			issue(_player_bit(p) | 0x8b, z, 1, 0)
 		elif cid == 0x540:
 			if (m.u16(zone + 6) & 0x1000) == 0:
 				m.set_u16(zone + 6, m.u16(zone + 6) | 0x1200)
 		elif cid == 0x5e9:
 			m.set_u8(zone + 7, m.u8(zone + 7) | 0x10)
 			f54c880(p, ix, (z << 8) | p, 0xb)
-	# Entradas u16 de 0xa125f8 + q: las de byte bajo 2 y contador < 5 suben el contador.
+
+
+## Entradas u16 de 0xa125f8 + q: las de byte bajo 2 y contador < 5 suben el contador.
+func _raise_banish_counters(p: int) -> void:
 	var q := p * PS
 	for i in m.u8(0xa1194a + q):
 		var at := 0xa125f8 + q + i * 2
 		var v := m.u16(at)
 		if (v & 0xff) == 2 and (v >> 8) < 5:
 			m.set_u16(at, (((v >> 8) + 1) << 8) | 2)
-	finish()
-	return 0
 
 
 ## 0x02 FUN_0054bdb0: fin de turno del jugador `p`. Antes de cerrarlo:
@@ -449,20 +479,37 @@ func f54bdb0() -> int:
 	# FUN_00402710: si termina la CPU suena su voz 0x1000003b (Yugi_30), sin mirar el modo.
 	if p != 0:
 		present("sound", {"id": 0x1000003b})
-	var pbit := 0x8000 if p != 0 else 0
-	# Contador de 3 bits (12-14) de +0x10 del jugador: baja uno sin tocar el resto.
+	_decay_three_bit_counter(q)
+	_expire_monster_turns(p, _player_bit(p))
+	_clear_end_of_turn_flags(q)
+	_settle_end_of_turn_zones()
+	finish()
+	return 0
+
+
+## Contador de 3 bits (12-14) de +0x10 del jugador: baja uno sin tocar el resto.
+func _decay_three_bit_counter(q: int) -> void:
 	var v := m.u16(0xa11954 + q)
 	if ((v >> 12) & 7) != 0:
-		m.set_u16(0xa11954 + q, ((((v >> 12) - 1) * 0x1000 ^ v) & 0x7000) ^ v)
-	# Monstruos propios con contador de turnos (bits 6-8): 0x97 con el valor menos uno.
+		m.set_u16(0xa11954 + q, _with_field(v, 0x7000, ((v >> 12) - 1) << 12))
+
+
+## Monstruos propios con contador de turnos (bits 6-8): 0x97 con el valor menos uno y, si era
+## el ultimo, se destruye cuando no hay un marcador de fin de turno.
+func _expire_monster_turns(p: int, pbit: int) -> void:
 	for z in 5:
-		var flags := m.u16(DuelMem.zone(p, z) + 6)
-		var turns := (flags & 0x1c0) >> 6
-		if turns != 0:
-			issue(pbit | 0x97, z, turns - 1, 0)
-			if ((m.u8(0xa16181) & 1) == 0 or (m.u16(0xa133f2) & 1) == 0) and turns - 1 == 0:
-				f54e250(p, z, 1)
-	# Limpia las banderas de fin de turno de ambos jugadores.
+		var turns := (m.u16(DuelMem.zone(p, z) + 6) & 0x1c0) >> 6
+		if turns == 0:
+			continue
+		issue(pbit | 0x97, z, turns - 1, 0)
+		if ((m.u8(0xa16181) & 1) == 0 or (m.u16(0xa133f2) & 1) == 0) and turns - 1 == 0:
+			f54e250(p, z, 1)
+
+
+## Limpia banderas de fin de turno: bits 11-12 de 0xa1194a, bits 0-2 de +2, el bit 5 de
+## 0xa1194b, los bits 0-5 de 0xa133ed, los bits 21-22 de cada entrada de las cinco listas
+## (mano, mazo, fusion, cementerio y excluidas) y el bit 4 de +0x8e de cada zona.
+func _clear_end_of_turn_flags(q: int) -> void:
 	for pl in 2:
 		var at := 0xa1194a + pl * PS
 		m.set_u16(at, m.u16(at) & 0xe7ff)
@@ -481,46 +528,52 @@ func f54bdb0() -> int:
 		for z in 5:
 			var at := DuelMem.zone(pl, z) + 0x8e
 			m.set_u16(at, m.u16(at) & 0xffef)
-	# Destruccion y vinculos al cerrar el turno.
-	if (m.u8(0xa16181) & 1) == 0 or (m.u16(0xa133f2) & 1) == 0:
-		for pl in 2:
-			var pq := pl * PS
-			for z in 5:
-				var zone := DuelMem.zone(pl, z)
-				var ix := m.u16(zone) & 0xfff
-				if ix == 0:
-					continue
-				# 0x458 boca arriba sin el bit 0x1000, o vinculo 0x522/0x5e8: se destruye.
-				var destroy := s16(f401a70(ix)) == 0x458 and (m.u16(zone + 6) & 2) != 0 \
-						and (m.u16(zone + 6) & 0x1000) == 0
-				if f545620(pl, z, 0x522) != 0:
-					destroy = true
-				if f545620(pl, z, 0x5e8) != 0 or destroy:
-					f54e250(pl, z, 1)
-					continue
-				var where := (z << 8) | pl
-				var any4 := false
-				for i in m.u16(zone + 0x88):
-					if m.u8(zone + 0x48 + i * 2) == 4:
-						any4 = true
-				if any4:
-					f54c880(pl, 0, where, 4)
-				# Un 0x87 por cada id de la tabla que tenga vinculo con la zona.
-				for i in 12:
-					var cid := m.u16(0x5aa874 + i * 2)
-					if f545620(pl, z, cid) != 0:
-						f54c880(pl, f401ad0(cid), where, 3)
-				if f545620(pl, z, 0x403) != 0:
-					f54c880(pl, f401ad0(0x403), where, 3)
-				if pl == cmd_player() and f545620(pl, z, 0x4e7) != 0:
-					f54c880(pl, f401ad0(0x4e7), where, (0xb if pl != 0 else 0) + 3)
-				if s16(f401a70(ix)) == 0x2f9 and (m.u8(0xa1194c + pq) & 8) != 0:
-					if f543330(pl) > 0:
-						var free := f543360(pl)
-						f54eed0(pl, ix, z)
-						issue((0x8000 if pl != 0 else 0) | 0xa5, (z << 8) | (free & 0xff), 0, 0)
-	finish()
-	return 0
+
+
+## Destruccion y vinculos al cerrar el turno (solo si no hay marcador de fin de turno).
+func _settle_end_of_turn_zones() -> void:
+	if (m.u8(0xa16181) & 1) != 0 and (m.u16(0xa133f2) & 1) != 0:
+		return
+	for pl in 2:
+		for z in 5:
+			var zone := DuelMem.zone(pl, z)
+			var ix := m.u16(zone) & 0xfff
+			if ix != 0:
+				_settle_zone_links(pl, z, zone, ix)
+
+
+## Cierra una zona al final del turno: la destruye si toca o, si no, emite los comandos de sus
+## vinculos y de la retirada de la 0x2f9.
+func _settle_zone_links(pl: int, z: int, zone: int, ix: int) -> void:
+	# 0x458 boca arriba sin el bit 0x1000, o vinculo 0x522/0x5e8: se destruye.
+	var destroy := s16(f401a70(ix)) == 0x458 and (m.u16(zone + 6) & 2) != 0 \
+			and (m.u16(zone + 6) & 0x1000) == 0
+	if f545620(pl, z, 0x522) != 0:
+		destroy = true
+	if f545620(pl, z, 0x5e8) != 0 or destroy:
+		f54e250(pl, z, 1)
+		return
+	var where := (z << 8) | pl
+	var any4 := false
+	for i in m.u16(zone + 0x88):
+		if m.u8(zone + 0x48 + i * 2) == 4:
+			any4 = true
+	if any4:
+		f54c880(pl, 0, where, 4)
+	# Un 0x87 por cada id de la tabla que tenga vinculo con la zona.
+	for i in 12:
+		var cid := m.u16(0x5aa874 + i * 2)
+		if f545620(pl, z, cid) != 0:
+			f54c880(pl, f401ad0(cid), where, 3)
+	if f545620(pl, z, 0x403) != 0:
+		f54c880(pl, f401ad0(0x403), where, 3)
+	if pl == cmd_player() and f545620(pl, z, 0x4e7) != 0:
+		f54c880(pl, f401ad0(0x4e7), where, (0xb if pl != 0 else 0) + 3)
+	if s16(f401a70(ix)) == 0x2f9 and (m.u8(0xa1194c + pl * PS) & 8) != 0:
+		if f543330(pl) > 0:
+			var free := f543360(pl)
+			f54eed0(pl, ix, z)
+			issue(_player_bit(pl) | 0xa5, (z << 8) | (free & 0xff), 0, 0)
 
 
 ## 0x10 FUN_0054c570: reinicia el duelo conservando el mazo principal (0xa120f8, contador
@@ -529,24 +582,36 @@ func f54bdb0() -> int:
 ## jugadores), restaura los mazos, marca los bits 1-3 de 0xa133f2 y pone 8000 LP a los dos.
 func f54c570() -> int:
 	var save := m.local(0x500)
+	var counts := _save_deck_lists(save)
+	m.clear(0xa15c00, 0x574)
+	m.clear(0xa11944, 0x1aac)
+	_restore_deck_lists(save, counts)
+	m.set_u8(0xa133f2, m.u8(0xa133f2) | 0xe)
+	m.set_u16(0xa11944, 8000)
+	m.set_u16(0xa12698, 8000)
+	finish()
+	return 0
+
+
+## Guarda los mazos principal y de fusion de cada jugador en `save`: devuelve los contadores
+## como [fusion 0, fusion 1, principal 0, principal 1].
+func _save_deck_lists(save: int) -> Array[int]:
 	var counts: Array[int] = [0, 0, 0, 0]
 	for pl in 2:
 		counts[pl + 2] = m.u8(0xa11947 + pl * PS)
 		m.copy(save + pl * 0x140, 0xa120f8 + pl * PS, 0x140)
 		counts[pl] = m.u8(0xa11949 + pl * PS)
 		m.copy(save + 0x280 + pl * 0x140, 0xa12378 + pl * PS, 0x140)
-	m.clear(0xa15c00, 0x574)
-	m.clear(0xa11944, 0x1aac)
+	return counts
+
+
+## Restaura los mazos guardados por _save_deck_lists.
+func _restore_deck_lists(save: int, counts: Array[int]) -> void:
 	for pl in 2:
 		m.set_u8(0xa11947 + pl * PS, counts[pl + 2])
 		m.copy(0xa120f8 + pl * PS, save + pl * 0x140, 0x140)
 		m.set_u8(0xa11949 + pl * PS, counts[pl])
 		m.copy(0xa12378 + pl * PS, save + 0x280 + pl * 0x140, 0x140)
-	m.set_u8(0xa133f2, m.u8(0xa133f2) | 0xe)
-	m.set_u16(0xa11944, 8000)
-	m.set_u16(0xa12698, 8000)
-	finish()
-	return 0
 
 
 ## 0x50-0x55 FUN_00402840: cambio de fase: escribe `phase` en los bits 1-3 de 0xa133f2
@@ -555,7 +620,7 @@ func f54c570() -> int:
 func f402840(phase: int) -> int:
 	if step() == 0:
 		next_step()
-		m.set_u32(0xa133f2, m.u32(0xa133f2) ^ (((phase * 2) ^ m.u32(0xa133f2)) & 0xe))
+		m.set_u32(0xa133f2, _with_field(m.u32(0xa133f2), 0xe, phase * 2))
 		present("phase", {"p": cmd_player(), "phase": phase})
 		return 0
 	if not anim_busy():
@@ -572,7 +637,7 @@ func f406710() -> int:
 	# Semilla: los argumentos a y b del comando (u32 en 0xa14f22).
 	var seed := m.u32(0xa14f22)
 	if step() == 0:
-		if m.u8(0xa11947 + p * PS) == 0:
+		if m.u8(DuelMem.pl(p) + DuelMem.P_DECK_N) == 0:
 			finish()
 			return 0
 		present("shuffle", {"p": p})

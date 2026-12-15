@@ -60,7 +60,7 @@ func f556680(a: int) -> int:
 	var zone := DuelMem.zone(p & 1, z)
 	var flags := m.u16(zone + DuelMem.Z_FLAGS)
 	if f401a70(m.u16(zone) & 0xfff) == 0x4b1 and (flags & 2) == 0 and (flags & 1) != 0:
-		issue((0x8000 if p != 0 else 0) | 0x80, z, 0, 0)
+		issue(_player_bit(p) | 0x80, z, 0, 0)
 		f54eed0(p, m.u16(zone) & 0xfff, z)
 		return 0
 	if m.u8(0xa15fe0) == 0x80:
@@ -303,7 +303,7 @@ func f557350(a: int) -> int:
 	if (m.u8(a + 4) & 4) != 0 or (m.u8(a + 10) & 7) != 1: return 0
 	var p := m.u8(a + 12)
 	var z := m.u8(a + 13)
-	var player_bit := 0x8000 if p != 0 else 0
+	var player_bit := _player_bit(p)
 	var zone := DuelMem.zone(p & 1, z)
 	var index := m.u16(zone) & 0xfff
 	if index == 0: return 0
@@ -371,7 +371,7 @@ func f557660(a: int, b: int) -> int:
 	var index := m.u16(zone) & 0xfff
 	if index == 0: return 0
 	if f401a70(m.u16(a)) in [0x3ff, 0x4bb] and f401a70(index) == 0x4b1 and (m.u16(zone + DuelMem.Z_FLAGS) & 3) == 1:
-		issue((0x8000 if p != 0 else 0) | 0x80, z, 0, 0)
+		issue(_player_bit(p) | 0x80, z, 0, 0)
 		f54eed0(p, index, z)
 		return 0
 	if ctype(m.u16(a)) == 0x16 and z < 5 and f54f9f0(p, z) == 0: return 0
@@ -395,7 +395,7 @@ func f5578f0(a: int) -> int:
 	if (m.u8(a + 4) & 4) != 0 or (m.u8(a + 10) & 7) != 1: return 0
 	var p := m.u8(a + 12)
 	var z := m.u8(a + 13)
-	var player_bit := 0x8000 if p != 0 else 0
+	var player_bit := _player_bit(p)
 	var zone := DuelMem.zone(p & 1, z)
 	var index := m.u16(zone) & 0xfff
 	if index != 0 and p != (m.u8(a + 2) & 1) and (m.u8(zone + DuelMem.Z_FLAGS) & 2) == 0:
@@ -523,7 +523,7 @@ func f558f10(a: int) -> int:
 ## FUN_005595f0: cancela el ataque y termina la batalla.
 func f5595f0(a: int) -> int:
 	if (m.u8(a + 4) & 4) == 0:
-		issue((0x8000 if m.u8(a + 6) != 0 else 0) | 0x35, m.u8(a + 7), 1, 0)
+		issue(_player_bit(m.u8(a + 6)) | 0x35, m.u8(a + 7), 1, 0)
 		issue((m.u16(a + 2) << 15) | 0x37, 0, 0, 0)
 	return 0
 
@@ -649,7 +649,7 @@ func f55b030(a: int) -> int:
 	var index := m.u32(zone) & 0xfff
 	if index != 0:
 		if f401a70(index) == 0x4b1 and (m.u16(zone + DuelMem.Z_FLAGS) & 3) == 1:
-			issue((0x8000 if p != 0 else 0) | 0x80, z, 0, 0)
+			issue(_player_bit(p) | 0x80, z, 0, 0)
 			f54eed0(p, index, z)
 			return 0
 		call("f54c880", p, m.u16(a), (z << 8) | p, 3)
@@ -662,10 +662,10 @@ func f55b290(a: int) -> int:
 		var p := m.u8(a + 6)
 		var z := m.u8(a + 7)
 		if m.u8(0xa15fe0) == 0x80:
-			issue((0x8000 if p != 0 else 0) | 0x93, z, 7, 0)
+			issue(_player_bit(p) | 0x93, z, 7, 0)
 			return 0x7f
 		if m.u8(0xa15fe0) == 0x7f:
-			issue((0x8000 if p != 0 else 0) | 0xb1, z, 1, 0)
+			issue(_player_bit(p) | 0xb1, z, 1, 0)
 			f54e250(p, z, 1)
 			return 1
 	return 0
@@ -759,8 +759,8 @@ func f558310(a: int) -> int:
 				return 0x7f
 		0x7f:
 			call("f54ef30", p, index)
-			issue((0x8000 if p != 0 else 0) | 0xf1, 0xf, 0, 0)
-			if f401a70(index) in [0x1cd, 0x45c]: issue((0x8000 if p != 0 else 0) | 0x94, z, 0, 0)
+			issue(_player_bit(p) | 0xf1, 0xf, 0, 0)
+			if f401a70(index) in [0x1cd, 0x45c]: issue(_player_bit(p) | 0x94, z, 0, 0)
 			f56dc40(-1)
 			return 0x7e
 		0x7e:
@@ -869,7 +869,7 @@ func f559a70(a: int) -> int:
 			call("f54f5f0", p, f401a70(index), 1)
 			return 0x7d
 		0x7d:
-			issue((0x8000 if p != 0 else 0) | 0x60, 0, 0, 0)
+			issue(_player_bit(p) | 0x60, 0, 0, 0)
 			return 0x78
 		_: return 0
 	while m.u8(0xa15fe1) < m.u8(DuelMem.pl(p & 1) + 2):
@@ -988,10 +988,10 @@ func f55b150(a: int, b: int) -> int:
 	var z := m.u8(a + 7)
 	if context > 0x1e and context < 0x22 and (m.u32(DuelMem.zone(p & 1, z)) & 0xfff) != 0:
 		if m.u8(0xa15fe0) != 0x80:
-			issue((0x8000 if p != 0 else 0) | 0xb1, z, 1, 0)
+			issue(_player_bit(p) | 0xb1, z, 1, 0)
 			f54e250(p, z, 1)
 		elif call("f5533d0", a, 0, 0) != 0:
-			issue((0x8000 if p != 0 else 0) | 0x93, z, 7, 0)
+			issue(_player_bit(p) | 0x93, z, 7, 0)
 			return 0x7f
 	return 0
 
@@ -1064,7 +1064,7 @@ func f55b740(a: int) -> int:
 		return 0
 	if id == 0x4be:
 		if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + DuelMem.Z_FLAGS) & 2) != 0:
-			issue((0x8000 if p != 0 else 0) | 0x3b, z, 0, 0)
+			issue(_player_bit(p) | 0x3b, z, 0, 0)
 			f54ef90(p, f547c60(p, z))
 	elif id == 0x587:
 		if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + DuelMem.Z_FLAGS) & 2) != 0:
@@ -1265,7 +1265,7 @@ func f558ac0(a: int) -> int:
 					if call("f53b880") != 3: return 0x7d
 				elif kind == 0x15: return 0x7d
 			else: return 0x7d
-			issue((0x8000 if p != 0 else 0) | 0xb1, z, 1, 0)
+			issue(_player_bit(p) | 0xb1, z, 1, 0)
 			return 0x7d
 		0x78:
 			if id == 0x482: issue((flags << 15) | 0x1a, 1, 0, 0)
@@ -1394,8 +1394,8 @@ func f559010(a: int) -> int:
 			var zone := DuelMem.zone(target_player & 1, target_zone)
 			f541cb0(0xa16154, zone)
 			m.copy(0xa15fec, zone, 0x94)
-			issue((0x8000 if target_player != 0 else 0) | 0x78, target_zone, 8, 0)
-			issue((0x8000 if target_player != 0 else 0) | 0x8e, target_zone, 10, 0)
+			issue(_player_bit(target_player) | 0x78, target_zone, 8, 0)
+			issue(_player_bit(target_player) | 0x8e, target_zone, 10, 0)
 			return 0x7b
 		0x7b:
 			for i in range(16):
@@ -1414,7 +1414,7 @@ func f559010(a: int) -> int:
 			var i := m.u8(0xa15fe1)
 			var extra := 1 if f542f30(0, 0x47f) != 0 or f542f30(1, 0x47f) != 0 else 0
 			issue((m.u16(a + 2) << 15) | 0xaa, (slot & 0xff) | (extra << 8) | 0x200, m.u16(0xa1614c + i * 4), m.u16(0xa1614e + i * 4))
-			if ctype(m.u16(0xa1614c + i * 4) & 0xfff) < 0x15: issue((0x8000 if target_player != 0 else 0) | 0x8e, 10, slot, 0)
+			if ctype(m.u16(0xa1614c + i * 4) & 0xfff) < 0x15: issue(_player_bit(target_player) | 0x8e, 10, slot, 0)
 			m.set_u8(0xa15fe1, i + 1)
 			return 0x7a if m.u8(0xa15fe1) < 3 else 0x79
 		0x79:

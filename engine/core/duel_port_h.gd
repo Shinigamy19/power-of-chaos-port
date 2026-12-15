@@ -887,7 +887,7 @@ func f555570(p: int, z: int) -> int:
 		return 0
 	var id := f401a70(idx)
 	if id in [0x4d9, 0x2f, 0x23d, 0x4e9]:
-		issue((0x8000 if p != 0 else 0) | 0x92, z, 1, 0)
+		issue(_player_bit(p) | 0x92, z, 1, 0)
 		m.set_u32(a, m.u32(a) | 0x4000)
 	f54e250(p, z, 1)
 	return 0
@@ -1617,7 +1617,7 @@ func f555a80(e: int) -> int:
 		var idx := m.u16(a) & 0xfff
 		if idx:
 			if not (m.u8(a + 6) & 2):
-				var flag := 0x8000 if p != 0 else 0
+				var flag := _player_bit(p)
 				issue(flag | 0x80, z, 0, 0)
 				f54ef30(p, idx)
 				issue(flag | 0xf1, 15, 0, 0)

@@ -445,7 +445,7 @@ func f54c6e0(p: int, z: int, temporary: int) -> int:
 ## FUN_0054c860: emite el comando 0x86 conservando los tres argumentos reenviados.
 ## El opcode lleva 0x8000 si p != 0. Siempre devuelve 0.
 func f54c860(p: int, a: int, b: int, c: int) -> int:
-	issue((0x8000 if p != 0 else 0) | 0x86, a, b, c)
+	issue(_player_bit(p) | 0x86, a, b, c)
 	return 0
 
 ## FUN_0054c930: convierte el último equipo de control en asociación de efecto.
@@ -462,7 +462,7 @@ func f54c930(p: int, z: int) -> int:
 		var equip := DuelMem.zone(reference & 1, reference >> 8)
 		var index := m.u16(equip) & 0xfff
 		if index != 0 and (m.u8(equip + 6) & 2) != 0 and (m.u8(equip + 0x8f) & 4) == 0 and f401a70(index) in [0x42c, 0x5ea]:
-			issue((0x8000 if p != 0 else 0) | 0x4d, ((i & 0xff) << 8) | (z & 0xff), index, ((reference & 0xff) << 8) | 0xd)
+			issue(_player_bit(p) | 0x4d, ((i & 0xff) << 8) | (z & 0xff), index, ((reference & 0xff) << 8) | 0xd)
 			break
 	return 0
 
@@ -508,7 +508,7 @@ func f54cec0(p: int, z: int, entry: int) -> int:
 	if id > 0x77f and id < 2000:
 		f54cf50(1 - p, p, z, entry)
 	else:
-		issue((0x8000 if p != 0 else 0) | 0x7e, m.u16(entry), m.u16(entry + 2), z)
+		issue(_player_bit(p) | 0x7e, m.u16(entry), m.u16(entry + 2), z)
 		f54ca50(p, z, 1)
 	return 0
 
@@ -525,7 +525,7 @@ func f54cf50(source_p: int, p: int, z: int, entry: int) -> int:
 	if z > 4:
 		return 0
 	var id := f401a70(m.u16(entry) & 0xfff)
-	var mask := 0x8000 if p != 0 else 0
+	var mask := _player_bit(p)
 	if id > 0x77f and id < 2000:
 		m.set_u32(entry, m.u32(entry) | 0x200000)
 		issue(mask | 0x7a, z, 0, 0)
@@ -566,7 +566,7 @@ func f54d2d0(p: int, z: int, trigger_effect: int, visual_effect: int) -> int:
 	if index == 0:
 		return 0
 	var flip := z < 5 and f541d10(f401a70(index), 0) != 0 and f551c40(p, index, z) != 0 and f542f30(0, 0x5fa) == 0 and f542f30(1, 0x5fa) == 0
-	var mask := 0x8000 if p != 0 else 0
+	var mask := _player_bit(p)
 	issue(mask | 0x80, z, ~(m.u8(zone + 6) >> 1) & 1, int(visual_effect != 0 and flip))
 	if z < 5 and (m.u8(zone + 6) & 2) == 0:
 		issue(mask | 0x92, z, 2, 0)
@@ -584,7 +584,7 @@ func f54d420(p: int, z: int, position: int, flip_effect: int, mode: int) -> int:
 	var index := m.u16(zone) & 0xfff
 	if z > 4 or index == 0:
 		return 0
-	issue((0x8000 if p != 0 else 0) | 0x7f, z, position, mode)
+	issue(_player_bit(p) | 0x7f, z, position, mode)
 	var id := f401a70(index)
 	var trigger := id in [0x77, 0xa1, 0x1f0] if (m.u8(zone + 6) & 1) == 0 else id == 0x5e
 	var descriptor := ((((z & 0x1f) | (p << 15) | 0x1440) << 16) | index) & 0xffffffff
@@ -608,7 +608,7 @@ func f54d570(_source: int, origin: int, target: int) -> int:
 	var zone := DuelMem.zone(origin & 1, z)
 	if (m.u32(zone) & 0xfff) == 0 or (m.u32(DuelMem.zone(target & 1, target_z)) & 0xfff) != 0:
 		return 0
-	issue((0x8000 if p != 0 else 0) | 0x83, origin, target, 0)
+	issue(_player_bit(p) | 0x83, origin, target, 0)
 	if p != target_p and (m.u8(zone + 6) & 2) != 0 and target_z < 5 and (m.u8(zone + 7) & 0x10) != 0:
 		var id := f401a70(m.u16(zone) & 0xfff)
 		if id in [0x1e3, 0x222]:
@@ -617,7 +617,7 @@ func f54d570(_source: int, origin: int, target: int) -> int:
 				f54ef90(target_p, 2000)
 			else:
 				f54f0d0(p, 3000)
-			issue((0x8000 if target_p != 0 else 0) | 0x94, target_z, 0, 0)
+			issue(_player_bit(target_p) | 0x94, target_z, 0, 0)
 	return 0
 
 ## FUN_0054d6c0: intercambia dos zonas y aplica daños de cambio de control.
@@ -636,7 +636,7 @@ func f54d6c0(source: int, origin: int, target: int) -> int:
 	var other_index := m.u16(other) & 0xfff
 	if index == 0 or other_index == 0:
 		return 0
-	issue((0x8000 if source != 0 else 0) | 0x85, origin, target, 0)
+	issue(_player_bit(source) | 0x85, origin, target, 0)
 	for direction in range(2):
 		var src_zone := zone if direction == 0 else other
 		var dst_z := target_z if direction == 0 else z
@@ -651,13 +651,13 @@ func f54d6c0(source: int, origin: int, target: int) -> int:
 				f54ef90(dst_p, 2000)
 			else:
 				f54f0d0(src_p, 3000)
-			issue((0x8000 if dst_p != 0 else 0) | 0x94, dst_z, 0, 0)
+			issue(_player_bit(dst_p) | 0x94, dst_z, 0, 0)
 	return 0
 
 ## FUN_0054d900: emite retirada de una carta de la mano.
 ## Comando 0xc3 con a y b como argumentos; el opcode lleva 0x8000 si p != 0.
 func f54d900(p: int, a: int, b: int) -> int:
-	issue((0x8000 if p != 0 else 0) | 0xc3, a, b, 0)
+	issue(_player_bit(p) | 0xc3, a, b, 0)
 	return 0
 
 ## FUN_0054d930: envía una carta de la mano al cementerio o la excluye por efecto.
@@ -665,7 +665,7 @@ func f54d900(p: int, a: int, b: int) -> int:
 ## 0x1de/0x412/0x4da (o 0x215/0x1ce con trigger y control de p), dispara
 ## f53baa0. Después llama a f56e050(1 - p, 1) y f56e2e0(p, 1).
 func f54d930(p: int, hand: int, entry: int, trigger: int, a: int, b: int) -> int:
-	var mask := 0x8000 if p != 0 else 0
+	var mask := _player_bit(p)
 	if f543010(0, 0x453) > 0 or f543010(1, 0x453) > 0:
 		issue(mask | 0xc1, hand, a, b)
 		return 0
@@ -691,7 +691,7 @@ func f54daf0(p: int, id: int, out: int) -> int:
 ## FUN_0054dba0: emite retirada del cementerio por entrada completa.
 ## Comando 0xd4 con los dos u16 de entry.
 func f54dba0(p: int, entry: int) -> int:
-	issue((0x8000 if p != 0 else 0) | 0xd4, m.u16(entry), m.u16(entry + 2), 0)
+	issue(_player_bit(p) | 0xd4, m.u16(entry), m.u16(entry + 2), 0)
 	return 0
 
 ## FUN_0054dbd0: extrae una carta del mazo y copia su entrada.
@@ -717,7 +717,7 @@ func _g_find_list_command(p: int, id: int, count_offset: int, list_offset: int, 
 		if f401a70(m.u16(entry) & 0xfff) == s16(id):
 			if out != 0:
 				f541cb0(out, entry)
-			issue((0x8000 if p != 0 else 0) | op, m.u16(entry), m.u16(entry + 2), 0)
+			issue(_player_bit(p) | op, m.u16(entry), m.u16(entry + 2), 0)
 			return i
 	return -1
 
@@ -741,7 +741,7 @@ func f54e340(p: int, z: int, mode: int) -> int:
 	if id < 0:
 		return 0
 	var op := (0x7b if mode == 0 else 0x7c) if id < 0x780 or id > 1999 else 0x79
-	issue((0x8000 if p != 0 else 0) | op, z, 1, 0)
+	issue(_player_bit(p) | op, z, 1, 0)
 	if z < 5:
 		f54ca50(p, z, 1)
 	f54dcf0(p, z)
@@ -756,7 +756,7 @@ func f54e420(p: int, z: int, argument: int) -> int:
 	if id < 0:
 		return 0
 	if id < 0x780 or id > 1999:
-		issue((0x8000 if p != 0 else 0) | 0x81, z, argument, 0)
+		issue(_player_bit(p) | 0x81, z, argument, 0)
 	else:
 		f54e250(p, z, 1)
 	if z < 5:
@@ -773,7 +773,7 @@ func f54e510(p: int, z: int) -> int:
 	if id < 0:
 		return 0
 	if id < 0x780 or id > 1999:
-		issue((0x8000 if p != 0 else 0) | 0x82, z, 0, 0)
+		issue(_player_bit(p) | 0x82, z, 0, 0)
 	else:
 		f54e250(p, z, 1)
 	if z < 5:
@@ -790,7 +790,7 @@ func f54e5d0(p: int, shuffle: int) -> int:
 		for z in range(5):
 			f54e510(owner, z)
 		if shuffle != 0 and f5431b0(owner) > 0:
-			issue((0x8000 if owner != 0 else 0) | 0x60, 1, 0, 0)
+			issue(_player_bit(owner) | 0x60, 1, 0, 0)
 	return 0
 
 ## FUN_0054e640: cambia orientación sin efecto visual de volteo.
@@ -837,7 +837,7 @@ func f54e730(p: int, origin: int, target: int) -> int:
 	var target_z := (target >> 8) & 0xff
 	var target_zone := DuelMem.zone(target & 1, target_z)
 	var index := m.u16(target_zone) & 0xfff
-	issue((0x8000 if p != 0 else 0) | 0x84, origin, target, f401a70(m.u16(DuelMem.zone(origin & 1, origin_z)) & 0xfff))
+	issue(_player_bit(p) | 0x84, origin, target, f401a70(m.u16(DuelMem.zone(origin & 1, origin_z)) & 0xfff))
 	if f401a70(index) == 0x547:
 		f54eed0(target & 0xff, index, target_z)
 		f54e250(origin & 0xff, origin_z, 1)
@@ -854,7 +854,7 @@ func f54e850(origin: int, target: int) -> int:
 	var p := origin & 0xff
 	var z := (origin >> 8) & 0xff
 	var former := f546020(p, z)
-	issue((0x8000 if p != 0 else 0) | 0x8a, z, 0, 0)
+	issue(_player_bit(p) | 0x8a, z, 0, 0)
 	f54c880(p, origin, former, 1)
 	f54e730(p, origin, target)
 	return 0
@@ -920,7 +920,7 @@ func _g_tribute(p: int, z: int, alternate: bool) -> int:
 		return 0
 	m.set_u16(zone + 0x90, m.u16(zone + 0x90) | 4)
 	var id := f401a70(index)
-	var mask := 0x8000 if p != 0 else 0
+	var mask := _player_bit(p)
 	var op := 0xa7 if alternate else 0x95
 	if id > 0x77f and id < 2000:
 		issue(mask | op, z, 0, 0)
@@ -945,25 +945,25 @@ func _g_tribute(p: int, z: int, alternate: bool) -> int:
 ## FUN_0054eea0: anuncia una carta con el comando 0x6e.
 ## Emite f401a70(index) con el argumento fijo 1.
 func f54eea0(p: int, index: int) -> int:
-	issue((0x8000 if p != 0 else 0) | 0x6e, f401a70(index), 1, 0)
+	issue(_player_bit(p) | 0x6e, f401a70(index), 1, 0)
 	return 0
 
 ## FUN_0054ef00: anuncia una carta con el comando 0x73.
 ## Igual que f54eea0, con el comando 0x73.
 func f54ef00(p: int, index: int) -> int:
-	issue((0x8000 if p != 0 else 0) | 0x73, f401a70(index), 1, 0)
+	issue(_player_bit(p) | 0x73, f401a70(index), 1, 0)
 	return 0
 
 ## FUN_0054ef30: anuncia una carta con el comando 0x75.
 ## Igual que f54eea0, con el comando 0x75.
 func f54ef30(p: int, index: int) -> int:
-	issue((0x8000 if p != 0 else 0) | 0x75, f401a70(index), 1, 0)
+	issue(_player_bit(p) | 0x75, f401a70(index), 1, 0)
 	return 0
 
 ## FUN_0054ef60: anuncia una carta con el comando 0x76.
 ## Igual que f54eea0, con el comando 0x76.
 func f54ef60(p: int, index: int) -> int:
-	issue((0x8000 if p != 0 else 0) | 0x76, f401a70(index), 1, 0)
+	issue(_player_bit(p) | 0x76, f401a70(index), 1, 0)
 	return 0
 
 ## FUN_0054efe0: emite daño de batalla y notifica cartas que reaccionan.
@@ -974,9 +974,9 @@ func f54efe0(p: int, amount: int, origin: int, target: int) -> int:
 	var responders := f542f30(1 - p, 0x415)
 	if amount == 0:
 		return 0
-	issue((0x8000 if p != 0 else 0) | 0x43, amount, 0, 1)
+	issue(_player_bit(p) | 0x43, amount, 0, 1)
 	if responders > 0:
-		issue((0x8000 if 1 - p != 0 else 0) | 0x1e, 0x415, 0, 0)
+		issue(_player_bit(1 - p) | 0x1e, 0x415, 0, 0)
 		f53e8b0(p, 1, responders)
 	var first := origin if (target & 0xff) == p else target
 	var second := target if (target & 0xff) == p else origin
@@ -990,7 +990,7 @@ func f54efe0(p: int, amount: int, origin: int, target: int) -> int:
 func f54f0d0(p: int, amount: int) -> int:
 	var reflect := f543010(p, 0x59a)
 	if amount != 0:
-		var mask := 0x8000 if p != 0 else 0
+		var mask := _player_bit(p)
 		issue(mask | 0x42, amount, 0, 1)
 		if reflect > 0:
 			issue(mask | 0x1e, 0x59a, 0, 0)
@@ -1012,7 +1012,7 @@ func f54f140(p: int, count: int, discard_spells: int) -> int:
 		return 0
 	if (m.u8(base + 0x11) & 0x70) != 0:
 		f54ef00(1 - p, f401ad0(0x294))
-	var mask := 0x8000 if p != 0 else 0
+	var mask := _player_bit(p)
 	for i in range(maxi(0, count)):
 		var entry := base + 0x7b4 + i * 4
 		var index := m.u16(entry) & 0xfff
@@ -1054,7 +1054,7 @@ func f54f470(p: int, count: int) -> int:
 ## FUN_0054f490: retira cartas de la parte superior del mazo.
 ## Emite el comando 99 (0x63) con count.
 func f54f490(p: int, count: int) -> int:
-	issue((0x8000 if p != 0 else 0) | 99, count, 0, 0)
+	issue(_player_bit(p) | 99, count, 0, 0)
 	return 0
 
 ## FUN_0054f4c0: envía cartas del mazo al cementerio con sus efectos.
@@ -1064,7 +1064,7 @@ func f54f490(p: int, count: int) -> int:
 func f54f4c0(p: int, count: int, trigger: int) -> int:
 	if f543010(0, 0x453) >= 1 or f543010(1, 0x453) >= 1:
 		return f54f490(p, count)
-	issue((0x8000 if p != 0 else 0) | 0x62, count, 0, 0)
+	issue(_player_bit(p) | 0x62, count, 0, 0)
 	var base := DuelMem.pl(p & 1)
 	for i in range(mini(maxi(0, count), m.u8(base + 3))):
 		var index := m.u16(base + 0x7b4 + i * 4) & 0xfff
@@ -1084,7 +1084,7 @@ func f54f5f0(p: int, id: int, trigger: int) -> int:
 		for i in range(m.u8(base + int(pair[0]))):
 			var entry := base + int(pair[1]) + i * 4
 			if f541c10(m.u16(entry) & 0xfff, f401ad0(id)) != 0:
-				issue((0x8000 if p != 0 else 0) | int(pair[2]), m.u16(entry), m.u16(entry + 2), 0)
+				issue(_player_bit(p) | int(pair[2]), m.u16(entry), m.u16(entry + 2), 0)
 				count += 1
 	if (id & 0xffff) in [0x412, 0x1de, 0x4da] or ((id & 0xffff) == 0xc6 and trigger != 0):
 		for i in range(count):
@@ -1098,7 +1098,7 @@ func f54f750(p: int, id: int) -> int:
 	for i in range(m.u8(base + 3)):
 		var entry := base + 0x7b4 + i * 4
 		if f401a70(m.u16(entry) & 0xfff) == s16(id):
-			issue((0x8000 if p != 0 else 0) | 0x68, m.u16(entry), m.u16(entry + 2), 0)
+			issue(_player_bit(p) | 0x68, m.u16(entry), m.u16(entry + 2), 0)
 	return 0
 
 ## FUN_0054f7d0: mueve la primera copia del id desde el mazo.
@@ -1108,7 +1108,7 @@ func f54f7d0(p: int, id: int, argument: int) -> int:
 	for i in range(m.u8(base + 3)):
 		var entry := base + 0x7b4 + i * 4
 		if f401a70(m.u16(entry) & 0xfff) == s16(id):
-			issue((0x8000 if p != 0 else 0) | 0x66, m.u16(entry), m.u16(entry + 2), argument)
+			issue(_player_bit(p) | 0x66, m.u16(entry), m.u16(entry + 2), argument)
 			return 1
 	return 0
 

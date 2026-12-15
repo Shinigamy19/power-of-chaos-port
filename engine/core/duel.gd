@@ -102,46 +102,19 @@ func start_normal(decks: Array[Dictionary], opts: int, rand_seed: int, mode := G
 func apply_scenario(scenario: Dictionary) -> PackedStringArray:
 	var warnings: PackedStringArray = []
 	var hands: Array = scenario.get("hands", [])
+	var grave: Array = scenario.get("grave", [])
 	for p in mini(hands.size(), 2):
-		var deck := DuelMem.pl(p) + DuelMem.P_DECK
-		var count := m.u8(DuelMem.pl(p) + DuelMem.P_DECK_N)
-		var top := 0
-		for wanted in hands[p]:
-			var found := -1
-			for k in range(top, count):
-				if cards.id_of(m.u16(deck + k * 4) & 0xfff) == int(wanted):
-					found = k
-					break
-			if found < 0:
-				warnings.append("jugador %d: la carta 0x%x no esta en el mazo" % [p, int(wanted)])
-				continue
-			var held := m.u32(deck + top * 4)
-			m.set_u32(deck + top * 4, m.u32(deck + found * 4))
-			m.set_u32(deck + found * 4, held)
-			top += 1
-		# Reservar las cartas del cementerio al fondo antes del reparto. Si la mano no esta
-		# fijada, el robo aleatorio podia consumirlas y dejar incompleto el escenario.
-		var grave: Array = scenario.get("grave", [])
-		var reserved := 0
+		var top := _stack_hand_cards(p, hands[p], warnings)
 		if p < grave.size():
-			for wanted in grave[p]:
-				for k in range(top, count - reserved):
-					if cards.id_of(m.u16(deck + k * 4) & 0xfff) != int(wanted): continue
-					var end := count - 1 - reserved
-					var value := m.u32(deck + end * 4)
-					m.set_u32(deck + end * 4, m.u32(deck + k * 4))
-					m.set_u32(deck + k * 4, value)
-					reserved += 1
-					break
+			_reserve_grave_cards(p, top, grave[p])
 	# El reparto empieza con el comando 0x10, que vacia el campo: las cartas se colocan cuando
 	# el reparto ha terminado (ver frame()).
 	_scenario_field.clear()
 	# `grave[p]`: cartas del mazo que van al cementerio tras el reparto con el comando 0x67
 	# (FUN_00549550), que busca la entrada por su valor (ver _place_scenario_field).
 	_scenario_grave.clear()
-	var graves: Array = scenario.get("grave", [])
-	for p in mini(graves.size(), 2):
-		for wanted in graves[p]:
+	for p in mini(grave.size(), 2):
+		for wanted in grave[p]:
 			_scenario_grave.append(PackedInt32Array([p, int(wanted)]))
 	_scenario_lp = scenario.get("lp", []).duplicate()
 	var field: Array = scenario.get("field", [])
@@ -149,6 +122,50 @@ func apply_scenario(scenario: Dictionary) -> PackedStringArray:
 		for entry: Dictionary in field[p]:
 			_scenario_field.append(PackedInt32Array([(p << 15) | 0xf4, int(entry.get("zone", 0)), int(entry["card"]), int(entry.get("c", 0))]))
 	return warnings
+
+
+## Sube al tope del mazo (en orden de robo) las cartas pedidas, intercambiandolas. Devuelve
+## cuantas quedaron fijadas arriba.
+func _stack_hand_cards(p: int, wanted_ids: Array, warnings: PackedStringArray) -> int:
+	var deck := DuelMem.pl(p) + DuelMem.P_DECK
+	var count := m.u8(DuelMem.pl(p) + DuelMem.P_DECK_N)
+	var top := 0
+	for wanted in wanted_ids:
+		var found := _find_in_deck(deck, top, count, int(wanted))
+		if found < 0:
+			warnings.append("jugador %d: la carta 0x%x no esta en el mazo" % [p, int(wanted)])
+			continue
+		var held := m.u32(deck + top * 4)
+		m.set_u32(deck + top * 4, m.u32(deck + found * 4))
+		m.set_u32(deck + found * 4, held)
+		top += 1
+	return top
+
+
+## Posicion en el mazo de la carta `wanted` desde `from`, o -1.
+func _find_in_deck(deck: int, from: int, count: int, wanted: int) -> int:
+	for k in range(from, count):
+		if cards.id_of(m.u16(deck + k * 4) & 0xfff) == wanted:
+			return k
+	return -1
+
+
+## Reserva las cartas del cementerio al fondo del mazo. Si la mano no esta fijada, el robo
+## aleatorio podia consumirlas y dejar incompleto el escenario.
+func _reserve_grave_cards(p: int, top: int, grave_ids: Array) -> void:
+	var deck := DuelMem.pl(p) + DuelMem.P_DECK
+	var count := m.u8(DuelMem.pl(p) + DuelMem.P_DECK_N)
+	var reserved := 0
+	for wanted in grave_ids:
+		for k in range(top, count - reserved):
+			if cards.id_of(m.u16(deck + k * 4) & 0xfff) != int(wanted):
+				continue
+			var end := count - 1 - reserved
+			var value := m.u32(deck + end * 4)
+			m.set_u32(deck + end * 4, m.u32(deck + k * 4))
+			m.set_u32(deck + k * 4, value)
+			reserved += 1
+			break
 
 
 ## Comandos 0xf4 del escenario pendientes de colocar tras el reparto.
@@ -164,9 +181,22 @@ var _scenario_grave: Array[PackedInt32Array] = []
 func _place_scenario_field() -> void:
 	if (_scenario_field.is_empty() and _scenario_grave.is_empty() and _scenario_lp.is_empty()) or m.u8(0xa16180) < 2 or is_running() or m.u16(DuelMem.QUEUE_COUNT) != 0:
 		return
+	_place_scenario_lp()
+	_place_scenario_grave()
+	for c in _scenario_field:
+		enqueue(c[0], c[1], c[2], c[3])
+	_scenario_field.clear()
+
+
+## Fija los LP del escenario (el comando 0x10 los pone a 8000).
+func _place_scenario_lp() -> void:
 	for p in mini(_scenario_lp.size(), 2):
 		m.set_u16(DuelMem.pl(p), clampi(int(_scenario_lp[p]), 1, 0xffff))
 	_scenario_lp.clear()
+
+
+## Mueve del mazo al cementerio las cartas del escenario con el comando 0x67.
+func _place_scenario_grave() -> void:
 	var used := {}
 	for g in _scenario_grave:
 		var p := g[0]
@@ -184,9 +214,6 @@ func _place_scenario_field() -> void:
 		# El comando lleva el id de la carta en los 12 bits bajos (el manejador lo pasa a indice).
 		enqueue((p << 15) | 0x67, (entry & 0xf000) | (f401a70(entry & 0xfff) & 0xfff), (entry >> 16) & 0xffff, 0)
 	_scenario_grave.clear()
-	for c in _scenario_field:
-		enqueue(c[0], c[1], c[2], c[3])
-	_scenario_field.clear()
 
 
 ## FUN_00436900 (lectura): ids del archivo -> indices en 0xa112c0, rellenando con ceros.

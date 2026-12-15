@@ -447,7 +447,7 @@ func _n_random_hand(p: int, mode: int, count: int, opcode: int) -> int:
 		return 1
 	var r := rng.rand()
 	var i := (m.u32(0xa161ac) & 0xff) if opcode == 0xce else r % n
-	var flag := 0x8000 if p != 0 else 0
+	var flag := _player_bit(p)
 	issue(flag | 0x21, 0, 0, 0)
 	issue(flag | 8, p, (i << 8) | 0xb, 0)
 	if opcode == 0:
@@ -625,7 +625,7 @@ func f579160(p: int) -> int:
 		var z := m.u32(0xa161a8)
 		var i := m.u32(0xa161ac)
 		if z == 11:
-			issue((0x8000 if p != 0 else 0) | 8, q, ((i & 0xff) << 8) | 11, 0)
+			issue(_player_bit(p) | 8, q, ((i & 0xff) << 8) | 11, 0)
 		f54ea40(q, i + z)
 		return 1
 	return 0
@@ -1090,7 +1090,7 @@ func f579260(p: int) -> int:
 		if f57a490(p, idx) != 0 and f5421c0(idx) == 0:
 			var free := f543360(p)
 			if free < 5 and f579890():
-				issue((0x8000 if p != 0 else 0) | 0xc4, f401a70(idx), (free & 15) | ((hand & 15) << 4) | 0x200, 0)
+				issue(_player_bit(p) | 0xc4, f401a70(idx), (free & 15) | ((hand & 15) << 4) | 0x200, 0)
 				m.set_u8(0xa13426, 2)
 	return 0
 
@@ -1614,7 +1614,7 @@ func f57a7c0(reason: int) -> int:
 
 			var p := v & 0x7f
 			var z := f543c60(p, ((v & 0xffff) >> 7 & 0xff) + 1000)
-			issue((0x8000 if p != 0 else 0) | 0x91, z, 0, 0)
+			issue(_player_bit(p) | 0x91, z, 0, 0)
 			var idx := m.u32(DuelMem.zone(v, z)) & 0xfff
 			f53baa0(((((p << 6) | (reason & 0x3f)) << 9 | (z & 31) | 0x20) << 16) | idx, (((desc >> 1) & 31) << 8) | (desc & 1))
 			_n_next_summon()

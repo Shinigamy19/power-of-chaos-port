@@ -160,14 +160,21 @@ func f402690(index: int) -> int:
 	return 0
 
 
+## Valor fijo segun el tipo de carta: 0 en magias/trampas/0x17, `special` en 0x18 y -1 cuando
+## hay que leer el campo de prop (los tipos de monstruo).
+func _kind_value(kind: int, special: int) -> int:
+	if kind <= 0x14:
+		return -1
+	if kind < 0x18:
+		return 0
+	return special if kind == 0x18 else -1
+
+
 ## FUN_004026c0: nivel (bits 25-28); 0 en magias/trampas/0x17 y 10 en el tipo 0x18.
 func f4026c0(index: int) -> int:
-	var kind := f4025d0(index) & 0xffff
-	if kind > 0x14:
-		if kind < 0x18:
-			return 0
-		if kind == 0x18:
-			return 10
+	var fixed := _kind_value(f4025d0(index) & 0xffff, 10)
+	if fixed >= 0:
+		return fixed
 	return (f4025f0(index) >> 0x19) & 0xf
 
 
@@ -199,23 +206,17 @@ func f402740(index: int) -> int:
 
 ## FUN_004027b0: ATK base (bits 9-17 x 10); 0 en magias/trampas/0x17 y 4000 en 0x18.
 func f4027b0(index: int) -> int:
-	var kind := f4025d0(index) & 0xffff
-	if kind > 0x14:
-		if kind < 0x18:
-			return 0
-		if kind == 0x18:
-			return 4000
+	var fixed := _kind_value(f4025d0(index) & 0xffff, 4000)
+	if fixed >= 0:
+		return fixed
 	return ((f4025f0(index) >> 9) & 0x1ff) * 10
 
 
 ## FUN_00402800: DEF base (bits 0-8 x 10), con las mismas excepciones que el ATK.
 func f402800(index: int) -> int:
-	var kind := f4025d0(index) & 0xffff
-	if kind > 0x14:
-		if kind < 0x18:
-			return 0
-		if kind == 0x18:
-			return 4000
+	var fixed := _kind_value(f4025d0(index) & 0xffff, 4000)
+	if fixed >= 0:
+		return fixed
 	return (f4025f0(index) & 0x1ff) * 10
 
 
@@ -349,21 +350,30 @@ func f568d80(p: int, n: int) -> int:
 		return 0
 	var deck := JoeyMem.pl(q) + JoeyMem.P_DECK
 	if _s32(f44baa0()) < 0x3e9:
-		var swaps := count * n
-		while swaps > 0:
-			var a := f5bddb0(count)
-			var b := f5bddb0(count)
-			f5675d0(deck + a * 4, deck + b * 4)
-			swaps -= 1
-		if (((m.u16(JoeyMem.MODE) >> 1) & 3) >> (p & 0x1f) & 1) != 0:
-			for card_id in range(0x10, 0x15):
-				f568ed0(1, card_id, 0x14)
-		return 0
+		_shuffle_legacy(deck, count, n, p)
+	else:
+		_shuffle_from_top(deck, count)
+	return 0
+
+
+## Barajado anterior a la version 1000: count * n intercambios al azar y las piezas de Exodia
+## 0x10-0x14 entre las 20 primeras si p es local.
+func _shuffle_legacy(deck: int, count: int, n: int, p: int) -> void:
+	var swaps := count * n
+	while swaps > 0:
+		f5675d0(deck + f5bddb0(count) * 4, deck + f5bddb0(count) * 4)
+		swaps -= 1
+	if (((m.u16(JoeyMem.MODE) >> 1) & 3) >> (p & 0x1f) & 1) != 0:
+		for card_id in range(0x10, 0x15):
+			f568ed0(1, card_id, 0x14)
+
+
+## Fisher-Yates desde el final (version 1001+).
+func _shuffle_from_top(deck: int, count: int) -> void:
 	var k := count
 	while k > 0:
 		f5675d0(deck + (k - 1) * 4, deck + f5bddb0(k) * 4)
 		k -= 1
-	return 0
 
 
 ## FUN_00569380: copia el mazo principal y el de fusion de p desde DECKS (el del lado local
@@ -374,28 +384,29 @@ func f569380(p: int) -> int:
 	var source := DECKS + local * DECK_SIZE
 	var q := p & 1
 	var pl := JoeyMem.pl(q)
-	var identity := 1
 	# Limpia con p sin enmascarar; el resto usa p & 1.
 	f5bddf0(JoeyMem.PLAYER + p * JoeyMem.PLAYER_SIZE + JoeyMem.P_DECK, 0x140)
-	m.set_u8(pl + JoeyMem.P_DECK_N, 0)
-	for i in m.u16(source + 0xdc):
-		var at := pl + JoeyMem.P_DECK + i * 4
-		m.set_u32(at, (m.u16(source + i * 2) & 0xfff) | (m.u32(at) & 0xffffe000) | (q << 12))
-		if _s32(f44baa0()) > 1000:
-			m.set_u32(at, ((identity & 0x7f) << 24) | (m.u32(at) & 0x80ffffff))
-			identity += 1
-		m.set_u8(pl + JoeyMem.P_DECK_N, m.u8(pl + JoeyMem.P_DECK_N) + 1)
-	m.set_u8(pl + JoeyMem.P_FUSION_N, 0)
-	for i in m.u16(source + 0xe0):
-		var at := pl + JoeyMem.P_FUSION + i * 4
-		m.set_u32(at, (m.u16(source + 0xbe + i * 2) & 0xfff) | (m.u32(at) & 0xffffe000) | (q << 12))
-		if _s32(f44baa0()) > 1000:
-			m.set_u32(at, ((identity & 0x7f) << 24) | (m.u32(at) & 0x80ffffff))
-			identity += 1
-		m.set_u8(pl + JoeyMem.P_FUSION_N, m.u8(pl + JoeyMem.P_FUSION_N) + 1)
+	var identity := 1
+	identity = _load_player_list(pl, source, 0, 0xdc, JoeyMem.P_DECK, JoeyMem.P_DECK_N, q, identity)
+	identity = _load_player_list(pl, source, 0xbe, 0xe0, JoeyMem.P_FUSION, JoeyMem.P_FUSION_N, q, identity)
 	# El original escribe aqui con p sin enmascarar (p * 0xd44).
 	m.set_u16(JoeyMem.PLAYER + p * JoeyMem.PLAYER_SIZE + 6, identity)
 	return 0
+
+
+## Copia una lista del mazo de la partida a la lista del jugador, con el propietario y, desde
+## la version 1001, la identidad correlativa. Devuelve la siguiente identidad libre.
+func _load_player_list(pl: int, source: int, source_off: int, size_off: int, list_off: int,
+		count_off: int, q: int, identity: int) -> int:
+	m.set_u8(pl + count_off, 0)
+	for i in m.u16(source + size_off):
+		var at := pl + list_off + i * 4
+		m.set_u32(at, (m.u16(source + source_off + i * 2) & 0xfff) | (m.u32(at) & 0xffffe000) | (q << 12))
+		if _s32(f44baa0()) > 1000:
+			m.set_u32(at, ((identity & 0x7f) << 24) | (m.u32(at) & 0x80ffffff))
+			identity += 1
+		m.set_u8(pl + count_off, m.u8(pl + count_off) + 1)
+	return identity
 
 
 ## FUN_005b9e50: limpia el estado del duelo, carga y baraja los mazos y pone 8000 LP.
@@ -474,17 +485,19 @@ func f45e240(index: int) -> int:
 	return 0
 
 
+## Listas de la mano, fusion, mazo, cementerio y excluidas que indexa 5700f0 (ubicacion 0xb-0xf).
+const LOCATION_LIST := {0xb: JoeyMem.P_HAND, 0xc: JoeyMem.P_FUSION, 0xd: JoeyMem.P_DECK,
+		0xe: JoeyMem.P_GRAVE, 0xf: JoeyMem.P_BANISH}
+
+
 ## FUN_005700f0: direccion de la entrada i de la ubicacion loc de p: listas 0xb-0xf, campo si
 ## loc + i < 11 y, si no, la carta separada (a57864) cuando a57840 la situa ahi, o el objeto
 ## vacio a578f4.
 func f5700f0(p: int, loc: int, i: int) -> int:
 	var q := (p & 1) * JoeyMem.PLAYER_SIZE
-	match loc & 0xffffffff:
-		0xb: return JoeyMem.PLAYER + q + JoeyMem.P_HAND + i * 4
-		0xc: return JoeyMem.PLAYER + q + JoeyMem.P_FUSION + i * 4
-		0xd: return JoeyMem.PLAYER + q + JoeyMem.P_DECK + i * 4
-		0xe: return JoeyMem.PLAYER + q + JoeyMem.P_GRAVE + i * 4
-		0xf: return JoeyMem.PLAYER + q + JoeyMem.P_BANISH + i * 4
+	var list: Variant = LOCATION_LIST.get(loc & 0xffffffff, -1)
+	if list != -1:
+		return JoeyMem.PLAYER + q + int(list) + i * 4
 	if _s32(loc + i) < 0xb:
 		return JoeyMem.zone(p, 0) + (loc + i) * JoeyMem.ZONE_SIZE
 	if (p & 0xffffffff) == (m.u32(JoeyMem.BATTLE) & 1) and (loc & 0xffffffff) == ((m.u32(JoeyMem.BATTLE) >> 8) & 7):
@@ -536,7 +549,7 @@ func f57a4b0(e: int, ref: int) -> int:
 	if (m.u8(e + 2) & 1) != (ref & 0xff):
 		return 0
 	var card_id := s16(f4022e0(m.u16(at) & 0xfff))
-	if card_id != 0x2da and card_id != 0x536:
+	if card_id not in [0x2da, 0x536]:
 		return 0
 	return int(s16(f56d560(ref & 0xff, z)) == -1)
 

@@ -357,7 +357,7 @@ func f560920(e: int) -> int:
 			if f57a060(0xe000e0) != 0 and f579890() != 0:
 				var slot: int = f543570(p)
 				var target: int = m.u8(0xa161a4) | (m.u8(0xa161ac) << 8)
-				issue((0x8000 if p != 0 else 0) | 0x77, (slot & 0xff) | 0x100, m.u16(0xa1614c), m.u16(0xa1614e))
+				issue(_player_bit(p) | 0x77, (slot & 0xff) | 0x100, m.u16(0xa1614c), m.u16(0xa1614e))
 				f54e730(m.u8(e + 2) & 1, ((slot & 0xff) << 8) | (m.u8(e + 2) & 1), target)
 				m.set_u16(0xa16148, target)
 				return 0x7d
@@ -521,7 +521,7 @@ func f55d7a0(e: int) -> int:
 			if (m.u8(0xa16181) & 1) != 0 and (m.u8(0xa133f2) & 1) != 0:
 				card ^= 0x1000
 			m.set_u32(buffer, card)
-			var mask: int = 0x8000 if p != 0 else 0
+			var mask: int = _player_bit(p)
 			issue(mask | 0xdf, f401a70(card & 0xfff), 0, 0)
 			issue(mask | 0xd3, card & 0xffff, card >> 16, 0)
 			if id == 0x45c:
@@ -563,7 +563,7 @@ func f55e3b0(e: int) -> int:
 			if m.u8(DuelMem.pl(p & 1) + 3) != 0 and m.s16(e + 12 + p * 2) != 0:
 				var top: int = DuelMem.pl(p & 1) + 0x7b4
 				f541cb0(0xa15fe8, top)
-				issue((0x8000 if p != 0 else 0) | 0x61, 1, 1, 0)
+				issue(_player_bit(p) | 0x61, 1, 1, 0)
 				f54ef60(m.u8(0xa15fe1), m.u16(top) & 0xfff)
 				return 0x7e
 			p = 1 - p
@@ -588,12 +588,12 @@ func f55e3b0(e: int) -> int:
 		if f543330(1 - p) < 1:
 			f54e680(p, m.u8(DuelMem.pl(p & 1) + 2) - 1, 0, 1)
 			return 0x7f
-		issue((0x8000 if p != 0 else 0) | 0xc2, card & 0xffff, card >> 16, 0)
+		issue(_player_bit(p) | 0xc2, card & 0xffff, card >> 16, 0)
 		return 0x7d
 	var index: int = card & 0xfff
 	if ctype(index) < 0x15:
 		if f4457d0(index) < 5 and f5421c0(index) == 0:
-			issue((0x8000 if p != 0 else 0) | 0xc2, card & 0xffff, card >> 16, 0)
+			issue(_player_bit(p) | 0xc2, card & 0xffff, card >> 16, 0)
 			m.set_u16(e + 12 + p * 2, m.u16(e + 12 + p * 2) - 1)
 			return 0x7c
 		m.set_u16(e + 12 + p * 2, m.u16(e + 12 + p * 2) - 1)
@@ -668,7 +668,7 @@ func f55e840(e: int) -> int:
 		var first: int = DuelMem.zone(p & 1, z)
 		var second: int = DuelMem.zone(m.u8(e + 14) & 1, m.u8(e + 15))
 		if (m.u32(first) & 0xfff) != 0 and (m.u8(first + 6) & 2) != 0 and (m.u32(second) & 0xfff) != 0 and (m.u8(second + 6) & 2) != 0:
-			issue((0x8000 if p != 0 else 0) | 0x9a, z, 0, 0)
+			issue(_player_bit(p) | 0x9a, z, 0, 0)
 			# ASM: los dos argumentos finales (e + 14 y 4) sobreviven en pila al calculo de ATK y al redondeo.
 			f54c860(m.u8(e + 2) & 1, f53fbd0(f547c60(p, z)), m.u16(e + 14), 4)
 	return 0
@@ -965,7 +965,7 @@ func f55dd80(e: int) -> int:
 				m.set_u16(e + 12 + target * 2, 0)
 				for z in range(5):
 					if (m.u32(DuelMem.zone(target, z)) & 0xfff) != 0:
-						issue((0x8000 if target != 0 else 0) | 0x81, z, 0, 0)
+						issue(_player_bit(target) | 0x81, z, 0, 0)
 						m.set_u16(e + 12 + target * 2, m.u16(e + 12 + target * 2) + 1)
 			m.set_u8(0xa15fe1, m.u8(e + 2) & 1)
 			return 0x7f
@@ -1420,7 +1420,7 @@ func f55cb70(e: int) -> int:
 	if (m.u8(e + 4) & 4) != 0:
 		return 0
 	var p: int = m.u8(0xa15fe1)
-	var mask: int = 0x8000 if p != 0 else 0
+	var mask: int = _player_bit(p)
 	match m.u8(0xa15fe0):
 		0x17:
 			issue(mask | 0x65, m.u16(0xa1614c), m.u16(0xa1614e), 0)
@@ -1475,7 +1475,7 @@ func f55cb70(e: int) -> int:
 				f54ca50(owner, z, 1)
 			m.set_u8(0xa15fe1, m.u8(0xa133f2) & 1)
 			m.set_u8(0xa15fe2, 5)
-			issue((0x8000 if m.u8(0xa15fe1) != 0 else 0) | 0xf1, 0x1e, 0, 0)
+			issue(_player_bit(m.u8(0xa15fe1)) | 0xf1, 0x1e, 0, 0)
 			return 0x7f
 	return 0
 
@@ -1506,7 +1506,7 @@ func f561090(e: int) -> int:
 		var p: int = m.u8(e + 12)
 		var z: int = m.u8(e + 13)
 		if (m.u32(DuelMem.zone(p & 1, z)) & 0xfff) != 0:
-			issue((0x8000 if p != 0 else 0) | 0xab, z, 1, 0)
+			issue(_player_bit(p) | 0xab, z, 1, 0)
 	return 0
 
 ## Con una ubicacion elegida ((e + 10) & 7 == 1), cambia de orientacion

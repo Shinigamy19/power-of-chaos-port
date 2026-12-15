@@ -1977,6 +1977,6 @@ func f542a20(p: int) -> int:
 	for op in [0x65, 0x6a]:
 		for i in range(count - 1, -1, -1):
 			var entry := ordered[i]
-			issue((0x8000 if p != 0 else 0) | op, m.u16(entry), m.u16(entry + 2), 0)
+			issue(_player_bit(p) | op, m.u16(entry), m.u16(entry + 2), 0)
 	return 0
 
