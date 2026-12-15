@@ -1,8 +1,24 @@
 extends Node
-## Optional, reviewed Spanish card text from community sources. Original data stays intact.
+## Texto de cartas opcional y revisado por idioma, de fuentes comunitarias. Los datos
+## originales no se tocan.
 signal changed
 
-const CATALOG_PATH := "res://translations/spanish-card-catalog.json"
+## Catálogos por locale: ruta del catálogo, nombre del caché en Paths.storage_dir/translations/
+## y locale que el catálogo debe declarar.
+const LOCALES := {
+	"spa": {
+		"catalog": "res://translations/spanish-card-catalog.json",
+		"cache": "cards-spa.json",
+		"locale": "spa",
+	},
+	"por": {
+		"catalog": "res://translations/portuguese-card-catalog.json",
+		"cache": "cards-por.json",
+		"locale": "por",
+	},
+}
+## El paquete descargable y los contadores de la interfaz siguen siendo los del español.
+const PACK := "spa"
 const SOURCE := "https://www.db.yugioh-card.com/yugiohdb/card_search.action?ope=2&cid=%s&request_locale=%s"
 const HEADERS := ["User-Agent: PowerOfChaos-CardTranslations/1.0", "Accept: text/html"]
 var busy := false
@@ -10,9 +26,9 @@ var status := "idle"
 var completed := 0
 var total := 0
 var description_count := 0
-var _catalog: Dictionary = {}
-var _bulk_source := ""
-var _cards: Dictionary = {}
+var _catalogs: Dictionary = {}     # locale -> id -> esperado
+var _bulk_sources: Dictionary = {} # locale -> fuente del paquete revisado
+var _cards: Dictionary = {}        # locale -> id -> entrada
 var _http := HTTPRequest.new()
 var _last_request_msec := -500
 var _network_blocked := false
@@ -29,29 +45,53 @@ func _ready() -> void:
 	# Cached preferences apply immediately; only an explicit toggle starts requests.
 
 
-func cache_path() -> String:
-	return Paths.storage_dir.path_join("translations/cards-spa.json")
+func cache_path(locale := PACK) -> String:
+	return Paths.storage_dir.path_join("translations").path_join(str(LOCALES[locale].cache))
 
 
 func load_cache() -> void:
+	_catalogs.clear()
+	_bulk_sources.clear()
 	_cards.clear()
-	_catalog.clear()
-	_bulk_source = ""
-	var catalog: Variant = _read_json(CATALOG_PATH)
-	if catalog is Dictionary and catalog.get("format") == 1 and catalog.get("locale") == "spa" and catalog.get("cards") is Dictionary:
-		_catalog = catalog.cards
-		_bulk_source = str(catalog.get("bulk_source", ""))
-	total = _catalog.size()
-	if FileAccess.file_exists(cache_path()):
-		var pack: Variant = _read_json(cache_path())
-		if pack is Dictionary and pack.get("format") == 1 and pack.get("locale") == "spa" and pack.get("cards") is Dictionary:
-			for id: String in pack.cards:
-				var entry: Variant = pack.cards[id]
-				if entry is Dictionary and _valid_entry(id, entry):
-					_cards[id] = entry.duplicate(true)
+	for locale: String in LOCALES:
+		_load_locale(locale)
+	total = _pack_catalog().size()
 	_recount()
 	status = "ready" if _all_complete() else ("partial" if completed > 0 else "idle")
 	changed.emit()
+
+
+## Acepta un catálogo si declara el formato 1, el locale del idioma y un diccionario de cartas.
+static func parse_catalog(data: Variant, locale: String) -> Dictionary:
+	if not LOCALES.has(locale) or not data is Dictionary:
+		return {}
+	if data.get("format") != 1 or data.get("locale") != LOCALES[locale].locale or not data.get("cards") is Dictionary:
+		return {}
+	return data
+
+
+func _load_locale(locale: String) -> void:
+	var catalog := parse_catalog(_read_json(str(LOCALES[locale].catalog)), locale)
+	_catalogs[locale] = catalog.get("cards", {})
+	_bulk_sources[locale] = str(catalog.get("bulk_source", ""))
+	var cards: Dictionary = {}
+	var path := cache_path(locale)
+	if FileAccess.file_exists(path):
+		var pack: Variant = _read_json(path)
+		if pack is Dictionary and pack.get("format") == 1 and pack.get("locale") == LOCALES[locale].locale and pack.get("cards") is Dictionary:
+			for id: String in pack.cards:
+				var entry: Variant = pack.cards[id]
+				if entry is Dictionary and _valid_entry(locale, id, entry):
+					cards[id] = entry.duplicate(true)
+	_cards[locale] = cards
+
+
+func _pack_catalog() -> Dictionary:
+	return _catalogs.get(PACK, {})
+
+
+func _pack_cards() -> Dictionary:
+	return _cards.get(PACK, {})
 
 
 func _exit_tree() -> void:
@@ -68,18 +108,20 @@ func _read_json(path: String) -> Variant:
 	return parser.data
 
 
-func _valid_entry(id: String, entry: Dictionary) -> bool:
-	if not _catalog.has(id) or not entry.get("name") is String:
+func _valid_entry(locale: String, id: String, entry: Dictionary) -> bool:
+	var catalog: Dictionary = _catalogs.get(locale, {})
+	if not catalog.has(id) or not entry.get("name") is String:
 		return false
-	var expected: Dictionary = _catalog[id]
+	var expected: Dictionary = catalog[id]
 	for key: String in ["cid", "password", "english_name", "legacy_description_sha256"]:
 		if str(entry.get(key, "")) != str(expected.get(key, "")):
 			return false
 	if str(entry.name).strip_edges().is_empty() or str(entry.name).length() > 200:
 		return false
 	if expected.has("approved_name_sha256") or expected.has("approved_description_sha256"):
+		var bulk_source := str(_bulk_sources.get(locale, ""))
 		var approved_description: Variant = entry.get("description", "")
-		return not _bulk_source.is_empty() and entry.get("source_url") == _bulk_source \
+		return not bulk_source.is_empty() and entry.get("source_url") == bulk_source \
 			and approved_description is String and not approved_description.is_empty() and approved_description.length() <= 10000 \
 			and str(entry.name).sha256_text() == expected.get("approved_name_sha256", "") \
 			and approved_description.sha256_text() == expected.get("approved_description_sha256", "") \
@@ -100,61 +142,71 @@ func _valid_entry(id: String, entry: Dictionary) -> bool:
 
 
 func _recount() -> void:
-	completed = _cards.size()
+	var cards: Dictionary = _pack_cards()
+	completed = cards.size()
 	description_count = 0
-	for entry: Dictionary in _cards.values():
+	for entry: Dictionary in cards.values():
 		if not str(entry.get("description", "")).is_empty():
 			description_count += 1
 
 
 func _entry_complete(id: String) -> bool:
-	if not _cards.has(id):
+	var catalog: Dictionary = _pack_catalog()
+	var cards: Dictionary = _pack_cards()
+	if not cards.has(id):
 		return false
-	if _catalog[id].has("approved_name_sha256") or _catalog[id].has("approved_description_sha256"):
-		return _valid_entry(id, _cards[id])
-	return not _catalog[id].get("review_description", false) or not str(_cards[id].get("english_source_url", "")).is_empty()
+	if catalog[id].has("approved_name_sha256") or catalog[id].has("approved_description_sha256"):
+		return _valid_entry(PACK, id, cards[id])
+	return not catalog[id].get("review_description", false) or not str(cards[id].get("english_source_url", "")).is_empty()
 
 
 func _all_complete() -> bool:
-	if _catalog.is_empty():
+	var catalog: Dictionary = _pack_catalog()
+	if catalog.is_empty():
 		return false
-	for id: String in _catalog:
+	for id: String in catalog:
 		if not _entry_complete(id):
 			return false
 	return true
 
 
 func _uses_bulk_catalog() -> bool:
-	if _bulk_source.is_empty():
+	if str(_bulk_sources.get(PACK, "")).is_empty():
 		return false
-	for expected: Dictionary in _catalog.values():
+	for expected: Dictionary in _pack_catalog().values():
 		if expected.has("approved_name_sha256") or expected.has("approved_description_sha256"):
 			return true
 	return false
 
 
 func text(card: Dictionary, field: String, language: String) -> String:
-	if not LauncherSettings.improved_card_texts or language != "spa" or field not in ["names", "descriptions"]:
+	if not LauncherSettings.improved_card_texts or not LOCALES.has(language) or field not in ["names", "descriptions"]:
 		return ""
 	var id := str(int(card.get("internal_id", -1)))
-	if not _cards.has(id):
+	var cards: Dictionary = _cards.get(language, {})
+	if not cards.has(id):
 		return ""
-	var expected: Dictionary = _catalog.get(id, {})
+	var catalog: Dictionary = _catalogs.get(language, {})
+	var expected: Dictionary = catalog.get(id, {})
 	var names: Dictionary = card.get("names", {})
 	var descriptions: Dictionary = card.get("descriptions", {})
 	if str(card.get("password", "")) != str(expected.get("password", "")) or names.get("eng", "") != expected.get("english_name", ""):
 		return ""
 	if normalize_english(str(descriptions.get("eng", ""))).sha256_text() != expected.get("legacy_description_sha256", ""):
 		return ""
-	return str(_cards[id].get("name" if field == "names" else "description", ""))
+	return str(cards[id].get("name" if field == "names" else "description", ""))
 
 
 func ensure_spanish_pack() -> void:
 	if busy:
 		return
-	if _catalog.is_empty():
+	var catalog: Dictionary = _pack_catalog()
+	var cards: Dictionary = _pack_cards()
+	if catalog.is_empty():
 		load_cache()
-	if _catalog.is_empty():
+		catalog = _pack_catalog()
+		cards = _pack_cards()
+	if catalog.is_empty():
 		_set_status("error")
 		return
 	if _all_complete():
@@ -167,7 +219,7 @@ func ensure_spanish_pack() -> void:
 	if _uses_bulk_catalog():
 		await _ensure_bulk_pack()
 		return
-	for id: String in _catalog:
+	for id: String in catalog:
 		if _network_blocked or _network_failed:
 			break
 		if not LauncherSettings.improved_card_texts:
@@ -176,7 +228,7 @@ func ensure_spanish_pack() -> void:
 			return
 		if _entry_complete(id):
 			continue
-		var expected: Dictionary = _catalog[id]
+		var expected: Dictionary = catalog[id]
 		var spanish := await _fetch(source_url(expected.cid, "es"))
 		if not LauncherSettings.improved_card_texts:
 			busy = false
@@ -203,10 +255,10 @@ func ensure_spanish_pack() -> void:
 				if normalize_english(str(english.get("description", ""))).sha256_text() == expected.legacy_description_sha256:
 					entry["description"] = spanish.description
 					entry["description_verified"] = true
-		_cards[id] = entry
+		cards[id] = entry
 		_recount()
 		if not _save_cache():
-			_cards.erase(id)
+			cards.erase(id)
 			_recount()
 			busy = false
 			_set_status("storage_error")
@@ -232,7 +284,7 @@ func _ensure_bulk_pack() -> void:
 		return
 	_set_status("reviewing")
 	_bulk_thread = Thread.new()
-	var started := _bulk_thread.start(parse_bulk_payload.bind(download.body, _catalog.duplicate(true), _bulk_source))
+	var started := _bulk_thread.start(parse_bulk_payload.bind(download.body, _pack_catalog().duplicate(true), str(_bulk_sources.get(PACK, ""))))
 	if started != OK:
 		_bulk_thread = null
 		busy = false
@@ -250,15 +302,15 @@ func _ensure_bulk_pack() -> void:
 		busy = false
 		_set_status("error")
 		return
-	var previous := _cards
-	var merged := _cards.duplicate(true)
+	var previous: Dictionary = _pack_cards()
+	var merged: Dictionary = previous.duplicate(true)
 	for id: String in parsed.cards:
-		if _valid_entry(id, parsed.cards[id]):
+		if _valid_entry(PACK, id, parsed.cards[id]):
 			merged[id] = parsed.cards[id]
-	_cards = merged
+	_cards[PACK] = merged
 	_recount()
 	if not _save_cache():
-		_cards = previous
+		_cards[PACK] = previous
 		_recount()
 		busy = false
 		_set_status("storage_error")
@@ -274,7 +326,7 @@ func _download_bulk() -> Dictionary:
 	var completion := func(result: int, response_code: int, headers: PackedStringArray, body: PackedByteArray) -> void:
 		replies.append([result, response_code, headers, body])
 	_http.request_completed.connect(completion, CONNECT_ONE_SHOT)
-	var requested := _http.request(_bulk_source, ["User-Agent: PowerOfChaos-CardTranslations/1.0", "Accept: application/json"])
+	var requested := _http.request(str(_bulk_sources.get(PACK, "")), ["User-Agent: PowerOfChaos-CardTranslations/1.0", "Accept: application/json"])
 	if requested != OK:
 		_http.request_completed.disconnect(completion)
 		_http.timeout = 30
@@ -371,7 +423,7 @@ func _save_cache() -> bool:
 	var file := FileAccess.open(path + ".tmp", FileAccess.WRITE)
 	if file == null:
 		return false
-	file.store_string(JSON.stringify({"format": 1, "locale": "spa", "cards": _cards}))
+	file.store_string(JSON.stringify({"format": 1, "locale": LOCALES[PACK].locale, "cards": _pack_cards()}))
 	var result := file.get_error()
 	file.close()
 	if result != OK:
