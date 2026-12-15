@@ -76,6 +76,8 @@ func _refresh() -> void:
 					lines.append(Assets.pick("La primera vez Google pide permiso para Drive.",
 							"The first time, Google asks for Drive permission.",
 							"初回は Google が Drive の許可を求めます。"))
+					if CloudSync.detail != "":
+						lines.append(CloudSync.detail)
 				elif CloudSync.browser_mode:
 					lines.append(Assets.pick("Se abrió tu navegador con la página de Google: elige tu cuenta y permite el acceso. Esta ventana se actualizará sola.",
 							"Your browser opened Google's page: choose your account and allow access. This window updates by itself.",

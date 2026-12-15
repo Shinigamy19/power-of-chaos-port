@@ -10,6 +10,28 @@ const SCOPE_TYPE := "oauth2:https://www.googleapis.com/auth/drive.file"
 var _fails := 0
 
 
+## Puente falso de cuentas: responde peticiones sin Java ni telefono. Cada respuesta
+## del arreglo llega por la senal, diferida como el callback real de AccountManager.
+class FakeAccounts extends RefCounted:
+	signal token_result(token: String, error: String)
+
+	var answers: Array = []
+	var requests := 0
+	var listed := PackedStringArray()
+
+	func list_accounts() -> PackedStringArray:
+		return listed
+
+	func request_token(_account_name: String, _interactive: bool) -> bool:
+		requests += 1
+		var answer: Dictionary = answers.pop_front() if not answers.is_empty() else {"token": "", "error": "timeout"}
+		_answer.call_deferred(str(answer.get("token", "")), str(answer.get("error", "")))
+		return true
+
+	func _answer(token: String, error: String) -> void:
+		token_result.emit(token, error)
+
+
 func _init() -> void:
 	_run.call_deferred()
 
@@ -76,6 +98,22 @@ func _run() -> void:
 			_check("sin puente Java cae al codigo de dispositivo", helper.link_route(false, 0, true) == "device")
 		else:
 			_check("android_accounts expone link_route", false)
+		if helper.has_method("token_from_bundle"):
+			var token: Dictionary = helper.token_from_bundle("ya", true, 7, "x")
+			_check("el token manda sobre el resto", token.token == "ya" and token.error == "", str(token))
+			_check("un intent pide consentimiento",
+					helper.token_from_bundle("", true, 0, "").error == "intent")
+			_check("el mensaje de Google manda sobre el codigo",
+					helper.token_from_bundle("", false, 7, "Unknown").error == "Unknown")
+			_check("el codigo de error se conserva", helper.token_from_bundle("", false, 7, "").error == "error_7")
+			_check("sin datos no se inventa un token", helper.token_from_bundle("", false, 0, "").error == "error_0")
+		else:
+			_check("android_accounts expone token_from_bundle", false)
+		var seen := {}
+		helper.token_result.connect(func(token: String, error: String) -> void:
+			seen.merge({"token": token, "error": error}))
+		_check("sin puente Java la peticion avisa en vez de quedarse muda",
+				not helper.request_token("yugi@gmail.com", true) and seen.get("error") == "unavailable", str(seen))
 
 	# --- CloudSync: sin Java en escritorio no se usa el flujo de cuentas ---
 	_check("CloudSync expone uses_android_accounts", cloud.has_method("uses_android_accounts"))
@@ -105,6 +143,55 @@ func _run() -> void:
 		var desktop: Dictionary = cloud.parse_token_text("desktop:refresh-2")
 		_check("parsea el token de escritorio",
 				desktop.get("client") == "desktop" and desktop.get("token") == "refresh-2", str(desktop))
+
+	# --- CloudSync: consentimiento y reintentos (con un puente falso, sin telefono) ---
+	_check("CloudSync expone consent_step", cloud.has_method("consent_step"))
+	if cloud.has_method("consent_step"):
+		_check("con la pantalla de Google abierta se espera", cloud.consent_step(0, false) == "wait")
+		_check("de vuelta se repite la peticion", cloud.consent_step(0, true) == "retry")
+		_check("las rondas de consentimiento se agotan", cloud.consent_step(3, true) == "give_up")
+
+	_check("CloudSync expone _android_token", _accepts(cloud, "_android_token", 2))
+	if _accepts(cloud, "_android_token", 2):
+		var direct := FakeAccounts.new()
+		direct.answers = [{"token": "", "error": "consent_shown"}, {"token": "tok-2", "error": ""}]
+		cloud._android_accounts = direct
+		cloud._resumed = true
+		var linked_result: Dictionary = await cloud._android_token("yugi@gmail.com", true)
+		_check("tras el consentimiento se repite y llega el token",
+				linked_result.get("token") == "tok-2" and direct.requests == 2,
+				"%s (%d)" % [linked_result, direct.requests])
+
+		var waiting := FakeAccounts.new()
+		waiting.answers = [{"token": "", "error": "consent_shown"}, {"token": "tok-3", "error": ""}]
+		cloud._android_accounts = waiting
+		cloud._resumed = false
+		var resume := create_timer(0.3)
+		resume.timeout.connect(func() -> void: cloud._resumed = true)
+		var waited: Dictionary = await cloud._android_token("yugi@gmail.com", true)
+		_check("espera a volver de la pantalla de consentimiento y repite",
+				waited.get("token") == "tok-3" and waiting.requests == 2,
+				"%s (%d)" % [waited, waiting.requests])
+
+		var missing := FakeAccounts.new()
+		missing.answers = [{"token": "", "error": "account_missing"}]
+		cloud._android_accounts = missing
+		var failed: Dictionary = await cloud._android_token("yugi@gmail.com", false)
+		_check("una cuenta ausente no se reintenta", failed.get("error") == "account_missing"
+				and missing.requests == 1, "%s (%d)" % [failed, missing.requests])
+
+		var several := FakeAccounts.new()
+		several.listed = PackedStringArray(["yugi@gmail.com", "kaiba@gmail.com"])
+		cloud._android_accounts = several
+		cloud._android_account_name = ""
+		cloud.detail = ""
+		var migrated: bool = await cloud._ensure_account_token("")
+		_check("con varias cuentas no se migra a ciegas", not migrated and cloud.detail != "", cloud.detail)
+
+		cloud._android_accounts = null
+		cloud._android_account_name = ""
+		cloud._resumed = true
+		cloud.detail = ""
 
 	# --- CloudSync: ida y vuelta del archivo de token ---
 	_check("CloudSync recuerda la cuenta de Google del token", _has_prop(cloud, "_android_account_name"))

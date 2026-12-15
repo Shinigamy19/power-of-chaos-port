@@ -20,6 +20,11 @@ const FOLDER_NAME := "Power of Chaos"
 const FOLDER_MIME := "application/vnd.google-apps.folder"
 const FILE_FIELDS := "id,md5Checksum,modifiedTime,appProperties"
 const PENDING := "Hay cambios en Drive; se aplicarán al volver al selector. / Drive changes will apply back at the game selector."
+const CONSENT_NOTICE := "Aceptá el acceso a Drive en la ventana de Google. / Accept Drive access in Google's window."
+## Rondas de consentimiento de Google antes de caer al codigo de dispositivo.
+const CONSENT_ROUNDS := 3
+## Espera maxima a que la pantalla de consentimiento tome el foco (ms).
+const CONSENT_GRACE_MS := 2000
 const Store = preload("res://core/save_store.gd")
 const AndroidAccounts = preload("res://core/android_accounts.gd")
 const CHECKPOINT_KEY := "duel-in-progress.bin"
@@ -193,9 +198,11 @@ func needs_launcher_sync() -> bool:
 func _notification(what: int) -> void:
 	# Android puede cerrar la app en segundo plano: no esperar al temporizador. También sube
 	# el duelo en curso, que se guarda en cada jugada sin pasar por SaveData.
-	if what == NOTIFICATION_APPLICATION_PAUSED and linked() and state != "linking":
-		_upload_timer.stop()
-		sync_now(false)
+	if what == NOTIFICATION_APPLICATION_PAUSED:
+		_resumed = false
+		if linked() and state != "linking":
+			_upload_timer.stop()
+			sync_now(false)
 	if what == NOTIFICATION_APPLICATION_RESUMED:
 		_resumed = true
 
@@ -250,29 +257,35 @@ func _link_accounts(serial: int) -> String:
 	var names: PackedStringArray = _android_accounts.list_accounts()
 	if names.is_empty():
 		# Android 8+ no muestra cuentas hasta que el usuario las concede en el selector.
-		if _android_accounts.request_account_access():
-			_resumed = false
+		_resumed = false
+		if not _android_accounts.request_account_access():
+			_resumed = true
+		else:
 			names = await _wait_accounts(serial)
 	if serial != _link_serial:
 		return "fallback"
-	if names.is_empty():
-		return "fallback"
-	if names.size() > 1:
-		android_accounts = names
-		changed.emit()
-		return "choose"
-	return await _authorize_account(names[0], true)
+	match AndroidAccounts.link_route(true, names.size(), _can_device_code()):
+		"accounts":
+			return await _authorize_account(names[0], true)
+		"choose":
+			android_accounts = names
+			changed.emit()
+			return "choose"
+	return "fallback"
 
 
 ## Tras el selector del sistema: espera a volver a la app y relee las cuentas.
 func _wait_accounts(serial: int) -> PackedStringArray:
 	var deadline := Time.get_ticks_msec() + 120000
+	# Margen antes de creer que un resume significa "cerro el selector": abrirlo
+	# tambien puede entregar un resume inmediato en algunos equipos.
+	var settle := Time.get_ticks_msec() + 2000
 	while serial == _link_serial and Time.get_ticks_msec() < deadline:
 		await get_tree().create_timer(0.5).timeout
 		var names: PackedStringArray = _android_accounts.list_accounts()
 		if not names.is_empty():
 			return names
-		if _resumed:
+		if _resumed and Time.get_ticks_msec() >= settle:
 			return PackedStringArray() # volvio sin elegir: el usuario cancelo
 	return PackedStringArray()
 
@@ -317,19 +330,65 @@ func _authorize_account(account_name: String, interactive: bool) -> String:
 	return "linked"
 
 
-## Espera el callback de AccountManager con un limite de tiempo.
+## Espera el callback de AccountManager con un limite de tiempo. Si Google muestra su
+## pantalla de consentimiento se espera a volver y se repite la peticion.
 func _android_token(account_name: String, interactive: bool) -> Dictionary:
+	var serial := _link_serial
+	# La peticion automatica no debe colgar la sincronizacion: mismo limite que el plugin.
+	var deadline := Time.get_ticks_msec() + (180000 if interactive else 35000)
+	var attempts := 0
+	while serial == _link_serial and Time.get_ticks_msec() < deadline:
+		var result := await _one_android_token(account_name, interactive, deadline)
+		if serial != _link_serial:
+			return {"token": "", "error": "cancelled"}
+		if result.error != "consent_shown":
+			return result
+		if detail != CONSENT_NOTICE:
+			detail = CONSENT_NOTICE
+			changed.emit()
+		# La pantalla de Google toma el foco (la app se pausa) y vuelve al aceptar: se
+		# espera ese ciclo para no repetir la peticion mientras sigue abierta. Si nunca
+		# pausa (consentimiento resuelto al instante) se reintenta tras la espera.
+		var seen_pause := false
+		var grace := Time.get_ticks_msec() + CONSENT_GRACE_MS
+		while serial == _link_serial and Time.get_ticks_msec() < deadline:
+			var ready := _resumed and (seen_pause or Time.get_ticks_msec() >= grace)
+			if consent_step(attempts, ready) != "wait":
+				break
+			await get_tree().create_timer(0.2).timeout
+			if not _resumed:
+				seen_pause = true
+		if consent_step(attempts, true) == "give_up":
+			break
+		attempts += 1
+		_resumed = false
+	if serial != _link_serial:
+		return {"token": "", "error": "cancelled"}
+	return {"token": "", "error": "consent_required"}
+
+
+## Que hacer tras mostrar la pantalla de consentimiento: esperar a que el jugador
+## vuelva, repetir la peticion (ya volvio) o agotar las rondas.
+static func consent_step(attempts: int, ready: bool) -> String:
+	if attempts >= CONSENT_ROUNDS:
+		return "give_up"
+	return "retry" if ready else "wait"
+
+
+## Una peticion de token: conecta la senal del puente, pide y espera su respuesta.
+func _one_android_token(account_name: String, interactive: bool, deadline: int) -> Dictionary:
 	var result := {}
 	var receive := func(token: String, error: String) -> void:
 		if result.is_empty():
 			result.merge({"token": token, "error": error})
 	_android_accounts.token_result.connect(receive)
 	var started: bool = _android_accounts.request_token(account_name, interactive)
-	var deadline := Time.get_ticks_msec() + 180000
 	while started and result.is_empty() and Time.get_ticks_msec() < deadline:
 		await get_tree().create_timer(0.1).timeout
 	_android_accounts.token_result.disconnect(receive)
-	return result if not result.is_empty() else {"token": "", "error": "timeout"}
+	if not result.is_empty():
+		return result
+	return {"token": "", "error": "timeout" if started else "unavailable"}
 
 
 func _accounts_error(error: String) -> String:
@@ -339,7 +398,7 @@ func _accounts_error(error: String) -> String:
 		"account_missing":
 			return "La cuenta de Google elegida ya no está en el teléfono. / The chosen Google account is no longer on this phone."
 		"consent_required":
-			return "Drive necesita autorización. Abrí Google Drive y volvé a conectar. / Drive needs authorization. Open Google Drive and connect again."
+			return "Drive necesita autorización: abrí esta ventana y volvé a conectar. / Drive needs authorization: open this window and connect again."
 		"cancelled":
 			return "No se autorizó Drive. / Drive was not authorized."
 		"timeout":
@@ -593,14 +652,28 @@ func unlink() -> void:
 	if _token_client == "android" and linked():
 		_set_state("syncing")
 		if await _ensure_token():
-			_post_form(_oauth + "/revoke", {"token": _access_token})
+			_revoke(_access_token)
 			if uses_android_accounts():
 				_android_accounts.invalidate(_access_token)
 	if _refresh_token != "":
-		_post_form(_oauth + "/revoke", {"token": _refresh_token}) # sin esperar: basta con olvidarlo aqui
+		_revoke(_refresh_token)
 	_forget_session()
 	_unlinking = false
 	_set_state("off")
+
+
+## Revoca un token sin bloquear: el nodo HTTP se libera al recibir la respuesta.
+func _revoke(token: String) -> void:
+	if token == "":
+		return
+	var http := HTTPRequest.new()
+	http.timeout = 10
+	add_child(http)
+	http.request_completed.connect(func(_result: int, _code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
+		http.queue_free())
+	if http.request(_oauth + "/revoke", PackedStringArray(["Content-Type: application/x-www-form-urlencoded"]),
+			HTTPClient.METHOD_POST, "token=" + token.uri_encode()) != OK:
+		http.queue_free()
 
 
 func _forget_session() -> void:
@@ -1121,8 +1194,13 @@ func _ensure_account_token(rejected_token: String) -> bool:
 		detail = _accounts_error(result.error)
 		return false
 	var account := await _drive_account(result.token)
-	if account.is_empty() or account != _android_account:
-		detail = "No se pudo confirmar la cuenta vinculada. / Could not verify the linked account."
+	if account.is_empty():
+		detail = "No se pudo comprobar la cuenta en Drive. / Could not verify the account in Drive."
+		return false
+	if account != _android_account:
+		# La cuenta del telefono ya no es la vinculada: seguir fallaria en cada sincronizacion.
+		_forget_session()
+		_set_state("off", "La cuenta de Google cambió; volvé a conectar Drive. / The Google account changed; connect Drive again.")
 		return false
 	if _android_account_name == "":
 		_store_token(account, "android", account_name)
