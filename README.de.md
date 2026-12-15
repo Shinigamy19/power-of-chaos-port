@@ -69,6 +69,11 @@ godot --headless --path . --script res://tests/transfer_test.gd
 
 Die Tests des Android-Pakets (`android_bundle_test.gd`, `android_engine_bundle_test.gd`) prüfen ein exportiertes Paket und erwarten ein Argument `-- --report=<path>`.
 
+## Nächste Schritte
+
+- Die Joey-Mods bringen (Marik und weitere Charaktere).
+- Räume für Online-Spiele über die Ferne öffnen.
+
 ## Lizenz
 
 MIT. Jeder darf dieses Projekt nutzen, kopieren, verändern und weitergeben, solange der Copyright-Hinweis erhalten bleibt. Copyright (c) 2026 Shinigamy19. Der vollständige Text steht in [LICENSE](LICENSE).

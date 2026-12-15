@@ -69,6 +69,11 @@ godot --headless --path . --script res://tests/transfer_test.gd
 
 Android パッケージのテスト(`android_bundle_test.gd`、`android_engine_bundle_test.gd`)はエクスポート済みパッケージを検査し、`-- --report=<path>` 引数を必要とします。
 
+## 次のステップ
+
+- Joey の MOD(マリクなど)を導入する。
+- 遠距離オンライン対戦用のルームを開設する。
+
 ## ライセンス
 
 MIT。著作権表示を保持していれば、誰でもこのプロジェクトを使用、コピー、変更、配布できます。Copyright (c) 2026 Shinigamy19。全文は [LICENSE](LICENSE) にあります。
