@@ -4,7 +4,8 @@ extends SceneTree
 ## juegan solos (respuestas automaticas y un clic periodico) y el test vigila:
 ##   - que la sesion avance y no se cuelgue (bloqueo = ningun comando en N fotogramas),
 ##   - que ambos lados vean el mismo duelo espejado (LP, manos, zonas y cementerios),
-##   - que los ataques (0x33) se vean iguales y espejados desde los dos lados,
+##   - que la animacion de cada ataque (lado del atacante y lado del objetivo, tal como la
+##     deriva la presentacion) sea el espejo exacto del otro lado y nunca ataque al mismo bando,
 ##   - que la partida llegue a un resultado.
 ## La segunda partida fuerza Change of Heart (0x403) en la mano del anfitrion con un
 ## monstruo del invitado en el campo: es la carta que el usuario vio romper la partida.
@@ -152,7 +153,7 @@ func _policy(duel: Duel, click: bool, target_change_of_heart: bool) -> Dictionar
 
 
 ## Juega un duelo LAN completo entre dos motores y devuelve las observaciones.
-func _play(data_dir: String, base_deck: Dictionary, seed: int, change_of_heart: bool) -> Dictionary:
+func _play(data_dir: String, base_deck: Dictionary, seed: int, change_of_heart: bool, battle := false) -> Dictionary:
 	var host := Duel.create(data_dir, "yugi")
 	var guest := Duel.create(data_dir, "yugi")
 	if host == null or guest == null:
@@ -188,6 +189,12 @@ func _play(data_dir: String, base_deck: Dictionary, seed: int, change_of_heart: 
 		g.field = [[{"card": _first_monster(base_deck), "zone": 0, "c": 0}], []]
 		host.apply_scenario({"hands": h.hands, "field": h.field, "grave": h.grave, "lp": h.lp})
 		guest.apply_scenario({"hands": g.hands, "field": g.field, "grave": g.grave, "lp": g.lp})
+	if battle:
+		# Un monstruo en ataque por lado para forzar una batalla normal (no directa).
+		var card := _first_monster(base_deck)
+		for duel in [host, guest]:
+			duel.apply_scenario({"field": [[{"card": card, "zone": 0, "c": 0}],
+					[{"card": card, "zone": 0, "c": 0}]]})
 	var duels := [host, guest]
 	var executed := [0, 0]
 	var frames := 0
@@ -206,12 +213,14 @@ func _play(data_dir: String, base_deck: Dictionary, seed: int, change_of_heart: 
 	var last_side := -1
 	var last_owner := -1
 	var flip_trace: Array[String] = []
-	# Ataques vistos por cada lado: [jugador atacante, zona origen, zona destino, defensor + 1].
-	# El protocolo espejado tiene que dar el mismo ataque invertido en el otro lado.
+	# Ataques vistos por cada lado, como los lee la presentacion:
+	# [lado del atacante, lado del objetivo, zona origen, zona destino].
 	var attacks: Array = [[], []]
+	var anim31: Array = [[], []]
+	var attack_player := [-1, -1]
 	var event_pos := [0, 0]
-	# Sonda de ataque: se encola un 0x33 (solo presentacion) en cada lado para que el otro
-	# lo reciba espejado y se pueda comparar el ataque dibujado desde los dos puntos de vista.
+	# Sondas: secuencia completa de ataque (0x32/0x33/0x30/0x31) en cada lado y ataque
+	# directo real (0x34) con la funcion del motor.
 	var probes := [false, false]
 	while frames < MAX_FRAMES:
 		frames += 1
@@ -228,12 +237,47 @@ func _play(data_dir: String, base_deck: Dictionary, seed: int, change_of_heart: 
 			if duel.executed != executed[i]:
 				executed[i] = duel.executed
 				progressed = true
-			# Eventos nuevos: solo interesan los ataques (0x33) para comparar los dos lados.
+			# Eventos nuevos: se reconstruye lo que la presentacion dibuja para cada ataque
+			# (lado del atacante y lado del objetivo) con la misma logica que
+			# duel_presentation.gd/_battle_event y duel_basic_effects._attack. El ultimo
+			# valor es el jugador del propio comando, para comprobar que _attack_player no
+			# contradice al evento.
 			for k in range(event_pos[i], duel.events.size()):
 				var ev: Dictionary = duel.events[k]
-				if ev.get("kind", "") == "cmd" and int(ev.get("op", 0)) == 0x33:
+				var kind: String = ev.get("kind", "")
+				var ev_p := int(ev.get("p", 0))
+				if kind == "cmd32" or (kind == "phase" and int(ev.get("phase", -1)) == 3):
+					attack_player[i] = ev_p
+				if kind == "cmd" and int(ev.get("op", 0)) in [0x33, 0x34]:
 					var args: Array = ev.get("args", [0, 0, 0])
-					attacks[i].append([int(ev.get("p", 0)), int(args[0]), int(args[1]), int(args[2])])
+					var attacker: int = attack_player[i] if attack_player[i] >= 0 else ev_p
+					var target := 0
+					if int(ev.get("op", 0)) == 0x33:
+						target = int(args[2]) - 1 if int(args[2]) > 0 else 1 - ev_p
+					else:
+						target = 1 - ev_p
+					attacks[i].append([attacker, target, int(args[0]), int(args[1]) if int(args[1]) < 5 else -1, ev_p])
+				if kind == "cmd34":
+					# Ataque directo: la presentacion usa _attack_player para el atacante y
+					# el jugador del comando para el objetivo (2 - p).
+					var attacker: int = attack_player[i] if attack_player[i] >= 0 else ev_p
+					attacks[i].append([attacker, 1 - ev_p, int(ev.get("a", 0)), -1, ev_p])
+				# El resto de la secuencia de batalla: 0x31 lleva los danos y las banderas
+				# de resultado por lado; se reproduce el calculo de duel_basic_effects
+				# (sin ataque guardado antes, la presentacion no dibuja nada).
+				if kind == "cmd" and int(ev.get("op", 0)) == 0x31 and not attacks[i].is_empty():
+					var args: Array = ev.get("args", [0, 0, 0])
+					var atk: Array = attacks[i][-1]
+					var flags := [int(args[2]) & 255, (int(args[2]) >> 8) & 255]
+					var shakes: Array = []
+					for side in 2:
+						var z: int = atk[2] if side == atk[0] else atk[3]
+						var result: int = flags[side]
+						if z < 0 or (result & 6) == 0:
+							continue
+						shakes.append([atk[1] if side == 1 - atk[0] else side, z])
+					anim31[i].append([ev_p, int(args[2]),
+							int(atk[3] >= 0 and (flags[1 - atk[0]] & 2) == 0), shakes])
 			event_pos[i] = duel.events.size()
 		# En reposo (sin comandos en vuelo) los dos lados deben ver lo mismo espejado; mientras
 		# un comando espejado viaja, uno lo aplico y el otro todavia no.
@@ -241,15 +285,27 @@ func _play(data_dir: String, base_deck: Dictionary, seed: int, change_of_heart: 
 				and host.list_open.is_empty() and guest.list_open.is_empty() \
 				and not host.is_running() and not guest.is_running() \
 				and host.m.u16(DuelMem.QUEUE_COUNT) == 0 and guest.m.u16(DuelMem.QUEUE_COUNT) == 0
-		# Sonda de ataque en reposo: primero ataca el anfitrion y despues el invitado, para
-		# recorrer el 0x33 espejado en los dos sentidos.
-		if idle and not change_of_heart:
+		# Sonda de ataque en reposo: se encola la secuencia real de una batalla (abrir
+		# batalla 0x32, ataque 0x33, animacion 0x30 y resultado 0x31) primero en el
+		# anfitrion y despues en el invitado, para recorrer el espejo en los dos sentidos.
+		if idle and not change_of_heart and not battle:
+			var sequence := [[0x32, 1, 0, 0], [0x33, 0, 1, 2], [0x30, 0x61, 0x28a, 0], [0x31, 100, 200, 6]]
 			if not probes[0] and frames > 200:
 				probes[0] = true
-				host.enqueue(0x33, 0, 1, 2)
+				for cmd: Array in sequence:
+					host.enqueue(cmd[0], cmd[1], cmd[2], cmd[3])
 			elif probes[0] and not probes[1] and frames > 400:
 				probes[1] = true
-				guest.enqueue(0x33, 0, 1, 2)
+				for cmd: Array in sequence:
+					guest.enqueue(cmd[0], cmd[1], cmd[2], cmd[3])
+		# Ataque directo real (0x34) de cada lado: la misma funcion que usa el motor.
+		if idle and battle:
+			if not probes[0] and frames > 200:
+				probes[0] = true
+				host._m_battle_direct(0, 0)
+			elif probes[0] and not probes[1] and frames > 400:
+				probes[1] = true
+				guest._m_battle_direct(0, 0)
 		if monster_index != 0:
 			var hs := _card_state(host, monster_index)
 			var gs := _card_state(guest, monster_index)
@@ -280,8 +336,9 @@ func _play(data_dir: String, base_deck: Dictionary, seed: int, change_of_heart: 
 			stall += 1
 			if stall >= STALL_LIMIT:
 				break
-	# Los ataques de los dos lados tienen que ser el mismo ataque visto al reves: el jugador
-	# se invierte y el defensor codificado (c = defensor + 1) tambien.
+	# Cada ataque tiene que ser el mismo visto al reves: el lado del atacante y el del
+	# objetivo se invierten, nunca caen los dos en el mismo lado y el atacante derivado de
+	# _attack_player coincide con el jugador del propio comando.
 	var attack_diff := ""
 	if attacks[0].size() != attacks[1].size():
 		attack_diff = "cantidad %d vs %d" % [attacks[0].size(), attacks[1].size()]
@@ -289,15 +346,35 @@ func _play(data_dir: String, base_deck: Dictionary, seed: int, change_of_heart: 
 		for k in attacks[0].size():
 			var h: Array = attacks[0][k]
 			var g: Array = attacks[1][k]
-			if h[0] != 1 - g[0] or h[1] != g[1] or h[2] != g[2] or ((h[3] > 0) != (g[3] > 0)) \
-					or (h[3] > 0 and h[3] != 3 - g[3]):
+			if h[0] != 1 - g[0] or h[1] != 1 - g[1] or h[0] == h[1] \
+					or h[0] != h[4] or g[0] != g[4]:
 				attack_diff = "ataque %d: anfitrion %s invitado %s" % [k, str(h), str(g)]
+				break
+	# 0x31: el jugador se invierte, las banderas de resultado cambian de byte y el calculo de
+	# cartas que tiemblan (duel_basic_effects, modo battle_result) tiene que dar el espejo.
+	var anim_diff := ""
+	if anim31[0].size() != anim31[1].size():
+		anim_diff = "0x31 cantidad %d vs %d" % [anim31[0].size(), anim31[1].size()]
+	else:
+		for k in anim31[0].size():
+			var h: Array = anim31[0][k]
+			var g: Array = anim31[1][k]
+			var mirror_ok: bool = h[0] == 1 - g[0] and h[1] == (((g[1] & 255) << 8) | (g[1] >> 8)) and h[2] == g[2] \
+					and h[3].size() == g[3].size()
+			if mirror_ok:
+				for n in h[3].size():
+					if h[3][n][0] != 1 - g[3][n][0] or h[3][n][1] != g[3][n][1]:
+						mirror_ok = false
+						break
+			if not mirror_ok:
+				anim_diff = "0x31 %d: anfitrion %s invitado %s" % [k, str(h), str(g)]
 				break
 	return {"frames": frames, "executed": executed, "packets": [t_host.sent, t_guest.sent],
 			"outcome": outcome, "stalled": stall >= STALL_LIMIT, "diffs": diffs,
 			"change_of_heart_played": control_swapped, "flips": flips, "owner_flips": owner_flips,
 			"side_mismatch": side_mismatch, "flip_trace": flip_trace, "attack_diff": attack_diff,
-			"attacks": attacks, "probes": probes, "host": host, "guest": guest}
+			"anim_diff": anim_diff, "attacks": attacks, "anim31": anim31,
+			"probes": probes, "host": host, "guest": guest}
 
 
 ## Estado interno relevante en el momento del cuelgue.
@@ -337,8 +414,9 @@ func _run() -> void:
 		_finish()
 		return
 	for case in [{"name": "duelo LAN normal", "coh": false, "seed": 424242},
-			{"name": "duelo LAN con Change of Heart", "coh": true, "seed": 424242}]:
-		var r := _play(data_dir, base_deck, int(case["seed"]), bool(case["coh"]))
+			{"name": "duelo LAN con Change of Heart", "coh": true, "seed": 424242},
+			{"name": "duelo LAN con batalla", "coh": false, "seed": 424242, "battle": true}]:
+		var r := _play(data_dir, base_deck, int(case["seed"]), bool(case["coh"]), bool(case.get("battle", false)))
 		if r.has("error"):
 			_check(case["name"] + ": " + r["error"], false)
 			continue
@@ -357,9 +435,13 @@ func _run() -> void:
 		_check(case["name"] + ": sin bloqueo", not r["stalled"], "fotogramas " + str(r["frames"]))
 		_check(case["name"] + ": sin desincronizacion", r["diffs"].is_empty(), "%d diferencias" % r["diffs"].size())
 		_check(case["name"] + ": ataques espejados", r["attack_diff"] == "", r["attack_diff"])
+		_check(case["name"] + ": animacion de batalla espejada", r["anim_diff"] == "", r["anim_diff"])
 		if not case["coh"]:
 			_check(case["name"] + ": sonda de ataque entregada", r["probes"][0] and r["probes"][1] \
 					and r["attacks"][0].size() >= 2 and r["attacks"][1].size() >= 2, str(r["attacks"]))
+		if case.get("battle", false):
+			_check(case["name"] + ": ataques directos reales", r["attacks"][0].size() >= 2,
+					str(r["attacks"]))
 		_check(case["name"] + ": llego a un resultado", r["outcome"] != 0, "resultado " + str(r["outcome"]))
 		if r["stalled"]:
 			_dump(r["host"], "anfitrion")
