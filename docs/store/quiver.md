@@ -27,25 +27,25 @@ https://github.com/QuiverLauncher/quiver-launcher.
 
 Verified on 2026-12-15:
 
-- The catalog at quiverlauncher.com is **community-curated**; the site describes Quiver as "the community
-  catalog".
-- The site's sitemap has **no submission page**, and the `QuiverLauncher` GitHub organization has only the
-  `quiver-launcher` repository, whose README has no catalog-submission instructions. The README points to
-  the Discord community for help and to GitHub issues for bugs and feature requests.
+- The current submission route is **https://quiverlauncher.com/submit** (a web form; the earlier catalog repository is archived and its README redirects there).
+- The catalog at quiverlauncher.com is community-curated; the site describes Quiver as "the community catalog".
+- The `QuiverLauncher` GitHub organization has only the `quiver-launcher` repository, for the launcher itself.
 
-**Unverified: the exact submission route.** No public submission form, issue template or catalog
-repository was found. The two plausible channels, both from the launcher's own README:
+**Any user can already add the repository manually.** Quiver can add any repository from GitHub as a provider (see its `docs/providers.md`), so a user can point it at https://github.com/Shinigamy19/power-of-chaos-port and install the releases without waiting for a catalog entry. A catalog entry only makes the project discoverable.
 
-1. Ask in the Quiver Discord community (linked from the repo README).
-2. Open an issue at https://github.com/QuiverLauncher/quiver-launcher/issues asking for the project to be
-   added to the catalog.
+### Fields for the submit form
 
-Do not assume either one is the official process; confirm with the Quiver team before treating it as such.
+Following the catalog naming conventions published with the old catalog repository:
 
-**Any user can already add the repository manually.** Quiver can add any repository from GitHub as a
-provider (GitHub is one of its supported providers), so a user can point it at
-https://github.com/Shinigamy19/power-of-chaos-port and install the releases without waiting for a catalog
-entry. A catalog entry only makes the project discoverable.
+| Field | Value |
+| --- | --- |
+| `name` | `Power of Chaos` (game title only; no `(Port)` suffix) |
+| `project` | `Shinigamy19` |
+| `folderName` | `PowerOfChaos-Shinigamy19` |
+| `repository` | `Shinigamy19/power-of-chaos-port` |
+| `tags` | `recreation, pc, yugioh, card game` (type, console acronym, series; the `pc` acronym needs no long form) |
+
+The form may ask for more (platform notes, description, screenshots); use the copy below.
 
 ## Ready-to-paste catalog copy
 
