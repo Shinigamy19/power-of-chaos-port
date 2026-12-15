@@ -100,6 +100,10 @@ func _run() -> void:
 		_check("el silencio vuelve a su valor", launcher._controls.muted == was_muted)
 		_check("la etiqueta de sonido vuelve", launcher._tool_sound.text == label_rest)
 
+	# --- actualizar: la placa solo existe si hay un release nuevo ---
+	if _check_prop("launcher expone _update_button", launcher, "_update_button"):
+		_check("la placa de actualizar está oculta sin actualización", not launcher._update_button.visible)
+
 	# --- idioma: la placa de idioma cicla el idioma del port ---
 	var assets := root.get_node("Assets")
 	var old_lang: String = assets.lang

@@ -85,6 +85,7 @@ var _corner_sync: Button
 var _corner_info: Button
 var _corner_import: Button
 var _exit_button: Button
+var _update_button: Button
 var _sync_panel: AcceptDialog
 ## Aviso de datos faltantes (sin contenido no se entra al juego).
 var _notice := AcceptDialog.new()
@@ -110,6 +111,12 @@ func _ready() -> void:
 	_exit_button = _plate_button("", false)
 	_exit_button.pressed.connect(_request_exit)
 	add_child(_exit_button)
+	# Placa de actualizar: solo aparece si el chequeo encontro un release mas nuevo.
+	_update_button = _plate_button("", false)
+	_update_button.visible = false
+	_update_button.pressed.connect(_update_now)
+	add_child(_update_button)
+	Updates.changed.connect(_refresh_update)
 	_restore_selected()
 	_layout()
 	get_viewport().size_changed.connect(_layout)
@@ -331,6 +338,10 @@ func _layout() -> void:
 	var exit_size := _exit_button.get_combined_minimum_size()
 	_exit_button.size = exit_size
 	_exit_button.position = Vector2(_screen.x - 10.0 - exit_size.x, _screen.y - 10.0 - exit_size.y)
+	# A la izquierda de Salir, solo cuando hay actualizacion.
+	var update_size := _update_button.get_combined_minimum_size()
+	_update_button.size = update_size
+	_update_button.position = Vector2(_exit_button.position.x - 10.0 - update_size.x, _screen.y - 10.0 - update_size.y)
 	_continue_duel.size = Vector2(264, 58)
 	_continue_duel.position = Vector2((_screen.x - _continue_duel.size.x) / 2.0, _origin.y + (6 if import_mode else 190))
 	queue_redraw()
@@ -416,6 +427,7 @@ func _language_updated() -> void:
 	_tool_language.tooltip_text = Tips.text("language", Assets.lang)
 	_tool_settings.text = _t("Ajustes", "Settings", "Einstellungen", "Réglages", "Impostazioni", "設定", "Configurações")
 	_update_sound()
+	_refresh_update()
 	_corner_sync.text = _t("Sincronizar", "Sync", "Synchronisieren", "Synchroniser", "Sincronizza", "同期", "Sincronizar")
 	_corner_info.text = _t("Info", "Info", "Info", "Infos", "Info", "情報", "Info")
 	_corner_import.text = _import_label()
@@ -457,6 +469,20 @@ func _update_sound() -> void:
 	var muted: bool = _controls.muted
 	_tool_sound.text = _t("Sonido", "Sound", "Ton", "Son", "Audio", "サウンド", "Som") + " " \
 			+ Assets.pick("ON" if not muted else "OFF", "ON" if not muted else "OFF", "オン" if not muted else "オフ")
+
+
+## La placa de actualizar existe solo cuando hay un release mas nuevo publicado.
+func _refresh_update() -> void:
+	_update_button.visible = Updates.available != ""
+	_update_button.text = _t("Actualizar", "Update", "Aktualisieren", "Mettre à jour", "Aggiorna", "更新", "Atualizar") \
+			+ (" " + Updates.available if Updates.available != "" else "")
+	_update_button.tooltip_text = Updates.REPOSITORY + "/releases"
+	_layout()
+
+
+## Descarga el APK/EXE publicado y abre el instalador del sistema.
+func _update_now() -> void:
+	Updates.download()
 
 
 ## Actualizaciones: el pie ya no ocupa la pantalla; Info enlaza al release de GitHub.
