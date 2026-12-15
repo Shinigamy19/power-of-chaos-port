@@ -1220,28 +1220,34 @@ func _fusion_mark_slot(s: Dictionary) -> int:
 	return -1
 
 
-## FUN_00464fe0 dibuja sobre el objeto mientras siga en la mano o el campo.
-func _render_fusion_mark(s: Dictionary) -> void:
-	var p: int = s["p"]
-	var slot := _fusion_mark_slot(s)
-	if slot < 0: return
-	var pos := hand(p, slot, table.hand[p].size()) if s["hand"] else zone(p, slot)
-	var c: int = s["counter"]
-	var after := c - 0x80
+## Giro acumulado y [escala, alfa] del objeto que orbita: la misma fase se repite en la
+## marca de fusion (FUN_00464fe0) y en el brillo de sacrificio (FUN_00464d30).
+func _phase_rotation(s: Dictionary, after: int, base_alpha: int) -> Array:
 	var scale := 0x10000
-	var alpha := 0xa0
+	var alpha := base_alpha
 	if after < 0:
 		var wave := DuelVisualMath.cos_fx(after)
 		s["rot"] += (wave << 2) >> 16
-		scale = c << 9
-		alpha = (wave * 0xa0) >> 16
+		scale = int(s["counter"]) << 9
+		alpha = (wave * base_alpha) >> 16
 	elif after == 0:
 		s["rot"] += 4
 	else:
 		s["rot"] += ((DuelVisualMath.cos_fx(DuelVisualMath.trunc_div(after, 2) - 0x80) << 2) >> 16) + 4
 		scale = 0x10000 if after < 0x80 else after * 0x200
 		alpha = (DuelVisualMath.cos_fx(DuelVisualMath.trunc_div(after, 2)) * 0xb0) >> 16
-	BasicEffects._asset(self, "fusion_mark", pos, scale, alpha, -int(s["rot"]))
+	return [scale, alpha]
+
+
+## FUN_00464fe0 dibuja sobre el objeto mientras siga en la mano o el campo.
+func _render_fusion_mark(s: Dictionary) -> void:
+	var p: int = s["p"]
+	var slot := _fusion_mark_slot(s)
+	if slot < 0: return
+	var pos := hand(p, slot, table.hand[p].size()) if s["hand"] else zone(p, slot)
+	var after: int = int(s["counter"]) - 0x80
+	var state := _phase_rotation(s, after, 0xa0)
+	BasicEffects._asset(self, "fusion_mark", pos, state[0], state[1], -int(s["rot"]))
 
 
 ## FUN_00464d30: brillo card_pika_h, eff_set_y girando y estrellas eff_star0/1_y.
@@ -1259,20 +1265,8 @@ func _render_sacrifice(s: Dictionary) -> void:
 			angle = (def_bit - 3) * 0x80 + after * 3
 			BasicEffects._asset(self, "card_pika_h", center, scale, alpha / 2, angle - DuelVisualMath.trunc_div(c - 0x100, 2))
 		BasicEffects._asset(self, "card_pika_h", center, scale, alpha, angle)
-	var set_scale := 0x10000
-	var set_alpha := 0x80
-	if after < 0:
-		var wave := DuelVisualMath.cos_fx(after)
-		s["rot"] += (wave << 2) >> 16
-		set_scale = c << 9
-		set_alpha = (wave << 7) >> 16
-	elif after == 0:
-		s["rot"] += 4
-	else:
-		s["rot"] += ((DuelVisualMath.cos_fx(DuelVisualMath.trunc_div(after, 2) - 0x80) << 2) >> 16) + 4
-		set_scale = 0x10000 if after < 0x80 else after * 0x200
-		set_alpha = (DuelVisualMath.cos_fx(DuelVisualMath.trunc_div(after, 2)) * 0xb0) >> 16
-	BasicEffects._asset(self, "eff_set_y", center, set_scale, set_alpha, -int(s["rot"]))
+	var set_state := _phase_rotation(s, after, 0x80)
+	BasicEffects._asset(self, "eff_set_y", center, set_state[0], set_state[1], -int(s["rot"]))
 	if after > 0:
 		var star_alpha := mini(DuelVisualMath.cos_fx(c - 0x100) >> 8, 0xff)
 		var e := after
