@@ -1,11 +1,20 @@
 class_name DuelPortE
 extends DuelPortD
 ## Modulo del porte del motor de duelo (ver docs/duel/PORTING.md).
+##
 ## Lote E: destruccion, fusiones, busqueda de cartas para efectos y permiso de ataque
 ## (0x54dcf0-0x571c30), mas las auxiliares puras que usan y no estaban en ningun lote.
+##
+## Cada funcion lleva el nombre de la rutina original que porta (f54dcf0 es FUN_0054dcf0) y
+## conserva sus direcciones de memoria. Los 0xa1xxxx son el estado del duelo con la
+## disposicion del ejecutable (ver DuelMem): el bloque del jugador p empieza en
+## 0xa11944 + (p & 1) * PS y cada zona ocupa 0x94 bytes (0-4 monstruos, 5-9 magia/trampa,
+## 10 campo). En los comandos que se emiten con issue(), el bit 0x8000 marca al jugador 1.
 
 ## Lista de cartas candidatas que rellena FUN_0056ba50: entradas u32, origen u16 de cada
 ## una (1 mano, 2 mazo, 4 cementerio, 8 mazo de fusion, 0x10 excluidas) y contador u16.
+## E_LIST guarda las entradas (0xa11624), E_KIND el origen de cada una (0xa11824) y E_COUNT
+## el contador (0xa11924).
 const E_LIST := 0xa11624
 const E_KIND := 0xa11824
 const E_COUNT := 0xa11924
@@ -14,6 +23,12 @@ const E_COUNT := 0xa11924
 # --- Destruccion ----------------------------------------------------------------------------
 
 ## FUN_0054dcf0: efectos al dejar el campo la carta de la zona z (antes de destruirla).
+##
+## Segun el id: 0x14d boca arriba solo actua en la zona de campo (z == 10), donde destruye
+## las 0x58f boca arriba de ambos jugadores (FUN_0054cbb0); 0x447 destruye con FUN_0054e250
+## la carta vinculada que devuelve FUN_0054e000 salvo que la zona tenga el bit 2 de +0x8f;
+## 0x48a emite 0x90 con la zona. Al final, si z es 10 y el jugador tiene el bit 1
+## (mascara 2) de 0xa11f2a, emite 0x11.
 func f54dcf0(p: int, z: int) -> int:
 	var q := (p & 1) * PS
 	var zone := 0xa1195c + z * 0x94 + q
@@ -43,6 +58,14 @@ func f54dcf0(p: int, z: int) -> int:
 ## FUN_0054de00: destruye la carta de la zona z: emite 0x79 (o 0x7b si hay una 0x453 boca
 ## arriba en el campo), efectos al destruirse y vaciado de la zona (FUN_0054ca50).
 ## a3 viaja en el comando; a4 != 0 activa los efectos "al ir al cementerio".
+##
+## Si la zona esta vacia o ya tiene el bit 2 de +0x90 no hace nada; si no, marca ese bit y
+## corre FUN_0054dcf0. Los ids 0x780-0x7cf emiten 0x79 y vacian la zona sin nada mas. Para el
+## resto, la 0x453 propia no cuenta al decidir 0x7b (el camino de 0x7b se salta el aviso, la
+## 0x51a y los efectos al cementerio); avisa al rival con 0x1e/0x15/0x14 (segun el tipo:
+## monstruo, trampa o magia; el dato lleva la zona y el jugador), aplica la 0x51a
+## (FUN_0056e2e0) y, con a4 != 0, los efectos al cementerio del id (0x54e047-0x54e228).
+## Cuando llega al final (a4 != 0), vacia la zona (FUN_0054ca50).
 func f54de00(p: int, z: int, a3: int, a4: int) -> int:
 	var q := (p & 1) * PS
 	var zone := 0xa1195c + z * 0x94 + q
@@ -86,7 +109,10 @@ func f54de00(p: int, z: int, a3: int, a4: int) -> int:
 	f56e2e0(p, 1)
 	if a4 == 0:
 		return 0
-	# Efectos al ir al cementerio segun el id (0x54e047-0x54e228)
+	# Efectos al ir al cementerio segun el id (0x54e047-0x54e228): 0x48a avisa con 0x90 y
+	# 0x3ba (boca arriba y sin el bit 2 de +0x8f) emite 0x72 y, si no queda otra 0x3ba boca
+	# arriba, destruye los monstruos 0x2d6-0x2d8/0x2fe (FUN_00541ce0) de ambos jugadores; el
+	# resto de ramas solo decide si registrar 0x3c6e.
 	var reg := false   # registra el efecto 0x3c6e (FUN_0053baa0)
 	match f401a70(ix) & 0xffff:
 		0x12f, 0x136, 0x138, 0x139, 0x140, 0x1de, 0x412, 0x4da:
@@ -117,8 +143,9 @@ func f54de00(p: int, z: int, a3: int, a4: int) -> int:
 	return 0
 
 
-## FUN_0054e250: destruye la carta de la zona z; si era una de las piezas 0x5f8/0x605-0x608 y
-## sigue la 0x5f8 en el campo, destruye tambien las otras piezas de magia/trampa.
+## FUN_0054e250: destruye la carta de la zona z (FUN_0054de00 con a3 = 1 y a4 = a3 != 0); si
+## era una de las piezas 0x5f8/0x605-0x608 y sigue la 0x5f8 boca arriba en el campo, destruye
+## tambien las otras piezas de magia/trampa (zonas 5-9) sin efectos al cementerio.
 func f54e250(p: int, z: int, a3: int) -> int:
 	var q := (p & 1) * PS
 	var ix := m.u16(0xa1195c + z * 0x94 + q) & 0xfff
@@ -142,7 +169,8 @@ func f54e250(p: int, z: int, a3: int) -> int:
 	return 0
 
 
-## FUN_0054ef90: dano `amount` a los puntos de vida de p (comando 0x43) y aviso 0xf.
+## FUN_0054ef90: dano `amount` a los puntos de vida de p (comando 0x43 con c = 1) y aviso
+## 0xf al mismo jugador, con p en los 16 bits altos del dato y el dano en los 16 bajos.
 func f54ef90(p: int, amount: int) -> int:
 	if amount == 0:
 		return 0
@@ -153,9 +181,10 @@ func f54ef90(p: int, amount: int) -> int:
 
 # --- Fusiones --------------------------------------------------------------------------------
 
-## FUN_00563c20: busca un material con ese id (o su arte alternativo, id + 2000) en los
-## monstruos (0x4000 | zona) o en la mano (0x8000 | posicion) de p, sin repetir ex1/ex2.
-## Despues acepta cualquier comodin (FUN_00563b40). 0xffff si no hay.
+## FUN_00563c20: busca un material con ese id (o su arte alternativo, id + 2000 = id + 0x7d0)
+## en los monstruos (codigo 0x4000 | zona) o en la mano (codigo 0x8000 | posicion) de p, sin
+## repetir ex1/ex2 (se comparan con esos codigos). Primero busca el id exacto y despues acepta
+## cualquier comodin (FUN_00563b40). Devuelve el codigo del material o 0xffff si no hay.
 func f563c20(p: int, card_id: int, ex1: int, ex2: int) -> int:
 	var q := (p & 1) * PS
 	var cid := card_id & 0xffff
@@ -190,12 +219,14 @@ func f563c20(p: int, card_id: int, ex1: int, ex2: int) -> int:
 			if e1 != r and e2 != r:
 				return r
 		i += 1
-	# El original solo fija ax = 0xffff; los llamadores usan los 16 bits bajos.
+	# El original solo fija ax = 0xffff (no todo eax); los llamadores usan los 16 bits bajos.
 	return 0xffff
 
 
-## FUN_00563df0: indice de la carta que senala el codigo de material (0x8000 mano,
-## 0x4000 zona de monstruo).
+## FUN_00563df0: indice de la carta que senala el codigo de material: 0x8000 | posicion es la
+## mano de p (entrada u32 en 0xa11fb8 + (posicion + p * 0x355) * 4; 0x355 entradas = PS bytes)
+## y 0x4000 | zona es la zona de monstruo (0xa1195c + zona * 0x94 + p * PS); en ambos casos
+## devuelve los 12 bits bajos de la entrada. Un codigo sin esos bits vuelve en los 16 altos.
 func f563df0(p: int, code: int) -> int:
 	if (code & 0x8000) != 0:
 		return m.u32(0xa11fb8 + ((code & 0xfff) + (p & 1) * 0x355) * 4) & 0xfff
@@ -207,6 +238,11 @@ func f563df0(p: int, code: int) -> int:
 ## FUN_00563e50: 1 si p tiene los materiales para invocar por fusion la carta `index`
 ## (tablas de 0x5aa890, dos materiales, y 0x5aa9d0, tres). Los codigos de los materiales
 ## (ver FUN_00563c20) quedan en out_addr (u16[2] o u16[3]).
+##
+## Solo mira cartas de clase fusion (FUN_00541950 == 2) que no sean magia/trampa; los ids
+## >= 0x7d0 se comparan restando 2000. Rechaza la combinacion si dos materiales son comodines
+## (FUN_00563b40). Si ninguno esta en la mano hace falta una zona de monstruo libre
+## (FUN_00543360).
 func f563e50(p: int, index: int, out_addr: int) -> int:
 	if ctype(index) >= 0x15 or (f541950(index) & 0xffff) != 2:
 		return 0
@@ -263,7 +299,12 @@ func f563e50(p: int, index: int, out_addr: int) -> int:
 # --- Avisos ----------------------------------------------------------------------------------
 
 ## FUN_0056a380: deja un aviso (codigo `kind`, dato `data`) en 0xa1608a-0xa16092 para el
-## jugador p. En duelo en red con el turno del jugador 1 se envia al rival (FUN_0053ea40).
+## jugador p: kind u16 en 0xa1608a, data u32 en 0xa1608c, 0xa16091 a 0 y el jugador en los
+## bits 4-5 de 0xa16092 (que ademas fija el bit 6).
+##
+## En duelo en red con el turno del jugador 1 se envia al rival (FUN_0053ea40, tipo 0xf059,
+## paquete de 10 bytes con destino u16 = 1 - p, kind, data baja y data alta) en vez de dejarlo
+## en local.
 func f56a380(p: int, kind: int, data: int) -> int:
 	if (m.u8(0xa16181) & 1) != 0 and (m.u8(0xa133f2) & 1) != 0:
 		var packet := m.local(10)
@@ -282,7 +323,8 @@ func f56a380(p: int, kind: int, data: int) -> int:
 	return 0
 
 
-## FUN_0056e2e0: por cada 0x51a boca arriba en el campo, p recibe a2 * 300 de dano.
+## FUN_0056e2e0: por cada 0x51a boca arriba en el campo (de ambos jugadores) emite 0x1e y p
+## recibe a2 * 300 de dano por cada una (FUN_0054ef90).
 func f56e2e0(p: int, a2: int) -> int:
 	var n := f542f30(1 - p, 0x51a)
 	n += f542f30(p, 0x51a)
@@ -293,9 +335,12 @@ func f56e2e0(p: int, a2: int) -> int:
 
 
 # --- Busqueda de cartas para los efectos ------------------------------------------------
+# FUN_0056ba50 llena la lista de 0xa11624 con las cartas que un efecto puede elegir; las
+# funciones _e_* son sus ayudas.
 
-## FUN_0056b9e0: 1 si la carta i del cementerio de p puede volver al campo (no es de
-## fusion/ritual ni especial, o ya se invoco correctamente: bit 14 de la entrada).
+## FUN_0056b9e0: 1 si la carta i del cementerio de p puede volver al campo. Las de clase 0
+## siempre; las que no son de fusion/ritual (clase 2/3) ni especiales (FUN_005421c0)
+## tambien; el resto solo si ya se invoco correctamente (bit 14 de la entrada u32).
 func f56b9e0(p: int, i: int) -> int:
 	var at := 0xa12238 + ((p & 1) * 0x355 + i) * 4
 	var cls := f541950(m.u16(at) & 0xfff) & 0xffff
@@ -307,15 +352,16 @@ func f56b9e0(p: int, i: int) -> int:
 	return (m.u32(at) >> 14) & 1
 
 
-## Anade la entrada de entry_addr a la lista de 0xa11624 con ese origen.
+## Anade la entrada de entry_addr (u32) a la lista de 0xa11624 con ese origen: copia la
+## entrada en E_LIST, el origen en E_KIND e incrementa E_COUNT.
 func _e_add(entry_addr: int, kind: int) -> void:
 	m.set_u32(E_LIST + m.u16(E_COUNT) * 4, m.u32(entry_addr))
 	m.set_u16(E_KIND + m.u16(E_COUNT) * 2, kind)
 	m.set_u16(E_COUNT, m.u16(E_COUNT) + 1)
 
 
-## Recorre una lista (contador u8 en cnt_at, entradas u32 en list_at) y anade las entradas
-## que cumplen pred(direccion, i).
+## Recorre una lista (contador u8 en cnt_at, entradas u32 en list_at) y anade a la lista del
+## efecto las entradas que cumplen pred(direccion, i), con `kind` como origen.
 func _e_scan(cnt_at: int, list_at: int, kind: int, pred: Callable) -> void:
 	var i := 0
 	while i < m.u8(cnt_at):
@@ -325,7 +371,8 @@ func _e_scan(cnt_at: int, list_at: int, kind: int, pred: Callable) -> void:
 		i += 1
 
 
-## Quita la entrada i de la lista de 0xa11624 (copia y luego descuenta, como el original).
+## Quita la entrada i de la lista de 0xa11624 (E_LIST y E_KIND) desplazando las siguientes
+## una posicion y descuenta E_COUNT al final, como el original.
 func _e_remove(i: int) -> void:
 	var c := i
 	while c < m.u16(E_COUNT):
@@ -335,7 +382,7 @@ func _e_remove(i: int) -> void:
 	m.set_u16(E_COUNT, m.u16(E_COUNT) - 1)
 
 
-## Atributo de la carta (bits 29-31 de prop).
+## Atributo de la carta: bits 29-31 de prop (0x1d), los tres bits mas altos.
 func _e_attr(index: int) -> int:
 	return (f401a20(index) >> 0x1d) & 7
 
@@ -343,6 +390,12 @@ func _e_attr(index: int) -> int:
 ## FUN_0056ba50: rellena la lista de 0xa11624 con las cartas que puede elegir el efecto de la
 ## carta `card_id` del jugador p (mano, mazo, cementerio, fusion o excluidas segun el id).
 ## a3 es un dato extra del efecto (nivel, carta, jugador). Devuelve cuantas hay.
+##
+## Cada rama del match llena la lista con el origen que corresponde (ver E_KIND). Despues
+## filtra: si no_filter es falso y (force o no hay 0x3ba boca arriba) quita las
+## 0x2d6-0x2d8/0x2fe (FUN_00541ce0); quita tambien las entradas con el bit 0x20000 y las que
+## rechaza FUN_00583e00 (que siempre devuelve 0). Los ids sin rama dejan la lista vacia y
+## devuelven 0.
 ## Las salidas anticipadas del original con la lista vacia equivalen al final comun.
 func f56ba50(p: int, card_id: int, a3: int) -> int:
 	var cid := card_id & 0xffff
@@ -363,12 +416,15 @@ func f56ba50(p: int, card_id: int, a3: int) -> int:
 	var is_mon := func(at: int, _i: int) -> bool: return ctype(m.u16(at) & 0xfff) < 0x15
 	var is_spell := func(at: int, _i: int) -> bool: return ctype(m.u16(at) & 0xfff) == 0x16
 	match cid:
+		# 0x3eb/0x40a/0x60b: materiales de fusion que acepta FUN_00563e50.
 		0x3eb, 0x40a, 0x60b:
 			var out := m.local(8)
 			_e_scan(fus_n, fus, 8, func(at: int, _i: int) -> bool:
 				return f563e50(p, m.u16(at) & 0xfff, out) != 0)
+		# 0x1a3/0x1f9/0x5e8: todo el mazo de fusion.
 		0x1a3, 0x1f9, 0x5e8:
 			_e_scan(fus_n, fus, 8, all)
+		# 0xaa: las 5 primeras del mazo de p; 0x3fa: las del rival.
 		0xaa, 0x3fa:
 			var dq := q if cid == 0xaa else oq
 			no_filter = true
@@ -377,11 +433,13 @@ func f56ba50(p: int, card_id: int, a3: int) -> int:
 			while j < n and j <= 4:
 				_e_add(0xa120f8 + dq + j * 4, 2)
 				j += 1
+		# 0xf: las 0x4b2 de la mano y del mazo.
 		0xf:
 			var f := func(at: int, _i: int) -> bool:
 				return s16(f401a70(m.u16(at) & 0xfff)) == 0x4b2
 			_e_scan(hand_n, hand, 1, f)
 			_e_scan(deck_n, deck, 2, f)
+		# 0x2f/0x23d: monstruos del mazo con ATK (0x2f) o DEF (0x23d) por debajo de 0x5dd.
 		0x2f, 0x23d:
 			_e_scan(deck_n, deck, 2, func(at: int, _i: int) -> bool:
 				var ix := m.u16(at) & 0xfff
@@ -389,63 +447,78 @@ func f56ba50(p: int, card_id: int, a3: int) -> int:
 					return false
 				var v := f445810(ix) if cid == 0x2f else f445850(ix)
 				return (v & 0xffff) < 0x5dd)
+		# 0x65: trampas del cementerio.
 		0x65:
 			_e_scan(grave_n, grave, 4, func(at: int, _i: int) -> bool:
 				return ctype(m.u16(at) & 0xfff) == 0x15)
+		# 0x13d: ids 0x3d/0x3e/0x4e1 de la mano y del mazo.
 		0x13d:
 			var f := func(at: int, _i: int) -> bool:
 				var c := f401a70(m.u16(at) & 0xfff) & 0xffff
 				return c > 0x3c and (c < 0x3f or c == 0x4e1)
 			_e_scan(hand_n, hand, 1, f)
 			_e_scan(deck_n, deck, 2, f)
+		# 0x191: 0x3eb/0x40a del cementerio.
 		0x191:
 			_e_scan(grave_n, grave, 4, func(at: int, _i: int) -> bool:
 				var c := s16(f401a70(m.u16(at) & 0xfff))
 				return c == 0x3eb or c == 0x40a)
+		# 0x1a8: la propia 0x1a8 en el mazo.
 		0x1a8:
 			_e_scan(deck_n, deck, 2, func(at: int, _i: int) -> bool:
 				return s16(f401a70(m.u16(at) & 0xfff)) == 0x1a8)
+		# 0x1ab: magias del cementerio.
 		0x1ab:
 			_e_scan(grave_n, grave, 4, is_spell)
+		# 0x3b1: magia/trampa del mazo (ctype > 0x14).
 		0x3b1:
 			_e_scan(deck_n, deck, 2, func(at: int, _i: int) -> bool:
 				return ctype(m.u16(at) & 0xfff) > 0x14)
 		0x3c6:
 			# Mira el tipo de la carta j de la mano pero anade la carta j del mazo (asi en
-			# el original).
+			# el original): por cada monstruo de tipo 1 en la mano mete en la lista la
+			# entrada del mazo en esa misma posicion con origen mano (1).
 			var j := 0
 			while j < m.u8(hand_n):
 				var hx := m.u16(hand + j * 4) & 0xfff
 				if hx != 0 and ctype(hx) == 1:
 					_e_add(deck + j * 4, 1)
 				j += 1
+		# 0x3f0: monstruos de ambos cementerios que pueden volver (FUN_0056b9e0).
 		0x3f0:
 			for pl in 2:
 				var pq := (pl & 1) * PS
 				_e_scan(0xa11948 + pq, 0xa12238 + pq, 4, func(at: int, i: int) -> bool:
 					return ctype(m.u16(at) & 0xfff) < 0x15 and f56b9e0(pl, i) != 0)
+		# 0x3f3/0x5e7: monstruos del cementerio del rival; 0x3f3 no filtra.
 		0x3f3, 0x5e7:
 			if cid == 0x3f3:
 				no_filter = true
 			_e_scan(0xa11948 + oq, 0xa12238 + oq, 4, is_mon)
+		# 0x400: todo el cementerio propio y el del rival, sin filtrar.
 		0x400:
 			no_filter = true
 			_e_scan(grave_n, grave, 4, all)
 			_e_scan(0xa11948 + oq, 0xa12238 + oq, 4, all)
+		# 0x410: 0x3eb/0x40a del mazo.
 		0x410:
 			_e_scan(deck_n, deck, 2, func(at: int, _i: int) -> bool:
 				var c := s16(f401a70(m.u16(at) & 0xfff))
 				return c == 0x3eb or c == 0x40a)
+		# 0x41e: monstruos del mazo invocables normalmente con ATK por debajo de 0x5dd.
 		0x41e:
 			_e_scan(deck_n, deck, 2, func(at: int, _i: int) -> bool:
 				var ix := m.u16(at) & 0xfff
 				return ctype(ix) < 0x15 and (f445810(ix) & 0xffff) < 0x5dd and f5421c0(ix) == 0)
 			force = true
+		# 0x439: todo el mazo, sin filtrar.
 		0x439:
 			no_filter = true
 			_e_scan(deck_n, deck, 2, all)
+		# 0x443: magias del cementerio del rival.
 		0x443:
 			_e_scan(0xa11948 + oq, 0xa12238 + oq, 4, is_spell)
+		# 0x447/0x487/0x488/0x5f0/0x45c: monstruos del cementerio propio que pueden volver.
 		0x447, 0x487, 0x488, 0x5f0, 0x45c:
 			_e_scan(grave_n, grave, 4, func(at: int, i: int) -> bool:
 				return ctype(m.u16(at) & 0xfff) < 0x15 and f56b9e0(p, i) != 0)
@@ -465,6 +538,8 @@ func f56ba50(p: int, card_id: int, a3: int) -> int:
 						j += 1
 						if j >= m.u16(E_COUNT):
 							break
+		# 0x454/0x456/0x45d/0x45f/0x460/0x463: un atributo concreto del mazo (tabla `want`),
+		# con ATK bajo 0x5dd y sin clases 2/3 ni una lista de ids.
 		0x454, 0x456, 0x45d, 0x45f, 0x460, 0x463:
 			var want: int = {0x454: 5, 0x456: 4, 0x45d: 1, 0x45f: 3, 0x460: 6, 0x463: 2}[cid]
 			_e_scan(deck_n, deck, 2, func(at: int, _i: int) -> bool:
@@ -478,63 +553,82 @@ func f56ba50(p: int, card_id: int, a3: int) -> int:
 				if c in [0x37, 0x38, 0x3e, 0x42, 0x170, 0x175, 0x187, 0x2e5, 0x34d]:
 					return false
 				return ok)
+		# 0x455: monstruos del mazo de clase 3.
 		0x455:
 			_e_scan(deck_n, deck, 2, func(at: int, _i: int) -> bool:
 				var ix := m.u16(at) & 0xfff
 				return ctype(ix) < 0x15 and (f541950(ix) & 0xffff) == 3)
+		# 0x45a/0x45b/0x51b: copias de la propia carta en el mazo.
 		0x45a, 0x45b, 0x51b:
 			_e_scan(deck_n, deck, 2, func(at: int, _i: int) -> bool:
 				return (f401a70(m.u16(at) & 0xfff) & 0xffff) == cid)
+		# 0x47b: monstruos del cementerio con ATK bajo 0x5dd que FUN_00542150 no marca.
 		0x47b:
 			_e_scan(grave_n, grave, 4, func(at: int, _i: int) -> bool:
 				var ix := m.u16(at) & 0xfff
 				return ctype(ix) < 0x15 and (f445810(ix) & 0xffff) < 0x5dd and f542150(ix) == 0)
+		# 0x462: magias del mazo de subtipo 6 (FUN_0053b880).
 		0x462:
 			_e_scan(deck_n, deck, 2, func(at: int, _i: int) -> bool:
 				var ix := m.u16(at) & 0xfff
 				return ctype(ix) == 0x16 and (f53b880(ix) & 0xffff) == 6)
+		# 0x4b2: magias del mazo.
 		0x4b2:
 			_e_scan(deck_n, deck, 2, is_spell)
+		# 0x4bc: ids 0x22/0x4ba/0x7f2 del mazo.
 		0x4bc:
 			_e_scan(deck_n, deck, 2, func(at: int, _i: int) -> bool:
 				var c := s16(f401a70(m.u16(at) & 0xfff))
 				return c == 0x22 or c == 0x4ba or c == 0x7f2)
+		# 0x4d8: 0x2ea del mazo.
 		0x4d8:
 			_e_scan(deck_n, deck, 2, func(at: int, _i: int) -> bool:
 				return s16(f401a70(m.u16(at) & 0xfff)) == 0x2ea)
+		# 0x4d9: 0x2ea/0x4d8 del cementerio.
 		0x4d9:
 			_e_scan(grave_n, grave, 4, func(at: int, _i: int) -> bool:
 				var c := s16(f401a70(m.u16(at) & 0xfff))
 				return c == 0x2ea or c == 0x4d8)
+		# 0x526: monstruos de tipo 10 del mazo, de nivel a3 y no especiales.
 		0x526:
 			_e_scan(deck_n, deck, 2, func(at: int, _i: int) -> bool:
 				var ix := m.u16(at) & 0xfff
 				return ctype(ix) == 10 and (f4457d0(ix) & 0xffff) == a3 and f5421c0(ix) == 0)
+		# 0x58d: monstruos del cementerio con el bit 0x200000 de la entrada.
 		0x58d:
 			_e_scan(grave_n, grave, 4, func(at: int, _i: int) -> bool:
 				return ctype(m.u16(at) & 0xfff) < 0x15 and (m.u32(at) & 0x200000) != 0)
+		# 0x59f: magias del cementerio con el bit 0x400000 de la entrada.
 		0x59f:
 			_e_scan(grave_n, grave, 4, func(at: int, _i: int) -> bool:
 				return ctype(m.u16(at) & 0xfff) == 0x16 and (m.u32(at) & 0x400000) != 0)
+		# 0x5e9: monstruos del cementerio, sin filtrar.
 		0x5e9:
 			no_filter = true
 			_e_scan(grave_n, grave, 4, is_mon)
+		# 0x5ea: cartas de tipo 3 del cementerio.
 		0x5ea:
 			_e_scan(grave_n, grave, 4, func(at: int, _i: int) -> bool:
 				return ctype(m.u16(at) & 0xfff) == 3)
+		# 0x5eb-0x5ef: monstruos del cementerio con atributo 1, 4, 3, 5 o 6.
 		0x5eb, 0x5ec, 0x5ed, 0x5ee, 0x5ef:
 			var want: int = [1, 4, 3, 5, 6][cid - 0x5eb]
 			_e_scan(grave_n, grave, 4, func(at: int, _i: int) -> bool:
 				var ix := m.u16(at) & 0xfff
 				return ctype(ix) < 0x15 and _e_attr(ix) == want)
+		# 0x5f4: entradas del cementerio con el bit 0x100000.
 		0x5f4:
 			_e_scan(grave_n, grave, 4, func(at: int, _i: int) -> bool:
 				return (m.u32(at) & 0x100000) != 0)
+		# 0x5fc: monstruos del cementerio.
 		0x5fc:
 			_e_scan(grave_n, grave, 4, is_mon)
+		# 0x60a: cementerio que es material de la fusion a3 (FUN_00563b70) con el bit
+		# 0x100000.
 		0x60a:
 			_e_scan(grave_n, grave, 4, func(at: int, _i: int) -> bool:
 				return f563b70(a3, m.u16(at) & 0xfff) != 0 and (m.u32(at) & 0x100000) != 0)
+		# 0x60d: monstruos excluidos cuyo codigo en 0xa125f8 no es 2.
 		0x60d:
 			_e_scan(0xa1194a + q, 0xa124b8 + q, 0x10, func(at: int, i: int) -> bool:
 				return ctype(m.u16(at) & 0xfff) < 0x15 and m.u8(0xa125f8 + q + i * 2) != 2)
@@ -567,8 +661,8 @@ func f56ba50(p: int, card_id: int, a3: int) -> int:
 
 # --- Ataque ----------------------------------------------------------------------------------
 
-## FUN_005715c0: el monstruo de la zona z ya ha atacado (bit 1 del byte +7 de la zona y
-## bit z del u16 0xa1195a del jugador).
+## FUN_005715c0: el monstruo de la zona z ya ha atacado: fija el bit 1 del byte +7 de la zona
+## (0xa11963) y el bit z del u16 0xa1195a del jugador.
 func f5715c0(p: int, z: int) -> int:
 	var q := (p & 1) * PS
 	var at := 0xa11963 + z * 0x94 + q
@@ -577,8 +671,9 @@ func f5715c0(p: int, z: int) -> int:
 	return 0
 
 
-## FUN_00571780: hay una 0x47a boca arriba en magia/trampa que impide atacar a los monstruos
-## de ese tipo (bits 11-15 del u16 +0x8e de su zona).
+## FUN_00571780: 1 si hay una 0x47a boca arriba (y sin el bit 2 de +0x8f) en magia/trampa de
+## cualquier jugador cuyo campo de tipo (bits 11-15 del u16 +0x8e de su zona) coincide con
+## `race`: impide atacar a los monstruos de ese tipo.
 func f571780(race: int) -> int:
 	var r := race & 0xffff
 	for pl in 2:
@@ -596,6 +691,17 @@ func f571780(race: int) -> int:
 
 ## FUN_00571810: 1 si el monstruo de la zona z de p puede atacar. a3 != 0 aplica tambien
 ## los costes y condiciones propias de la carta.
+##
+## Exige la carta boca arriba, que no haya atacado ya (bit de 0xa1195a) y que ninguna carta
+## continua lo impida: 0x15c, 0x4dc, 0x60c, 0x417 salvo el tipo 7, la 0x47a de FUN_00571780,
+## 0x2d9, 0x534 y 0x58b del propio monstruo; la 0x548 contra el tipo 10; la 0x5f3 si el rival
+## no tiene monstruos; la 0x536 (sin contarse a si mismo); la 0x46b si el ATK llega a 0x5dc
+## y la 0x52b si el nivel pasa de 3.
+##
+## Con a3 != 0 comprueba ademas los costes: LP >= 1000 para 0x226, >= 500 para
+## 0x2d6-0x2d8/0x2fe, FUN_00543400 para 0x2e8/0x2f9, mano >= 0x427 y LP > 0x42a * 500.
+## Puede atacar si el id es 0x31c o no tiene el bit 0 de +6, y no tiene el bit 3 de +7 ni los
+## bits 2-3 de +0x8e.
 func f571810(p: int, z: int, a3: int) -> int:
 	var q := (p & 1) * PS
 	var zone := 0xa1195c + z * 0x94 + q
@@ -605,7 +711,7 @@ func f571810(p: int, z: int, a3: int) -> int:
 		return 0
 	if ((1 << (z & 0x1f)) & m.u16(0xa1195a + q)) != 0:
 		return 0
-	# FUN_00546470 escribe 12 bytes: +2 tipo (5 bits), +4 ATK
+	# FUN_00546470 escribe 12 bytes: +2 tipo (5 bits) y +4 ATK (el buffer local reserva 0x10).
 	var buf := m.local(0x10)
 	f546470(p, z, buf)
 	var atk := m.u16(buf + 4)
@@ -667,6 +773,10 @@ func f571810(p: int, z: int, a3: int) -> int:
 ## FUN_00571c30: calcula en el u16 base + 0x14 (del bloque de p) la mascara de monstruos que
 ## pueden atacar. a4 != 0 limpia tambien base + 0x16 e incluye los que ya han atacado.
 ## a3 no se usa.
+##
+## La mascara queda a 0 si el rival tiene una 0x15b boca arriba, si cualquiera tiene una
+## 0x4ce, o si los LP de p son menores que 0x42a * 500. Cada bit i se fija si FUN_00571810
+## acepta la zona i con a3 = 1 y, sin a4, si aun no ha atacado.
 func f571c30(base: int, p: int, _a3: int, a4: int) -> int:
 	var q := (p & 1) * PS
 	var mask_at := base + q + 0x14
@@ -689,8 +799,10 @@ func f571c30(base: int, p: int, _a3: int, a4: int) -> int:
 
 
 # --- Auxiliares puras fuera de los lotes (las usan las funciones de este modulo) ----------
+# Solo leen el estado del duelo: no emiten comandos ni escriben memoria.
 
-## FUN_004457d0 (indice en ESI): nivel de la carta (0 magia/trampa, 10 el tipo 0x18).
+## FUN_004457d0 (indice en ESI): nivel de la carta: 0 para magia/trampa (tipos 0x15-0x17),
+## 10 para el tipo 0x18 y, en el resto, los 4 bits de nivel de prop (0x19).
 func f4457d0(index: int) -> int:
 	var t := (f401a20(index) >> 0x14) & 0x1f
 	if t >= 0x15:
@@ -701,7 +813,8 @@ func f4457d0(index: int) -> int:
 	return (f401a20(index) >> 0x19) & 0xf
 
 
-## FUN_00445810 (indice en ESI): ATK base (4000 el tipo 0x18).
+## FUN_00445810 (indice en ESI): ATK base: 0 para magia/trampa (tipos 0x15-0x17), 4000 para
+## el tipo 0x18 y, en el resto, los 9 bits de prop en 0x09 multiplicados por 10.
 func f445810(index: int) -> int:
 	var t := (f401a20(index) >> 0x14) & 0x1f
 	if t >= 0x15:
@@ -712,7 +825,8 @@ func f445810(index: int) -> int:
 	return ((f401a20(index) >> 9) & 0x1ff) * 10
 
 
-## FUN_00445850 (indice en ESI): DEF base (4000 el tipo 0x18).
+## FUN_00445850 (indice en ESI): DEF base: 0 para magia/trampa (tipos 0x15-0x17), 4000 para
+## el tipo 0x18 y, en el resto, los 9 bits bajos de prop multiplicados por 10.
 func f445850(index: int) -> int:
 	var t := (f401a20(index) >> 0x14) & 0x1f
 	if t >= 0x15:
@@ -723,7 +837,8 @@ func f445850(index: int) -> int:
 	return (f401a20(index) & 0x1ff) * 10
 
 
-## FUN_0053b880 (indice en ESI): subtipo de magia/trampa (0 si es otra cosa).
+## FUN_0053b880 (indice en ESI): subtipo de magia (0x16) o trampa (0x15): bits 17-19 de prop;
+## 0 si es cualquier otra cosa (incluido el tipo 0x17).
 func f53b880(index: int) -> int:
 	var t := (f401a20(index) >> 0x14) & 0x1f
 	if t >= 0x15 and t <= 0x16:
@@ -731,7 +846,8 @@ func f53b880(index: int) -> int:
 	return 0
 
 
-## FUN_00542150: monstruo de clase 1 o uno de los ids 0x2da, 0x32c, 0x4d9, 0x536, 0x5f6.
+## FUN_00542150: 1 si es un monstruo de clase 1 (FUN_00541950) o uno de los ids 0x2da,
+## 0x32c, 0x4d9, 0x536, 0x5f6; 0 para magia/trampa o cualquier otro.
 func f542150(index: int) -> int:
 	if ((f401a20(index) >> 0x14) & 0x1f) >= 0x15:
 		return 0
@@ -742,8 +858,9 @@ func f542150(index: int) -> int:
 	return r
 
 
-## FUN_005421c0: monstruo que no se puede invocar de forma normal (fusion, ritual o ids
-## concretos).
+## FUN_005421c0: 1 si es un monstruo que no se puede invocar de forma normal: clase 2/3
+## (fusion/ritual), ids 0x2d6-0x2d8, 0x5ea-0x5ef o los de la lista (0x37, 0x38, 0x3e, 0x42,
+## 0x170, 0x175, 0x187, 0x2e5, 0x2fe, 0x34d, 0x4b2, 0x4e9). Magia/trampa o clase 0 dan 0.
 func f5421c0(index: int) -> int:
 	if ((f401a20(index) >> 0x14) & 0x1f) >= 0x15:
 		return 0
@@ -762,14 +879,16 @@ func f5421c0(index: int) -> int:
 	return 0
 
 
-## FUN_00563b40: material comodin de fusion (ids 0x6c, 0x101, 0x10c, 0x281).
+## FUN_00563b40: 1 si la carta es material comodin de fusion (ids 0x6c, 0x101, 0x10c, 0x281);
+## solo mira los 16 bits bajos del id.
 func f563b40(card_id: int) -> int:
 	var c := card_id & 0xffff
 	return 1 if c == 0x6c or c == 0x101 or c == 0x10c or c == 0x281 else 0
 
 
-## FUN_00563b70: 1 si la carta `b` es material de la fusion `a` (tablas de 0x5aa890 y
-## 0x5aa9d0) o es un comodin.
+## FUN_00563b70: 1 si la carta `b` es material de la fusion `a` (tablas de 0x5aa890, parejas,
+## y 0x5aa9d0, ternas) o es un comodin (FUN_00563b40). Los ids >= 0x7d0 se normalizan
+## restando 2000 antes de comparar.
 func f563b70(a: int, b: int) -> int:
 	var u1 := f401a70(a) & 0xffff
 	var u2 := f401a70(b) & 0xffff
@@ -793,6 +912,6 @@ func f563b70(a: int, b: int) -> int:
 	return 1 if f563b40(u2) != 0 else 0
 
 
-## FUN_00583e00: siempre 0 (filtro vacio de FUN_0056ba50).
+## FUN_00583e00: siempre 0 (filtro vacio de FUN_0056ba50: no descarta ninguna carta).
 func f583e00(_index: int) -> int:
 	return 0
