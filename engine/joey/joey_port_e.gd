@@ -2,10 +2,14 @@ class_name JoeyPortE
 extends JoeyPortD
 ## Motor nativo de Joey, lote E de la etapa 1: 56dd30 (estadisticas efectivas) y 56f690-56fd40 (M2).
 ## Cada funcion se llama f<direccion de Joey_Pc.exe> y sobrescribe su declaracion de joey_decl.gd
-## con la misma aridad. Cotejo: re/scripts/joey_specs/port_e.py.
+## con la misma aridad. La memoria del duelo se lee y escribe con m (u8/u16/u32/s16, set_*) y las
+## constantes _JE_* nombran direcciones, tablas e indices del original.
+## Cotejo: re/scripts/joey_specs/port_e.py.
 
+## Mascara de 32 bits (0xffffffff): trunca resultados al tamano de EAX.
 const _JE_M32 := 0xffffffff
-## Banderas globales del duelo (bits 4, 16, 17 y 20 anulan bonificaciones).
+## Banderas globales del duelo en a577ec: los bits 4, 16 y 17 anulan bonificaciones y el 20
+## invierte el signo de los bonos acumulados.
 const _JE_RULES := 0xa577ec
 ## Tipo de campo activo (bits 0-3) que debe coincidir con 569660 de la magia de campo.
 const _JE_FIELD_KIND := 0xa577f4
@@ -16,7 +20,8 @@ const _JE_FIELD_TYPE_TABLE := 0x5dce18
 ## Bonos de los campos 0x465-0x46a: 8 s16 por campo, indexados por el atributo.
 const _JE_FIELD_ATTR_TABLE := 0x5dcf38
 
-# Acumuladores de 56dd30 (variables locales del original).
+# Acumuladores de 56dd30: indices de v, que ocupa el lugar de las variables locales del original.
+# Al final se suman ATK + ATK_EQ + ATK_LINK y DEF + DEF_EQ + DEF_LINK antes de volcarlos en out.
 const _JE_ATK := 0        ## local_24: bonos de ATK propios y de vinculos de tipo 2
 const _JE_DEF := 1        ## local_28
 const _JE_ATK_EQ := 2     ## local_2c: vinculos de tipo 1 y 4
@@ -42,7 +47,7 @@ const _JE_FD40_ATTR := {0x12d: 0x200, 0x132: 0x100, 0x134: 0x300, 0x143: 0x500, 
 		0x3f5: 0x600}
 
 
-## Clave de identidad de una entrada: propietario + identidad * 2.
+## Clave de identidad de una entrada: propietario (bit 12) + identidad (7 bits desde el 24) * 2.
 static func _je_key(entry: int) -> int:
 	return ((entry >> 12) & 1) + ((entry >> 24) & 0x7f) * 2
 
@@ -55,9 +60,10 @@ func _je_link_live(at: int) -> bool:
 	return (rules & 0x10000) == 0 and (rules & 0x10) == 0
 
 
-## Joey FUN_0056dd30: escribe en out (u16 indice, u8 tipo de 56f6d0, u8 atributo de 56f9e0,
-## s32 ATK, s32 DEF) las estadisticas efectivas de la carta de (p, z): efecto propio, atributo,
-## campo, vinculos (equipos, contadores, copias), intercambio 0x3c7 y mitades de 0x44b.
+## Joey FUN_0056dd30: escribe en out las estadisticas efectivas de la carta de (p, z) y devuelve 0.
+## out: u16 indice (+0), u8 tipo de 56f6d0 (+2), u8 atributo de 56f9e0 (+3), s32 ATK (+4), s32 DEF (+8).
+## Suma el efecto propio, el atributo, el campo, los vinculos (equipos, contadores, copias), el
+## intercambio 0x3c7 y las mitades de 0x44b.
 func f56dd30(p: int, z: int, out: int) -> int:
 	var v := [0, 0, 0, 0, 0, 0, 0, 0, 0]
 	v[_JE_SPECIAL] = f56c460(p, z)
@@ -68,6 +74,7 @@ func f56dd30(p: int, z: int, out: int) -> int:
 	var zo := JoeyMem.zone(q, z)
 	var index := m.u16(zo) & 0xfff
 	m.set_u16(out, index)
+	# Sin carta o fuera de la zona de monstruos (z >= 5) no hay estadisticas.
 	if index == 0 or _s32(z) >= 5:
 		return 0
 	m.set_u16(out + 2, f56f6d0(p, z) & 0xff)
@@ -79,9 +86,12 @@ func f56dd30(p: int, z: int, out: int) -> int:
 	if (f56b440(m.u16(out), _je_key(m.u32(zo))) & _JE_M32) == 0:
 		_je_own_effect(p, z, out, zo, v)
 	var attr := m.u16(out + 2)
+	# Tipo 0xd: +500 de ATK y DEF por cada 0x4e4 (569cd0).
 	if (attr & 0xff) != 0 and (attr & 0xff) < 0x15 and (attr & 0xff) == 0xd:
 		v[_JE_ATK] += f569cd0(p, 0x4e4, 1) * 500
 		v[_JE_DEF] += f569cd0(p, 0x4e4, 1) * 500
+	# Atributo (byte alto) 1-6 y sin especial: bono de la tabla de atributos; 0x300 suma ademas
+	# -500 por cada 0x58e.
 	attr = m.u16(out + 2) & 0xff00
 	if attr != 0 and attr < 0x700 and v[_JE_SPECIAL] == 0:
 		var column := attr >> 8
@@ -93,12 +103,15 @@ func f56dd30(p: int, z: int, out: int) -> int:
 				v[_JE_ATK] += bonus * f5699c0(m.s16(row) & _JE_M32)
 		if attr == 0x300:
 			v[_JE_ATK] += f5699c0(0x58e) * -500
+	# Si es el turno propio (turn & 1) y (turn & 0xe) == 6: -300 por cada 0x5eb del rival (5699a0).
 	var turn := m.u8(JoeyMem.TURN)
 	if (p & _JE_M32) == (turn & 1) and (turn & 0xe) == 6:
 		v[_JE_ATK] += f5699a0((1 - p) & _JE_M32, 0x5eb) * -300
+	# 56d520: +500 de ATK y DEF por cada punto que devuelve.
 	var n_520 := f56d520(p, z)
 	v[_JE_ATK] += n_520 * 500
 	v[_JE_DEF] += n_520 * 500
+	# Con el bit 17 de las banderas globales, o si la carta tiene especial, no se aplica el campo.
 	if (m.u32(_JE_RULES) & 0x20000) == 0 and v[_JE_SPECIAL] == 0:
 		_je_field_bonus(p, z, out, zo, v)
 	var i := 0
@@ -112,17 +125,19 @@ func f56dd30(p: int, z: int, out: int) -> int:
 		m.set_u32(out + 8, atk)
 	var atk_bonus: int = v[_JE_ATK] + v[_JE_ATK_LINK] + v[_JE_ATK_EQ]
 	var def_bonus: int = v[_JE_DEF] + v[_JE_DEF_LINK] + v[_JE_DEF_EQ]
+	# El bit 20 de las banderas globales resta los bonos en vez de sumarlos.
 	if (m.u32(_JE_RULES) & 0x100000) == 0:
 		m.set_u32(out + 4, m.u32(out + 4) + atk_bonus)
 		m.set_u32(out + 8, m.u32(out + 8) + def_bonus)
 	else:
 		m.set_u32(out + 4, m.u32(out + 4) - atk_bonus)
 		m.set_u32(out + 8, m.u32(out + 8) - def_bonus)
+	# ATK y DEF nunca quedan negativos: se recortan a 0.
 	if _s32(m.u32(out + 4)) < 0:
 		m.set_u32(out + 4, 0)
 	if _s32(m.u32(out + 8)) < 0:
 		m.set_u32(out + 8, 0)
-	# dec eax / js: n - 1 >= 0 con signo y luego n vueltas (n tomado sin signo).
+	# dec eax / js: si n - 1 >= 0 con signo, aplica 5be050 n veces (n tomado sin signo).
 	var halves := f56d740(p, z, 0x44b) & _JE_M32
 	if _s32(halves - 1) >= 0:
 		while halves != 0:
@@ -131,12 +146,14 @@ func f56dd30(p: int, z: int, out: int) -> int:
 	return 0
 
 
-## 56dd30: efecto propio segun el id de la carta (salvo si 56b440 la anula).
+## 56dd30: efecto propio segun el id de la carta, salvo si 56b440 la anula. Escribe en v los
+## acumuladores de ATK/DEF; cada case corresponde a un id devuelto por 4022e0.
 func _je_own_effect(p: int, z: int, out: int, zo: int, v: Array) -> void:
 	var q := p & 1
 	var pl := JoeyMem.PLAYER + q * JoeyMem.PLAYER_SIZE
 	match f4022e0(m.u16(out)) & 0xffff:
 		0x62:
+			# +100 por contador (bits 2-5; 4 si superan 0x10) y +100 si el bit 9 esta apagado.
 			var flags := m.u16(zo + JoeyMem.Z_FLAGS)
 			var count := 4 if (flags & 0x3c) > 0x10 else (flags & 0x3c) >> 2
 			v[_JE_ATK] = (count + ((~flags >> 9) & 1)) * 100
@@ -147,6 +164,7 @@ func _je_own_effect(p: int, z: int, out: int, zo: int, v: Array) -> void:
 			var a := f569bf0(0, 0xd) * 100
 			v[_JE_ATK] = a + f569bf0(1, 0xd) * 100
 		0x16f:
+			# +100 por cada monstruo propio en el cementerio con tipo < 0x15.
 			var i := 0
 			while i < m.u8(pl + JoeyMem.P_GRAVE_N):
 				if (f4025d0(m.u16(pl + JoeyMem.P_GRAVE + i * 4) & 0xfff) & 0xffff) < 0x15:
@@ -167,6 +185,7 @@ func _je_own_effect(p: int, z: int, out: int, zo: int, v: Array) -> void:
 		0x229:
 			v[_JE_ATK] = f569ae0(p, 0xb) * 500
 		0x267:
+			# Si el byte siguiente de Z_FLAGS tiene el bit 1, no hace nada.
 			if (m.u8(zo + JoeyMem.Z_FLAGS + 1) & 2) != 0:
 				return
 			var li := _s32(f56da10(p, z, 0x267))
@@ -178,6 +197,7 @@ func _je_own_effect(p: int, z: int, out: int, zo: int, v: Array) -> void:
 				m.set_u32(out + 4, f5be050(f4027b0(m.u16(out)) & 0xffff))
 				m.set_u32(out + 8, f5be050(f402800(m.u16(out)) & 0xffff))
 		0x2f7:
+			# +300 por cada 0x22, 0x2d1, 0x4ba o 0x7f2 en cualquiera de los dos cementerios.
 			for c in 2:
 				var plc := JoeyMem.PLAYER + c * JoeyMem.PLAYER_SIZE
 				var i := 0
@@ -190,6 +210,7 @@ func _je_own_effect(p: int, z: int, out: int, zo: int, v: Array) -> void:
 			var a := f569bf0(0, 10) * 200
 			v[_JE_ATK] = a + f569bf0(1, 10) * 200
 		0x328:
+			# +500 por cada monstruo de tipo 1 en el cementerio rival; ademas 569bf0(rival, 1) * 500.
 			var plo := JoeyMem.PLAYER + ((~p) & 1) * JoeyMem.PLAYER_SIZE
 			var i := 0
 			while i < m.u8(plo + JoeyMem.P_GRAVE_N):
@@ -204,23 +225,29 @@ func _je_own_effect(p: int, z: int, out: int, zo: int, v: Array) -> void:
 			if _s32(f569d50((1 - p) & _JE_M32)) > 0:
 				v[_JE_ATK] = -1000
 		0x4e6:
+			# +500/+500 si no hay 0x5fa y el byte siguiente de Z_FLAGS no tiene el bit 1.
 			if (f569b00(0x5fa) & _JE_M32) == 0 and (m.u8(zo + JoeyMem.Z_FLAGS + 1) & 2) == 0:
 				v[_JE_ATK] = 500
 				v[_JE_DEF] = 500
 		0x585:
 			v[_JE_ATK] = f569d50((1 - p) & _JE_M32) * -200
 		0x5ec:
+			# 300 de ATK si es el turno propio y (turn & 0xe) == 6.
 			var turn := m.u8(JoeyMem.TURN)
 			if (p & _JE_M32) == (turn & 1) and (turn & 0xe) == 6:
 				v[_JE_ATK] = 300
 		0x5ee:
+			# 300 de ATK si es el turno rival y (turn & 0xe) == 6.
 			var turn := m.u8(JoeyMem.TURN)
 			if (p & _JE_M32) != (turn & 1) and (turn & 0xe) == 6:
 				v[_JE_ATK] = 300
 
 
-## 56dd30: magia de campo boca arriba (primera de los dos lados cuyo 569660 coincide con
-## a577f4). Si no esta vinculada a la carta se suma ya; si lo esta, queda pendiente.
+## 56dd30: magia de campo boca arriba (la primera de los dos lados cuyo 569660 coincide con
+## a577f4). Si no esta vinculada a la carta se suma ya; si lo esta, el bono queda pendiente en v
+## hasta que el vinculo al campo lo cobre.
+## 0x42d da DEF 500 (solo si el bit 0 de Z_FLAGS esta puesto), 0x149-0x14e usan la tabla por tipo
+## y 0x465-0x46a la tabla por atributo.
 func _je_field_bonus(p: int, z: int, out: int, zo: int, v: Array) -> void:
 	for c in 2:
 		var fz := JoeyMem.zone(c, 10)
@@ -255,7 +282,11 @@ func _je_field_bonus(p: int, z: int, out: int, zo: int, v: Array) -> void:
 		return
 
 
-## 56dd30: vinculo i de la carta (tipo en el nibble bajo; el byte alto del tipo es un dato).
+## 56dd30: vinculo i de la carta (tipo en el nibble bajo del byte de tipo; el byte alto es un dato).
+## ref (u16) indica la carta destino: zona = ref >> 8 y jugador/propietario = ref & 0xff
+## (para ubicar la zona solo se usa su bit 0).
+## Tipos: 1 equipos; 2/6/7/8 efectos de la carta vinculada (campo, 0x52, 0x4dc, 0x590); 3/0xb/0xc
+## indices de carta; 4 +200 si el vinculo esta vivo; 5 solo para las cartas propias 0x2da y 0x536.
 func _je_link(p: int, z: int, out: int, zo: int, i: int, v: Array) -> void:
 	var kind := m.u8(zo + JoeyMem.Z_LINK_KIND + i * 2) & 0xf
 	var data := m.u8(zo + JoeyMem.Z_LINK_KIND + i * 2 + 1)
@@ -272,6 +303,8 @@ func _je_link(p: int, z: int, out: int, zo: int, i: int, v: Array) -> void:
 			if (f56b440(entry & 0xfff, _je_key(entry)) & _JE_M32) != 0:
 				return
 			var card_id := f4022e0(m.u16(tz) & 0xfff) & 0xffff
+			# La carta vinculada es una magia de campo (0x149-0x14e, 0x465-0x46a o 0x42d): cobra el
+			# bono pendiente.
 			if (card_id >= 0x465 and card_id <= 0x46a) or (card_id >= 0x149 and card_id <= 0x14e) \
 					or card_id == 0x42d:
 				v[_JE_ATK] += v[_JE_FIELD_ATK]
@@ -279,12 +312,14 @@ func _je_link(p: int, z: int, out: int, zo: int, i: int, v: Array) -> void:
 				v[_JE_FIELD_DEF] = 0
 				v[_JE_FIELD_ATK] = 0
 			elif card_id == 0x52:
+				# 0x52: +200/+200 si el tipo de la carta es 2.
 				if m.u8(out + 2) == 2:
 					v[_JE_ATK] += 200
 					v[_JE_DEF] += 200
 			elif card_id == 0x4dc:
 				v[_JE_ATK] -= 700
 			elif card_id == 0x590:
+				# 0x590: anula los bonos de ATK de vinculo y deja el ATK en 0.
 				v[_JE_ATK_LINK] = 0
 				v[_JE_ATK_EQ] = 0
 				m.set_u32(out + 4, 0)
@@ -309,6 +344,7 @@ func _je_link(p: int, z: int, out: int, zo: int, i: int, v: Array) -> void:
 
 
 ## 56dd30: vinculo de tipo 1 a la carta de tz (equipos y efectos continuos que la apuntan).
+## rp es el propietario del vinculo (ref & 0xff), usado por ejemplo para comparar los LP.
 func _je_link_equip(p: int, z: int, out: int, rp: int, tz: int, v: Array) -> void:
 	if _je_link_live(tz) and (m.u8(tz + JoeyMem.Z_FLAGS) & 2) != 0 \
 			and (v[_JE_SPECIAL] == 0 or (f4025d0(m.u16(tz) & 0xfff) & 0xffff) == 0x15):
@@ -324,6 +360,7 @@ func _je_link_equip(p: int, z: int, out: int, rp: int, tz: int, v: Array) -> voi
 		else:
 			match card_id:
 				0x416:
+					# 0x416: -300 por nivel si el tipo no es 7.
 					if m.u8(out + 2) != 7:
 						v[_JE_ATK_EQ] += level * -300
 				0x290:
@@ -335,6 +372,7 @@ func _je_link_equip(p: int, z: int, out: int, rp: int, tz: int, v: Array) -> voi
 					if own_lp > other_lp:
 						m.set_u32(out + 4, f5be050(f4027b0(m.u16(out)) & 0xffff))
 				0x3c2:
+					# Con tipo 7: +700 de ATK si el contador es 1 o +700 de DEF si es 2.
 					if m.u8(out + 2) == 7:
 						var counter := m.u16(tz + JoeyMem.Z_COUNTER)
 						if counter == 1:
@@ -342,6 +380,7 @@ func _je_link_equip(p: int, z: int, out: int, rp: int, tz: int, v: Array) -> voi
 						elif counter == 2:
 							v[_JE_DEF_EQ] += 700
 				0x424:
+					# 0x424: +700 - 200 por nivel.
 					v[_JE_ATK_EQ] += 700 - level * 200
 				0x5a9:
 					v[_JE_ATK_EQ] += f569d90(rp, 1, 0) * 800
@@ -350,9 +389,11 @@ func _je_link_equip(p: int, z: int, out: int, rp: int, tz: int, v: Array) -> voi
 					v[_JE_ATK_EQ] += f56a320(rp, 0, 0, 1) * 500
 					v[_JE_DEF_EQ] += f56a320(rp, 0, 0, 1) * 500
 				0x60e:
+					# 0x60e: +500/+500 si 56f6f0(p, z, colocacion de tz) da tipo 0xf.
 					if (f56f6f0(p, z, m.u16(tz + 4)) & 0xffff) == 0xf:
 						v[_JE_ATK_EQ] += 500
 						v[_JE_DEF_EQ] += 500
+	# 0x115 vinculada a 0x47: fija ATK 0 y DEF 2000 en out.
 	if (f4022e0(m.u16(out)) & 0xffff) == 0x115 and (f4022e0(m.u16(tz) & 0xfff) & 0xffff) == 0x47:
 		m.set_u32(out + 4, 0)
 		m.set_u32(out + 8, 2000)
@@ -360,6 +401,7 @@ func _je_link_equip(p: int, z: int, out: int, rp: int, tz: int, v: Array) -> voi
 
 ## 56dd30: vinculo de tipo 3, 0xb o 0xc: ref es un indice de carta con modo en los bits 13-15
 ## (0 efecto por id, 0x4000 suma/fija ATK x5, 0x6000 copia ATK/DEF base, 0x8000 fija ATK x10).
+## data es el byte alto del tipo del vinculo y modula varios efectos por id.
 func _je_link_card(out: int, kind: int, data: int, ref: int, v: Array) -> void:
 	var mode := ref & 0xe000
 	if mode == 0x6000:
@@ -380,6 +422,7 @@ func _je_link_card(out: int, kind: int, data: int, ref: int, v: Array) -> void:
 		v[_JE_ATK_EQ] = 0
 		v[_JE_ATK] = 0
 	elif mode == 0:
+		# Modo 0: efecto segun el id de la carta referenciada.
 		match f4022e0(ref) & 0xffff:
 			0x458:
 				m.set_u32(out + 4, (f4027b0(m.u16(out)) & 0xffff) << 1)
@@ -449,6 +492,7 @@ func f56f6d0(p: int, z: int) -> int:
 ## Joey FUN_0056f6f0: tipo de monstruo efectivo de (p, z): el de la tabla, cambiado por el
 ## ultimo 0x2fa (dragon, 10) o 0x479 (su contador) colocado y por un 0x60e vinculado (1).
 ## skip excluye un numero de colocacion. Devuelve un ushort (la mitad alta de EAX es basura).
+## Los cambios solo se aplican si la carta esta boca arriba y en zona de monstruos (z < 5).
 func f56f6f0(p: int, z: int, skip: int) -> int:
 	var q := p & 1
 	var zo := JoeyMem.zone(q, z)
@@ -495,7 +539,9 @@ func f56f6f0(p: int, z: int, skip: int) -> int:
 	return result
 
 
-## Consultas de solo lectura del dibujante de vínculos de Joey (40e260).
+## Joey FUN_0056f430: consulta de solo lectura del dibujante de vinculos de Joey (40e260).
+## Devuelve el propietario (0/1) de la magia de campo boca arriba cuyo bono aplica a la carta de
+## (p, z), o -1 si la carta no es valida, tiene especial o ningun campo le da bono.
 func f56f430(p: int, z: int) -> int:
 	var monster := JoeyMem.zone(p & 1, z)
 	var flags := m.u8(monster + JoeyMem.Z_FLAGS)
@@ -520,6 +566,9 @@ func f56f430(p: int, z: int) -> int:
 	return -1
 
 
+## Joey FUN_0056f5c0: 1 si la carta de (p, z) tiene atributo 1-6, ambas cartas estan boca arriba
+## y alguna fila de la tabla de atributos (0x5dcf98) con bono para ese atributo aplica a la carta
+## objetivo (569790); 0 si no.
 func f56f5c0(p: int, z: int, target_p: int, target_z: int) -> int:
 	var attribute := f56f9e0(p, z) & 0xffff
 	if attribute == 0 or attribute >= 7 or z >= 5 or target_z >= 5:
@@ -527,6 +576,7 @@ func f56f5c0(p: int, z: int, target_p: int, target_z: int) -> int:
 	if (m.u8(JoeyMem.zone(p & 1, z) + JoeyMem.Z_FLAGS) & 2) == 0 \
 			or (m.u8(JoeyMem.zone(target_p & 1, target_z) + JoeyMem.Z_FLAGS) & 2) == 0:
 		return 0
+	# Filas de 16 bytes de la tabla de atributos: id de carta + 7 bonos (atributos 1-7).
 	for row in range(0x5dcf98, 0x5dcff8, 16):
 		if f569790(target_p, target_z, m.s16(row)) != 0 and m.s16(row + attribute * 2) != 0:
 			return 1
@@ -570,6 +620,7 @@ func f56fb40(p: int, z: int) -> int:
 
 ## Joey FUN_0056fbc0: tipo (nibble bajo) del primer vinculo que apunta a la carta de (p, z);
 ## 0 si no hay. La mitad alta de EAX es la del indice del vinculo, como en el original.
+## La tabla de tipos (0xa55dc0) guarda 2 bytes por vinculo: el nibble bajo del primer byte es el tipo.
 func f56fbc0(p: int, z: int) -> int:
 	if (m.u32(JoeyMem.zone(p, z)) & 0xfff) == 0:
 		return 0
@@ -578,6 +629,7 @@ func f56fbc0(p: int, z: int) -> int:
 		for i in 11:
 			last = f56dc10(q, i, p, z) & _JE_M32
 			if _s32(last) >= 0:
+				# slot = resultado de 56dc10 + i * 0x48; al indexar la tabla se suma (q & 1) * 0x6a2.
 				var slot := (last + i * 0x48) & _JE_M32
 				return (slot & 0xffff0000) | (m.u8(0xa55dc0 + (slot + (q & 1) * 0x6a2) * 2) & 0xf)
 	return last & 0xffff0000
@@ -585,6 +637,7 @@ func f56fbc0(p: int, z: int) -> int:
 
 ## Joey FUN_0056fc50: arma la carta de (p, z) (indice, ubicacion, clave) y la pasa a 579ce0,
 ## o a 57a4b0 si su primer vinculo entrante es de tipo 5, con a | b << 8.
+## card (0x14 bytes): u16 indice (+0), u16 ubicacion (+2: jugador | zona << 1), u16 clave << 5 (+4).
 func f56fc50(p: int, z: int, a: int, b: int) -> int:
 	var zo := JoeyMem.zone(p, z)
 	var card := m.local(0x14)
@@ -599,7 +652,9 @@ func f56fc50(p: int, z: int, a: int, b: int) -> int:
 
 
 ## Joey FUN_0056fd40: suma a *atk y *def el bono del equipo con indice dado sobre la carta de
-## stats (u16 indice, u8 tipo, u8 atributo, de 56dd30).
+## stats (u16 indice, u8 tipo, u8 atributo, de 56dd30) y devuelve 0.
+## Primero consulta las tablas _JE_FD40_KIND/_ATTR; si el id no esta en ellas, los efectos
+## individuales del match.
 func f56fd40(stats: int, index: int, atk: int, def: int) -> int:
 	var a := 0
 	var d := 0
