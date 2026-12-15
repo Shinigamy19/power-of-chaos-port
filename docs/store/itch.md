@@ -85,20 +85,20 @@ on first run: verify by running the build once and describing the exact prompt.
 
 Prerequisites: install butler (https://itch.io/docs/butler/installing.html), run `butler login`, and create
 the itch project first. Replace `<itch-user>/<itch-game>` with the slug shown in the project URL
-(`https://<itch-user>.itch.io/<itch-game>`). All commands below push version `0.1.0-alpha.86`.
+(`https://<itch-user>.itch.io/<itch-game>`). All commands below push version `0.1.0-alpha.93`.
 
 ```bash
 # Authenticate once.
 butler login
 
 # Windows build (PowerOfChaos.exe, or the folder that contains it).
-butler push dist/windows/ <itch-user>/<itch-game>:windows --userversion 0.1.0-alpha.86
+butler push dist/windows/ <itch-user>/<itch-game>:windows --userversion 0.1.0-alpha.93
 
 # Linux build (PowerOfChaos.x86_64, or the folder that contains it).
-butler push dist/linux/ <itch-user>/<itch-game>:linux --userversion 0.1.0-alpha.86
+butler push dist/linux/ <itch-user>/<itch-game>:linux --userversion 0.1.0-alpha.93
 
 # Android build (the signed arm64 APK).
-butler push dist/android/ <itch-user>/<itch-game>:android --userversion 0.1.0-alpha.86
+butler push dist/android/ <itch-user>/<itch-game>:android --userversion 0.1.0-alpha.93
 ```
 
 Notes (verified in the butler docs):
@@ -109,7 +109,7 @@ Notes (verified in the butler docs):
   integer.
 - `butler push` accepts a directory, a `.zip`, or a single file. A single-file push works and direct
   downloads receive the file as-is:
-  `butler push PowerOfChaos-Android.apk <itch-user>/<itch-game>:android --userversion 0.1.0-alpha.86`
+  `butler push PowerOfChaos-Android.apk <itch-user>/<itch-game>:android --userversion 0.1.0-alpha.93`
 - Preview what would change before uploading:
   `butler push-preview <path> <itch-user>/<itch-game>:<channel>`
 - Push the final build folder, not the project checkout: `.godot/`, tests and docs must not be uploaded.
