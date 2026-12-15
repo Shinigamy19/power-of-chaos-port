@@ -40,6 +40,8 @@ var review := AcceptDialog.new()
 var picker := FileDialog.new()
 var confirm := ConfirmationDialog.new()
 var _box := VBoxContainer.new()
+var _scroll: ScrollContainer
+var _close: Button
 var _heading := Label.new()
 var _game_hint := Label.new()
 var _status := Label.new()
@@ -77,13 +79,17 @@ func _ready() -> void:
 	review.borderless = true
 	# El contenido va en un ScrollContainer acotado: en pantallas chicas el dialogo
 	# entero no entra y las etiquetas con autowrap se estiran.
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll = ScrollContainer.new()
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	var screen := get_tree().root.get_visible_rect().size
-	scroll.custom_minimum_size = Vector2(minf(REVIEW_SIZE.x - 40.0, screen.x - 120.0),
+	_scroll.custom_minimum_size = Vector2(minf(REVIEW_SIZE.x - 40.0, screen.x - 120.0),
 			minf(REVIEW_SIZE.y - 40.0, screen.y - 220.0))
-	review.add_child(scroll)
-	scroll.add_child(_box)
+	review.add_child(_scroll)
+	# Sin expandir, el contenido del scroll queda a su ancho minimo y todo se parte.
+	_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.add_child(_box)
+	# El boton Cerrar de la ventana se superponia al contenido: el cierre vive adentro.
+	review.get_ok_button().hide()
 	_box.add_theme_constant_override("separation", 8)
 	_heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_heading.add_theme_font_size_override("font_size", 23)
@@ -182,6 +188,11 @@ func _build() -> void:
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.add_theme_font_size_override("font_size", 14)
 	_status.hide()
+	# Cerrar dentro del contenido: la fila de la ventana quedaba fuera de alcance en pantallas bajas.
+	_close = Button.new()
+	_close.custom_minimum_size.y = 44
+	_close.pressed.connect(func() -> void: review.hide())
+	_box.add_child(_close)
 	picker.access = FileDialog.ACCESS_FILESYSTEM
 	picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	picker.use_native_dialog = true
@@ -290,7 +301,7 @@ func open(voice_games: Array[String]) -> void:
 			_replay_choices[index + 1].text = str(Game.GAMES[index]).capitalize()
 	review.title = text("resources")
 	_heading.text = review.title
-	review.ok_button_text = text("close")
+	_close.text = text("close")
 	for kind in _buttons:
 		var title := text(kind)
 		_action_titles[kind].text = title
@@ -353,6 +364,8 @@ func _show_review() -> void:
 	if _status.visible:
 		dialog_size.y += 50
 	review.popup_centered_clamped(dialog_size, 0.9)
+	# El foco en un boton del fondo arrastraba el scroll: se muestra desde arriba.
+	_scroll.set_deferred("scroll_vertical", 0)
 
 
 func _selected(path: String) -> void:
