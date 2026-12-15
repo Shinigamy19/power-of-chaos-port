@@ -37,6 +37,7 @@ const P_BANISH_N := 0x06    ## u8 cartas excluidas (el byte siguiente lleva band
 const P_ZONES := 0x18       ## 11 zonas de 0x94 bytes: 0-4 monstruos, 5-9 magia/trampa, 10 campo
 const ZONE_SIZE := 0x94
 ## Desplazamientos dentro de una entrada de zona (DuelMem.zone(p, z) + ...).
+const Z_FLAGS := 6         ## u16 banderas: boca arriba (bit 1), posicion (bit 0), contadores...
 const Z_LINK_COUNT := 0x88  ## u16 vinculos asociados (equipos, continuas)
 const Z_LINK_AT := 8        ## u16[?] referencia de cada vinculo: jugador en el byte bajo, zona en el alto
 const Z_LINK_KIND := 0x48   ## u8[?] tipo de cada vinculo
