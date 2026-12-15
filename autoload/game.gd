@@ -579,20 +579,32 @@ func _is_duel_viewer(screen: Node) -> bool:
 	return false
 
 
-## Clave del overlay de una pantalla: el juego en los duelos y en las pantallas de coleccion
-## con arte propio (constructor de deck y lista de cartas), o "" si no lleva overlay.
+## Clave del overlay de una pantalla: el juego en los duelos y en cada pantalla que puede
+## llevar arte propio, o "" si no lleva overlay. El arte es opcional: si no existe el
+## archivo de esa clave, se usa el fondo global o queda el margen oscuro.
 func _overlay_key(screen: Node) -> String:
-	if not is_instance_valid(screen) or not ("game" in screen):
+	if not is_instance_valid(screen):
 		return ""
-	var game := str(screen.game)
-	if _is_duel_viewer(screen):
-		return game if game in ["yugi", "kaiba", "joey"] else ""
+	var game := str(screen.get("game")) if ("game" in screen) else str(current_game)
 	if game == "":
 		return ""
+	if _is_duel_viewer(screen):
+		return game if game in ["yugi", "kaiba", "joey"] else ""
 	var script: Script = screen.get_script()
 	var path := script.resource_path if script != null else ""
-	if path == "res://ui/deck_editor/deck_editor.gd":
-		return game + "-deck"
-	if path == "res://ui/card_list/card_list.gd":
-		return game + "-list"
+	match path:
+		"res://ui/deck_editor/deck_editor.gd":
+			return game + "-deck"
+		"res://ui/card_list/card_list.gd":
+			return game + "-list"
+		"res://ui/duel/janken_scene.gd", "res://ui/duel/janken_kaiba.gd", "res://ui/duel/janken_joey.gd":
+			return game + "-janken"
+		"res://ui/duel/bust_up_scene.gd", "res://ui/duel/bust_up_rival.gd":
+			return game + "-bust"
+		"res://ui/duel/duel_result.gd":
+			return game + "-result"
+		"res://ui/duel/tutorial_menu.gd", "res://ui/duel/tutorial_menu_kaiba.gd":
+			return game + "-tutorial"
+		"res://ui/lan/lan_connect.gd":
+			return game + "-lan"
 	return ""
