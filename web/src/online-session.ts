@@ -113,7 +113,7 @@ export type DuelAction =
   | { kind: 'summon'; cardId: number; position?: 'attack' | 'defense'; tributeZones?: number[] }
   | { kind: 'setMonster'; cardId: number; tributeZones?: number[] }
   | { kind: 'setST'; cardId: number }
-  | { kind: 'activate'; cardId: number; choice?: number }
+  | { kind: 'activate'; cardId: number; choice?: number; option?: number }
   | { kind: 'effect'; cardId: number; choice?: number }
   | { kind: 'changePos'; cardId: number; choice?: number }
   | { kind: 'flipTarget'; choice: number }
@@ -139,7 +139,7 @@ export function applyDuelAction(state: DuelState, actor: Game, action: DuelActio
     case 'setST':
       return setSpellTrap(state, actor, action.cardId);
     case 'activate':
-      return activateHandSpell(state, actor, action.cardId, action.choice ?? 0);
+      return activateHandSpell(state, actor, action.cardId, action.choice ?? 0, action.option ?? 0);
     case 'effect':
       return activateMonsterEffect(state, actor, action.cardId, action.choice ?? 0);
     case 'changePos':
@@ -438,9 +438,11 @@ export function parseDuelAction(value: unknown): DuelAction | null {
     case 'activateContinuous': {
       const cardId = asInt(record.cardId, 0, MAX_CARD_ID);
       const choice = optInt(record.choice, 0, MAX_CHOICE);
-      if (cardId === null || choice === null) return null;
+      // Only the 1448/962 activation reads an option (rewritten attribute / ATK-DEF).
+      const option = record.kind === 'activate' ? optInt(record.option, 0, MAX_CHOICE) : undefined;
+      if (cardId === null || choice === null || option === null) return null;
       const base = { cardId, ...(choice !== undefined ? { choice } : {}) };
-      if (record.kind === 'activate') return { kind: 'activate', ...base };
+      if (record.kind === 'activate') return { kind: 'activate', ...base, ...(option !== undefined ? { option } : {}) };
       if (record.kind === 'effect') return { kind: 'effect', ...base };
       if (record.kind === 'changePos') return { kind: 'changePos', ...base };
       if (record.kind === 'activateContinuous') return { kind: 'activateContinuous', cardId };

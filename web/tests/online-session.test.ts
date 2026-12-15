@@ -250,6 +250,8 @@ describe('duel actions', () => {
     expect(parseDuelAction({ kind: 'summon', cardId: 5, tributeZones: ['1'] })).toBeNull();
     expect(parseDuelAction({ kind: 'setST', cardId: 9 })).toEqual({ kind: 'setST', cardId: 9 });
     expect(parseDuelAction({ kind: 'activate', cardId: 9, choice: 2 })).toEqual({ kind: 'activate', cardId: 9, choice: 2 });
+    expect(parseDuelAction({ kind: 'activate', cardId: 9, choice: 2, option: 6 })).toEqual({ kind: 'activate', cardId: 9, choice: 2, option: 6 });
+    expect(parseDuelAction({ kind: 'activate', cardId: 9, option: -1 })).toBeNull();
     expect(parseDuelAction({ kind: 'effect', cardId: 9 })).toEqual({ kind: 'effect', cardId: 9 });
     expect(parseDuelAction({ kind: 'activateSet', cardId: 9 })).toEqual({ kind: 'activateSet', cardId: 9 });
     expect(parseDuelAction({ kind: 'attack', cardId: 7 })).toEqual({ kind: 'attack', cardId: 7 });
@@ -423,6 +425,27 @@ describe('OnlineSession', () => {
     const actions = ['action:1:host', 'action:2:guest', 'action:3:guest'];
     expect(pair.hostEvents.filter((event) => event.startsWith('action'))).toEqual(actions);
     expect(pair.guestEvents.filter((event) => event.startsWith('action'))).toEqual(actions);
+    expect(pair.hostDesyncs).toEqual([]);
+    expect(pair.guestDesyncs).toEqual([]);
+  });
+
+  it('relays a tribute summon chosen in the picker', () => {
+    // Both peers arm the same state: a level-5 monster in hand and one body
+    // on the field, so the summon needs a tribute zone picked by the UI.
+    const armed = (config: DuelStartConfig): DuelState => {
+      const duel = duelFromHandshake(config);
+      const host = duel.players.get(config.hostGame)!;
+      host.hand.push({ id: 123, owner: config.hostGame, zone: 'hand', position: 'attack', faceUp: true, summoningSick: true, attacked: false });
+      host.field.push({ id: 9001, owner: config.hostGame, zone: 'field', position: 'attack', faceUp: true, summoningSick: true, attacked: false });
+      return duel;
+    };
+    const pair = makePair({ createDuel: armed });
+    expect(pair.host.submit({ kind: 'summon', cardId: 123, tributeZones: [0] })).toBe(true);
+    pair.settle();
+    const local = pair.host.state!.players.get(Game.Yugi)!;
+    expect(local.field.map((card) => card.id)).toContain(123);
+    expect(local.grave).toContain(9001);
+    expect(duelStateDigest(pair.host.state!)).toBe(duelStateDigest(pair.guest.state!));
     expect(pair.hostDesyncs).toEqual([]);
     expect(pair.guestDesyncs).toEqual([]);
   });

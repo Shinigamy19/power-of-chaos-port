@@ -86,13 +86,16 @@ desync/error messages. Room frames and session frames share the room: lobby
 frames are `{"t":"lobby",...}`, everything else belongs to the session and is
 buffered until it exists.
 
-Online duels go through the session at the main action points (card popup,
-response window, phases, attacks, position changes, hand plays). The remaining
-pickers are not relayable yet and are refused with a message in an online duel:
-tribute selection, ritual, Monster Reborn, option pick (1448/962), offered
-monsters, boost, two-pronged, self-target, flip target, hand target and fusion
-material selection. The engine also keys players by `Game`, so both duelists
-must pick different characters.
+Online duels relay every action the duel UI can produce: card popup actions,
+response windows and their zone/target pickers (boost, two-pronged, self-target,
+flip target, hand target), tribute summons, ritual tributes, Monster Reborn and
+the Spear Cretin chooser, the 1448/962 option pick, offered monsters, continuous
+trap activation and fusion material selection with its confirm. Engine calls the
+UI never makes still have no action (`activateResponse`, `resumePendingActivation`
+and the `forceCoinResults` test hook), so they remain for a later unit, together
+with a rematch/reconnect flow and persisting the player name and relay address.
+The engine keys players by `Game`, so both duelists must pick different
+characters.
 
 
 

@@ -3436,16 +3436,6 @@ function runHumanAction(ui: UI, action: DuelAction, local: () => boolean): boole
   return session ? session.submit(action) : local();
 }
 
-/**
- * True (and tells the player) when an online duel reaches an interaction the
- * session cannot relay yet: the remaining pickers are the next unit.
- */
-function onlinePickerBlocked(ui: UI): boolean {
-  if (!onlineSession(ui)) return false;
-  if (ui.duel) (ui.duel.notices ??= []).push('Esa acción todavía no está disponible en línea.');
-  return true;
-}
-
 /** Ejecuta la decisión del prompt por el camino del motor. */
 function applyWindowDecision(ui: UI, decision: WindowDecision): void {
   const duel = ui.duel;
@@ -3458,7 +3448,6 @@ function applyWindowDecision(ui: UI, decision: WindowDecision): void {
     // D12: Spear Cretin opens the two-step graveyard/position chooser for the
     // answering player; the self window stays open until the final answer.
     if (trigger?.cardId === kSpearCretinId) {
-      if (onlinePickerBlocked(ui)) return;
       openRevivePick(ui, duel, human, trigger.cardId, 'selfTrigger');
       return;
     }
@@ -3471,8 +3460,6 @@ function applyWindowDecision(ui: UI, decision: WindowDecision): void {
     runHumanAction(ui, { kind: 'activateSet', cardId: 1029, choice: zone + 1 }, () => activateSetTrap(duel, human, 1029, zone + 1));
     return;
   }
-  // Zone/target pickers of a window: not relayable online yet.
-  if (decision.startsWith('choose') && onlinePickerBlocked(ui)) return;
   // Boost trap: abre el selector de zona (la ventana sigue abierta).
   if (decision.startsWith('chooseBoost:')) {
     ui.boostPick = { cardId: Number(decision.slice('chooseBoost:'.length)) };
@@ -4017,7 +4004,7 @@ function confirmRitualPick(ui: UI): void {
     rp.picked.some(([f, i]) => f === c.field && i === c.index));
   const choice = ritualPickChoice(chosen);
   ui.ritualPick = null;
-  activateHandSpell(duel, human, rp.spellId, choice);
+  runHumanAction(ui, { kind: 'activate', cardId: rp.spellId, choice }, () => activateHandSpell(duel, human, rp.spellId, choice));
 }
 
 /** Abre el selector de resurrección de Monster Reborn (RevivePresenter). */
@@ -4119,10 +4106,11 @@ function handleRevivePickClick(ui: UI, x: number, y: number): boolean {
       if (inRect(x, y, r.x, r.y, r.w, r.h)) {
         const choice = reviveCode(rp.pending.index, rp.pending.side, i === 1);
         const duel = ui.duel, human = ui.duelGame, cardId = rp.cardId;
+        const selfTrigger = rp.mode === 'selfTrigger';
         ui.revivePick = null;
         if (duel && human !== null) {
-          if (rp.mode === 'selfTrigger') activateSelfTrigger(duel, human, choice);
-          else activateHandSpell(duel, human, cardId, choice);
+          if (selfTrigger) runHumanAction(ui, { kind: 'selfTrigger', choice }, () => activateSelfTrigger(duel, human, choice));
+          else runHumanAction(ui, { kind: 'activate', cardId, choice }, () => activateHandSpell(duel, human, cardId, choice));
         }
         break;
       }
@@ -4263,7 +4251,8 @@ function handleOptionPickClick(ui: UI, x: number, y: number): boolean {
     const r = optionRect(i);
     if (inRect(x, y, r.x, r.y, r.w, r.h)) {
       ui.optionPick = null;
-      if (!activateHandSpell(duel, human, op.cardId, op.choice, options[i].value)) rejectAction(ui);
+      if (!runHumanAction(ui, { kind: 'activate', cardId: op.cardId, choice: op.choice, option: options[i].value },
+        () => activateHandSpell(duel, human, op.cardId, op.choice, options[i].value))) rejectAction(ui);
       return true;
     }
   }
@@ -4303,7 +4292,7 @@ function handleOfferPickClick(ui: UI, x: number, y: number): boolean {
       if (op.picked.length >= op.need) {
         const cardId = op.cardId, choice = offerChoice(op.picked);
         ui.offerPick = null;
-        activateMonsterEffect(duel, human, cardId, choice);
+        runHumanAction(ui, { kind: 'effect', cardId, choice }, () => activateMonsterEffect(duel, human, cardId, choice));
       }
       return true;
     }
@@ -4343,7 +4332,7 @@ function handleBoostPickClick(ui: UI, x: number, y: number): boolean {
     if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
       const cardId = bp.cardId;
       ui.boostPick = null;
-      if (!activateSetTrap(duel, human, cardId, 1 + z)) rejectAction(ui);
+      if (!runHumanAction(ui, { kind: 'activateSet', cardId, choice: 1 + z }, () => activateSetTrap(duel, human, cardId, 1 + z))) rejectAction(ui);
       return true;
     }
   }
@@ -4388,7 +4377,7 @@ function handleTwoProngedPickClick(ui: UI, x: number, y: number): boolean {
         const trapId = tp.trapId;
         const choice = twoProngedChoice(tp.a, tp.b, z);
         ui.twoProngedPick = null;
-        if (!activateSetTrap(duel, human, trapId, choice)) rejectAction(ui);
+        if (!runHumanAction(ui, { kind: 'activateSet', cardId: trapId, choice }, () => activateSetTrap(duel, human, trapId, choice))) rejectAction(ui);
       }
       return true;
     }
@@ -4437,7 +4426,7 @@ function handleSelfTargetClick(ui: UI, x: number, y: number): boolean {
     if (inRect(x, y, slot.x, slot.y, slot.w, slot.h)) {
       const cardId = sp.cardId, choice = selfTargetChoice(z);
       ui.selfTargetPick = null;
-      if (!activateSelfTrigger(duel, human, choice)) rejectAction(ui);
+      if (!runHumanAction(ui, { kind: 'selfTrigger', choice }, () => activateSelfTrigger(duel, human, choice))) rejectAction(ui);
       return true;
     }
   }
@@ -4547,7 +4536,7 @@ function handleFlipPickClick(ui: UI, x: number, y: number): boolean {
         const cardId = fp.cardId;
         const choice = 1 + side * 5 + z;
         ui.flipPick = null;
-        if (!chooseFlipTarget(duel, choice)) rejectAction(ui);
+        if (!runHumanAction(ui, { kind: 'flipTarget', choice }, () => chooseFlipTarget(duel, choice))) rejectAction(ui);
         return true;
       }
     }
@@ -4560,7 +4549,7 @@ function handleFlipPickClick(ui: UI, x: number, y: number): boolean {
       if (!inRect(x, y, slot.x, slot.y, slot.w, slot.h)) continue;
       const choice = 1 + side * 5 + z;
       ui.flipPick = null;
-      if (!chooseFlipTarget(duel, choice)) rejectAction(ui);
+      if (!runHumanAction(ui, { kind: 'flipTarget', choice }, () => chooseFlipTarget(duel, choice))) rejectAction(ui);
       return true;
     }
   }
@@ -4622,7 +4611,8 @@ function handleHandPickClick(ui: UI, x: number, y: number): boolean {
   const index = handPickIndexAt(rows, x, y);
   if (index >= 0) {
     ui.handPick = null;
-    if (!chooseFlipTarget(duel, handPickChoice(index))) rejectAction(ui);
+    const choice = handPickChoice(index);
+    if (!runHumanAction(ui, { kind: 'flipTarget', choice }, () => chooseFlipTarget(duel, choice))) rejectAction(ui);
   }
   return true; // cancelable=false: la ventana sigue abierta si se toca fuera
 }
@@ -4664,9 +4654,11 @@ function handleTributePickClick(ui: UI, x: number, y: number): boolean {
       if (tp.picked.length >= tp.need) {
         const cardId = tp.cardId, kind = tp.kind, picked = tp.picked;
         ui.tributePick = null;
-        const ok = kind === 'summon'
-          ? normalSummon(duel, human, cardId, 'attack', picked)
-          : setMonster(duel, human, cardId, picked);
+        const ok = runHumanAction(
+          ui,
+          kind === 'summon' ? { kind: 'summon', cardId, tributeZones: picked } : { kind: 'setMonster', cardId, tributeZones: picked },
+          () => (kind === 'summon' ? normalSummon(duel, human, cardId, 'attack', picked) : setMonster(duel, human, cardId, picked)),
+        );
         if (!ok) rejectAction(ui);
       }
       return true;
@@ -4714,7 +4706,7 @@ function handleFusionPickClick(ui: UI, x: number, y: number): boolean {
     if (inRect(x, y, SX(314), SY(440), SS(75), SS(19))) {
       const resultId = fp.resultId, chosen = fp.chosen;
       ui.fusionPick = null;
-      if (!fusionSummon(duel, human, resultId, chosen)) rejectAction(ui);
+      if (!runHumanAction(ui, { kind: 'fusion', resultId, materials: chosen }, () => fusionSummon(duel, human, resultId, chosen))) rejectAction(ui);
     } else if (inRect(x, y, SX(409), SY(440), SS(77), SS(19))) {
       ui.fusionPick = null; // Cancelar
     }
@@ -4779,7 +4771,6 @@ function applyCardAction(ui: UI, action: CardAction): void {
       const def = lookupCard(action.cardId);
       const need = def && !def.isSpell && !def.isTrap ? tributesFor(def.level) : 0;
       if (need > 0) {
-        if (onlinePickerBlocked(ui)) { ok = false; break; }
         ui.audio.playClip('ikenie', gameKey(human));
         ui.tributeConfirm = { cardId: action.cardId, need };
         ok = true; break;
@@ -4790,7 +4781,6 @@ function applyCardAction(ui: UI, action: CardAction): void {
       const def = lookupCard(action.cardId);
       const need = def && !def.isSpell && !def.isTrap ? tributesFor(def.level) : 0;
       if (need > 0) {
-        if (onlinePickerBlocked(ui)) { ok = false; break; }
         ui.audio.playClip('ikenie', gameKey(human));
         openTributePick(ui, action.cardId, 'set', need);
         ok = true; break;
@@ -4800,18 +4790,15 @@ function applyCardAction(ui: UI, action: CardAction): void {
     case 'activate': {
       // Ritual: el original deja elegir los tributos (RitualPickPresenter).
       if (findRitual(action.cardId)) {
-        if (onlinePickerBlocked(ui)) { ok = false; break; }
         openRitualPick(ui, duel, human, action.cardId); ok = true; break;
       }
       // Monster Reborn: el original pregunta objetivo (ambos cementerios) y posición.
       if (action.cardId === kMonsterRebornId) {
-        if (onlinePickerBlocked(ui)) { ok = false; break; }
         openRevivePick(ui, duel, human, action.cardId); ok = true; break;
       }
       // D11: 1448/962 abren el selector de opción del prompt original
       // (atributo reescrito / ATK-DEF) antes de activar.
       if (action.cardId === 1448 || action.cardId === 962) {
-        if (onlinePickerBlocked(ui)) { ok = false; break; }
         openOptionPick(ui, action.cardId); ok = true; break;
       }
       ok = runHumanAction(ui, { kind: 'activate', cardId: action.cardId, choice: 0 }, () => activateHandSpell(duel, human, action.cardId, 0)); break; // choice 0 = equip primero
@@ -4821,7 +4808,6 @@ function applyCardAction(ui: UI, action: CardAction): void {
     // OfferOwnMonsters shape, choice = 1 + own-zone bit); no new UI framework.
     case 'activateAt':
       if (action.cardId === 1448 || action.cardId === 962) {
-        if (onlinePickerBlocked(ui)) { ok = false; break; }
         openOptionPick(ui, action.cardId, action.choice); ok = true; break;
       }
       ok = runHumanAction(ui, { kind: 'activate', cardId: action.cardId, choice: action.choice }, () => activateHandSpell(duel, human, action.cardId, action.choice)); break;
@@ -4833,7 +4819,6 @@ function applyCardAction(ui: UI, action: CardAction): void {
       const fxDef = effectTable.find(action.cardId);
       const offer = fxDef?.ops.find((o) => o.kind === OpKind.OfferOwnMonsters);
       if (offer && offer.param > 0) {
-        if (onlinePickerBlocked(ui)) { ok = false; break; }
         openOfferPick(ui, action.cardId, offer.param); ok = true; break;
       }
       ok = runHumanAction(ui, { kind: 'effect', cardId: action.cardId, choice: 0 }, () => activateMonsterEffect(duel, human, action.cardId, 0)); break;
@@ -4849,7 +4834,6 @@ function applyCardAction(ui: UI, action: CardAction): void {
     case 'fusion': {
       // El original pre-rellena con la sugerencia del motor pero deja elegir
       // las copias físicas (mano/campo) y confirma "Fusionar"/"Cancelar".
-      if (onlinePickerBlocked(ui)) { ok = false; break; }
       ui.fusionPick = { resultId: action.resultId, need: action.materials.length, chosen: action.materials.map((m) => ({ ...m })), confirm: false };
       ok = true; break;
     }

@@ -249,6 +249,10 @@ describe('OnlineLobby janken and session', () => {
     expect(pair.hostDuels[0].config.first).toBe('host');
     expect(pair.hostDuels[0].state.turnPlayer).toBe(Game.Yugi);
     expect(duelStateDigest(pair.hostDuels[0].state)).toBe(duelStateDigest(pair.guestDuels[0].state));
+    // The duel keeps playing over the same room connection.
+    expect(pair.host.session!.submit({ kind: 'endTurn' })).toBe(true);
+    expect(pair.host.session!.state!.turnPlayer).toBe(Game.Kaiba);
+    expect(pair.guest.session!.state!.turnPlayer).toBe(Game.Kaiba);
   });
 
   it('repeats the janken on a tie', () => {
