@@ -2,29 +2,44 @@ class_name JoeyPortU
 extends JoeyPortT
 ## Etapa 4, bloque X: acciones, selectores e invocaciones.
 ## Fuente: re/out/joey/funcs/005aa180.c..005adec0.c; argumentos de pila cotejados en ASM.
+## Extiende JoeyPortT: aqui solo se portan las rutinas de ese rango y el resto lo resuelve la
+## cadena base (JoeyPortA..JoeyPortT).
 
+## Accion en curso (u32): bit 0 jugador, bits 1-5 zona, bits 6-13 carga (indice en la mano o
+## z * 0x10 + kind segun quien la arme), bits 14-15 cara y posicion (el mismo par que los bits
+## 0-1 de las banderas del objeto de zona; ver _ju_ref), bits 16-24 zona de cada tributo,
+## bits 25-27 marca de cada tributo y bits 28-30 su origen (mano o campo).
 const _JU_ACTION := 0xa55080
+## Estado de la accion en curso (u16): bit 0 activa, bits 2-4 codigo de accion, bits 5-11 paso.
 const _JU_FLAGS := 0xa5508e
 
 ## Solo para la interfaz (no es memoria del original): el tick actual pidió elegir una carta
-## del tablero con 5aa440. El adaptador lo pone a false antes de cada tick.
+## del tablero con 5aa440. El adaptador lo pone a false antes de cada tick y lo lee para
+## escribir 0xa1340c.
 var board_pick_polled := false
 
 
+## Avanza el paso del guion (bits 5-11 de _JU_FLAGS) en 1; tras 0x7f vuelve a 0.
 func _ju_next() -> void:
 	var v := m.u16(_JU_FLAGS)
 	m.set_u16(_JU_FLAGS, v ^ (((v & 0xffe0) + 0x20 ^ v) & 0xfe0))
 
 
+## Paso actual del guion: bits 5-11 de _JU_FLAGS (0..0x7f).
 func _ju_step() -> int:
 	return (m.u16(_JU_FLAGS) >> 5) & 0x7f
 
 
+## Objeto de zona de la accion en curso: bit 0 de _JU_ACTION = jugador, bits 1-5 = zona.
 func _ju_at() -> int:
 	var a := m.u32(_JU_ACTION)
 	return JoeyMem.zone(a & 1, (a >> 1) & 0x1f)
 
 
+## Referencia de 16 bits de la accion en curso: bits 0-7 identidad (JoeyMem.ident), bit 8
+## jugador, bits 9-12 zona y bits 13-14 cara/posicion. Con `with_face` esos dos bits salen de
+## los bits 0-1 de las banderas del objeto de zona; si no, el bit 13 toma el bit 15 de la accion
+## y el bit 14 lo anade el llamador.
 func _ju_ref(with_face: bool = false) -> int:
 	var a := m.u32(_JU_ACTION)
 	var e := m.u32(_ju_at())
@@ -36,12 +51,17 @@ func _ju_ref(with_face: bool = false) -> int:
 	return ref & 0xffff
 
 
+## Reempaqueta la seleccion de tributos (`packed`) al campo de tributos de _JU_ACTION (desde el
+## bit 16): toma los bits 0-2, 4 y 7 de cada uno de sus tres bytes.
 func _ju_tribute(packed: int) -> int:
 	var b := (packed >> 8) & 0xff
 	var c := (packed >> 16) & 0xff
 	return ((((((((c & 0x10) << 1 | b & 0x10) << 1 | packed & 0x10) << 2 | c & 7) << 2 | c & 0x80) << 1 | b & 0x87) << 1 | packed & 0x80) << 2 | packed & 7) << 16
 
 
+## Paga los tributos marcados en _JU_ACTION: por cada hueco i (bit 25 + i) emite 0x57 con la
+## zona (bits 16 + 3i) y el origen (bit 28 + i) en el bit 15 del comando, y despues 577b30 con
+## el lado y la zona.
 func _ju_pay_tributes() -> void:
 	for i in range(3):
 		var a := m.u32(_JU_ACTION)
@@ -53,6 +73,13 @@ func _ju_pay_tributes() -> void:
 			f577b30((a >> (28 + i)) & 1, (a >> (16 + i * 3)) & 7)
 
 
+## Joey FUN_005aa180: 1 si la casilla (p, kind, z) cumple el selector `mask` del cursor.
+## `kind` es la fila (0 monstruos, 5 magia/trampa, 10 campo, 11 mano) y `z` el indice dentro de
+## ella; las filas 12-15 no se pueden elegir. La mitad alta de `mask` (bits 16-31) repite el
+## criterio para las casillas del rival (p == (~MODE) & 1).
+## Monstruos: bit 4 boca abajo, 5 boca arriba, 6 ataque y 7 defensa.
+## Magia/trampa: bit 1 boca abajo y bits 2-3 boca arriba (el 3 solo para trampas, 0x15).
+## Campo: bit 1 boca abajo y 2 boca arriba. Mano: bit 0 y z < JoeyMem.P_HAND_N.
 func f5aa180(p: int, kind: int, z: int, mask: int) -> int:
 	var at := JoeyMem.zone(p, kind + z)
 	var card_kind := f4025d0(m.u16(at) & 0xfff) if kind < 10 else mask
@@ -80,6 +107,9 @@ func f5aa180(p: int, kind: int, z: int, mask: int) -> int:
 	return 0
 
 
+## Joey FUN_005aa440: consulta del selector de casillas. Marca board_pick_polled y, si el
+## cursor de la interfaz esta listo (f5beed0), evalua f5aa180 con la casilla pendiente
+## (0xa55044 jugador, 0xa55048 fila y 0xa5504c indice, los dos ultimos con signo).
 func f5aa440(mask: int) -> int:
 	board_pick_polled = true
 	if f5beed0():
@@ -87,11 +117,23 @@ func f5aa440(mask: int) -> int:
 	return 0
 
 
+## Joey FUN_005aa480: llama a f4182d0 y devuelve los bits 0 y 9 de las teclas (0xa54e54).
 func f5aa480() -> int:
 	f4182d0()
 	return m.u32(0xa54e54) & 0x201
 
 
+## Joey FUN_005aa490: mueve el cursor de casillas con las direcciones 0x10/0x20/0x40/0x80 y
+## con los atajos 0x10000 << i, y lo fija al final con f5bdbd0.
+## La casilla sale de 0xa55044/48/4c, o de 0xa55050/54/58 (el cursor fijado) si la interfaz
+## esta ocupada (f5bee70); `other` (la casilla es del rival) invierte el sentido de las
+## direcciones. `kind` es la fila del cursor (0 monstruos, 5 magia/trampa, 10 campo, 11 mano y
+## 12-15 las que f5aa180 no puede elegir): las direcciones 0/1 recorren la fila, con vuelta a
+## la vecina en los extremos, y 2/3 cambian de fila segun las tablas de kind; f5bf300 elige la
+## casilla al entrar y salir de la mano. Marca el bit 0 de 0xa55040.
+## Fuera de partida de red (f44b980() == 0) los atajos saltan a la zona [13, 14, 12, 15][i];
+## si no, el atajo i mas bajo (f479b30 suma 12) muestra el texto f402560(i + 0x9c4) y lo envia
+## con f5bd090(0xf006, ...).
 func f5aa490() -> int:
 	var p := m.u32(0xa55044)
 	var kind := _s32(m.u32(0xa55048))
@@ -186,6 +228,8 @@ func f5aa490() -> int:
 	return 0
 
 
+## Joey FUN_005aab30: 1 si hay alguna zona de monstruo libre (f56a030) o alguna zona 0-4 que p
+## controle (f56a0d0 con mode 0, f56a140 si no) y este desbloqueada (f569e10).
 func f5aab30(p: int, mode: int) -> int:
 	if _s32(f56a030(p)) >= 0:
 		return 1
@@ -195,12 +239,19 @@ func f5aab30(p: int, mode: int) -> int:
 	return 0
 
 
+## Avisa la ayuda `code` (f45e240) si p es el jugador local y devuelve `value`.
 func _ju_error(p: int, code: int, value: int = 0) -> int:
 	if p == m.u32(JoeyMem.MODE) & 1:
 		f45e240(code)
 	return value
 
 
+## Joey FUN_005aab90: mascara de acciones de invocacion normal de `card` para p: 1 invocar y
+## 0x10 colocar boca abajo. 0 si la carta no es un monstruo (402690) o 567a00(card); tras el
+## bloqueo (56b440), el limite de vida (570a10) y el permiso de 570a70, que avisan con
+## _ju_error, el nivel <= 4 exige zona libre (f56a000) y el resto tributos (f56a200) y una
+## zona que los acepte (f5aab30). 0x4e2 con una sola carta en la mano se invoca sin tributos
+## si hay zona. Los errores conservan la mascara parcial ya calculada.
 func f5aab90(p: int, card: int) -> int:
 	if card & 0xffff == 0 or f402690(card) == 0:
 		return 0
@@ -232,6 +283,12 @@ func f5aab90(p: int, card: int) -> int:
 	return result | settable | normal
 
 
+## Joey FUN_005aae00: 0xc00 si `card` puede invocarse por una via especial y 0 si no. El id
+## decide la comprobacion: 0x37/0x38/0x42 -> f5ab1a0, 0x175 -> f5ab280, 0x17a -> zona libre y
+## 0x4db, 0x2d6-0x2d8/0x2fe -> con 569cb0, nivel <= 4 exige zona libre y el resto tributos
+## (56a290/f5aab30), 0x34d -> f5ab3f0, 0x4e9 -> f5ab580, 0x546 -> con zona libre, que el rival
+## supere en mas de uno los monstruos de p, 0x5ea-0x5ef -> f5ab640, 0x5f0 -> zona libre. Antes, el
+## bloqueo (56b440, salvo 0x17a) y 570a10/570b40 con sus avisos.
 func f5aae00(p: int, card: int) -> int:
 	if card & 0xffff == 0 or f402690(card) == 0:
 		return 0
@@ -268,6 +325,8 @@ func f5aae00(p: int, card: int) -> int:
 	return 0xc00 if ok else 0
 
 
+## Joey FUN_005ab1a0: 1 si f579a00 acepta `card` en alguna zona 0-4 de p que este libre o
+## desbloqueada (f56a000 o f569e10), o, si p tiene zona libre, en alguna del rival.
 func f5ab1a0(p: int, card: int) -> int:
 	var local := m.local(20)
 	m.set_u16(local, card)
@@ -283,6 +342,10 @@ func f5ab1a0(p: int, card: int) -> int:
 	return 0
 
 
+## Piezas exigidas por una invocacion (f5ab280, f5ab3f0): 1 si p tiene todos los `ids`, cada
+## uno en una zona 0-4 de p que controla (f56a140) o del rival boca arriba, o, con `grave`, en
+## el cementerio (f56d2c0). Ademas hace falta alguna zona libre o desbloqueada (f56a000 +
+## f569e10) y que no haya 0x58a en juego.
 func _ju_parts(p: int, ids: Array, grave: bool) -> int:
 	var available := f56a000(p)
 	if _s32(f5699c0(0x58a)) > 0:
@@ -308,14 +371,19 @@ func _ju_parts(p: int, ids: Array, grave: bool) -> int:
 	return int(available != 0)
 
 
+## Joey FUN_005ab280: exige las piezas 0x172, 0x173 y 0x174 (_ju_parts sin cementerio).
 func f5ab280(p: int) -> int:
 	return _ju_parts(p, [0x172, 0x173, 0x174], false)
 
 
+## Joey FUN_005ab3f0: exige las piezas 0x2e1, 0x2f4 y 800, contando el cementerio (_ju_parts
+## con grave).
 func f5ab3f0(p: int) -> int:
 	return _ju_parts(p, [0x2e1, 0x2f4, 800], true)
 
 
+## Joey FUN_005ab580: 1 si no hay 0x58a en juego, p tiene mas de un monstruo (f56a290 > 1) y
+## hay un 0x582/0x584 boca arriba en alguna zona de monstruo de ambos lados.
 func f5ab580(p: int) -> int:
 	if _s32(f5699c0(0x58a)) < 1 and _s32(f56a290(p, 0xffffffff)) > 1:
 		for q in range(2):
@@ -325,6 +393,10 @@ func f5ab580(p: int) -> int:
 	return 0
 
 
+## Joey FUN_005ab640: condiciones de las invocaciones 0x5ea-0x5ef: p debe poder actuar
+## (f570b40 y f570bb0), tener zona libre o el campo 0x60f, y tributos suficientes (3 para
+## 0x5ea, 2 para 0x5eb y 1 para el resto), contados con el campo 0x60f (f56f6d0 para 0x5ea,
+## f56f9e0 igual a 402650 para el resto) o con f599e30.
 func f5ab640(p: int, card: int) -> int:
 	var field := f5709d0(p, 0x60f)
 	if f570b40(p) == 0 or f570bb0(p) == 0:
@@ -345,10 +417,21 @@ func f5ab640(p: int, card: int) -> int:
 	return int(need <= _s32(f599e30(p, f4022e0(card), 0)))
 
 
+## Joey FUN_005ab7a0: 1 si el id de `card` esta en la lista de 0x37, 0x38, 0x42, 0x175,
+## 0x2d6-0x2d8, 0x2fe, 0x34d, 0x4b2, 0x4e9, 0x546, 0x5ea-0x5f0; f5ad350 lo usa para pasar al
+## paso 3 (0x60) o al 8 (0x100).
 func f5ab7a0(card: int) -> int:
 	return int((f4022e0(card) & 0xffff) in [0x37, 0x38, 0x42, 0x175, 0x2d6, 0x2d7, 0x2d8, 0x2fe, 0x34d, 0x4b2, 0x4e9, 0x546, 0x5ea, 0x5eb, 0x5ec, 0x5ed, 0x5ee, 0x5ef, 0x5f0])
 
 
+## Joey FUN_005ab820: despacha la accion en curso (bit 0 de _JU_FLAGS activa, bits 2-4 el
+## codigo) a su guion: 1 f5abd00, 2 f5ac870, 3 f5ac990, 4 f5acf10, 5 f5ad210, 6 f5ad350.
+## Devuelve 1 mientras el guion no termine. Al terminar limpia el bit 0 y, si la casilla tiene
+## carta, emite el evento de presentacion (f598590) con event 5/8 para las acciones 1-2 segun
+## el bit 14, 7/6 para la 3 segun 5675f0 y 7 para el resto; antes anuncia el 0x595 de su
+## propietario (0xa5508c bit 0x20) y, con la carta boca arriba, aplica los efectos de 0x610 y de los ids
+## 0x2d6-0x2d8/0x2fe y 0x2ef. Con el bit 1 de _JU_FLAGS puesto y la accion del mismo lado que
+## el bit 0 de MODE envia 0xf05b.
 func f5ab820() -> int:
 	if m.u16(_JU_FLAGS) & 1 == 0:
 		return 0
@@ -407,6 +490,11 @@ func f5ab820() -> int:
 	return m.u8(_JU_FLAGS) & 1
 
 
+## Guion de la accion 1 (f5ab820): fase 1 paga los tributos (_ju_pay_tributes) y anuncia
+## 0xe6/0xce; fase 2 elige boca arriba (0x6f, paso 3) o boca abajo (paso 10); fases 3-7
+## seleccionan tributos con f5ac310(0x20); fase 8 exige la casilla ocupada, anuncia 0x92,
+## aplica 59cb10 y los efectos de los ids 0x1f3/0x267/0x455/0x462/0x4d8/0x4de/0x534,
+## 0x31c y 0x45e/0x585, y avanza el paso.
 func f5abd00() -> int:
 	var a := m.u32(_JU_ACTION)
 	var phase := _ju_step()
@@ -453,6 +541,16 @@ func f5abd00() -> int:
 	return 1
 
 
+## Fases 3-7 compartidas por los guiones de f5abd00 (event 0x20), f5ac990 (0x21) y f5ad350
+## (0x22); `event` viaja junto al lado y la zona en el bloque local de f57e650.
+## Fase 3: fija el lado del turno en 0xa55090 y pasa a la 4; deja el paso 8 si hay mas de una
+## activacion (0xa55c80) y devuelve 1 si la casilla esta vacia.
+## Fase 4: recorre candidatos (id de la tabla 0x5dd0a4, indice en los bits 7-14 de 0xa55090)
+## mientras (0xa55090 & 0x7f80) < 0x100; si f57e650 acepta el candidato lo anuncia con
+## f5bcf40 y pasa a la fase 5. Al agotarse cambia de lado.
+## Fase 5: espera la respuesta (0xa57822) antes de avanzar.
+## Fase 6: anuncia 0x91 y el evento de la casilla (f5ba490).
+## Fase 7: espera a f5bbe40 y deja el paso 8 si no hay nada.
 func f5ac310(event: int) -> int:
 	var ref := _ju_ref(true)
 	var phase := _ju_step()
@@ -517,6 +615,9 @@ func f5ac310(event: int) -> int:
 	return 1
 
 
+## Pregunta la posicion de la carta de la mano: si el jugador a&1 se controla en local
+## (MODE bits 1-2), f5ae270 la calcula (bit 14 de la accion como condicion) y la guarda en
+## 0xa558b4; si no, muestra la ayuda 0xf7 y la pide con f5bf9a0(6, id | (~a >> 14 & 1) << 16).
 func _ju_position_prompt() -> void:
 	var a := m.u32(_JU_ACTION)
 	if ((m.u32(JoeyMem.MODE) >> 1) >> (a & 1)) & 1:
@@ -527,6 +628,8 @@ func _ju_position_prompt() -> void:
 	_ju_next()
 
 
+## Guarda la posicion elegida (0xa558b4) en el bit 15 de la accion y pone el bit 14 si la
+## eleccion es 0.
 func _ju_position_answer() -> void:
 	var a := m.u32(_JU_ACTION)
 	a = (a & 0xffff7fff) | ((m.u8(0xa558b4) & 1) << 15)
@@ -535,6 +638,8 @@ func _ju_position_answer() -> void:
 	m.set_u32(_JU_ACTION, a)
 
 
+## Guion de la accion 2 (f5ab820): fase 0 pregunta la posicion, fase 1 la guarda y sigue con
+## el guion de la accion 1 (f5abd00).
 func f5ac870() -> int:
 	var phase := _ju_step()
 	if phase == 0:
@@ -545,6 +650,13 @@ func f5ac870() -> int:
 	return f5abd00()
 
 
+## Guion de la accion 3 (f5ab820): fase 0 anuncia 0xe6 y la posicion (0x7f si el bit 0 de las
+## banderas de la casilla, 0x80 si no) y la guarda en 0xa55092; fase 1 anuncia 0x6f con el
+## resultado de 5675f0; fase 2, con nivel < 3 y 0x2ae en juego, lo anuncia y pide f577840;
+## fases 3-7 seleccionan tributos (f5ac310(0x21)); fase 8 exige la casilla ocupada, anuncia
+## 0x92, fija el bit 0x11 del estado (f579990), aplica 59cb10 y los efectos de los ids
+## 0x1f3/0x267/0x455/0x462/0x4d8/0x4de/0x534 (y 0x5e segun 0xa55092), 0x31c, y si 567620 lo
+## marca y f57ee80 lo resuelve anuncia 0xad y f5ba490.
 func f5ac990() -> int:
 	var a := m.u32(_JU_ACTION)
 	var card := m.u16(0xa55084)
@@ -593,11 +705,16 @@ func f5ac990() -> int:
 	return 0
 
 
+## Anuncia el destino del movimiento (0x70): zona (bits 1-5), jugador (bit 0) y la entrada de
+## 0xa55088 con su cara y posicion (bits 14-15 de la accion).
 func _ju_relocate_command() -> void:
 	var a := m.u32(_JU_ACTION)
 	f5b9170(0x70, (((a >> 1) & 0x1f) << 8) | (a & 1), JoeyMem.ident(m.u32(0xa55088)), (((a >> 15) & 1) << 8) | ((a >> 14) & 1))
 
 
+## Cierra el movimiento: 1 si la casilla esta vacia; si no, anuncia 0x92 con la entrada y
+## 0xa5508c y, con el bit 14 de la accion, emite f5ba490 para los ids 0x4de/0x5f6. Avanza el
+## paso.
 func _ju_relocate_finish() -> int:
 	var a := m.u32(_JU_ACTION)
 	if m.u32(_ju_at()) & 0xfff == 0:
@@ -611,6 +728,9 @@ func _ju_relocate_finish() -> int:
 	return 0
 
 
+## Guion de la accion 4 (f5ab820): fase 0 fija el paso en 2; fase 2 anuncia 0xe6 con 4 y
+## avanza; fase 3 anuncia el destino (0xa5 para los ids 0x780-0x783, _ju_relocate_command si
+## no); fase 4 cierra con _ju_relocate_finish.
 func f5acf10() -> int:
 	var a := m.u32(_JU_ACTION)
 	var phase := _ju_step()
@@ -636,6 +756,8 @@ func f5acf10() -> int:
 	return 1
 
 
+## Guion de la accion 5 (f5ab820): fase 0 pregunta la posicion, fase 1 la guarda y sigue con
+## el guion de la accion 4 (f5acf10).
 func f5ad210() -> int:
 	var phase := _ju_step()
 	if phase == 0:
@@ -647,6 +769,9 @@ func f5ad210() -> int:
 	return f5acf10()
 
 
+## Guion de la accion 6 (f5ab820): fase 0 anuncia 0xe6 con 5, paga tributos y avanza; fase 1
+## anuncia el destino y pasa al paso 3 (0x60) si el id esta en f5ab7a0 (si no, al 8); fases
+## 3-7 seleccionan tributos (f5ac310(0x22)); fase 8 cierra con _ju_relocate_finish.
 func f5ad350() -> int:
 	var a := m.u32(_JU_ACTION)
 	match _ju_step():
@@ -670,6 +795,8 @@ func f5ad350() -> int:
 	return 1
 
 
+## Deja _JU_FLAGS con el codigo 0 y el paso 0 (bits 0-1 en 3) y limpia 0xa55090 (salvo el
+## bit 15) y el byte bajo de 0xa55092.
 func f5ad710() -> int:
 	m.set_u16(0xa55090, m.u16(0xa55090) & 0x8000)
 	m.set_u16(0xa55092, m.u16(0xa55092) & 0xff00)
@@ -677,6 +804,11 @@ func f5ad710() -> int:
 	return 0
 
 
+## Arma la accion 1 desde la mano: `hand` (bits 6-13) y `dest` (bits 1-5) sobre la accion
+## anterior (conserva sus bits 14-31 salvo los de tributos), con `tributes` en el campo de
+## tributos y la cara en el bit 14 (con cara 0 pone el bit 15); 0x47f fuerza el bit 14.
+## Guarda la carta de la mano en 0xa55084, deja 0xa5508c en 2 y el paso 1, y llama a f59d040
+## y f5ad8c0.
 func f5ad740(p: int, hand: int, dest: int, tributes: int, face: int) -> int:
 	if _s32(dest) < 0:
 		return 0
@@ -695,6 +827,11 @@ func f5ad740(p: int, hand: int, dest: int, tributes: int, face: int) -> int:
 	return 0
 
 
+## Cierra el armado: deja el paso 1 y limpia 0xa55090 (salvo el bit 15) y el byte bajo de
+## 0xa55092; marca el bit 0x10 de las banderas del jugador (f579930) si la accion lleva el
+## bit 14 o 0xa5508c el bit 4; y si TURN tiene el bit 0x10 y la accion es del rival
+## ((~MODE) & 1 == a & 1), pone el bit 1 de _JU_FLAGS, envia 0xf05a y limpia el bit 6 de
+## 0xa58260.
 func f5ad8c0() -> int:
 	m.set_u16(0xa55090, m.u16(0xa55090) & 0x8000)
 	m.set_u16(0xa55092, m.u16(0xa55092) & 0xff00)
@@ -709,6 +846,10 @@ func f5ad8c0() -> int:
 	return 0
 
 
+## Arma la accion 3 (activar o colocar una carta del tablero): escribe p en el bit 0 y `z` en
+## los bits 1-5 y 6-13, deja el bit 14 a 1 y los tributos a 0, conserva de la accion anterior
+## los bits 16-24 y 28-31, guarda la carta de la casilla en 0xa55084 y 0xa5508c en 2 (4 si
+## 5675f0 la marca toon); paso 3.
 func f5ad960(p: int, z: int) -> int:
 	p &= 1
 	m.set_u16(0xa5508c, 2)
@@ -721,6 +862,10 @@ func f5ad960(p: int, z: int) -> int:
 	return 0
 
 
+## Arma la accion 4: casilla de destino (f56a030, o `z` si kind es -1) en los bits 1-5, carga
+## z * 0x10 + kind en 6-13, `defense` en el bit 15 y `face` en el 14 (0x47f fuerza la cara a 1).
+## Guarda la carta de `src` en 0xa55084 y la entrada en 0xa55088, deja el paso 4 y 0xa5508c
+## con `flags` (mas 0x20 si kind es 14) y llama a f5ad8c0.
 func f5ada20(p: int, src: int, face: int, defense: int, flags: int, kind: int, z: int) -> int:
 	var dest := _s32(f56a030(p))
 	if dest >= 0:
@@ -738,6 +883,8 @@ func f5ada20(p: int, src: int, face: int, defense: int, flags: int, kind: int, z
 	return 0
 
 
+## Igual que f5ada20 sin `defense`: arma la accion 5 (bit 14 = cara, forzada con 0x47f) y
+## deja el paso 5.
 func f5adb10(p: int, src: int, face: int, flags: int, kind: int, z: int) -> int:
 	var dest := _s32(f56a030(p))
 	if dest >= 0:
@@ -755,6 +902,10 @@ func f5adb10(p: int, src: int, face: int, flags: int, kind: int, z: int) -> int:
 	return 0
 
 
+## Arma la accion 6 desde la mano: `hand` y `dest` en los bits 1-13, el bit 14 fijo y el 15 si
+## defense es 0, con `tributes` en el campo de tributos. Guarda la carta de la mano en
+## 0xa55084 y su entrada en 0xa55088, deja 0xa5508c en 5 y el paso 6, y llama a f59d040 y
+## f5ad8c0.
 func f5adbf0(p: int, hand: int, dest: int, tributes: int, defense: int) -> int:
 	if _s32(dest) < 0:
 		return 0
@@ -775,6 +926,8 @@ func f5adbf0(p: int, hand: int, dest: int, tributes: int, defense: int) -> int:
 	return 0
 
 
+## Estadisticas de la carta de (p, z) en `out` (f56dd30), con el bit 1 de las banderas puesto
+## mientras se calculan si estaba boca abajo y restaurado despues.
 func f5add60(p: int, z: int, out: int) -> int:
 	var at := JoeyMem.zone(p, z) + 6
 	var hidden := m.u16(at) & 2 == 0
@@ -786,6 +939,8 @@ func f5add60(p: int, z: int, out: int) -> int:
 	return 0
 
 
+## Como f5add60, pero si la carta esta boca abajo escribe una estimacion fija: ATK y DEF en
+## `out+4`/`out+8` (1000 si el nivel es <= 4, 1900 si no) y 0 en `out`/`out+2`.
 func f5addc0(p: int, z: int, out: int) -> int:
 	var at := JoeyMem.zone(p, z)
 	if m.u8(at + 6) & 2 == 0:
@@ -799,6 +954,9 @@ func f5addc0(p: int, z: int, out: int) -> int:
 	return 0
 
 
+## Mejor ATK estimado entre los monstruos de p que pueden atacar (salvo la zona `excluded`):
+## _jc_can_attack llena `local` con las estadisticas y, para las cartas boca abajo, se
+## sustituyen por la estimacion de f5addc0. -1 si no hay ninguno.
 func f5ade40(p: int, excluded: int) -> int:
 	var maximum := -1
 	var local := m.local(12)
@@ -813,6 +971,10 @@ func f5ade40(p: int, excluded: int) -> int:
 	return maximum
 
 
+## Joey FUN_005adec0: 1 si la carta de (p, z) es intocable: ids 0x4db/0x2df/0x492 boca abajo,
+## 0x59e boca arriba sin monstruos rivales y con mas de uno propio, 0x5e6 boca abajo (pasa a 0
+## si algun monstruo enemigo tiene el bit 8 del estado y ninguno propio) o 567620 boca abajo.
+## Si no, evalua f5ae0a0 con su ATK y DEF efectivos (f5add60).
 func f5adec0(p: int, z: int) -> int:
 	var at := JoeyMem.zone(p, z)
 	var entry := m.u32(at)
