@@ -86,6 +86,7 @@ var _corner_info: Button
 var _corner_import: Button
 var _exit_button: Button
 var _update_button: Button
+var _update_bar := ProgressBar.new()
 var _sync_panel: AcceptDialog
 ## Aviso de datos faltantes (sin contenido no se entra al juego).
 var _notice := AcceptDialog.new()
@@ -116,6 +117,18 @@ func _ready() -> void:
 	_update_button.visible = false
 	_update_button.pressed.connect(_update_now)
 	add_child(_update_button)
+	# Barra de progreso de la descarga: la placa sola parece trabada mientras baja.
+	_update_bar.visible = false
+	_update_bar.show_percentage = false
+	var bar_background := StyleBoxFlat.new()
+	bar_background.bg_color = Color(0, 0, 0, 0.6)
+	bar_background.set_corner_radius_all(4)
+	var bar_fill := StyleBoxFlat.new()
+	bar_fill.bg_color = GOLD_LIGHT
+	bar_fill.set_corner_radius_all(4)
+	_update_bar.add_theme_stylebox_override("background", bar_background)
+	_update_bar.add_theme_stylebox_override("fill", bar_fill)
+	add_child(_update_bar)
 	Updates.changed.connect(_refresh_update)
 	_restore_selected()
 	_layout()
@@ -342,6 +355,8 @@ func _layout() -> void:
 	var update_size := _update_button.get_combined_minimum_size()
 	_update_button.size = update_size
 	_update_button.position = Vector2(_exit_button.position.x - 10.0 - update_size.x, _screen.y - 10.0 - update_size.y)
+	_update_bar.size = Vector2(update_size.x, 8.0)
+	_update_bar.position = Vector2(_update_button.position.x, _update_button.position.y - 16.0)
 	_continue_duel.size = Vector2(264, 58)
 	_continue_duel.position = Vector2((_screen.x - _continue_duel.size.x) / 2.0, _origin.y + (6 if import_mode else 190))
 	queue_redraw()
@@ -476,6 +491,7 @@ func _update_sound() -> void:
 func _refresh_update() -> void:
 	var manual: bool = Updates.state == "manual"
 	_update_button.visible = Updates.available != "" or manual
+	_update_bar.visible = Updates.state == "downloading"
 	_update_button.text = _t("Actualizar", "Update", "Aktualisieren", "Mettre à jour", "Aggiorna", "更新", "Atualizar") \
 			+ (" " + Updates.available if Updates.available != "" else (" · GitHub" if manual else ""))
 	_update_button.tooltip_text = Updates.detail if manual and Updates.detail != "" else Updates.REPOSITORY + "/releases"
@@ -597,6 +613,10 @@ func _process(delta: float) -> void:
 	_time += delta
 	_update_music()
 	_fit_column()
+	if _update_bar.visible:
+		var fraction := Updates.progress()
+		if fraction >= 0.0:
+			_update_bar.value = fraction * 100.0
 
 
 ## La columna crece con su contenido (filas de importacion que se revelan).

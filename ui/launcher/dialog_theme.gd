@@ -48,6 +48,10 @@ static func apply(dialog: AcceptDialog, danger := false) -> void:
 	# el toque dentro de su region a mano.
 	if not dialog.window_input.is_connected(_close_from_title):
 		dialog.window_input.connect(_close_from_title.bind(dialog))
+	# En Android el touch llega a la ventana embebida sin pasar por el adaptador de puntero
+	# del launcher: se traduce a raton como en el importador de recursos.
+	if Paths.android_platform() and not dialog.window_input.is_connected(_touch_window):
+		dialog.window_input.connect(_touch_window.bind(dialog))
 	# Sin fondo propio: las esquinas redondeadas del contenido dejan ver el marco, no negro.
 	dialog.transparent_bg = true
 	dialog.get_ok_button().focus_mode = Control.FOCUS_ALL
@@ -76,6 +80,27 @@ static func _close_from_title(event: InputEvent, dialog: AcceptDialog) -> void:
 	# La posicion puede venir en coordenadas de la ventana o de quien la embebe.
 	if local.has_point(event.position) or Rect2(Vector2(dialog.position) + local.position, local.size).has_point(event.position):
 		dialog.hide()
+
+
+## Traduce el touch de Android a raton sobre la ventana embebida (sus botones lo esperan).
+static func _touch_window(event: InputEvent, window: Window) -> void:
+	if not event is InputEventScreenTouch or event.index != 0: return
+	var tree := window.get_tree()
+	if tree == null: return
+	var root := tree.root
+	var point: Vector2 = root.get_screen_transform().affine_inverse() * (window.get_screen_transform() * event.position)
+	var motion := InputEventMouseMotion.new()
+	motion.position = point
+	motion.global_position = point
+	root.push_input.call_deferred(motion, true)
+	var click := InputEventMouseButton.new()
+	click.position = point
+	click.global_position = point
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.button_mask = MOUSE_BUTTON_MASK_LEFT if event.pressed else 0
+	click.pressed = event.pressed
+	click.canceled = event.canceled
+	root.push_input.call_deferred(click, true)
 
 
 static func theme() -> Theme:

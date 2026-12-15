@@ -32,6 +32,10 @@ func _refresh() -> void:
 				lines.append(Assets.pick("La autorización de Drive no está disponible en esta compilación de Android.",
 						"Drive authorization is not available in this Android build.",
 						"この Android ビルドでは Drive の認証を利用できません。"))
+			"mobile_client":
+				lines.append(Assets.pick("Falta el cliente OAuth para Android: agregá [client] id y secret en PoC Data/cloud.cfg y volvé a abrir esta ventana.",
+						"The Android OAuth client is missing: add [client] id and secret in PoC Data/cloud.cfg and reopen this window.",
+						"Android 用 OAuth クライアントがありません。PoC Data/cloud.cfg に [client] id と secret を追加して、このウィンドウを開き直してください。"))
 			"storage":
 				lines.append(Assets.pick("No se puede escribir en la carpeta de datos del juego.",
 						"The game data folder is not writable.",

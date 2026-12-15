@@ -132,6 +132,9 @@ func _use_browser_link() -> bool:
 func unavailable_reason() -> String:
 	if Paths.storage_error:
 		return "storage"
+	if Paths.android_platform() and not uses_android_auth():
+		# Sin el plugin de cuenta de Google, Android usa el flujo de codigo de dispositivo.
+		return "mobile_client" if _client_id == "" or _client_secret == "" else "credentials"
 	if uses_android_auth():
 		return "android_client"
 	if _desktop_id == "" or _desktop_secret == "":
@@ -139,8 +142,10 @@ func unavailable_reason() -> String:
 	return "credentials"
 
 
+## La cuenta nativa de Android solo cuando el plugin de autenticacion esta en el build;
+## sin el, Android usa el mismo flujo de codigo de dispositivo que el resto.
 func uses_android_auth() -> bool:
-	return OS.has_feature("android") or is_instance_valid(_android_auth)
+	return is_instance_valid(_android_auth)
 
 
 ## [id, secreto] del cliente que emitio el token guardado.
