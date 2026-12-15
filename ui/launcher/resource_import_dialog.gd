@@ -190,7 +190,8 @@ func _build() -> void:
 	_close = Button.new()
 	_close.custom_minimum_size.y = 44
 	_close.pressed.connect(func() -> void: review.hide())
-	_box.add_child(_close)
+	# Fuera del scroll: siempre visible, aunque el contenido sea largo.
+	review.add_child(_close)
 	picker.access = FileDialog.ACCESS_FILESYSTEM
 	picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	picker.use_native_dialog = true

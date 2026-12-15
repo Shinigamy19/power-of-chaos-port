@@ -76,7 +76,8 @@ static func _close_from_title(event: InputEvent, dialog: AcceptDialog) -> void:
 	if not pressed:
 		return
 	var title_height := float(dialog.get_theme_constant("title_height")) if dialog.has_theme_constant("title_height") else 36.0
-	var local := Rect2(Vector2(dialog.size.x - 48.0, 0.0), Vector2(48.0, maxf(title_height, 36.0)))
+	# Margen generoso: la densidad cambia el tamano real de la X entre pantallas.
+	var local := Rect2(Vector2(dialog.size.x - 72.0, 0.0), Vector2(72.0, maxf(title_height * 1.5, 48.0)))
 	# La posicion puede venir en coordenadas de la ventana o de quien la embebe.
 	if local.has_point(event.position) or Rect2(Vector2(dialog.position) + local.position, local.size).has_point(event.position):
 		dialog.hide()
