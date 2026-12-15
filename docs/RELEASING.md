@@ -40,12 +40,17 @@ by name.
 Each Android release carries `ANDROID_RELEASE.json` next to the APK:
 
 ```json
-{"version_code": 88, "signing_certificate_sha256": "<cert digest>", "sha256": "<APK SHA-256>"}
+{"package": "com.shinigamy19.poc", "version": "v0.1.0-alpha.89", "version_code": 89,
+ "apk": "PowerOfChaos-Android.apk", "abi": "arm64", "original_game_data_included": false,
+ "signing_certificate_sha256": "<cert digest>", "sha256": "<APK SHA-256>"}
 ```
 
-The app only offers an update when the release has both the APK and this file, the
-metadata's `version_code` is greater than the installed one, the certificate matches
-the installed app and the downloaded APK matches the `sha256`.
+Every field is required by the app's validation (`validate_metadata`): the package,
+the version equal to the release tag, the APK asset name, the ABI, the certificate
+digest of the release key, and `original_game_data_included` false (the release ships
+no game data). The app only offers an update when the release has both the APK and
+this file, the metadata's `version_code` is greater than the installed one, the
+certificate matches the installed app and the downloaded APK matches the `sha256`.
 
 ## 5. Publish
 
