@@ -196,7 +196,7 @@ func _build_corner() -> void:
 
 ## Sincronizar: panel de Android (packs en zip, progreso y Drive) con el idioma del port.
 func _open_sync() -> void:
-	_sync_panel.lang = {"s": "es", "j": "ja"}.get(Assets.lang, "en")
+	_sync_panel.lang = {"s": "es", "j": "ja", "p": "pt"}.get(Assets.lang, "en")
 	_sync_panel._refresh()  # mide con su contenido real antes de abrir
 	_sync_panel.popup_centered()
 
@@ -313,7 +313,7 @@ func _t(es: String, en: String, de := "", fr := "", it := "", ja := "", pt := ""
 
 
 func _folder_label() -> String:
-	return {"s": "Carpeta", "e": "Folder", "g": "Ordner", "f": "Dossier", "i": "Cartella", "j": "フォルダー"}.get(Assets.lang, "Folder")
+	return {"s": "Carpeta", "e": "Folder", "g": "Ordner", "f": "Dossier", "i": "Cartella", "p": "Pasta", "j": "フォルダー"}.get(Assets.lang, "Folder")
 
 
 # --- disposicion ---------------------------------------------------------------------------

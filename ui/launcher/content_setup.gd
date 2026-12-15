@@ -260,8 +260,8 @@ func _language_updated() -> void:
 	_python.tooltip_text = Tips.text("python", Assets.lang)
 	_back.tooltip_text = Tips.text("back", Assets.lang)
 	_refresh_actions()
-	_apk.text = {"s": "Crear .pck", "e": "Create .pck", "g": ".pck erstellen", "f": "Créer le .pck", "i": "Crea .pck", "j": ".pckを作成"}.get(Assets.lang, "Create .pck")
-	_download_apk.text = {"s": "Descargar APK", "e": "Download APK", "g": "APK herunterladen", "f": "Télécharger l'APK", "i": "Scarica APK", "j": "APKをダウンロード"}.get(Assets.lang, "Download APK")
+	_apk.text = {"s": "Crear .pck", "e": "Create .pck", "g": ".pck erstellen", "f": "Créer le .pck", "i": "Crea .pck", "p": "Criar .pck", "j": ".pckを作成"}.get(Assets.lang, "Create .pck")
+	_download_apk.text = {"s": "Descargar APK", "e": "Download APK", "g": "APK herunterladen", "f": "Télécharger l'APK", "i": "Scarica APK", "p": "Baixar APK", "j": "APKをダウンロード"}.get(Assets.lang, "Download APK")
 	_download_apk_armv7.text = _download_apk.text + " · ARMv7 (32-bit)"
 	if _android_armv7_available:
 		_download_apk.text += " · ARM64 (64-bit)"

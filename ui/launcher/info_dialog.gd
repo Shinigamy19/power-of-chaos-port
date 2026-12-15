@@ -28,6 +28,7 @@ const DONATE_CHANNELS := [
 const TABS := {
 	"s": ["Juegos", "Creador"], "e": ["Games", "Creator"], "g": ["Spiele", "Ersteller"],
 	"f": ["Jeux", "Créateur"], "i": ["Giochi", "Autore"], "j": ["ゲーム", "クレジット"],
+	"p": ["Jogos", "Criador"],
 }
 const ABOUT := {
 	"s": "Proyecto no oficial hecho por fans, sin relación con Konami. No incluye archivos del juego y no se vende nada.",
@@ -36,6 +37,7 @@ const ABOUT := {
 	"f": "Projet de fan non officiel, sans lien avec Konami. Aucun fichier du jeu n'est fourni et rien n'est vendu.",
 	"i": "Progetto amatoriale non ufficiale, senza legami con Konami. Non include file di gioco e nulla è in vendita.",
 	"j": "非公式のファンプロジェクトです。コナミとは関係ありません。ゲームファイルは含まれず、販売もされません。",
+	"p": "Projeto de fãs não oficial, sem relação com a Konami. Não inclui arquivos do jogo e nada é vendido.",
 }
 const DONATE_TEXT := {
 	"s": "Si te gusta el port, podés apoyar su desarrollo.",
@@ -44,6 +46,7 @@ const DONATE_TEXT := {
 	"f": "Si le port te plaît, tu peux soutenir son développement.",
 	"i": "Se il port ti piace puoi sostenerne lo sviluppo.",
 	"j": "このポートが気に入ったら、開発を支援できます。",
+	"p": "Se você gosta do port, pode apoiar seu desenvolvimento.",
 }
 const LABELS := {
 	"s": {"collection": "Colección", "cards": "cartas", "no_pack": "sin pack", "files": "Los archivos van en:", "made_by": "Creado por", "github": "Perfil de GitHub", "donate": "Donar", "close": "Cerrar", "version": "Versión", "updates": "Actualizaciones desde GitHub", "licenses": "Licencias"},
@@ -52,6 +55,7 @@ const LABELS := {
 	"f": {"collection": "Collection", "cards": "cartes", "no_pack": "sans pack", "files": "Les fichiers vont dans :", "made_by": "Créé par", "github": "Profil GitHub", "donate": "Faire un don", "close": "Fermer", "version": "Version", "updates": "Mises à jour depuis GitHub", "licenses": "Licences"},
 	"i": {"collection": "Collezione", "cards": "carte", "no_pack": "senza pack", "files": "I file vanno in:", "made_by": "Creato da", "github": "Profilo GitHub", "donate": "Dona", "close": "Chiudi", "version": "Versione", "updates": "Aggiornamenti da GitHub", "licenses": "Licenze"},
 	"j": {"collection": "コレクション", "cards": "枚", "no_pack": "パックなし", "files": "ファイルの場所:", "made_by": "制作:", "github": "GitHub プロフィール", "donate": "支援", "close": "閉じる", "version": "バージョン", "updates": "GitHub からの更新", "licenses": "ライセンス"},
+	"p": {"collection": "Coleção", "cards": "cartas", "no_pack": "sem pacote", "files": "Os arquivos vão em:", "made_by": "Criado por", "github": "Perfil do GitHub", "donate": "Doar", "close": "Fechar", "version": "Versão", "updates": "Atualizações do GitHub", "licenses": "Licenças"},
 }
 
 ## Marco del contenido: dos placas independientes (juegos y creador), cada una con su scroll.
