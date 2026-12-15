@@ -1,10 +1,18 @@
 class_name DuelCmds
 extends DuelPortO
 ## Despachador de comandos (FUN_0053aca0) y manejadores portados fuera de los modulos
-## DuelPort*. Los manejadores que solo hacen presentacion (animaciones, voces, guion de los
-## tutoriales) terminan al momento y dejan un evento para la escena del duelo.
+## DuelPort*. Cada manejador atiende un opcode (el numero que abre su comentario) con una
+## maquina de pasos: step() da el paso actual, next_step() lo avanza y finish() marca el
+## comando como terminado. Los manejadores que solo hacen presentacion (animaciones, voces,
+## guion de los tutoriales) terminan al momento y dejan un evento para la escena del duelo.
+## Al final estan las funciones que leen la entrada de interfaz del original.
 
 ## opcode & 0xfff -> [funcion, argumentos]. Generado a partir del switch de 0x53aca0.
+## La clave quita el bit 15 (jugador) y los bits altos del opcode; el valor es el nombre de
+## la funcion portada que lo atiende y los argumentos extra que dispatch le pasa con callv
+## (las entradas sin argumentos llevan []). Varios opcodes comparten manejador (0x15-0x1b
+## usan f54b950) y las entradas con argumento reutilizan una funcion con otro valor
+## (0x50-0x55 -> f402840). Un opcode ausente de la tabla termina el comando sin hacer nada.
 const DISPATCH := {
 	0x01: ["f54bab0", []],
 	0x02: ["f54bdb0", []],
@@ -212,7 +220,9 @@ const DISPATCH := {
 }
 
 ## Manejadores que solo son presentacion (re/scripts/callgraph.py) y 0x404070 (reaccion: solo
-## lee los LP para elegir la musica).
+## lee los LP para elegir la musica). dispatch no los llama: emite un evento "cmd" con el
+## opcode, el jugador y los tres argumentos, y termina el comando; la escena reproduce la
+## animacion, la voz o el guion.
 const PRESENTATION := [
 	"f4027e0", "f4029d0", "f402ab0", "f402ad0", "f402ba0", "f402cd0", "f402f70",
 	"f4030b0", "f4030f0", "f4032e0", "f4039b0",
@@ -221,7 +231,10 @@ const PRESENTATION := [
 ]
 
 
-## FUN_0053aca0
+## FUN_0053aca0: ejecuta el comando en curso (DuelMem.CMD). Primero limpia el bit 0 de
+## 0xa161a0; el opcode es cmd_op() & 0xfff (sin el bit 15 del jugador). Sin entrada en
+## DISPATCH termina el comando. Si el manejador es de presentacion emite "cmd" y termina; si
+## no, lo llama con sus argumentos extra y deja que el propio manejador llame a finish().
 func dispatch() -> void:
 	m.set_u8(0xa161a0, m.u8(0xa161a0) & 0xfe)
 	var op := cmd_op() & 0xfff
@@ -238,35 +251,44 @@ func dispatch() -> void:
 
 
 # --- Envoltorios de emision ---------------------------------------------------------------
+# Conservan la firma del original, emiten un comando y devuelven 0.
 
-## FUN_0053aa70
+## FUN_0053aa70: emite el comando con issue (lo encola y lo graba en la repeticion) y
+## devuelve 0 como el original.
 func f53aa70(op: int, a: int, b: int, c: int) -> int:
 	issue(op, a, b, c)
 	return 0
 
 
-## FUN_0053ac40
+## FUN_0053ac40: encola el comando sin grabarlo en la repeticion (enqueue) y devuelve 0.
 func f53ac40(op: int, a: int, b: int, c: int) -> int:
 	enqueue(op, a, b, c)
 	return 0
 
 
-## FUN_0054c880: emite 0x87 (el decompilado pierde los argumentos; ver el desensamblado).
+## FUN_0054c880: emite 0x87 con el bit 15 puesto si `p` no es 0 (el decompilado pierde los
+## argumentos; ver el desensamblado).
 func f54c880(p: int, a: int, b: int, c: int) -> int:
 	issue((0x8000 if p != 0 else 0) | 0x87, a, b, c)
 	return 0
 
 
-## FUN_0054eed0: emite 0x72 con el id de la carta.
+## FUN_0054eed0: emite 0x72 con el id de la carta: bit 15 si `p` no es 0, `a` =
+## f401a70(index), `b` como segundo argumento y `c` a 0.
 func f54eed0(p: int, index: int, b: int) -> int:
 	issue((0x8000 if p != 0 else 0) | 0x72, f401a70(index), b, 0)
 	return 0
 
 
 # --- Manejadores --------------------------------------------------------------------------
+# Cada uno atiende el opcode que abre su comentario (0xNN FUN_...). Los que coordinan una
+# animacion consultan anim_busy() antes de avanzar o terminar; en el nucleo esa espera
+# siempre termina al momento y la escena reproduce los eventos a su ritmo.
 
-## 0x07 FUN_00404430: 4026d0 crea la reaccion y vuelve; 403c70 se consulta a partir
-## del siguiente paso. La escena consume el evento y detiene el motor mientras se reproduce.
+## 0x07 FUN_00404430: reaccion. Paso 0: emite "cmd" y avanza. Despues: 4026d0 crea la
+## reaccion y vuelve, por eso 403c70 (la espera) se consulta a partir del siguiente paso y
+## el comando termina cuando no hay animacion. La escena consume el evento y detiene el
+## motor mientras se reproduce.
 func f404430() -> int:
 	if step() == 0:
 		present("cmd", {"op": 0x07, "p": cmd_player(), "args": [cmd_a(), cmd_b(), cmd_c()]})
@@ -277,8 +299,10 @@ func f404430() -> int:
 	return 0
 
 
-## 0xad FUN_00403e00: 402680 crea voz/retrato solo al entrar. El recorrido de objetos
-## 1210..1214 equivale a 403c70; a diferencia de 0x07, consulta la espera en la misma llamada.
+## 0xad FUN_00403e00: voz/retrato. Paso 0: emite "cmd" y avanza. Despues espera a que no
+## haya animacion y termina. 402680 crea la voz/retrato solo al entrar. El recorrido de
+## objetos 1210..1214 equivale a 403c70; a diferencia de 0x07, consulta la espera en la
+## misma llamada (no en el paso siguiente).
 func f403e00() -> int:
 	if step() == 0:
 		present("cmd", {"op": 0xad, "p": cmd_player(), "args": [cmd_a(), cmd_b(), cmd_c()]})
@@ -288,8 +312,10 @@ func f403e00() -> int:
 	return 0
 
 
-## 0xe8 FUN_00402ec0: los tres materiales se guardan como indices para 43eb90.
-## No son estado privado de la presentacion: otros comandos tambien usan estas globales.
+## 0xe8 FUN_00402ec0: guarda en 0x5aed08/0x5aed0c/0x5aed10 los indices (f401ad0, 16 bits
+## bajos) de los materiales `a`, `b` y `c`, que 0xe9 lee para la fusion (43eb90); emite "cmd"
+## y termina. No son estado privado de la presentacion: otros comandos tambien usan estas
+## globales.
 func f402ec0() -> int:
 	m.set_u32(0x5aed08, f401ad0(cmd_a()) & 0xffff)
 	m.set_u32(0x5aed0c, f401ad0(cmd_b()) & 0xffff)
@@ -299,8 +325,11 @@ func f402ec0() -> int:
 	return 0
 
 
-## 0xe9 FUN_00406450: reaccion 4026f0, espera 403c70, objeto 43eb90/405100,
-## segunda espera. Los objetos nativos se representan como eventos para la cola visual.
+## 0xe9 FUN_00406450: fusion de la carta `a` con los materiales de 0xe8. Paso 0: reaccion
+## 4026f0 (emite "cmd" con el indice de la carta y los argumentos b/c) y avanza. Paso 1:
+## espera 403c70 y, al quedar libre, emite "fusion" (jugador, carta y los tres materiales de
+## 0x5aed08/0c/10) y avanza. Despues: objeto 43eb90/405100 y segunda espera (termina cuando
+## no hay animacion). Los objetos nativos se representan como eventos para la cola visual.
 func f406450() -> int:
 	var index := f401ad0(cmd_a())
 	match step():
@@ -318,12 +347,29 @@ func f406450() -> int:
 	return 0
 
 
-## 0x01 FUN_0054bab0: inicio de turno.
+## 0x01 FUN_0054bab0: inicio de turno del jugador `p` (bit 15 del opcode). Ordena el campo
+## antes de que empiece el turno:
+## - limpia el bit 3 (0x08) de 0xa1194c en ambos jugadores (primero el rival);
+## - decrementa el contador de 2 bits de los bits 14-15 de 0xa1194a y 0xa1269e (el u16 +6 de
+##   cada jugador) y, si alguno queda a 0, limpia los bits 14-15 de los dos;
+## - a las cartas boca arriba con id 0x2da, 0xf, 0x1ac, 0x243, 0x2e6, 0x458 o 0x536 les marca
+##   el bit 0x10 de +7 de su zona;
+## - a las magias/trampas boca abajo (zonas 5-10) les marca el bit 2 de +0x8f si son del
+##   jugador en turno o si no hay ninguna 0x49c boca arriba en el campo;
+## - por cada monstruo propio limpia el bit 1 de +7 y, si esta boca arriba, segun su id:
+##   emite 0x8b con la zona (0x267), marca 0x1200 en las banderas si falta el bit 0x1000
+##   (0x540), o marca 0x10 y emite 0x87 (0x5e9);
+## - recorre las entradas u16 de 0xa125f8 + q (tantas como el byte 0xa1194a + q): si el byte
+##   bajo es 2 y el alto < 5, sube el byte alto.
+## Termina el comando.
 func f54bab0() -> int:
 	var p := cmd_player()
+	# `other` es el rival: (-p - 1) & 1 pasa 0 a 1 y 1 a 0.
 	var other := (-p - 1) & 1
+	# Limpia el bit 3 (0x08) de 0xa1194c en los dos jugadores, el rival primero.
 	m.set_u8(0xa1194c + other * PS, m.u8(0xa1194c + other * PS) & 0xf7)
 	m.set_u8(0xa1194c + p * PS, m.u8(0xa1194c + p * PS) & 0xf7)
+	# Bits 14-15 de +6 de cada jugador: contador de 2 bits que baja uno si no es 0.
 	var u4 := m.u16(0xa1194a)
 	if (u4 >> 14) != 0:
 		u4 = (((u4 >> 14) - 1) * 0x4000) | (u4 & 0x3fff)
@@ -332,6 +378,7 @@ func f54bab0() -> int:
 	if (u3 >> 14) != 0:
 		u3 = (((u3 >> 14) - 1) * 0x4000) | (u3 & 0x3fff)
 		m.set_u16(0xa1269e, u3)
+	# Si a alguno le queda el contador a 0 se limpian los bits altos de los dos.
 	if (m.u32(0xa1194a) & 0xc000) == 0 or (m.u32(0xa1269e) & 0xc000) == 0:
 		m.set_u16(0xa1194a, u4 & 0x3fff)
 		m.set_u16(0xa1269e, u3 & 0x3fff)
@@ -342,6 +389,7 @@ func f54bab0() -> int:
 				var cid := f401a70(m.u16(zone) & 0xfff)
 				if cid in [0x2da, 0xf, 0x1ac, 0x243, 0x2e6, 0x458, 0x536]:
 					m.set_u8(zone + 7, m.u8(zone + 7) | 0x10)
+	# c1/c0: cartas 0x49c boca arriba de cada jugador; deciden el bit 2 de +0x8f.
 	for pl in 2:
 		var c1 := f542f30(1, 0x49c)
 		var c0 := f542f30(0, 0x49c)
@@ -351,6 +399,7 @@ func f54bab0() -> int:
 				var t := ctype(m.u16(zone) & 0xfff)
 				if t == 0x15 or (t == 0x16 and (pl == p or c1 + c0 == 0)):
 					m.set_u8(zone + 0x8f, m.u8(zone + 0x8f) | 2)
+	# Monstruos propios: limpia el bit 1 de +7 y trata los ids 0x267, 0x540 y 0x5e9.
 	for z in 5:
 		var zone := DuelMem.zone(p, z)
 		var ix := m.u16(zone) & 0xfff
@@ -368,6 +417,7 @@ func f54bab0() -> int:
 		elif cid == 0x5e9:
 			m.set_u8(zone + 7, m.u8(zone + 7) | 0x10)
 			f54c880(p, ix, (z << 8) | p, 0xb)
+	# Entradas u16 de 0xa125f8 + q: las de byte bajo 2 y contador < 5 suben el contador.
 	var q := p * PS
 	for i in m.u8(0xa1194a + q):
 		var at := 0xa125f8 + q + i * 2
@@ -378,7 +428,21 @@ func f54bab0() -> int:
 	return 0
 
 
-## 0x02 FUN_0054bdb0: fin de turno.
+## 0x02 FUN_0054bdb0: fin de turno del jugador `p`. Antes de cerrarlo:
+## - si termina la CPU suena su voz 0x1000003b (Yugi_30), sin mirar el modo (FUN_00402710);
+## - decrementa el contador de 3 bits (bits 12-14) de 0xa11954 + q;
+## - a cada monstruo propio con contador de turnos (bits 6-8 de las banderas) le emite 0x97
+##   con el contador menos uno y, si era el ultimo y el bit 0 de 0xa16181 o el de 0xa133f2
+##   esta a 0, lo destruye (f54e250);
+## - limpia banderas de fin de turno: bits 11-12 de 0xa1194a, bits 0-2 de +2, el bit 5 de
+##   0xa1194b, los bits 0-5 de 0xa133ed, los bits 21-22 de cada entrada de las cinco listas
+##   (mano, mazo, fusion, cementerio y excluidas) y el bit 4 de +0x8e de cada zona;
+## - si el bit 0 de 0xa16181 o el de 0xa133f2 esta a 0, recorre las zonas y destruye
+##   (f54e250) las que tienen vinculo 0x522 o 0x5e8, o la 0x458 boca arriba sin el bit
+##   0x1000; para el resto emite 0x87 (zona y jugador en (z << 8) | pl) por los vinculos de
+##   tipo 4, por cada id de la tabla 0x5aa874, por 0x403 y, para el jugador del comando, por
+##   0x4e7 (argumento extra 0xb si es el jugador 1); la 0x2f9 con el bit 3 de su 0xa1194c se
+##   retira (0x72) y se emite 0xa5 con la zona de origen y la libre si hay alguna.
 func f54bdb0() -> int:
 	var p := cmd_player()
 	var q := p * PS
@@ -386,9 +450,11 @@ func f54bdb0() -> int:
 	if p != 0:
 		present("sound", {"id": 0x1000003b})
 	var pbit := 0x8000 if p != 0 else 0
+	# Contador de 3 bits (12-14) de +0x10 del jugador: baja uno sin tocar el resto.
 	var v := m.u16(0xa11954 + q)
 	if ((v >> 12) & 7) != 0:
 		m.set_u16(0xa11954 + q, ((((v >> 12) - 1) * 0x1000 ^ v) & 0x7000) ^ v)
+	# Monstruos propios con contador de turnos (bits 6-8): 0x97 con el valor menos uno.
 	for z in 5:
 		var flags := m.u16(DuelMem.zone(p, z) + 6)
 		var turns := (flags & 0x1c0) >> 6
@@ -396,12 +462,14 @@ func f54bdb0() -> int:
 			issue(pbit | 0x97, z, turns - 1, 0)
 			if ((m.u8(0xa16181) & 1) == 0 or (m.u16(0xa133f2) & 1) == 0) and turns - 1 == 0:
 				f54e250(p, z, 1)
+	# Limpia las banderas de fin de turno de ambos jugadores.
 	for pl in 2:
 		var at := 0xa1194a + pl * PS
 		m.set_u16(at, m.u16(at) & 0xe7ff)
 		m.set_u16(at + 2, m.u16(at + 2) & 0xfff8)
 	m.set_u8(0xa1194b + q, m.u8(0xa1194b + q) & 0xdf)
 	m.set_u8(0xa133ed, m.u8(0xa133ed) & 0xc0)
+	# Listas [contador, tabla] de mano, mazo, fusion, cementerio y excluidas: quita 0x600000.
 	for pl in 2:
 		var pq := pl * PS
 		for list in [[0xa11946, 0xa11fb8], [0xa11947, 0xa120f8], [0xa11949, 0xa12378],
@@ -413,6 +481,7 @@ func f54bdb0() -> int:
 		for z in 5:
 			var at := DuelMem.zone(pl, z) + 0x8e
 			m.set_u16(at, m.u16(at) & 0xffef)
+	# Destruccion y vinculos al cerrar el turno.
 	if (m.u8(0xa16181) & 1) == 0 or (m.u16(0xa133f2) & 1) == 0:
 		for pl in 2:
 			var pq := pl * PS
@@ -421,6 +490,7 @@ func f54bdb0() -> int:
 				var ix := m.u16(zone) & 0xfff
 				if ix == 0:
 					continue
+				# 0x458 boca arriba sin el bit 0x1000, o vinculo 0x522/0x5e8: se destruye.
 				var destroy := s16(f401a70(ix)) == 0x458 and (m.u16(zone + 6) & 2) != 0 \
 						and (m.u16(zone + 6) & 0x1000) == 0
 				if f545620(pl, z, 0x522) != 0:
@@ -435,6 +505,7 @@ func f54bdb0() -> int:
 						any4 = true
 				if any4:
 					f54c880(pl, 0, where, 4)
+				# Un 0x87 por cada id de la tabla que tenga vinculo con la zona.
 				for i in 12:
 					var cid := m.u16(0x5aa874 + i * 2)
 					if f545620(pl, z, cid) != 0:
@@ -452,7 +523,10 @@ func f54bdb0() -> int:
 	return 0
 
 
-## 0x10 FUN_0054c570: reinicia el duelo conservando mazo y mazo de fusion; LP 8000.
+## 0x10 FUN_0054c570: reinicia el duelo conservando el mazo principal (0xa120f8, contador
+## 0xa11947) y el de fusion (0xa12378, contador 0xa11949) de cada jugador. Los guarda en
+## locales, limpia 0x574 bytes de 0xa15c00 y el campo (0x1aac bytes desde 0xa11944, ambos
+## jugadores), restaura los mazos, marca los bits 1-3 de 0xa133f2 y pone 8000 LP a los dos.
 func f54c570() -> int:
 	var save := m.local(0x500)
 	var counts: Array[int] = [0, 0, 0, 0]
@@ -475,7 +549,9 @@ func f54c570() -> int:
 	return 0
 
 
-## 0x50-0x55 FUN_00402840: cambio de fase (bits 1-3 de 0xa133f2).
+## 0x50-0x55 FUN_00402840: cambio de fase: escribe `phase` en los bits 1-3 de 0xa133f2
+## (se guarda phase << 1 y quien lee desplaza a la derecha) y emite "phase". El paso 0
+## avanza; despues espera a que no haya animacion y termina.
 func f402840(phase: int) -> int:
 	if step() == 0:
 		next_step()
@@ -487,9 +563,13 @@ func f402840(phase: int) -> int:
 	return 0
 
 
-## 0x60 FUN_00406710: barajar con la semilla del comando.
+## 0x60 FUN_00406710: barajar el mazo del jugador `p` con la semilla del comando (el u32 de
+## 0xa14f22, o sea los argumentos a y b). Paso 0: si el mazo esta vacio termina; si no, emite
+## "shuffle" y avanza. Paso 1: al quedar libre la animacion siembra el generador
+## (rng.srand), baraja (f5426d0(p, 3)) y actualiza la presentacion (f403150); termina.
 func f406710() -> int:
 	var p := cmd_player()
+	# Semilla: los argumentos a y b del comando (u32 en 0xa14f22).
 	var seed := m.u32(0xa14f22)
 	if step() == 0:
 		if m.u8(0xa11947 + p * PS) == 0:
@@ -506,7 +586,11 @@ func f406710() -> int:
 	return 0
 
 
-## 0x61 FUN_00548e80: robar b cartas (si el mazo esta vacio marca la derrota).
+## 0x61 FUN_00548e80: robar cartas para el jugador `p`; el contador es el argumento b
+## (0xa14f24). Paso 0: avanza y, si el mazo esta vacio, marca la derrota (bit 0 de
+## 0xa1194b) y termina. Paso 1: mueve la carta de arriba del mazo a MOVING_CARD, roba
+## (f542960) y emite el movimiento del mazo a la ultima posicion de la mano. Paso 2:
+## descuenta el contador y, si quedan cartas, retrocede al paso 1; si no, termina.
 func f548e80() -> int:
 	var p := cmd_player()
 	var q := p * PS
@@ -526,6 +610,7 @@ func f548e80() -> int:
 		next_step()
 		return 0
 	elif s == 2:
+		# Descuenta el contador; si no queda a 0, vuelve al paso 1 (resta uno al paso).
 		m.set_u16(0xa14f24, m.u16(0xa14f24) - 1)
 		if m.u16(0xa14f24) != 0:
 			var st := m.u32(DuelMem.CMD_STATE) & 0xf01fffff
@@ -535,7 +620,11 @@ func f548e80() -> int:
 	return 0
 
 
-## 0xc4 FUN_00405750: colocar o invocar un monstruo desde la mano.
+## 0xc4 FUN_00405750: colocar o invocar un monstruo desde la mano. `a` es el indice de la
+## carta y `b` codifica: bits 0-3 zona de monstruo, bits 4-7 posicion en la mano, bit 8
+## colocar boca abajo (si no, invocar boca arriba) y bit 9 posicion de batalla (1 = defensa).
+## Pasos: 1 mueve la carta de la mano a la zona; 2 avisa "hand_set" si se coloca; 3 espera la
+## animacion; 4 asienta el estado (f544e00, f5422b0) y termina.
 func f405750() -> int:
 	var p := cmd_player()
 	var b := cmd_b()
@@ -563,6 +652,7 @@ func f405750() -> int:
 			if not anim_busy():
 				next_step()
 		4:
+			# f5422b0: bit 9 a la posicion (bit 0) y bit 8 a boca arriba (bit 1).
 			f544e00(p)
 			f5422b0(p, z, DuelMem.MOVING_CARD, bit9, bit8)
 			finish()
@@ -571,7 +661,12 @@ func f405750() -> int:
 	return 0
 
 
-## 0xc5 FUN_00405950: activar o colocar una magia/trampa desde la mano.
+## 0xc5 FUN_00405950: activar o colocar una magia/trampa desde la mano. `a` es el id de la
+## carta y `b` codifica: bits 0-3 zona (si es > 4 se le resta 5), bits 4-7 posicion en la
+## mano y bit 8: 1 activar, 0 colocar boca abajo. Las magias de campo (tipo 0x16, subtipo 2)
+## van a la zona 10 y el resto a 5 + z. Pasos: 0 reaccion/voz segun c y bit 8; 1 mueve la
+## carta de la mano a la zona; 2 avisa "hand_set"/"reaction_flip"; 3 espera; 4 asienta
+## (f544e00, f5423a0) y termina.
 func f405950() -> int:
 	var p := cmd_player()
 	var b := cmd_b()
@@ -628,9 +723,11 @@ func f405950() -> int:
 	return 0
 
 
-## 0xf9 FUN_00403960: salto del guion de los tutoriales. Rebobina la repeticion y avanza
-## hasta el comando 0xfa con el mismo argumento (FUN_004360e0/f0/d0, FUN_00435ff0 son el
-## iterador de la repeticion).
+## 0xf9 FUN_00403960: salto del guion de los tutoriales: 0xfa hace de etiqueta y `a` es su
+## identificador. Rebobina la repeticion (_incoming_pos = 0) y avanza la lectura hasta el
+## comando 0xfa con el mismo argumento; si no lo encuentra deja la posicion en 0. No mueve el
+## comando en curso: solo cambia por donde sigue leyendo la repeticion. (FUN_004360e0/f0/d0,
+## FUN_00435ff0 son el iterador de la repeticion).
 func f403960() -> int:
 	var target := cmd_a()
 	_incoming_pos = 0
@@ -649,7 +746,10 @@ func f403960() -> int:
 
 ## 0xf7 FUN_004049b0: guion de tutorial; pide elegir con el cursor (mascara b << 16 | a en el
 ## objeto de seleccion de la interfaz) y espera a que la interfaz responda, que deja la
-## eleccion en 0xa16178 (FUN_00540d80). Sin interfaz se responde con auto_answer.
+## eleccion en 0xa16178 (FUN_00540d80). Sin interfaz se responde con auto_answer. El paso 0
+## guarda la mascara y emite "pick_zone"; despues, con auto_answer != -1 contesta
+## scripted_answer() y limpia la mascara, y si no, termina cuando la mascara vuelve a 0 (la
+## escena la limpia al elegir).
 func f4049b0() -> int:
 	if step() == 0:
 		next_step()
@@ -667,35 +767,39 @@ func f4049b0() -> int:
 
 # --- Entrada de interfaz del original ---------------------------------------------------------
 # Estas funciones leen objetos de la interfaz (carta visual bajo el cursor, raton, panel de
-# fases). La escena los describe con set_frame_input() antes de cada fotograma.
+# fases) y escriben la accion del cursor. La escena los describe con set_frame_input() antes
+# de cada fotograma.
 
-## FUN_005407b0: campo +0x10 de la carta visual bajo el cursor (0 si no hay).
+## FUN_005407b0: campo +0x10 de la carta visual bajo el cursor (0 si no hay): devuelve
+## ui_hover_card.
 func f5407b0() -> int:
 	return ui_hover_card
 
 
-## FUN_005407e0: byte +5 del estado de entrada: hay un objeto bajo el cursor.
+## FUN_005407e0: byte +5 del estado de entrada: hay un objeto bajo el cursor (1 o 0 desde
+## ui_hover_object).
 func f5407e0() -> int:
 	return 1 if ui_hover_object else 0
 
 
-## FUN_00540b90: el cursor muestra la accion `action` (guarda accion + 1).
+## FUN_00540b90: el cursor muestra la accion `action` (guarda accion + 1 en cursor_action;
+## 0 = ninguna).
 func f540b90(action: int) -> int:
 	cursor_action = action + 1
 	return 0
 
 
-## FUN_00540bb0: cursor normal, sin accion.
+## FUN_00540bb0: cursor normal, sin accion (cursor_action = 0).
 func f540bb0() -> int:
 	cursor_action = 0
 	return 0
 
 
-## FUN_0040fe20: marca DAT_005af70c (onda de clic del cursor); solo presentacion.
+## FUN_0040fe20: marca DAT_005af70c (onda de clic del cursor); solo presentacion, devuelve 0.
 func f40fe20() -> int:
 	return 0
 
 
-## FUN_00460f80: ficha del panel de fases bajo el cursor (0-5) o -1.
+## FUN_00460f80: ficha del panel de fases bajo el cursor (0-5) o -1: devuelve ui_phase_hover.
 func f460f80() -> int:
 	return ui_phase_hover
