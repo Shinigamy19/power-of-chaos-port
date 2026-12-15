@@ -73,6 +73,7 @@ The Android bundle tests (`android_bundle_test.gd`, `android_engine_bundle_test.
 
 - Bring the Joey mods (Marik and other characters).
 - Open rooms for online play at a distance.
+- Give the LAN mode its own visual style.
 
 ## License
 

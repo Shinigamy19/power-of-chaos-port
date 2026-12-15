@@ -73,6 +73,7 @@ Android パッケージのテスト(`android_bundle_test.gd`、`android_engine_b
 
 - Joey の MOD(マリクなど)を導入する。
 - 遠距離オンライン対戦用のルームを開設する。
+- LAN モードに独自のビジュアルスタイルを用意する。
 
 ## ライセンス
 

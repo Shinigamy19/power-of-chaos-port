@@ -73,6 +73,7 @@ I test del pacchetto Android (`android_bundle_test.gd`, `android_engine_bundle_t
 
 - Portare i mod di Joey (Marik e altri personaggi).
 - Aprire stanze per giocare online a distanza.
+- Dare al modo LAN uno stile visivo proprio.
 
 ## Licenza
 
