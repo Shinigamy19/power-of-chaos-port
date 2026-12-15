@@ -1289,7 +1289,7 @@ func _window_word(address: int) -> int:
 ## Diagnostico de duelo LAN: registra cada ataque con lo que lee la vista y el descriptor
 ## de la ventana de objetos, para compartirlo desde la ventana de Info.
 func _lan_note(parts: Array) -> void:
-	if Game.duel_mode != 3:
+	if not Lan.active():
 		return
 	var path := Paths.storage_dir.path_join("lan-battle.log")
 	var text := ""
