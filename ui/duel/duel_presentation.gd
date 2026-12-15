@@ -137,7 +137,11 @@ func joey_objects_busy() -> bool:
 	# ocupa los efectos. Contarlo retrasaba ~5 ticks el comando siguiente (0xe6 -> 0xce al
 	# invocar tras la fase principal; cotejo del duelo completo, 25-10-2026).
 	for overlay in overlays:
-		if overlay["event"].get("mode", "") != "phase_native": return true
+		var mode: String = overlay["event"].get("mode", "")
+		# Jo404b40: la explosion del comando 79 se dibuja como capa despues de liberarse
+		# (43eb60 al contador 64); contarla retenia el motor hasta el fin del dibujo.
+		if mode == "destroy_effect": continue
+		if mode != "phase_native": return true
 	return false
 
 ## 41cee0: indices de mano; campo suma indice, salvo fallback o copia separada.
@@ -158,7 +162,9 @@ func joey_card_object_exists(p: int, loc: int, i: int) -> bool:
 func _joey_counted(effect: Dictionary) -> bool:
 	if effect.is_empty() or effect.get("wait_voice", false) or effect.has("native_turn"):
 		return false
-	return String(effect.get("mode", "")) == "summon"
+	# Ademas de invocar (44f630), invocar especial (44fcc0) y desactivar cadena (43d9b0)
+	# actualizan su objeto antes que el motor.
+	return String(effect.get("mode", "")) in ["summon", "special", "chain_disable"]
 
 
 func busy() -> bool:
@@ -167,6 +173,9 @@ func busy() -> bool:
 	if game in ["yugi", "kaiba"] and _duel_ref != null and (_duel_ref.cmd_op() & 0xfff) == 0x7a and _duel_ref.step() == 5:
 		for overlay in overlays:
 			if overlay["event"].get("kind", "") == "cmd7a" and int(overlay["frame"]) < int(overlay["event"]["native_lifetime"]) - 1: return true
+	# Jo4048c0 (comando 03) avisa del cambio de turno: el rotulo no retiene al motor.
+	if game == "joey" and active.get("mode", "") == "next_turn" and _duel_ref != null and (_duel_ref.cmd_op() & 0xfff) == 3:
+		return false
 	# Y405d10/Ka405fd0 cuentan ocho ticks y mueven el objeto mientras sigue vivo el efecto.
 	# Solo el paso 4 consulta Y403c70/Ka403fa0 para esperar su final.
 	if game in ["yugi", "kaiba"] and active.get("kind", "") == "special_summon" and _duel_ref != null and _duel_ref.step() in [2, 3]:
@@ -178,8 +187,10 @@ func busy() -> bool:
 		var native_m = _duel_ref.engine.m
 		var native_op: int = native_m.u16(JoeyMem.CMD) & 0x7fff
 		var native_step: int = native_m.u32(JoeyMem.CMD_STATE) & 0x7f
+		# 40a3c0 (a5) hace la misma pausa de 8 ticks y el mismo buzon tipo 4 que 4063e0/4067d0.
 		if (native_op == 0x70 and native_step in [1, 2]) or (native_op == 0x71 and native_step in [2, 3]) \
-				or (native_op in [0x70, 0x71] and (native_m.u8(0xa5506a) & 1) != 0):
+				or (native_op == 0xa5 and native_step in [1, 2]) \
+				or (native_op in [0x70, 0x71, 0xa5] and (native_m.u8(0xa5506a) & 1) != 0):
 			return false
 	if active.get("kind", "") == "token" and active.get("defer_object", false) and _duel_ref.step() in [1, 2]:
 		return false
