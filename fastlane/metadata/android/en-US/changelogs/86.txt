@@ -1,0 +1,7 @@
+0.1.0-alpha.86
+- Overlay art now frames every screen (titles, deck editor, card list) and fits the window instead of cropping.
+- Card text catalogs per locale, Portuguese included, with a fallback to Spanish artwork.
+- Fixed Joey's busy timing.
+- Web port builds from a clean checkout.
+- Added the MIT license and translated READMEs.
+- Internal cleanups in engine accessors and autoloads.

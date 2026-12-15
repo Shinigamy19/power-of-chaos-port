@@ -1,0 +1,31 @@
+Power of Chaos is an unofficial fan port of the Yu-Gi-Oh! Power of Chaos trilogy (Yugi the Destiny, Kaiba the Revenge and Joey the Passion) to Godot, for desktop and Android.
+
+It brings the original duel engine and presentation to Godot and reads the resources of your own copies of the games at runtime. This repository and its builds distribute no data from the original games: no card artwork, voices, music, text or executables. You need your own copies of the games to play.
+
+WHAT YOU NEED
+
+- Your own copies of the Power of Chaos games, converted to a local resource folder (PoC Data).
+- On Android, the launcher imports a content pack (.pck) built from those resources once; settings and saves stay in the app storage.
+
+FEATURES
+
+- One launcher for the three games, each with its own theme.
+- Duels with the original rules and presentation, plus the deck editor, card list, replays and options.
+- LAN duels between two instances over ENet, with UDP session discovery, available from any of the three games.
+- Display settings: aspect, FPS cap, simulation speed and fast play.
+- Localized interface in seven languages; some translations are still in progress.
+- Optional overlays: every screen can use your own art placed in the local data folder.
+- Optional Google Drive sync for saves and replays.
+- Mouse on desktop and touch controls on Android.
+
+ANDROID
+
+The Android build is arm64 only and ships the app, not the game data.
+
+LICENSE AND SOURCE
+
+MIT licensed. Copyright (c) 2026 Shinigamy19. Source code and releases: https://github.com/Shinigamy19/power-of-chaos-port
+
+LEGAL
+
+Unofficial fan project, not affiliated with or endorsed by Konami. Yu-Gi-Oh! and Power of Chaos are trademarks of their respective owners. You must own the games to use this port.
