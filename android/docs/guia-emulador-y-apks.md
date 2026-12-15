@@ -273,7 +273,7 @@ Salida: `app\build\outputs\apk\release\app-release-unsigned.apk`. Firmar:
 $as = "C:\Users\erosd\AppData\Local\Android\Sdk\build-tools\36.1.0\apksigner.bat"
 cd app\build\outputs\apk\release
 & $as sign --ks "C:\Users\erosd\keystores\poc-release.jks" `
-           --ks-pass pass:pocrelease --key-pass pass:pocrelease `
+           --ks-pass pass:$KEYSTORE_PASS --key-pass pass:$KEYSTORE_PASS `
            --out app-release-signed.apk app-release-unsigned.apk
 & $as verify --print-certs app-release-signed.apk
 ```
