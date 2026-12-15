@@ -92,10 +92,13 @@ func _run() -> void:
 	# --- sonido: la placa de sonido conmuta el silencio del launcher ---
 	if _check_prop("launcher expone _tool_sound", launcher, "_tool_sound"):
 		var was_muted: bool = launcher._controls.muted
+		var label_rest: String = launcher._tool_sound.text
 		_press(launcher._tool_sound)
 		_check("la placa de sonido conmuta el silencio", launcher._controls.muted != was_muted)
+		_check("la etiqueta de sonido cambia al conmutar", launcher._tool_sound.text != label_rest)
 		_press(launcher._tool_sound)
 		_check("el silencio vuelve a su valor", launcher._controls.muted == was_muted)
+		_check("la etiqueta de sonido vuelve", launcher._tool_sound.text == label_rest)
 
 	# --- idioma: la placa de idioma cicla el idioma del port ---
 	var assets := root.get_node("Assets")

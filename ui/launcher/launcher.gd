@@ -448,10 +448,13 @@ func _refresh_tooltips() -> void:
 
 func _toggle_sound() -> void:
 	_controls._toggle_mute()
+	# El estado mostrado es el del control, no el bus: el mute va al bus de la musica.
+	_update_sound()
+	_tool_sound.tooltip_text = Tips.text("mute" if not _controls.muted else "unmute", Assets.lang)
 
 
 func _update_sound() -> void:
-	var muted := AudioServer.is_bus_mute(AudioServer.get_bus_index("Master"))
+	var muted: bool = _controls.muted
 	_tool_sound.text = _t("Sonido", "Sound", "Ton", "Son", "Audio", "サウンド", "Som") + " " \
 			+ Assets.pick("ON" if not muted else "OFF", "ON" if not muted else "OFF", "オン" if not muted else "オフ")
 
