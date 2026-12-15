@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DUEL_FX_ASSETS } from '../src/fx';
+import { hasRealContent } from './fixtures/real-content';
 
 // Los sprites de efecto se cargaban lazy en el primer FX, así que el primer
 // summon/ataque mostraba el rectángulo de fallback mientras se descargaban.
@@ -39,7 +40,8 @@ describe('DUEL_FX_ASSETS', () => {
     }
   });
 
-  it('every listed sprite exists in all three game bundles', () => {
+  // The sprites live in the extracted asset bundles: needs npm run extract.
+  it.skipIf(!hasRealContent)('every listed sprite exists in all three game bundles [needs extracted assets]', () => {
     for (const game of ['yugi', 'kaiba', 'joey']) {
       for (const rel of DUEL_FX_ASSETS) {
         const path = resolve(process.cwd(), 'assets', game, 'fx', rel);

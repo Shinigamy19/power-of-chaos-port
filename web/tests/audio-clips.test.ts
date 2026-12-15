@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { selectClip, clipDurationMs, AUDIO_CLIPS, windowOpened, rewardClip, shuffleCueOffsets} from '../src/audio-clips';
 import type { FxKind } from '../src/fx';
 import { FX_KINDS } from '../src/fx';
+import { hasRealContent } from './fixtures/real-content';
 
 describe('audio clip selection (pure, no playback)', () => {
   it('every FxKind has a defined clip mapping (clip or intentional null)', () => {
@@ -73,7 +74,8 @@ describe('audio clip selection (pure, no playback)', () => {
     return out;
   }
 
-  it('every mapped cue exists in all three game bundles', () => {
+  // The three below walk the extracted WAV bundles: they need npm run extract.
+  it.skipIf(!hasRealContent)('every mapped cue exists in all three game bundles [needs extracted assets]', () => {
     for (const game of GAMES) {
       const names = wavNames(game);
       for (const [kind, name] of Object.entries(AUDIO_CLIPS)) {
@@ -83,7 +85,7 @@ describe('audio clip selection (pure, no playback)', () => {
     }
   });
 
-  it('the reward jingle uses the per-game clip and exists in every bundle', () => {
+  it.skipIf(!hasRealContent)('the reward jingle uses the per-game clip and exists in every bundle [needs extracted assets]', () => {
     expect(rewardClip('yugi')).toBe('j_get');
     expect(rewardClip('kaiba')).toBe('m_get');
     expect(rewardClip('joey')).toBe('m_get');
@@ -92,7 +94,7 @@ describe('audio clip selection (pure, no playback)', () => {
     }
   });
 
-  it('the cues played directly by name exist in all three bundles', () => {
+  it.skipIf(!hasRealContent)('the cues played directly by name exist in all three bundles [needs extracted assets]', () => {
     for (const game of GAMES) {
       const names = wavNames(game);
       for (const cue of ['chain', 'attack', 'life_up', 'coin', 'unable']) {

@@ -6,6 +6,8 @@
   "scripts": {
     "test": "vitest run",
     "build": "tsc --noEmit",
+    "serve": "node tools/serve.mjs",
+    "extract": "node --experimental-strip-types tools/extract/extract.ts",
     "observe:frames": "node tools/observe/extract-original.mjs",
     "observe:build": "tsc -p tsconfig.harness.json"
   },

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { VictoryFxTimeline as T, victoryFrame, victoryBubble, VictoryPhase } from '../src/victory-fx';
+import { hasRealContent } from './fixtures/real-content';
 
 // Android VictoryFxPresenter / footage 04-22-09.
 describe('victory sequence timeline', () => {
@@ -80,7 +81,8 @@ describe('victory sequence timeline', () => {
     expect(block).toMatch(/draw_f02_s\.png/);
   });
 
-  it('resolves the CPU bubble to a real asset through the fx/ bundle prefix', () => {
+  // The bubble art lives in the extracted asset bundles: needs npm run extract.
+  it.skipIf(!hasRealContent)('resolves the CPU bubble to a real asset through the fx/ bundle prefix [needs extracted assets]', () => {
     const assets = join(process.cwd(), 'assets');
     for (const [winner, file] of [[0, 'lose_f00_s.png'], [1, 'win_f00_s.png'], [-1, 'draw_f00_s.png']] as const) {
       expect(existsSync(join(assets, 'yugi', 'fx', victoryBubble(winner, 0)))).toBe(true);

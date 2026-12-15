@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { hasRealContent } from './fixtures/real-content';
 import {
   ExodiaTimeline as T, cuesBetween, dim, popped, reveal, cardsAlpha,
   artAlpha, armsOpen, ballScale, whiteAlpha, whiteBand,
@@ -36,7 +37,8 @@ describe('Exodia timeline (original REA thresholds)', () => {
     expect(whiteBand(10280)).toBe(0);
   });
 
-  it('is emitted on an Exodia win and the five cues exist in every bundle', () => {
+  // The exodia WAVs live in the extracted asset bundles: needs npm run extract.
+  it.skipIf(!hasRealContent)('is emitted on an Exodia win and the five cues exist in every bundle [needs extracted assets]', () => {
     const duel = readFileSync(join(process.cwd(), 'src', 'duel.ts'), 'utf8');
     expect(duel).toMatch(/kind: 'Exodia'/);
     for (const game of ['yugi', 'kaiba', 'joey']) {
