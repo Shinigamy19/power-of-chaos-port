@@ -1,17 +1,22 @@
 class_name DuelPortA
 extends DuelPrims
-## Modulo del porte del motor de duelo (ver docs/duel/PORTING.md).
+## Módulo del porte del motor de duelo (ver docs/duel/PORTING.md). Reúne las ayudas del
+## contador de paso, las reacciones (bust-ups), los manejadores de comando (0x4028d0-0x407580),
+## la lista de selección (0xa11620) y el creador de objetos de carta de la interfaz (0x413f50).
 
 
-# --- Ayudas del modulo ----------------------------------------------------------------------
+# --- Ayudas del módulo ----------------------------------------------------------------------
 
-## Avanza el paso borrando el contador de los bits 7-13: (s + 1) & 0x7f | s & 0xffffc000.
+## Avanza el paso y borra el contador de espera de los bits 7-13:
+## (s + 1) & 0x7f | s & 0xffffc000. Es next_step() sobre los bits 0-6 con los bits 7-13 a cero;
+## los bits 14-31 no cambian.
 func _a_step_clear() -> void:
 	var s := m.u32(DuelMem.CMD_STATE)
 	m.set_u32(DuelMem.CMD_STATE, ((s + 1) & 0x7f) | (s & 0xffffc000))
 
 
-## Avanza el paso borrando el contador de los bits 21-27: s &= 0xf01fffff; s ^ ((s+1) ^ s) & 0x7f.
+## Avanza el paso borrando el contador de los bits 21-27: s &= 0xf01fffff y después
+## s ^ ((s+1) ^ s) & 0x7f, que suma uno a los bits 0-6 sin tocar el resto.
 func _a_step_clear_hi() -> void:
 	var s := m.u32(DuelMem.CMD_STATE) & 0xf01fffff
 	m.set_u32(DuelMem.CMD_STATE, s ^ (((s + 1) ^ s) & 0x7f))
@@ -19,6 +24,8 @@ func _a_step_clear_hi() -> void:
 
 ## Espera por fotogramas con el contador de los bits 7-13: un incremento por fotograma, como el
 ## original (0x43 espera 11 y 0x7a 15 antes de seguir; el ritmo del duelo depende de ello).
+## El contador es de 7 bits (0x3f80) y da la vuelta dentro de ese campo; al pasar de `limit`
+## avanza el paso.
 func _a_wait_lo(limit: int) -> void:
 	var s := m.u32(DuelMem.CMD_STATE)
 	s = s ^ ((((s & 0xffffff80) + 0x80) ^ s) & 0x3f80)
@@ -27,7 +34,8 @@ func _a_wait_lo(limit: int) -> void:
 		next_step()
 
 
-## Igual con el contador de los bits 21-27 (hasta pasar de 0xffffff).
+## Igual que _a_wait_lo con el contador de los bits 21-27 (0xfe00000): suma 0x200000 por
+## fotograma y, al pasar de 0xffffff, borra el contador y avanza el paso (_a_step_clear_hi).
 func _a_wait_hi() -> void:
 	var s := m.u32(DuelMem.CMD_STATE)
 	s = s ^ ((((s & 0xffe00000) + 0x200000) ^ s) & 0xfe00000)
@@ -36,37 +44,39 @@ func _a_wait_hi() -> void:
 		_a_step_clear_hi()
 
 
-## 412f20(p,14)+0x10: carta que muestra el objeto del cementerio.
-## La cima visual puede preceder a la escritura logica de una llegada.
+## 412f20(p, 14) + 0x10: índice de la carta que muestra el objeto visual del cementerio
+## (nunca negativo). La cima visual puede preceder a la escritura lógica de una llegada.
 func _a_grave_top(p: int) -> int:
 	return maxi(visual_card_index(p, 14), 0)
 
 
 # --- Reacciones (bust-ups) ------------------------------------------------------------------
 
-## FUN_00401ca0: crea el bust-up de reaccion a una carta jugada. Solo presentacion (usa su
-## propio generador Mersenne Twister, FUN_00531140, que no es el rand() del duelo).
+## FUN_00401ca0: crea el bust-up de reacción a una carta jugada (`p` jugador, `card_id` id de
+## carta; `extra` aporta campos al evento `reaction_card`). Solo presentación: usa su propio
+## generador Mersenne Twister, FUN_00531140, que no es el rand() del duelo.
 func f401ca0(p: int, card_id: int, extra: Dictionary = {}) -> int:
 	present("reaction_card", {"p": p, "card": card_id}.merged(extra))
 	return 0
 
 
-## FUN_004024c0: bust-up de reaccion a un cambio de LP. Solo presentacion.
+## FUN_004024c0: bust-up de reacción a un cambio de LP (`delta`, con signo) del jugador `p`.
+## `_a2` no se usa. Solo presentación (evento `reaction_lp`).
 func f4024c0(p: int, _a2: int, delta: int) -> int:
 	present("reaction_lp", {"p": p, "delta": delta})
 	return 0
 
 
-## FUN_00402610: reaccion a una carta si la partida no es de tipo 6 (llama por la tabla de
-## 0x59a4ac, que apunta a FUN_00401ca0).
+## FUN_00402610: reacción a una carta si la partida no es de tipo 6 (`game_mode`, DAT_005af778).
+## Llama por la tabla de 0x59a4ac, que apunta a FUN_00401ca0.
 func f402610(p: int, card_id: int, extra: Dictionary = {}) -> int:
 	if game_mode != 6:
 		f401ca0(p, card_id, extra)
 	return 0
 
 
-## FUN_004026b0: reaccion a un cambio de LP si la partida no es de tipo 6 (tabla de 0x59a4c4,
-## que apunta a FUN_004024c0).
+## FUN_004026b0: reacción a un cambio de LP si la partida no es de tipo 6 (tabla de 0x59a4c4,
+## que apunta a FUN_004024c0; se le pasa 0 como `_a2`).
 func f4026b0(p: int, delta: int) -> int:
 	if game_mode != 6:
 		f4024c0(p, 0, delta)
@@ -74,8 +84,13 @@ func f4026b0(p: int, delta: int) -> int:
 
 
 # --- Manejadores de comando -----------------------------------------------------------------
+# Cada `fXXXXXX` atiende el número de comando que abre su comentario (p. ej. 0x7e) y suele
+# avanzar por pasos (`step()`), terminando con `finish()`.
 
-## 0x7e FUN_004028d0: excluye la carta del comando (a = carta en bits 0-11, resto banderas).
+## 0x7e FUN_004028d0: excluye la carta del comando (`a` = carta en los bits 0-11, resto
+## banderas; `b` completa la entrada por arriba; `c` es el índice de la animación de origen).
+## La entrada es (b << 16) | a con los 12 bits bajos cambiados por el índice lógico de la carta;
+## el propietario sale de su bit 12. El paso 1 espera a los objetos visuales (FUN_00437860).
 func f4028d0() -> int:
 	var p := cmd_player()
 	var entry := (cmd_b() << 16) | cmd_a()
@@ -97,7 +112,9 @@ func f4028d0() -> int:
 	return 0
 
 
-## 0xdf FUN_00402a00: sube al tope del cementerio la carta a (si no es ya la de arriba).
+## 0xdf FUN_00402a00: sube al tope del cementerio la carta `a` (id de carta; se pasa a índice)
+## si no es ya la de arriba (FUN_00544890) y la deja en el panel de detalle. El paso 1 espera
+## la animación (FUN_004138b0) y termina.
 func f402a00() -> int:
 	var p := cmd_player()
 	var index := f401ad0(cmd_a()) & 0xffff
@@ -116,7 +133,8 @@ func f402a00() -> int:
 	return 0
 
 
-## 0x34 FUN_00402b30: presentacion (FUN_0040cc00/0040cc40); limpia el bit 0 de 0xa161a0.
+## 0x34 FUN_00402b30: presentación (FUN_0040cc00/0040cc40). En el paso 0 limpia el bit 0 de
+## 0xa161a0 y emite `cmd34`; después espera la animación (FUN_0040cc90) y termina.
 func f402b30() -> int:
 	if step() == 0:
 		m.set_u8(0xa161a0, m.u8(0xa161a0) & 0xfe)
@@ -127,14 +145,15 @@ func f402b30() -> int:
 	return 0
 
 
-## 0x57 FUN_00402c00: solo presentacion (FUN_00465720).
+## 0x57 FUN_00402c00: solo presentación (FUN_00465720: marcador de zona). Termina al momento.
 func f402c00() -> int:
 	f465720(cmd_player(), cmd_a())
 	finish()
 	return 0
 
 
-## 0x58 FUN_00402c30: solo presentacion (FUN_00465740 con zona a + b).
+## 0x58 FUN_00402c30: solo presentación (FUN_00465740 con la zona `a + b`). El paso 0 pide el
+## marcador y el resto espera la animación (FUN_00464bf0).
 func f402c30() -> int:
 	if step() == 0:
 		f465740(cmd_player(), cmd_b() + cmd_a())
@@ -144,16 +163,18 @@ func f402c30() -> int:
 	return 0
 
 
-## 0x59 FUN_00402c90: solo presentacion (FUN_00465760).
+## 0x59 FUN_00402c90: solo presentación (FUN_00465760 con `a` y `b`). Termina al momento.
 func f402c90() -> int:
 	f465760(cmd_player(), cmd_a(), cmd_b())
 	finish()
 	return 0
 
 
-## 0x80 FUN_00402d30: voltea la carta de la zona a (bit 1 de las banderas). Si queda boca
-## arriba recibe numero de colocacion; si queda boca abajo se limpian banderas y algunas
-## cartas (0x62, 0x1cd, 0x458, 0x45c) marcan el bit 4 del byte +7.
+## 0x80 FUN_00402d30: voltea la carta de la zona `a` (bit 1 de las banderas de la zona). Si
+## queda boca arriba recibe número de colocación (0xa11940, que se incrementa); si queda boca
+## abajo se limpian los contadores de las banderas (f & 0xfe03) y algunas cartas (0x62, 0x1cd,
+## 0x458, 0x45c) marcan el bit 4 del byte +7. El sonido 0x10000047 solo suena para el jugador 1
+## cuando `c` != 0.
 func f402d30() -> int:
 	var p := cmd_player()
 	var zone := DuelMem.zone(p, cmd_a())
@@ -185,7 +206,8 @@ func f402d30() -> int:
 	return 0
 
 
-## 0x40 FUN_00402f20: los LP del jugador pasan a 0 y se marca el fin (0xa114b5 |= 0x41).
+## 0x40 FUN_00402f20: los LP del jugador pasan a 0 (0xa11944 + (p & 1) * PS) y se marca el fin
+## del duelo (0xa114b5 |= 0x41). Emite `lp_zero` y termina.
 func f402f20() -> int:
 	var p := cmd_player()
 	m.set_u16(0xa11944 + (p & 1) * PS, 0)
@@ -195,7 +217,8 @@ func f402f20() -> int:
 	return 0
 
 
-## 0x11 FUN_00402fa0: copia los 4 bits bajos de a en 0xa133ec (presentacion aparte).
+## 0x11 FUN_00402fa0: copia los 4 bits bajos de `a` en 0xa133ec (los demás bits del u16 no
+## cambian) y presenta `cmd11`. Después espera el objeto visual de 0x5af76c + 0x2bc.
 func f402fa0() -> int:
 	var a := cmd_a()
 	var v := m.u16(0xa133ec)
@@ -209,13 +232,15 @@ func f402fa0() -> int:
 	return 0
 
 
-## FUN_00403150: actualiza el objeto visual del mazo de p con la carta de arriba. Solo
-## presentacion.
+## FUN_00403150: actualiza el objeto visual del mazo de `p` con la carta de arriba. Solo
+## presentación (evento `deck_top`, con el jugador normalizado a su bit 0).
 func f403150(p: int) -> int:
 	present("deck_top", {"p": p & 1})
 	return 0
 
-## 0x20, 403390: vuelta del objeto de pila (42eea0, estado 7).
+## 0x20 FUN_00403390: vuelta del objeto de pila (42eea0, estado 7). En el paso 0, si la
+## ubicación `b` es fusión, mazo, cementerio o excluidas, emite `pile_flip`; después espera a
+## que la animación termine.
 func f403390() -> int:
 	if step() == 0:
 		var loc := cmd_b()
@@ -227,8 +252,10 @@ func f403390() -> int:
 	return 0
 
 
-## 0xb5 FUN_00403180: levanta la carta de la zona (a >> 8) del jugador (a & 1): la copia en
-## 0xa15730 y vacia la zona.
+## 0xb5 FUN_00403180: levanta la carta de la zona `a >> 8` del jugador `a & 1`: la copia en
+## 0xa15730 (MOVING_CARD) y al final vacía la zona (0x94 bytes). El destino es `b` (jugador en
+## el bit 0, ubicación en los bits 8+); en la animación, el cementerio usa índice 1 y flags 2 y
+## el resto conserva las flags de la zona (recortadas a 3 en las zonas de monstruo, a 2 fuera).
 func f403180() -> int:
 	var a := cmd_a()
 	var z := a >> 8
@@ -254,8 +281,9 @@ func f403180() -> int:
 	return 0
 
 
-## 0x21 FUN_00403420: animacion de barajar la mano (mueve el cursor por las cartas durante
-## 0x21 fotogramas). Solo presentacion; con menos de 2 cartas termina sin mas.
+## 0x21 FUN_00403420: animación de barajar la mano (mueve el cursor por las cartas durante
+## 0x21 fotogramas). Solo presentación; con menos de 2 cartas (0xa11946 + p * PS) termina sin
+## más.
 func f403420() -> int:
 	var p := cmd_player()
 	if m.u8(0xa11946 + p * PS) >= 2:
@@ -264,8 +292,9 @@ func f403420() -> int:
 	return 0
 
 
-## 0x8b FUN_004034c0: suma b al contador de los bits 2-5 de las banderas de la zona a
-## (maximo 15), solo si413170 devuelve objeto. Espera4138b0 despues de actualizarlo.
+## 0x8b FUN_004034c0: suma `b` al contador de los bits 2-5 de las banderas de la zona `a`
+## (máximo 15), solo si 413170 devuelve objeto. Después de actualizarlo espera 4138b0
+## (card_and_pile_objects_busy); emite `zone_counter` con counter_type 3.
 func f4034c0() -> int:
 	var p := cmd_player()
 	var z := cmd_a()
@@ -289,8 +318,10 @@ func f4034c0() -> int:
 	return 0
 
 
-## 0x97 FUN_004035a0: fija el contador de los bits 6-8 de las banderas de la zona a en b (si
-## es 0 o mayor que b), solo si413170 devuelve objeto. Espera igual que0x8b.
+## 0x97 FUN_004035a0: fija el contador de los bits 6-8 de las banderas de la zona `a` en `b`
+## (si el valor actual es 0 o mayor que `b`; se queda con el menor salvo que el actual sea 0),
+## solo si 413170 devuelve objeto. Espera igual que 0x8b; emite `zone_counter` con
+## counter_type 4.
 func f4035a0() -> int:
 	var p := cmd_player()
 	var z := cmd_a()
@@ -313,9 +344,12 @@ func f4035a0() -> int:
 	return 0
 
 
-## 0xf3 FUN_004036c0: guion de tutorial; espera a que el cursor (DAT_005af708) este en la
-## posicion (p, b, c) y, si a es 1 o 2, a que se pulse un boton (bits de 0xa114a8). En el
-## núcleo sin interfaz la condición se da por cumplida; scene9 consulta la entrada real.
+## 0xf3 FUN_004036c0: guion de tutorial; espera a que el cursor (DAT_005af708) esté en la
+## posición (`p`, `b`, `c`; se compara con 0xa161a4/a8/ac) y, si `a` no es 0, a que se pulse
+## un botón (f540a50 si `a` == 1; f540a70 para 2 y los demás valores; bits de 0xa114a8). Sin
+## objeto bajo el cursor solo
+## espera si `b` < 16. En el núcleo sin interfaz la condición se da por cumplida y se emite
+## `tutorial_wait_cursor`; scene9 consulta la entrada real.
 func f4036c0() -> int:
 	if tutorial_interactive:
 		if not ui_hover_object:
@@ -331,9 +365,10 @@ func f4036c0() -> int:
 	return 0
 
 
-## 0xf4 FUN_00403760: guion de tutorial; pone directamente la carta b en la zona a del
-## jugador (0-4 monstruo con posicion c % 10 y boca abajo si c >= 10; 5-10 magia/trampa,
-## boca abajo si c != 0).
+## 0xf4 FUN_00403760: guion de tutorial; pone directamente la carta `b` en la zona `a` del
+## jugador (0-4 monstruo con posición `c % 10` y boca abajo si `c` >= 10; 5-10 magia/trampa,
+## boca abajo si `c` != 0). La entrada lleva el índice de `b` y el propietario en los bits
+## altos; se presenta `tutorial_place` para las zonas < 0xb.
 func f403760() -> int:
 	var p := cmd_player()
 	var z := cmd_a()
@@ -353,8 +388,9 @@ func f403760() -> int:
 	return 0
 
 
-## 0xfc FUN_004039c0: guion de tutorial; si a == 1 busca en la lista de seleccion (0xa11624)
-## la entrada con byte de tipo b y guarda su id en 0xa16178.
+## 0xfc FUN_004039c0: guion de tutorial; si `a` == 1 busca en la lista de selección (0xa11624)
+## la entrada con byte de tipo `b` (f407570) y guarda su id de carta en 0xa16178. Si ninguna
+## entrada tiene ese tipo, termina sin guardar nada.
 func f4039c0() -> int:
 	var b := cmd_b()
 	if cmd_a() == 1:
@@ -370,7 +406,8 @@ func f4039c0() -> int:
 	return 0
 
 
-## 0xf8 FUN_00403a60: guion de tutorial; si 0xa16178 == b salta al comando 0xfa (FUN_00403960).
+## 0xf8 FUN_00403a60: guion de tutorial; si 0xa16178 (el resultado guardado por 0xfb/0xfc) ==
+## `b`, salta al comando 0xfa (FUN_00403960). Después termina.
 func f403a60() -> int:
 	if m.u16(0xa16178) == cmd_b():
 		f403960()
@@ -378,8 +415,9 @@ func f403a60() -> int:
 	return 0
 
 
-## 0x77 FUN_00403cb0: pone la carta b en la zona de monstruo (a & 0xff); el bit 9 de a es la
-## posicion y el bit 8 el de boca arriba (los dos de FUN_005422b0).
+## 0x77 FUN_00403cb0: pone la carta `b` en la zona de monstruo (`a & 0xff`); el bit 9 de `a`
+## es la posición y el bit 8 el de boca arriba (los dos de FUN_005422b0). Los pasos 1 y 2
+## esperan la animación (FUN_00403c70) antes de terminar.
 func f403cb0() -> int:
 	var p := cmd_player()
 	var a := cmd_a()
@@ -403,8 +441,9 @@ func f403cb0() -> int:
 	return 0
 
 
-## 0x95 FUN_00403ea0: levanta la carta de la zona a (copia en 0xa15730) y la manda a su
-## destino con FUN_00543610(p, a, b).
+## 0x95 FUN_00403ea0: levanta la carta de la zona `a` (copia en 0xa15730) y la manda a su
+## destino con FUN_00543610(p, a, b). El paso 1 suelta el efecto de sacrificio de la zona y el
+## paso 3 hace el traslado; `b` elige el destino de la animación (14 si `b` == 0, 15 si no).
 func f403ea0() -> int:
 	var p := cmd_player()
 	var z := cmd_a()
@@ -436,8 +475,9 @@ func f403ea0() -> int:
 	return 0
 
 
-## 0x91 FUN_004040f0: voltea la carta de la zona a (bit 1); si queda boca arriba recibe
-## numero de colocacion.
+## 0x91 FUN_004040f0: voltea la carta de la zona `a` (bit 1); si queda boca arriba recibe
+## número de colocación. El paso 0 emite la reacción (f402610) y el paso 2 presenta
+## `reaction_flip`; sin carta en la zona termina al momento.
 func f4040f0() -> int:
 	var p := cmd_player()
 	var z := cmd_a()
@@ -469,8 +509,9 @@ func f4040f0() -> int:
 	return 0
 
 
-## 0x42/0x43 FUN_00404270: animacion del cambio de LP (a = cantidad; 0x43 la resta). Solo
-## presentacion: los LP ya los cambian las reglas. Si c != 0 hay bust-up de reaccion.
+## 0x42/0x43 FUN_00404270: animación del cambio de LP (`a` = cantidad; 0x43 la resta, es
+## decir `gain` == 0). Solo presentación: los LP ya los cambian las reglas. Si `c` != 0 hay
+## bust-up de reacción.
 func f404270(gain: int) -> int:
 	var p := cmd_player()
 	var amount := cmd_a()
@@ -500,9 +541,10 @@ func f404270(gain: int) -> int:
 	return 0
 
 
-## 0xf5 FUN_00404890: guion de tutorial; muestra el texto b (dlg_text) en un cuadro de tipo a.
-## Para a == 8 guarda el bit 8 de c en 0xa13418 y su byte bajo en 0xa16101. El cuadro se da
-## por cerrado al momento sólo cuando auto_answer está activo; en escena espera la ventana.
+## 0xf5 FUN_00404890: guion de tutorial; muestra el texto `b` (dlg_text) en un cuadro de tipo
+## `a`. Para `a` == 8 guarda el bit 8 de `c` en 0xa13418 y su byte bajo en 0xa16101. El cuadro
+## se da por cerrado al momento solo cuando auto_answer está activo; en escena espera la
+## ventana (dialog_open).
 func f404890() -> int:
 	var a := cmd_a()
 	var b := cmd_b()
@@ -528,9 +570,9 @@ func f404890() -> int:
 	return 0
 
 
-## 0xfb FUN_00404a40: guion de tutorial; abre la lista de seleccion (FUN_00407580 con -1) y,
-## cuando la ventana deja de existir, guarda el resultado (0xa11622) en 0xa16178. Con
-## auto_answer no hay ventana y el resultado es el que deje FUN_00407580 (0).
+## 0xfb FUN_00404a40: guion de tutorial; abre la lista de selección (FUN_00407580 con -1) y,
+## cuando la ventana deja de existir (list_open), guarda el resultado (0xa11622) en 0xa16178.
+## Con auto_answer no hay ventana y el resultado es el que deje FUN_00407580 (0).
 func f404a40() -> int:
 	if step() == 0:
 		next_step()
@@ -543,9 +585,9 @@ func f404a40() -> int:
 	return 0
 
 
-## 0x79 FUN_004052b0: manda la carta de la zona a a donde corresponda (FUN_00543740); guarda
-## su indice logico en0x5aed08 para el bust-up. Si (b &0xff)!=0 y413170 no
-## devuelve objeto, termina sin moverla; el efecto usa el indice visual del objeto.
+## 0x79 FUN_004052b0: manda la carta de la zona `a` a donde corresponda (FUN_00543740); guarda
+## su índice lógico en 0x5aed08 para el bust-up. Si (`b` & 0xff) != 0 y 413170 no devuelve
+## objeto, termina sin moverla; el efecto usa el índice visual del objeto.
 func f4052b0() -> int:
 	var p := cmd_player()
 	var z := cmd_a()
@@ -586,10 +628,9 @@ func f4052b0() -> int:
 	return 0
 
 
-## 0x7a FUN_004054b0: animacion sobre la carta de la zona a: la copia en 0xa15730 y borra el
-## bit18 de la entrada de la zona en Yugi/Kaiba.
-## 0x5aed08 recibe el indice del objeto visual
-## (o0 si no existe), incluso cuando la imagen retenida difiere de la zona logica.
+## 0x7a FUN_004054b0: animación sobre la carta de la zona `a`: la copia en 0xa15730 y borra el
+## bit 18 de la entrada de la zona en Yugi/Kaiba. 0x5aed08 recibe el índice del objeto visual
+## (o 0 si no existe), incluso cuando la imagen retenida difiere de la zona lógica.
 func f4054b0() -> int:
 	var p := cmd_player()
 	var z := cmd_a()
@@ -624,8 +665,9 @@ func f4054b0() -> int:
 	return 0
 
 
-## 0x71 FUN_00405d10: invoca la carta b en la zona de monstruo (a >> 12) desde la ubicacion
-## (a & 0xf); bits 8 y 9 de a = boca arriba y posicion. Compacta la mano (FUN_00544e00).
+## 0x71 FUN_00405d10: invoca la carta `b` en la zona de monstruo (`a >> 12`) desde la
+## ubicación (`a & 0xf`); los bits 8 y 9 de `a` son boca arriba y posición. Compacta la mano
+## (FUN_00544e00) al colocar la carta. La animación del paso 3 solo se presenta en Yugi/Kaiba.
 func f405d10() -> int:
 	var p := cmd_player()
 	var a := cmd_a()
@@ -663,8 +705,9 @@ func f405d10() -> int:
 	return 0
 
 
-## 0x72 FUN_00405f90: animacion de una carta (a) que activa su efecto desde la ubicacion b.
-## Si esta en el cementerio y no es la de arriba, la sube al tope (FUN_00544890).
+## 0x72 FUN_00405f90: animación de una carta (`a`) que activa su efecto desde la ubicación
+## `b`. Si está en el cementerio (0xe), hay copias de su id y no es la de arriba, la sube al
+## tope (FUN_00544890). Los pasos 1 y 2 presentan la reacción y el efecto.
 func f405f90() -> int:
 	var p := cmd_player()
 	var index := f401ad0(cmd_a()) & 0xffff
@@ -691,8 +734,9 @@ func f405f90() -> int:
 	return 0
 
 
-## 0x7f FUN_004062b0: cambia la posicion de la carta de la zona a (bit 0); si b != 0 la deja
-## ademas boca arriba (bit 1).
+## 0x7f FUN_004062b0: cambia la posición de la carta de la zona `a` (bit 0); si `b` != 0 la
+## deja además boca arriba (bit 1). El paso 0 emite la voz 0x10000044 (0x10000045 si el bit 0
+## de las banderas no es 1) para el jugador 1 si `c` != 0, y el paso 1 presenta el volteo.
 func f4062b0() -> int:
 	var p := cmd_player()
 	var z := cmd_a()
@@ -717,8 +761,9 @@ func f4062b0() -> int:
 	return 0
 
 
-## 0xb1 FUN_00406540: copia el bit 0 de b en el bit 10 de la palabra +0x8e de la zona a.
-## Antes espera a los objetos visuales (no hay en el nucleo).
+## 0xb1 FUN_00406540: copia el bit 0 de `b` en el bit 10 de la palabra +0x8e de la zona `a`
+## (solo si `a` < 0xb y la zona tiene carta). Antes espera a los objetos visuales (no hay en el
+## núcleo). Si `b` != 0 y `c` == 0 presenta el efecto de anulación.
 func f406540() -> int:
 	var p := cmd_player()
 	var z := cmd_a()
@@ -736,8 +781,10 @@ func f406540() -> int:
 	return 0
 
 
-## 0x06 FUN_004068c0: animacion de la victoria por Destiny Board (resalta las cartas de la
-## tabla de 0x59a5b8 en las zonas de magia/trampa). Solo presentacion.
+## 0x06 FUN_004068c0: animación de la victoria por Destiny Board (resalta las cartas de la
+## tabla de 0x59a5b8 en las zonas de magia/trampa). Recorre las 5 entradas de la tabla y las 5
+## zonas del jugador `p` (0xa11c40 + p * PS + z * 0x94), quedándose con la primera zona de cada
+## carta. Solo presentación.
 func f4068c0() -> int:
 	var p := cmd_player()
 	match step():
@@ -758,7 +805,8 @@ func f4068c0() -> int:
 	return 0
 
 
-## 0x84 FUN_00406c40: animacion con la carta c y luego FUN_00543e20(b, a, 1).
+## 0x84 FUN_00406c40: animación con la carta `c` y luego FUN_00543e20(b, a, 1). El paso 0
+## presenta `cmd84` y el siguiente añade el vínculo.
 func f406c40() -> int:
 	if step() == 0:
 		next_step()
@@ -769,8 +817,10 @@ func f406c40() -> int:
 	return 0
 
 
-## 0xa5 FUN_00406d20: crea una ficha (id 0x780 + b) en la zona de monstruo (a & 0xff), boca
-## arriba; b = 1 o 2 en defensa, 0 o 3 en ataque. Otros b no hacen nada.
+## 0xa5 FUN_00406d20: crea una ficha (id 0x780 + `b`) en la zona de monstruo (`a & 0xff`),
+## boca arriba; `b` = 1 o 2 en defensa, 0 o 3 en ataque. Otros `b` no hacen nada. Marca el
+## bit 1 del byte +0x1f de la zona y emite `token` (el objeto se difiere si hay consulta de
+## objetos de carta) y `detail`.
 func f406d20() -> int:
 	var p := cmd_player()
 	var z := cmd_a() & 0xff
@@ -809,8 +859,8 @@ func f406d20() -> int:
 	return 0
 
 
-## 0x1e FUN_00407190: animacion de la carta a (resalta sus copias boca arriba en el campo).
-## Solo presentacion.
+## 0x1e FUN_00407190: animación de la carta `a` (resalta sus copias boca arriba en el campo;
+## `b` != 0 incluye las del rival). Solo presentación.
 func f407190() -> int:
 	var index := f401ad0(cmd_a()) & 0xffff
 	if ctype(index) != 0 and ctype(index) < 0x15:
@@ -824,15 +874,18 @@ func f407190() -> int:
 	return 0
 
 
-# --- Lista de seleccion (0xa11620) ----------------------------------------------------------
+# --- Lista de selección (0xa11620) ----------------------------------------------------------
+# Cabeza u16 en 0xa11620 (bit 0 jugador, resto tipo), resultado en 0xa11622, entradas u32 en
+# 0xa11624, tipos u16 en 0xa11824, contador en 0xa11924 e información de excluidas en 0xa125f8.
 
-## FUN_004073e0: numero de entradas de la lista de seleccion.
+## FUN_004073e0: número de entradas de la lista de selección (u16 en 0xa11924).
 func f4073e0() -> int:
 	return m.u16(0xa11924)
 
 
-## FUN_004073f0: indice de la carta de la entrada i (0 si la lista es la de tipo 0x1e del
-## jugador 1 y la informacion de excluida de esa posicion vale 2).
+## FUN_004073f0: índice de la carta de la entrada `i` (0 si la lista es la de tipo 0x1e del
+## jugador 1 y la información de excluida de esa posición vale 2). La cabeza de la lista está
+## en 0xa11620: bit 0 = jugador, bits 1-15 = tipo; las entradas están en 0xa11624.
 func f4073f0(i: int) -> int:
 	var head := m.u32(0xa11620)
 	var entry := m.u32(0xa11624 + i * 4)
@@ -842,18 +895,20 @@ func f4073f0(i: int) -> int:
 	return entry & 0xfff
 
 
-## FUN_00407570: byte alto de la palabra de tipo de la entrada i.
+## FUN_00407570: byte alto de la palabra de tipo de la entrada `i` (0xa11825 + i * 2), el tipo
+## de origen que compara 0xfc.
 func f407570(i: int) -> int:
 	return m.u8(0xa11825 + i * 2)
 
 
-## FUN_00407580: prepara la lista de seleccion. loc = -1: la rellena FUN_0056ba50(p, a3, a4);
-## loc 0xc-0xf: copia el mazo de fusion, mazo, cementerio o excluidas de p con su tipo (8, 2,
-## 4, 0x10). Despues crea la ventana de la lista (FUN_0042e820) en la ranura de los cuadros
-## (DAT_005af76c+0x11ec): FUN_00540db0 devuelve 1 mientras exista, asi que el motor queda
-## bloqueado hasta que la escena la cierra (DuelBase.list_open). Modo de la ventana
-## (in_ECX[0xd]): 1 si loc = -1 (3 si a3 = 0xaa, 2 si a3 = 0x439) y 0 en los demas casos.
-## Con auto_answer (repeticiones, sin interfaz) no se abre ventana y queda la entrada 0.
+## FUN_00407580: prepara la lista de selección. `loc` = -1: la rellena FUN_0056ba50(p, a3,
+## a4); `loc` 0xc-0xf: copia el mazo de fusión, mazo, cementerio o excluidas de `p` con su tipo
+## (8, 2, 4, 0x10) y el contador de 0xa11924. Después crea la ventana de la lista (FUN_0042e820)
+## en la ranura de los cuadros (DAT_005af76c+0x11ec): FUN_00540db0 devuelve 1 mientras exista,
+## así que el motor queda bloqueado hasta que la escena la cierra (DuelBase.list_open). Modo
+## de la ventana (in_ECX[0xd]): 1 si `loc` = -1 (3 si `a3` = 0xaa, 2 si `a3` = 0x439) y 0 en los
+## demás casos. Con auto_answer (repeticiones, sin interfaz) no se abre ventana y queda la
+## entrada 0.
 func f407580(p: int, loc: int, a3: int, a4: int) -> int:
 	var q := (p & 1) * PS
 	m.set_u16(0xa11620, (loc * 2) | (p & 1))
@@ -882,8 +937,8 @@ func f407580(p: int, loc: int, a3: int, a4: int) -> int:
 				m.set_u16(0xa11924, m.u8(0xa1194a + q))
 				src = 0xa124b8 + q
 				kind = 0x10
-		# PENDIENTE: con otro loc el original copia desde la direccion loc con el contador que
-		# hubiera en 0xa11924; no se usa.
+		# Con otro loc el original copia desde la dirección loc con el contador que hubiera en
+		# 0xa11924; no se usa.
 		if src >= 0:
 			for i in m.u16(0xa11924):
 				f541cb0(0xa11624 + i * 4, src + i * 4)
@@ -897,17 +952,19 @@ func f407580(p: int, loc: int, a3: int, a4: int) -> int:
 	return 0
 
 
-## FUN_00407540: marca la entrada i con el orden n (byte alto de su palabra de tipo; 0 = sin
-## marcar). La usa la ventana de la lista en los modos 2 y 3.
+## FUN_00407540: marca la entrada `i` con el orden `n` (byte alto de su palabra de tipo; 0 =
+## sin marcar), conservando los 5 bits bajos (el tipo). La usa la ventana de la lista en los
+## modos 2 y 3.
 func f407540(i: int, n: int) -> int:
 	m.set_u16(0xa11824 + i * 2, (m.u8(0xa11824 + i * 2) & 0x1f) + n * 0x100)
 	return 0
 
 
-## FUN_00407440: iconos de la entrada i en la ventana de la lista. Bits 0-4: tipo de origen
-## (mano, mazo, cementerio, fusion, excluida); 0x20 carta con el bit 0x80000; 0x40 monstruo del
-## cementerio o excluido que no se puede revivir (FUN_005421c0) sin invocacion propia; 0x80 bit
-## 0x100000; 0x100/0x200 excluida con la marca 1/2 de 0xa125f8; 0x400 duena el jugador 1.
+## FUN_00407440: iconos de la entrada `i` en la ventana de la lista. Bits 0-4: tipo de origen
+## (mano, mazo, cementerio, fusión, excluida); 0x20 carta con el bit 0x80000; 0x40 monstruo del
+## cementerio o excluido que no se puede revivir (FUN_005421c0) sin invocación propia; 0x80 bit
+## 0x100000; 0x100/0x200 excluida con la marca 1/2 de 0xa125f8 (0x6aa = PS / 2 separa a los
+## jugadores); 0x400 propietario = jugador 1 (bit 12 de la entrada).
 func f407440(i: int) -> int:
 	var kind := m.u8(0xa11824 + i * 2) & 0x1f
 	var entry := m.u32(0xa11624 + i * 4)
@@ -932,6 +989,7 @@ func f407440(i: int) -> int:
 
 
 ## FUN_00413f50 (objeto de la interfaz en ECX): crea el objeto visual de la carta en la
-## ubicacion codificada en el u16 de loc_addr. Solo presentacion.
+## ubicación codificada en el u16 de loc_addr. Solo presentación: en el núcleo no hay objetos
+## visuales, así que no hace nada y devuelve 0 (`_index` y `_loc_addr` no se usan).
 func f413f50(_index: int, _loc_addr: int) -> int:
 	return 0
