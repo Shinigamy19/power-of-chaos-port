@@ -1,6 +1,7 @@
 extends SceneTree
-## Validación de catálogos de CardTranslations por idioma (español y portugués).
-## Usa catálogos sintéticos: no requiere los archivos reales de translations/.
+## Validación de catálogos de CardTranslations por idioma (español y portugués), de las
+## URLs y cachés del paquete descargable y de las entidades del HTML oficial.
+## Usa catálogos sintéticos: no requiere los archivos reales de translations/ ni red.
 ## Uso: godot --headless --path . --script res://tests/card_translations_test.gd
 
 var _fails := 0
@@ -47,5 +48,36 @@ func _run() -> void:
 	entry["source_url"] = translations.source_url(2, "es")
 	_check("portugués rechaza la URL de origen española", not translations._valid_entry("por", "1", entry))
 	_check("español sigue aceptando la URL española", translations._valid_entry("spa", "1", entry))
+	# El paquete descargable sigue al idioma de texto: URL y caché por locale.
+	_check("portugués descarga con request_locale=pt", translations.source_url(4007, "pt").ends_with("request_locale=pt"))
+	_check("español sigue con request_locale=es", translations.source_url(4007, "es").ends_with("request_locale=es"))
+	_check("el paquete portugués guarda cards-por.json", translations.cache_path("por").ends_with("cards-por.json"))
+	_check("el paquete español guarda cards-spa.json", translations.cache_path("spa").ends_with("cards-spa.json"))
+	_check("un idioma sin catálogo usa el paquete español", translations.pack_language("eng") == "spa")
+	_check("el portugués usa su propio paquete", translations.pack_language("por") == "por")
+	# Las cadenas de estado del español no cambian; el portugués usa el mismo formato.
+	var previous := [translations.status, translations.completed, translations.description_count, translations.total]
+	translations.status = "idle"
+	translations.completed = 0
+	translations.description_count = 0
+	translations.total = 0
+	_check("estado español sin cambios", translations.status_text(true, "spa") == "Español · fuentes comunitarias (0/0).")
+	_check("estado portugués en español", translations.status_text(true, "por") == "Portugués · fuentes comunitarias (0/0).")
+	_check("estado portugués en inglés", translations.status_text(false, "por") == "Portuguese · community sources (0/0).")
+	translations.status = previous[0]
+	translations.completed = previous[1]
+	translations.description_count = previous[2]
+	translations.total = previous[3]
+	# Decodificación de entidades del HTML oficial: portugués y español.
+	var portuguese_html := "<h1 id=\"cardname\">Drag&atilde;o <span>Blue-Eyes White Dragon</span></h1>" \
+		+ "<div class=\"item_box_text\"><div class=\"text_linebreak\">n&atilde;o &eacute; poss&iacute;vel: &atilde; &otilde; &ccedil; &ecirc; &ocirc; &aacute; &iacute; &uacute; &oacute; &agrave; &acirc;</div></div>"
+	var portuguese: Dictionary = translations.parse_official_html(portuguese_html)
+	_check("portugués decodifica el nombre", str(portuguese.get("name", "")) == "Dragão")
+	_check("portugués decodifica la descripción", str(portuguese.get("description", "")) == "não é possível: ã õ ç ê ô á í ú ó à â")
+	var spanish_html := "<h1 id=\"cardname\">Drag&oacute;n <span>Blue-Eyes White Dragon</span></h1>" \
+		+ "<div class=\"item_box_text\"><div class=\"text_linebreak\">&iquest;A&ntilde;o? &iexcl;S&iacute;! &aacute; &eacute; &iacute; &oacute; &uacute; &ntilde;</div></div>"
+	var spanish: Dictionary = translations.parse_official_html(spanish_html)
+	_check("español decodifica el nombre", str(spanish.get("name", "")) == "Dragón")
+	_check("español decodifica la descripción", str(spanish.get("description", "")) == "¿Año? ¡Sí! á é í ó ú ñ")
 	print("OK (card translations)" if _fails == 0 else "FAILED (%d)" % _fails)
 	quit(1 if _fails > 0 else 0)
