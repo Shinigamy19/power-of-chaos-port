@@ -59,7 +59,9 @@ func text(card: Dictionary, field: String, language := "") -> String:
 	if improved != "":
 		return improved
 	var values: Dictionary = card.get(field, {})
-	return str(values.get(language, values.get("eng", values.get("spa", ""))))
+	# Sin edicion portuguesa del original, el espanol es el texto mas cercano antes del ingles.
+	var fallback := "spa" if language == "por" else "eng"
+	return str(values.get(language, values.get(fallback, values.get("eng", values.get("spa", "")))))
 
 
 func obtainable_in(game: String) -> Array[Dictionary]:

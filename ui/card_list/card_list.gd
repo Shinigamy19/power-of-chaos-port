@@ -28,7 +28,7 @@ const LAST_INDEX := 0x45a
 const KEYS := {KEY_UP: 1, KEY_KP_8: 1, KEY_DOWN: 2, KEY_KP_2: 2, KEY_LEFT: 3, KEY_KP_4: 3,
 	KEY_RIGHT: 4, KEY_KP_6: 4, KEY_ENTER: 6, KEY_KP_ENTER: 6, KEY_ESCAPE: 0xc, KEY_INSERT: 0xc,
 	KEY_KP_0: 0xc, KEY_PAGEUP: 0xf, KEY_PAGEDOWN: 0x10}
-const SORT_LANG := {"s": "spa", "e": "eng", "g": "ger", "f": "fra", "i": "ita", "j": "jpn"}
+const SORT_LANG := {"s": "spa", "e": "eng", "g": "ger", "f": "fra", "i": "ita", "j": "jpn", "p": "spa"} # sin tabla PT: el orden espanol es el mas cercano
 ## Panel de detalle (Yugi 45fa60, Kaiba 461c00, Joey 47cbe0) sobre la clase 412c50: colores
 ## 0xBBGGRR de nombre, tipo, descripcion y ATK/DEF (412410 los escribe como
 ## <FONT color="#RRGGBB">). Kaiba no los cambia y quedan los de 412b30.
