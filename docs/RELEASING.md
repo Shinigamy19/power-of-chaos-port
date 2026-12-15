@@ -12,8 +12,11 @@ How a release is prepared so the in-app updater can see it.
 - `project.godot`: `config/version`.
 - `export_presets.cfg`: the Android preset's `version/name` and `version/code`
   (the code must grow on every release; Android refuses to install a lower one).
+- Every `README*.md`: the version shown at the end.
 
-Commit it as `chore(release): bump to <version>`.
+Commit it as `chore(release): bump to <version>`. The headless test
+`tests/version_sync_test.gd` fails when these places disagree, so the CI
+catches a forgotten bump.
 
 ## 2. Build identity (`build_info.json`)
 
