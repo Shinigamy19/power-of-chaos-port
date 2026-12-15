@@ -178,7 +178,8 @@ func _run() -> void:
 			if child is AcceptDialog and child.visible:
 				info_open = true
 				_check("el panel de Info usa nuestra estética", child.theme != null \
-						and child._frame.has_theme_stylebox_override("panel"))
+						and child._frames.size() == 2 \
+						and child._frames.all(func(frame: PanelContainer) -> bool: return frame.has_theme_stylebox_override("panel")))
 				_check("el panel de Info entra en pantalla",
 						child.get_contents_minimum_size().x <= root.get_visible_rect().size.x,
 						str(child.get_contents_minimum_size()))

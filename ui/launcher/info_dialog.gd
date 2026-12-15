@@ -54,9 +54,9 @@ const LABELS := {
 	"j": {"collection": "コレクション", "cards": "枚", "no_pack": "パックなし", "files": "ファイルの場所:", "made_by": "制作:", "github": "GitHub プロフィール", "donate": "支援", "close": "閉じる", "version": "バージョン", "updates": "GitHub からの更新", "licenses": "ライセンス"},
 }
 
-## Marco del contenido: una placa por columna, la de juegos a la izquierda.
-var _frame := PanelContainer.new()
-var _columns := HBoxContainer.new()
+## Marco del contenido: dos placas independientes (juegos y creador), cada una con su scroll.
+var _split := GridContainer.new()
+var _frames: Array[PanelContainer] = []
 var _games := VBoxContainer.new()
 var _creator := VBoxContainer.new()
 
@@ -69,28 +69,40 @@ func _ready() -> void:
 	var screen := get_tree().root.get_visible_rect().size
 	max_size = Vector2i(screen)
 	DialogTheme.apply(self)
-	# El contenido va en un ScrollContainer acotado: las etiquetas con autowrap
-	# reportan su altura mínima a 1 carácter de ancho y sin esto la ventana crece
-	# a miles de píxeles.
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size = Vector2(minf(560.0, screen.x - 160.0), minf(screen.y - 220.0, 420.0))
-	add_child(scroll)
-	scroll.add_child(_frame)
-	_frame.add_child(_columns)
-	_columns.add_theme_constant_override("separation", 16)
-	# Juegos a la izquierda (con mas ancho por las rutas) y creador a la derecha.
-	_games.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_games.size_flags_stretch_ratio = 1.15
-	_creator.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_split.add_theme_constant_override("h_separation", 12)
+	_split.add_theme_constant_override("v_separation", 12)
+	add_child(_split)
 	for column: VBoxContainer in [_games, _creator]:
 		column.add_theme_constant_override("separation", 8)
-	_columns.add_child(_games)
-	var separator := VSeparator.new()
-	_columns.add_child(separator)
-	_columns.add_child(_creator)
+		_add_frame(column)
+	_layout()
+	get_viewport().size_changed.connect(_layout)
 	about_to_popup.connect(_fill)
 	_fill()
+
+
+## Dos cuadros con scroll propio y responsive: lado a lado si hay ancho, apilados si no.
+## El conjunto usa el espacio disponible de la pantalla, con margenes.
+func _layout() -> void:
+	var screen := get_tree().root.get_visible_rect().size
+	_split.columns = 2 if screen.x >= 640.0 else 1
+	_split.custom_minimum_size = Vector2(clampf(screen.x - 120.0, 320.0, 820.0),
+			clampf(screen.y - 200.0, 260.0, 640.0))
+
+
+## Placa con filete propio y su ScrollContainer vertical independiente.
+func _add_frame(box: VBoxContainer) -> void:
+	var frame := PanelContainer.new()
+	frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	frame.add_child(scroll)
+	scroll.add_child(box)
+	_split.add_child(frame)
+	_frames.append(frame)
 
 
 func _lang() -> String:
@@ -103,7 +115,8 @@ func _label(key: String) -> String:
 
 ## Se reconstruye al abrir: la coleccion y el pack cambian con el uso.
 func _fill() -> void:
-	_frame.add_theme_stylebox_override("panel", _content_style())  # la paleta cambia con el juego elegido
+	for frame: PanelContainer in _frames:
+		frame.add_theme_stylebox_override("panel", _content_style())  # la paleta cambia con el juego elegido
 	for column: VBoxContainer in [_games, _creator]:
 		for child in column.get_children():
 			column.remove_child(child)
