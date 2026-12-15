@@ -173,6 +173,10 @@ func _fill_creator() -> void:
 	_action_link(_creator, _label("licenses"), _open_licenses)
 	_link(_creator, _label("github"), AUTHOR_URL)
 	_link(_creator, "shinigamy19.tech", CONTACT_URL)
+	var lan_log := Paths.storage_dir.path_join("lan-battle.log")
+	if FileAccess.file_exists(lan_log):
+		_action_link(_creator, Assets.pick("LAN: compartir diagnóstico", "LAN: share diagnostic", "LAN: 診断を共有"),
+				func() -> void: OS.shell_open(lan_log))
 	_title(_creator, _label("donate"))
 	_text(_creator, str(DONATE_TEXT[_lang()]))
 	for channel in DONATE_CHANNELS:

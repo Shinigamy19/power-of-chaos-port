@@ -684,6 +684,7 @@ func enqueue(e: Dictionary, duel: Duel) -> void:
 			d["p"] = _attack_player if _attack_player >= 0 else p
 			d["mode"] = "attack"
 			d["args"] = [e["a"], 5, 2 - p]
+			_lan_note(["cmd34", "p", p, "atk", _attack_player, "args", d["args"]])
 		"cmd11":
 			d["mode"] = "field_change"
 			d["game"] = game
@@ -824,8 +825,11 @@ func enqueue(e: Dictionary, duel: Duel) -> void:
 					var target_player := int(args[2]) - 1 if args[2] > 0 else 1 - p
 					d["to_pos"] = zone(target_player & 1, args[1]) if args[1] < 5 else Vector2(525, 90 if p == 0 else 510)
 					d["frames"] = 32 # 40cc40 inicia estado4;40ccf0 suma0x10 hasta>0x1ff.
+					_lan_note(["0x33", "p", p, "atk", _attack_player, "args", args, "from", d["from_pos"], "to", d["to_pos"],
+							"b", _window_word(0xa160c0), "b6", _window_word(0xa160c4), "b8", _window_word(0xa160c6)])
 				0x31:
 					d["mode"] = "battle_result"
+					_lan_note(["0x31", "p", p, "atk", _attack_player])
 				0xea:
 					# Yugi 402f70 / Kaiba 4032a0 limpian el daño retenido de ambos paneles.
 					if game in ["yugi", "kaiba"]:
@@ -1275,6 +1279,30 @@ func _render_sacrifice(s: Dictionary) -> void:
 				var t := DuelVisualMath.trunc_div(e, 8)
 				BasicEffects._asset(self, "eff_star%d_y" % (t & 1), point - Vector2(0, DuelVisualMath.trunc_div(t * t, 16)), 0x10000, star_alpha)
 			e -= 0x10
+
+
+## Palabra de memoria del duelo (o -1 si aun no hay referencia).
+func _window_word(address: int) -> int:
+	return _duel_ref.m.u16(address) if _duel_ref != null else -1
+
+
+## Diagnostico de duelo LAN: registra cada ataque con lo que lee la vista y el descriptor
+## de la ventana de objetos, para compartirlo desde la ventana de Info.
+func _lan_note(parts: Array) -> void:
+	if Game.duel_mode != 3:
+		return
+	var path := Paths.storage_dir.path_join("lan-battle.log")
+	var text := ""
+	if FileAccess.file_exists(path):
+		text = FileAccess.get_file_as_string(path)
+		if text.count("\n") > 400:
+			return
+	var line := " ".join(parts.map(func(value: Variant) -> String: return str(value)))
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return
+	file.store_string(text + Time.get_time_string_from_system() + " " + line + "\n")
+	file.close()
 
 
 func advance(delta: float) -> void:
