@@ -471,18 +471,24 @@ func _update_sound() -> void:
 			+ Assets.pick("ON" if not muted else "OFF", "ON" if not muted else "OFF", "オン" if not muted else "オフ")
 
 
-## La placa de actualizar existe solo cuando hay un release mas nuevo publicado.
+## La placa de actualizar existe cuando hay un release mas nuevo publicado: si se puede
+## instalar sola descarga el paquete; si la firma no coincide ("manual"), abre los releases.
 func _refresh_update() -> void:
-	_update_button.visible = Updates.available != ""
+	var manual: bool = Updates.state == "manual"
+	_update_button.visible = Updates.available != "" or manual
 	_update_button.text = _t("Actualizar", "Update", "Aktualisieren", "Mettre à jour", "Aggiorna", "更新", "Atualizar") \
-			+ (" " + Updates.available if Updates.available != "" else "")
-	_update_button.tooltip_text = Updates.REPOSITORY + "/releases"
+			+ (" " + Updates.available if Updates.available != "" else (" · GitHub" if manual else ""))
+	_update_button.tooltip_text = Updates.detail if manual and Updates.detail != "" else Updates.REPOSITORY + "/releases"
 	_layout()
 
 
-## Descarga el APK/EXE publicado y abre el instalador del sistema.
+## Descarga el APK/EXE publicado y abre el instalador del sistema, o abre los releases
+## cuando la instalacion automatica no es posible (otra firma, version distinta).
 func _update_now() -> void:
-	Updates.download()
+	if Updates.available != "":
+		Updates.download()
+	else:
+		OS.shell_open(Updates.REPOSITORY + "/releases")
 
 
 ## Actualizaciones: el pie ya no ocupa la pantalla; Info enlaza al release de GitHub.
