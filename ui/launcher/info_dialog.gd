@@ -145,12 +145,16 @@ func _fill_games() -> void:
 		owned += int(collection[key])
 	_heading(_games, "%s: %d %s" % [_label("collection"), owned, _label("cards")])
 	for game in Game.GAMES:
+		# Cada juego es un bloque: titulo y ruta juntos, bloques separados entre si.
+		var block := VBoxContainer.new()
+		block.add_theme_constant_override("separation", 2)
+		_games.add_child(block)
 		if Paths.has_game(game):
 			var pool := CardDB.obtainable_in(game).size()
-			_heading(_games, "%s - %d %s" % [Game.TITLES[game], pool, _label("cards")])
-			_path(_games, "%s %s" % [_label("files"), ProjectSettings.globalize_path(Paths.data_dir.path_join(game))])
+			_heading(block, "%s - %d %s" % [Game.TITLES[game], pool, _label("cards")])
+			_path(block, "%s %s" % [_label("files"), ProjectSettings.globalize_path(Paths.data_dir.path_join(game))])
 		else:
-			_heading(_games, "%s - %s" % [Game.TITLES[game], _label("no_pack")])
+			_heading(block, "%s - %s" % [Game.TITLES[game], _label("no_pack")])
 
 
 func _fill_creator() -> void:
@@ -195,13 +199,12 @@ func _text(box: VBoxContainer, value: String) -> void:
 	box.add_child(label)
 
 
-## Ruta en una linea con puntos suspensivos; la completa queda en el tooltip.
+## Ruta completa en varias lineas (se corta en cualquier punto) para aprovechar el ancho.
 func _path(box: VBoxContainer, value: String) -> void:
 	var label := Label.new()
 	label.text = value
 	label.tooltip_text = value
-	label.clip_text = true
-	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	label.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
 	label.add_theme_color_override("font_color", _accent())
 	label.add_theme_font_size_override("font_size", 13)
 	box.add_child(label)
