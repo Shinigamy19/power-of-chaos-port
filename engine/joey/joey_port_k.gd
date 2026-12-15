@@ -9,10 +9,15 @@ extends JoeyPortJ
 ## Los locales de pila sin inicializar que el original rellena por campos de bits quedan a cero
 ## (m.local); todos sus bits basura se enmascaran o sobrescriben antes de usarse.
 
+# Buffer temporal (a558b0) donde se copia la entrada de una carta para leerla o moverla.
 const _JK_ENTRY := 0xa558b0
+# Banderas de fase (a577ec): un bit por opcode 15-1b y los bits 0-1 que tocan los comandos
+# 0x22, 0x23 y 0x26.
 const _JK_PHASE_FLAGS := 0xa577ec
 
 
+## Lee el estado del comando en curso (a558ac): paso en los bits 0-6, contador de ticks en
+## los bits 7-13 y bit 0x4000, que _jk_finish quita al terminar.
 func _jk_s() -> int:
 	return m.u32(JoeyMem.CMD_STATE)
 
@@ -47,17 +52,21 @@ func _jk_load_ticks(s: int, a: int) -> void:
 		_jk_next(v)
 
 
+## Direccion de la zona z (0-11) del jugador p (0 o 1): a55d74 + jugador * PLAYER_SIZE +
+## zona * ZONE_SIZE.
 static func _jk_zone(p: int, z: int) -> int:
 	return 0xa55d74 + (p & 1) * JoeyMem.PLAYER_SIZE + z * JoeyMem.ZONE_SIZE
 
 
+## Escribe value truncado a u16 en el local 4 y devuelve la direccion de ese local.
 func _jk_u16_local(value: int) -> int:
 	var at := m.local(4)
 	m.set_u16(at, value & 0xffff)
 	return at
 
 
-## Entrada local (b << 16 | a) con el indice corregido por 402460.
+## Entrada local (b << 16 | a) con el indice corregido: guarda el valor en el local 4 y
+## reemplaza sus bits 0-11 por 402460(indice) & 0xfff, conservando los bits 12-31.
 func _jk_entry_local() -> int:
 	var at := m.local(4)
 	var x := (cmd_b() << 16) | cmd_a()
@@ -76,6 +85,8 @@ func _jk_hand_dest(p: int) -> int:
 	return _jk_dest_bit15(op & 0xffff)
 
 
+## Completa op: pide a 570420 el bit 15 (jugador, bits 1-5 y bits 6-13 de op) y lo combina
+## con los bits 0-14 de op.
 func _jk_dest_bit15(op: int) -> int:
 	var r := f570420(op & 1, (op >> 1) & 0x1f, (op >> 6) & 0xff)
 	return ((r << 0xf) | (op & 0x7fff)) & 0xffff
@@ -140,7 +151,8 @@ func _c5b9470_01() -> int:
 const _JK_FLAG_BITS := [0x10, 0x11, 0x13, 0x12, 3, 2, 4]
 
 
-## Opcodes 15-1b (codigo en 574020): pone (a != 0) o quita el bit de a577ec del opcode.
+## Opcodes 15-1b (codigo en 574020): pone (a != 0) o quita el bit de a577ec que _JK_FLAG_BITS
+## asigna al opcode; fuera del rango 15-1b no toca las banderas.
 func _jk_flag_bit() -> int:
 	var index := ((m.u32(JoeyMem.CMD) & 0xfff) - 0x15) & 0xffffffff
 	if index <= 6:
