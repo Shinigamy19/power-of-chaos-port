@@ -112,8 +112,9 @@ static func base_of(entry: Dictionary) -> String:
 
 ## Estado de la base de cartas del mod, sin copiar sus datos:
 ##   {"state": "ok"|"missing"|"pack_short", ...}
-## "pack_short" es el caso de Marik: card_pack.bin (2229 B) no cubre todas las
-## entradas de card_id.bin (2230 B), asi que la carta 1114 queda sin su byte alto.
+## CARD_Pack.bin puede terminar en el byte bajo de la ultima carta (Marik: 2229 B
+## frente a 2230 B de card_id.bin): el motor lee la palabra igual y el byte que falta
+## vale 0, asi que esa tabla sirve. Solo se rechaza si falta mas de un byte.
 static func card_status(entry: Dictionary) -> Dictionary:
 	var dir := data_dir(entry)
 	var bin_dir := dir.path_join("common/bin")
@@ -135,10 +136,11 @@ static func card_status(entry: Dictionary) -> Dictionary:
 			pack_bytes = _entry_size(index, "bin#/card_pack.bin")
 	if id_bytes < 0 or pack_bytes < 0:
 		return {"state": "missing"}
-	if pack_bytes < id_bytes:
+	if pack_bytes < id_bytes - 1:
 		return {"state": "pack_short", "cards": id_bytes / 2, "packs": pack_bytes / 2,
 				"card_pack_bytes": pack_bytes, "expected_bytes": id_bytes}
-	return {"state": "ok", "cards": id_bytes / 2, "card_pack_bytes": pack_bytes}
+	return {"state": "ok", "cards": id_bytes / 2, "card_pack_bytes": pack_bytes,
+			"padded": pack_bytes < id_bytes}
 
 
 ## Todo lo que la interfaz necesita de un mod: motor, datos y si se puede jugar.
@@ -177,6 +179,7 @@ static func enter(entry: Dictionary) -> Dictionary:
 	_return_dir = Paths.data_dir
 	Paths.data_dir = str(route.data_dir)
 	Assets.reindex()
+	CardDB.variant_engine = str(route.game)
 	CardDB.load_db()
 	return route
 
@@ -188,6 +191,7 @@ static func leave() -> bool:
 	Paths.data_dir = _return_dir
 	_return_dir = ""
 	Assets.reindex()
+	CardDB.variant_engine = ""
 	CardDB.load_db()
 	return true
 

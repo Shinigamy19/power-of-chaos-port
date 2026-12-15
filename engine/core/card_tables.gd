@@ -10,6 +10,12 @@ extends RefCounted
 ##
 ## Campos de prop: bits 0-8 DEF/10, 9-17 ATK/10, 18-19 clase de monstruo, 20-24 tipo
 ## (21 = trampa, 22 = magia, < 21 monstruo), 25-28 nivel, 29-31 atributo.
+##
+## CARD_Pack.bin es UNA PALABRA DE 16 BITS por carta: el motor la lee entera
+## (FUN_004024e0: `*(u16 *)(tabla + indice * 2)`, sin enmascarar) y decide con una
+## mascara acumulativa por juego (FUN_00540430): juego i -> bits 0..i. Los tres
+## originales solo usan los bits 0..2 (1 Yugi, 2 Kaiba, 4 Joey); una variante puede
+## traer bits mas altos y esta tabla los conserva tal cual.
 
 const MAX_INDEX := 0x45b
 
@@ -24,7 +30,9 @@ func load_from(data_dir: String) -> bool:
 	var id_list := _load_u16(bin_dir.path_join("card_id.bin"))
 	var int_id_list := _load_u16(bin_dir.path_join("card_intid.bin"))
 	var prop_list := _load_u32(bin_dir.path_join("card_prop.bin"))
-	var pack_list := _load_u16(bin_dir.path_join("card_pack.bin"))
+	# card_pack puede terminar en el byte bajo de la ultima carta: el motor lee la
+	# palabra igual y el byte que falta vale 0, asi que se rellena hasta card_id.
+	var pack_list := _load_u16(bin_dir.path_join("card_pack.bin"), id_list.size())
 	if id_list.is_empty() or int_id_list.is_empty() or prop_list.is_empty() or pack_list.is_empty():
 		return false
 	ids = id_list
@@ -34,13 +42,19 @@ func load_from(data_dir: String) -> bool:
 	return true
 
 
-## Lee un .bin de u16 como enteros (vacio si el archivo no existe).
-func _load_u16(path: String) -> PackedInt32Array:
+## Lee un .bin de u16 como enteros (vacio si el archivo no existe). Con `count` se
+## rellena con 0 hasta esa cantidad de palabras: una tabla que termina a mitad de la
+## ultima entrada se completa con el byte que falta en 0 (el motor no valida el fin).
+func _load_u16(path: String, count := 0) -> PackedInt32Array:
 	var raw := FileAccess.get_file_as_bytes(path)
 	var out := PackedInt32Array()
-	out.resize(raw.size() / 2)
-	for i in out.size():
-		out[i] = raw.decode_u16(i * 2)
+	if raw.is_empty():
+		return out
+	var words := (raw.size() + 1) / 2
+	out.resize(maxi(words, count))
+	for i in words:
+		var high := (raw[i * 2 + 1] << 8) if i * 2 + 1 < raw.size() else 0
+		out[i] = raw[i * 2] | high
 	return out
 
 

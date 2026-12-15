@@ -368,9 +368,12 @@ that an unknown id fails cleanly in `Game.open_janken`, `launcher._track_stream`
   (Marik trae `m/file/deck_j.txt`), y `validate` falla en 0x5EB000.
 - Conversion parcial en scratch (fuera del repositorio): usando el `Joey_Pc.exe`
   original como perfil de motor y un alias del mazo, se extrajeron 3978 PNG, 167 TXT,
-  58 mazos, 125 WAV, 158 layouts y 4315 dialogos. La base de cartas no se pudo armar:
-  `card_pack.bin` es mas corto que `card_id.bin`.
-- Reproduccion: **no**. Falta un slot de variante en el motor y la base de cartas.
+  58 mazos, 125 WAV, 158 layouts y 4315 dialogos. La base de cartas no se pudo armar
+  en esa conversion: `card_pack.bin` es mas corto que `card_id.bin` (ver la seccion
+  de la base de cartas, ya resuelta).
+- Reproduccion: **no** en esa conversion. El slot de variante y la lectura de la base
+  de cartas ya estan resueltos (ver las secciones siguientes); falta convertir el mod
+  completo (el importador rechaza su ejecutable) y mapear su arte.
 
 ### Slot de variante y ruteo (implementado)
 
@@ -393,26 +396,60 @@ that an unknown id fails cleanly in `Game.open_janken`, `launcher._track_stream`
   guardado por variante), y el arte propio del mod bajo su nombre no se muestra
   todavia porque las pantallas del flujo base buscan `<base>/...`.
 
-### Base de cartas de Marik: no se puede armar para el port
+### Base de cartas de Marik: modelo de 16 bits (resuelto)
 
 Con los datos reales (`Data.dat` de la instalacion del usuario, solo lectura):
 
-- `bin#/card_id.bin` = 2230 B (1115 entradas u16) y `bin#/card_pack.bin` = 2229 B:
-  falta el ultimo byte (el byte alto de la ultima entrada).
+- `bin#/card_id.bin` = 2230 B (1115 palabras u16) y `bin#/card_pack.bin` = 2229 B:
+  falta el ultimo byte (el byte alto de la ultima carta).
 - `card_id.bin` coincide con el maestro instalado en 2214 de 2230 bytes: solo
   difieren las ultimas 8 entradas; el conjunto de Marik es casi el mismo que el de
   los tres originales juntos.
-- Los valores de `card_pack.bin` son mascaras de 16 bits (`0x7fff`, `0xffff`,
-  `0xfff3`...; en los originales el campo es de 3 bits: 1 Yugi, 2 Kaiba, 4 Joey). Es
-  otro modelo de paquetes, no el del port: el reparto obtenible/usable por juego no
-  se puede derivar de esa tabla.
-- `card/list_card.txt` tambien cambia de formato: lista nombres de carta en
-  comentarios y el archivo de arte por linea, sin el indice que espera
-  `pocx.carddb.load_cards`, asi que el arte no se puede mapear tal cual.
-- Un `cards.json` estructural si se puede generar (probado en scratch: 1114 cartas,
-  todas con nombre y descripcion en ingles, 0 con arte), pero no sirve para el modelo
-  de coleccion del port.
-- Por eso la placa de Marik queda deshabilitada con este motivo exacto:
-  `Motor: Joey the Passion` /
-  `Base de cartas incompleta: card_pack.bin tiene 2229 B y card_id.bin 2230 B (1115 cartas).` /
-  `La carpeta es la instalación original: el juego lee datos convertidos.`
+
+**Modelo decodificado.** `CARD_Pack.bin` es UNA PALABRA DE 16 BITS por carta:
+
+- el motor la lee entera, sin enmascarar: `FUN_004024e0` devuelve
+  `*(u16 *)(tabla + indice * 2)`;
+- el reparto por juego se decide aparte con una mascara ACUMULATIVA
+  (`FUN_00540430`): `((1 << (juego + 1)) - 1)`, o sea juego 0 -> bit 0 (Yugi),
+  juego 1 -> bits 0-1 (Kaiba), juego 2 -> bits 0-2 (Joey);
+- el indice de juego es un global que en Marik vale **2** (Joey): el .data del
+  ejecutable lo inicializa en 2;
+- los bits 3..15 son ranuras para mas juegos de la familia que ese ejecutable nunca
+  consulta. No se truncan: se conservan tal cual.
+
+Valores de Marik (1114 palabras): `0xffff` x486, `0x7fff` x210, `0xfff3` x209,
+`0x7ff3` x184, `0x00f3` x7, `0x7f00` x5, `0xff00` x5, `0x00ff` x4, `0x0000` x3 y
+`0x7f7f` x1 (la entrada 0, centinela). Con la mascara del motor (0x7) entran 1100
+de las 1114 cartas; las 13 restantes son los 3 tokens (`0x0000`) y 10 entradas de
+arte alternativo (id+2000, `card_max` 0) cuya mascara solo tiene el byte alto.
+
+**Relleno de la tabla corta.** El motor lee la palabra completa aunque el archivo
+termine en el byte bajo: el byte que falta vale 0. La ultima carta es
+`Slime Token` (id 0x783) y en los originales tambien tiene pack 0, asi que el
+relleno en 0 reproduce el dato original. Regla: completar con 0 hasta la cantidad
+de entradas de `card_id.bin`.
+
+**En el port.**
+
+- `engine/core/card_tables.gd`: `_load_u16` completa la ultima palabra y rellena
+  hasta `card_id`; `packs` conserva la mascara ancha entera.
+- `core/mods.gd`: `card_status` acepta hasta un byte menos (`padded: true`); con dos
+  o mas bytes menos sigue incompleta.
+- `autoload/card_db.gd`: `variant_engine` (lo fijan `Mods.enter`/`Mods.leave`). Con
+  una variante, `obtainable_in` usa la mascara acumulativa del motor base; los
+  originales siguen con su bit unico.
+
+**Verificacion headless** (datos reales, scratch fuera del repositorio):
+
+- Originales: 1115 palabras identicas al archivo y las 1114 cartas de `cards.json`
+  con 0 diferencias de pack (muestras: 0x5e0 = 4, 0x25 = 1, 0x7f5 = 0, 0x783 = 0);
+  obtenibles/usables: Yugi 155/155, Kaiba 315/466, Joey 350/771.
+- Marik: 1115 palabras (la ultima en 0), 1114 cartas cargadas, 0 sin nombre,
+  `obtainable_in("joey")` = 1100 con la mascara del motor frente a 700 con el bit
+  unico, y el perfil del mod queda jugable.
+
+**Limites.** `card/list_card.txt` cambia de formato (nombres en comentarios y el
+archivo de arte por linea, sin el indice que espera el importador), asi que el arte
+no se puede mapear tal cual; `has_previous_cards` (`autoload/game.gd`) sigue mirando
+el bit unico porque no es parte de esta rebanada.

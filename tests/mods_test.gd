@@ -30,6 +30,27 @@ func _blob(size: int) -> PackedByteArray:
 	return bytes
 
 
+## Escribe una tabla .bin de u16 little endian.
+func _write_u16(path: String, values: Array) -> void:
+	var bytes := PackedByteArray()
+	for value: int in values:
+		bytes.append(value & 0xff)
+		bytes.append((value >> 8) & 0xff)
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_buffer(bytes)
+	file.close()
+
+
+## Escribe una tabla .bin de u32 little endian.
+func _write_u32(path: String, values: Array) -> void:
+	var bytes := PackedByteArray()
+	for value: int in values:
+		bytes.append_array(_u32(value))
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_buffer(bytes)
+	file.close()
+
+
 ## Borra una carpeta de scratch con todo su contenido.
 func _remove_tree(path: String) -> void:
 	var dir := DirAccess.open(path)
@@ -131,9 +152,9 @@ func _run() -> void:
 			mods.base_of(raw_entry) == "joey", mods.base_of(raw_entry))
 	var cards: Dictionary = mods.card_status(raw_entry)
 	_check("la base de cartas cruda se mide desde el indice de Data.dat",
-			str(cards.get("state", "")) == "pack_short" and int(cards.get("cards", 0)) == 1115
-			and int(cards.get("packs", 0)) == 1114 and int(cards.get("card_pack_bytes", 0)) == 2229
-			and int(cards.get("expected_bytes", 0)) == 2230, str(cards))
+			str(cards.get("state", "")) == "ok" and int(cards.get("cards", 0)) == 1115
+			and int(cards.get("card_pack_bytes", 0)) == 2229 and bool(cards.get("padded", false)),
+			str(cards))
 	_check("un mod sin datos convertidos no es jugable",
 			not bool(mods.profile(raw_entry).get("playable", true)) and mods.route(raw_entry).is_empty())
 	_check("un motor declarado gana sobre la deteccion",
@@ -177,6 +198,46 @@ func _run() -> void:
 	_check("salir del mod devuelve la biblioteca", mods.leave() and paths.data_dir == library,
 			paths.data_dir)
 	_check("sin haber entrado, salir no hace nada", not mods.leave())
+
+	# --- mascara ancha de card_pack y tabla corta (variantes de 16 bits) ---
+	# El motor lee CARD_Pack.bin como una palabra u16 por carta, sin enmascarar; si el
+	# archivo termina en el byte bajo de la ultima, el byte que falta vale 0.
+	var tables_dir := scratch.path_join("Tablas")
+	DirAccess.make_dir_recursive_absolute(tables_dir.path_join("common/bin"))
+	_write_u16(tables_dir.path_join("common/bin/card_id.bin"), [0x111, 0x222, 0x333])
+	_write_u16(tables_dir.path_join("common/bin/card_intid.bin"), [0, 1])
+	_write_u32(tables_dir.path_join("common/bin/card_prop.bin"), [0, 0x15 << 20])
+	var pack_file := FileAccess.open(tables_dir.path_join("common/bin/card_pack.bin"), FileAccess.WRITE)
+	pack_file.store_buffer(PackedByteArray([0xf3, 0xff, 0x00, 0x80, 0x07]))
+	pack_file.close()
+	var tables = load("res://engine/core/card_tables.gd").new()
+	_check("las tablas de cartas cargan una carpeta de datos", tables.load_from(tables_dir))
+	_check("card_pack corto se completa con 0 y conserva la mascara ancha",
+			tables.packs.size() == 3 and tables.packs[0] == 0xfff3 and tables.packs[1] == 0x8000
+			and tables.packs[2] == 0x0007, str(tables.packs))
+	var short := scratch.path_join("Marik Corto")
+	DirAccess.make_dir_recursive_absolute(short)
+	_write_archive(short.path_join("Data.dat"), {
+		"m/file/deck_j.txt": "0".to_ascii_buffer(),
+		"bin#/card_id.bin": _blob(2230),
+		"bin#/card_pack.bin": _blob(2228),
+	})
+	_check("si faltan dos bytes la base de cartas sigue incompleta",
+			str(mods.card_status(mods.entry("Marik Corto", short)).get("state", "")) == "pack_short",
+			str(mods.card_status(mods.entry("Marik Corto", short))))
+	# Base de datos de una variante: la mascara ancha no se trunca y se resuelve con
+	# la mascara acumulativa del motor (juego i -> bits 0..i), no con el bit unico.
+	var db = load("res://autoload/card_db.gd").new()
+	for pack in [0x0007, 0x0008, 0x00f3, 0x8000]:
+		db.cards.append({"internal_id": pack, "pack": pack})
+	_check("sin variante se mantiene el bit unico por juego",
+			db.obtainable_bits("joey") == 4 and db.obtainable_in("joey").size() == 1,
+			"%d/%d" % [db.obtainable_bits("joey"), db.obtainable_in("joey").size()])
+	db.variant_engine = "joey"
+	_check("una variante usa la mascara acumulativa de su motor base",
+			db.obtainable_bits("joey") == 7 and db.obtainable_in("joey").size() == 2,
+			"%d/%d" % [db.obtainable_bits("joey"), db.obtainable_in("joey").size()])
+	_check("la mascara ancha llega entera al filtro", db._filter(0x8000).size() == 1)
 
 	# --- vista Mods/Base del selector ---
 	var game := root.get_node("Game")
@@ -232,8 +293,9 @@ func _run() -> void:
 	launcher._toggle_mods_view()
 	launcher._set_mods([raw_entry, converted_entry])
 	launcher._toggle_mods_view()
-	_check("un mod bloqueado deshabilita su placa y nombra la base de cartas",
-			launcher._plates[0].disabled and launcher._plates[0].tooltip_text.contains("card_pack"),
+	_check("un mod bloqueado deshabilita su placa y explica el motivo",
+			launcher._plates[0].disabled and launcher._plates[0].tooltip_text.contains("Joey")
+			and not launcher._plates[0].tooltip_text.contains("card_pack"),
 			launcher._plates[0].tooltip_text)
 	_check("un mod jugable habilita su placa", not launcher._plates[1].disabled,
 			launcher._plates[1].tooltip_text)

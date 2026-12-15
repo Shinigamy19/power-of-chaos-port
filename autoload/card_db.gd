@@ -1,10 +1,12 @@
 extends Node
 ## Base de datos de cartas (data/common/db/cards.json, generada por pocx).
 ##
-## Reparto por juego, como en el original (card_pack.bin es un campo de bits):
+## Reparto por juego, como en el original (card_pack.bin es un campo de bits de 16):
 ## - se GANAN solo las cartas del juego al que se esta jugando;
 ## - se pueden USAR las del juego en curso y las de los anteriores:
 ##   Yugi=1, Kaiba=3, Joey=7 (mascaras acumulativas del validador nativo).
+## Los originales usan solo los bits 0..2; una variante puede traer bits mas altos
+## (su motor los guarda enteros) y se resuelve con la mascara acumulativa de su base.
 
 ## type_id de card_prop.bin (deducido de cartas conocidas, ver docs/INVENTARIO.md 4)
 const TYPE_NAMES := {
@@ -21,6 +23,11 @@ enum Group { NORMAL, EFFECT, SPELL, TRAP, RITUAL, FUSION }
 
 const PACK_BITS := {"yugi": 1, "kaiba": 2, "joey": 4}
 const USABLE_BITS := {"yugi": 1, "kaiba": 1 | 2, "joey": 1 | 2 | 4}
+
+## Juego de la variante cargada ("" = los tres originales). Con una variante las
+## cartas se resuelven con la mascara acumulativa de su motor base (los bits altos
+## del mod no se descartan) en vez del bit unico de los originales.
+var variant_engine := ""
 
 var cards: Array[Dictionary] = []
 var _by_internal_id := {}
@@ -65,7 +72,14 @@ func text(card: Dictionary, field: String, language := "") -> String:
 
 
 func obtainable_in(game: String) -> Array[Dictionary]:
-	return _filter(PACK_BITS[game])
+	return _filter(obtainable_bits(game))
+
+
+## Mascara de obtencion: en los originales, el bit del juego; en una variante, la
+## mascara acumulativa de FUN_00540430 para ese juego (bits 0..i), que es la unica
+## regla que su motor garantiza con una tabla ancha.
+func obtainable_bits(game: String) -> int:
+	return USABLE_BITS[game] if variant_engine != "" else PACK_BITS[game]
 
 
 func usable_in(game: String) -> Array[Dictionary]:
