@@ -12,7 +12,7 @@ Dieses Repository verteilt keine Daten der Originalspiele: weder Kartenbilder no
 | --- | --- |
 | `.` (Wurzel) | Der spielbare Port: Launcher, Duel-Engine, LAN-Duelle, Deck-Editor, Kartenliste und Headless-Tests. |
 | `android/` | Nativer Android-Port: Kotlin-App mit C++-Kern, gebaut mit Gradle. Seine Historie beginnt am 2026-10-21. |
-| `web/` | Browser-Port in TypeScript. |
+| `web/` | Browser-Port in TypeScript, in Entwicklung. |
 | `server/` | WebSocket-Raum-Relay, das zwei Clients paart. |
 | `godot/` | Ein früheres Godot-Desktop-Projekt. |
 
@@ -37,9 +37,10 @@ Der Android-Build enthält die App, nicht die Spieldaten: Der Launcher importier
 
 - Ein Launcher für die drei Spiele, jedes mit eigenem Theme.
 - Duelle mit den Originalregeln und der Originalpräsentation, dazu Deck-Editor, Kartenliste, Replays und Optionen.
-- LAN-Duelle zwischen zwei Instanzen über ENet, mit UDP-Sitzungserkennung.
+- LAN-Duelle zwischen zwei Instanzen über ENet, mit UDP-Sitzungserkennung; aus jedem der drei Spiele verfügbar.
 - Anzeige-Einstellungen: Seitenverhältnis, FPS-Limit, Simulationsgeschwindigkeit und Schnellspiel.
-- Lokalisierte Oberfläche über `Assets.pick`; optional verbesserter spanischer Kartentext.
+- Lokalisierte Oberfläche über `Assets.pick` in sieben Sprachen; einige Übersetzungen sind noch in Arbeit. Optional verbesserter spanischer Kartentext.
+- Optionale Overlays: Jede Ansicht (Duelle, Decks, Kartenliste, Ergebnis, Tutorial, LAN) kann eigene Grafik nutzen, wenn du sie in den lokalen Datenordner legst; das Repository verteilt keine dieser Bilder.
 - Optionale Google-Drive-Synchronisierung für Spielstände und Replays.
 - Maus am Desktop und Touch-Steuerung unter Android.
 

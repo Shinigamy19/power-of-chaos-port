@@ -12,7 +12,7 @@ Este repositório não distribui dados dos jogos originais: nem ilustrações de
 | --- | --- |
 | `.` (raiz) | O port jogável: launcher, motor de duelo, duelos LAN, editor de decks, lista de cartas e testes headless. |
 | `android/` | Port nativo de Android: app Kotlin com núcleo em C++, compilado com Gradle. Seu histórico começa em 2026-10-21. |
-| `web/` | Port de navegador em TypeScript. |
+| `web/` | Port de navegador em TypeScript, em desenvolvimento. |
 | `server/` | Relay de salas WebSocket que pareia dois clientes. |
 | `godot/` | Um projeto anterior de Godot para desktop. |
 
@@ -37,9 +37,10 @@ A build de Android inclui o app, não os dados do jogo: o launcher importa uma v
 
 - Um launcher para os três jogos, cada um com seu próprio tema.
 - Duelos com as regras e a apresentação originais, além do editor de decks, da lista de cartas, dos replays e das opções.
-- Duelos LAN entre duas instâncias via ENet, com descoberta de sessões por UDP.
+- Duelos LAN entre duas instâncias via ENet, com descoberta de sessões por UDP; disponível a partir de qualquer um dos três jogos.
 - Configurações de tela: proporção, limite de FPS, velocidade de simulação e jogo rápido.
-- Interface localizada via `Assets.pick`; texto de cartas em espanhol aprimorado, opcional.
+- Interface localizada via `Assets.pick` em sete idiomas; algumas traduções ainda estão em andamento. Texto de cartas em espanhol aprimorado, opcional.
+- Overlays opcionais: cada tela (duelos, decks, lista de cartas, resultado, tutorial, LAN) pode usar sua própria arte se você a colocar na pasta de dados local; o repositório não distribui essas imagens.
 - Sincronização opcional com o Google Drive para saves e replays.
 - Mouse no desktop e controles por toque no Android.
 
