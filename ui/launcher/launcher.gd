@@ -679,8 +679,12 @@ func _apply() -> void:
 	_enter.add_theme_color_override("font_color", _theme(_selected_index)["accent"] if can_open else GREY)
 	_enter.text = str(ENTER_TEXT.get(Assets.lang, ENTER_TEXT["e"])) if can_open else str(CHOOSE_TEXT.get(Assets.lang, CHOOSE_TEXT["e"]))
 	# Todas las demas placas (herramientas, esquina, salir) siguen al juego elegido.
-	for button in [_tool_settings, _tool_language, _tool_sound, _corner_sync, _corner_info, _corner_import, _exit_button]:
+	for button in [_tool_settings, _tool_language, _tool_sound, _corner_sync, _corner_info, _corner_import, _exit_button, _update_button]:
 		_restyle(button, false)
+	# La barra de la descarga tambien toma el acento del juego elegido.
+	var bar_fill: StyleBoxFlat = _update_bar.get_theme_stylebox("fill")
+	if bar_fill != null:
+		bar_fill.bg_color = _theme(_selected_index)["accent"]
 	for control in _styled:
 		_restyle_control(control)
 	if not _leaving:
