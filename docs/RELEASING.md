@@ -66,3 +66,17 @@ gh release create "v0.1.0-alpha.88" --title "0.1.0-alpha.88" --notes "<changelog
 
 The in-app check reads `https://api.github.com/repos/Shinigamy19/power-of-chaos-port/releases`,
 so the release must be published (not a draft) on that repository.
+
+## Continuous integration
+
+`.github/workflows/tests.yml` runs on every push and pull request:
+
+- the headless Godot test scripts (`tests/*_test.gd`, except the two that need an
+  exported bundle), with the Godot release pinned at the top of the workflow;
+- the web suite (`npm ci` and `npm test` in `web/`);
+- the extraction tool tests (`python -m unittest discover` in `android/tools`).
+
+A manual run (`gh workflow run tests.yml` or the Actions tab) also exports the three
+platform presets as workflow artifacts, with the Android APK as a best-effort debug
+build. It never publishes a release: step 5 above stays manual.
+

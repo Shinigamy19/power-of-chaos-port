@@ -1,0 +1,140 @@
+name: Tests
+
+# Runs every suite that does not need game data or a signed build:
+#   - the headless Godot scripts in tests/ (each tests/*_test.gd except the ones that
+#     expect an exported bundle with packaged data and a --report argument),
+#   - the web suite (web/, vitest),
+#   - the Python tests of the extraction tools (android/tools/tests).
+# A manual run can also export the three platform presets as workflow artifacts. It
+# never creates a release: publishing stays the manual step in docs/RELEASING.md.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Godot release used by both jobs. It must satisfy project.godot's config/features
+  # (4.x). The downloads below are the official godotengine/godot GitHub releases;
+  # bump this single value when the project moves to another Godot version.
+  GODOT_VERSION: "4.7-stable"
+
+jobs:
+  godot:
+    name: Godot headless tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot ${{ env.GODOT_VERSION }}
+        run: |
+          set -euo pipefail
+          curl -fsSL -o godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q godot.zip
+          mkdir -p "$HOME/.local/bin"
+          mv "Godot_v${GODOT_VERSION}_linux.x86_64" "$HOME/.local/bin/godot"
+          chmod +x "$HOME/.local/bin/godot"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Run headless test scripts
+        run: |
+          set -uo pipefail
+          # These two expect an exported Android bundle (packaged data plus --report);
+          # see docs/ARCHITECTURE.md. Everything else in tests/*_test.gd runs here.
+          SKIP="android_bundle_test android_engine_bundle_test"
+          failed=0
+          for script in tests/*_test.gd; do
+            name="$(basename "$script" .gd)"
+            case " $SKIP " in
+              *" $name "*) echo "SKIP $script (needs an exported bundle)"; continue ;;
+            esac
+            echo "::group::$script"
+            godot --headless --path . --script "res://$script" || {
+              failed=$((failed + 1))
+              echo "::error file=$script::headless test failed"
+            }
+            echo "::endgroup::"
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo "$failed Godot test script(s) failed"
+            exit 1
+          fi
+
+  web:
+    name: Web tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm test
+
+  python:
+    name: Python tool tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: android/tools
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m unittest discover -s tests -t . -v
+
+  export:
+    name: Export artifacts (manual)
+    # Manual runs only: this needs the Godot export templates (a large download) and
+    # produces unsigned/debug artifacts, never a release.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot ${{ env.GODOT_VERSION }} and export templates
+        run: |
+          set -euo pipefail
+          curl -fsSL -o godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q godot.zip
+          mkdir -p "$HOME/.local/bin"
+          mv "Godot_v${GODOT_VERSION}_linux.x86_64" "$HOME/.local/bin/godot"
+          chmod +x "$HOME/.local/bin/godot"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          curl -fsSL -o templates.tpz \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          unzip -q templates.tpz
+          mkdir -p "$HOME/.local/share/godot/export_templates"
+          # The templates folder is named after the version with a dot: 4.7.stable.
+          mv templates "$HOME/.local/share/godot/export_templates/${GODOT_VERSION/-stable/.stable}"
+      - name: Export Windows and Linux
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          godot --headless --path . --export-release "Windows Launcher" artifacts/PowerOfChaos.exe
+          godot --headless --path . --export-release "Linux" artifacts/PowerOfChaos.x86_64
+      - name: Export Android (debug, best effort)
+        # The Android export needs a keystore and the Android SDK. The runner has the
+        # SDK, but no release keystore is configured here, so this step is allowed to
+        # fail: the signed APK stays a manual release step (docs/RELEASING.md).
+        continue-on-error: true
+        run: |
+          mkdir -p artifacts
+          godot --headless --path . --export-debug "Android Tablet" artifacts/PowerOfChaos-Android-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exports
+          path: artifacts/
+          if-no-files-found: warn
