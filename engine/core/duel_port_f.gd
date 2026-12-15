@@ -92,6 +92,7 @@ func f53a400() -> int:
 		2:
 			m.set_u8(0xa133f4, 2)
 			m.set_u8(0xa1340d, 0)
+			# 0x700: bits 8-10 de a114c0, el campo de zona que f539ac0 lee como origen.
 			m.set_u16(0xa114c0, m.u16(0xa114c0) ^ (((z << 8) ^ m.u16(0xa114c0)) & 0x700))
 			m.set_u32(0xa13408, m.u32(0xa13408) & 0xfffffffd)
 			return action
@@ -121,14 +122,14 @@ func f53a400() -> int:
 					_f_card_action_finish()
 					return result
 				5:
-					if (m.u8(DuelMem.zone(p, z + 5) + 6) & 2) == 0:
+					if (m.u8(DuelMem.zone(p, z + 5) + DuelMem.Z_FLAGS) & 2) == 0:
 						issue((packed & 0xff01) << 7 | 0x91, z + loc, 0, 0)
 					# El original consulta z sin sumar cinco en este indicador.
 					if (m.u32(DuelMem.zone(p, z)) & 0x40000) != 0:
 						f54ef00(p, f401ad0(0x443))
 						f54ef90(p, 2000)
 				10:
-					if (m.u8(DuelMem.zone(p, 10) + 6) & 2) == 0:
+					if (m.u8(DuelMem.zone(p, 10) + DuelMem.Z_FLAGS) & 2) == 0:
 						issue((packed & 0xff01) << 7 | 0x91, 10, 0, 0)
 				11:
 					if ctype(index) < 0x15:
@@ -263,11 +264,11 @@ func f539ac0(p: int, zero_attack: int) -> int:
 	for side in 2:
 		var owner := (flags & 1) if side == p else other
 		var z := source if side == p else target
-		var a := DuelMem.zone(owner, z)
+		var zone := DuelMem.zone(owner, z)
 		var out := 0xa114c4 + side * 12
-		m.copy(0xa114dc + side * 0x94, a, 0x94)
-		m.set_u16(out, (m.u16(out) & 0xffe0) | z | ((m.u8(a + 6) & 1) << 4))
-		m.set_u16(out + 2, m.u16(a) & 0xfff)
+		m.copy(0xa114dc + side * 0x94, zone, 0x94)
+		m.set_u16(out, (m.u16(out) & 0xffe0) | z | ((m.u8(zone + DuelMem.Z_FLAGS) & 1) << 4))
+		m.set_u16(out + 2, m.u16(zone) & 0xfff)
 		m.set_u16(out + 4, f547c60(owner, z))
 		m.set_u16(out + 6, f547c80(owner, z))
 		m.set_u16(out + 10, 0)
@@ -593,9 +594,10 @@ func f53d9d0() -> int:
 		return 0
 	var flags0 := m.u16(0xa1194a)
 	var flags1 := m.u16(0xa1269e)
-	if ((flags0 | flags1) & 0x200) != 0:
+	var combined := flags0 | flags1
+	if (combined & 0x200) != 0:
 		issue(((~(flags0 >> 9)) << 15) | 5, 0, 0, 0)
-	if ((flags0 | flags1) & 0x400) != 0:
+	if (combined & 0x400) != 0:
 		issue(((~(flags0 >> 10)) << 15) | 6, 0, 0, 0)
 	f53d730(1)
 	var result := f53d650()
@@ -616,7 +618,10 @@ func f53a130() -> int:
 
 ## FUN_0053a160: indica si el cursor cambio desde la posicion guardada.
 func f53a160() -> int:
-	return int(m.u32(0xa161bc) != m.u32(0xa161a4) or m.u32(0xa161c0) != m.u32(0xa161a8) or m.u32(0xa161c4) != m.u32(0xa161ac))
+	var owner_moved := m.u32(0xa161bc) != m.u32(0xa161a4)
+	var loc_moved := m.u32(0xa161c0) != m.u32(0xa161a8)
+	var index_moved := m.u32(0xa161c4) != m.u32(0xa161ac)
+	return int(owner_moved or loc_moved or index_moved)
 
 
 ## FUN_0053a1a0: accion de la carta bajo el cursor. Paso 0: elige la primera accion
@@ -1024,7 +1029,7 @@ func f542e00(p: int, id: int) -> int:
 	for z in 5:
 		var zone := DuelMem.zone(p & 1, z)
 		var index := m.u16(zone) & 0xfff
-		if index != 0 and (m.u8(zone + 6) & 2) != 0 and f401a70(index) == s16(id):
+		if index != 0 and (m.u8(zone + DuelMem.Z_FLAGS) & 2) != 0 and f401a70(index) == s16(id):
 			return z
 	return -1
 
@@ -1324,7 +1329,7 @@ func f53ca00() -> int:
 			else:
 				var flags := m.u16(entry + 2)
 				var suppressed := false
-				if (flags & 0xe) != 6 and (m.u8(DuelMem.zone(flags & 1, (flags >> 4) & 0x3f) + 0x8f) & 4) != 0:
+				if (flags & 0xe) != 6 and (m.u8(DuelMem.zone(flags & 1, (flags >> 4) & 0x3f) + DuelMem.Z_EXTRA) & 4) != 0:
 					suppressed = true
 				var subtype := f53b880(index)
 				var global := m.u32(0xa133ec)
@@ -1342,6 +1347,8 @@ func f53ca00() -> int:
 					issue((flags << 15) | 0xb1, (flags >> 4) & 0x3f, 1, 0)
 					m.set_u8(entry + 4, m.u8(entry + 4) | 4)
 			var flags := m.u16(entry + 2)
+			# 0xa11948 es el contador del cementerio (PLAYER + P_GRAVE_N); 0xe0 en el campo de
+			# ubicacion ((flags >> 4) & 0x3f) es LOC_GRAVE (0xe), asi que se usa count - 1.
 			var last := m.u8(0xa11948 + (flags & 1) * PS) - 1 if (flags & 0x3f0) == 0xe0 else 0
 			f541cb0(0xa15fdc, f5419b0(flags & 1, (flags >> 4) & 0x3f, last))
 			if f53bb70(entry) != 0:
@@ -1468,7 +1475,7 @@ func f53b650() -> int:
 func f53bc40(effect: int, p: int, loc: int, index: int) -> int:
 	if loc == 0:
 		var zone := DuelMem.zone(p & 1, index)
-		if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + 6) & 2) != 0 and f401a70(m.u16(zone) & 0xfff) == 0x5f5:
+		if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + DuelMem.Z_FLAGS) & 2) != 0 and f401a70(m.u16(zone) & 0xfff) == 0x5f5:
 			if ((f401a20(m.u16(effect)) >> 20) & 31) == 0x16 and f542f30(0, 0x58a) == 0 and f542f30(1, 0x58a) == 0 and f401a70(m.u16(effect)) != 0x603:
 				return 8
 	elif loc == 5:
@@ -1787,7 +1794,7 @@ func f53bd50(effect: int, p: int) -> int:
 			if loc == 0 or loc == 5:
 				m.set_u16(0xa13408, m.u16(0xa13408) & 0xfffd)
 				var zone_index := m.u8(0xa13410) + loc
-				if (m.u8(DuelMem.zone((descriptor >> 8) & 1, zone_index) + 6) & 2) == 0:
+				if (m.u8(DuelMem.zone((descriptor >> 8) & 1, zone_index) + DuelMem.Z_FLAGS) & 2) == 0:
 					issue(((descriptor & 0xff01) << 7) | 0x91, zone_index, 0, 0)
 					descriptor = m.u16(0xa1340e)
 				var code := ((((descriptor & 0xffffff03) << 8) | m.u16(effect + 2)) & 0xfffffc40) | 0x40
