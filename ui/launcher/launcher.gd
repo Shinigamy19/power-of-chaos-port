@@ -403,13 +403,14 @@ func _hover_plate(enabled := true) -> StyleBoxFlat:
 ## para que TODOS los botones cambien de color con la seleccion).
 func _restyle(button: Button, lit: bool, enabled := true) -> void:
 	# Tipografia del original para el idioma activo (MS Gothic en japones).
+	var colors := _theme(_selected_index)
 	button.add_theme_font_override("font", _font)
 	button.add_theme_stylebox_override("normal", _plate(lit, enabled))
 	button.add_theme_stylebox_override("hover", _plate(lit, enabled) if lit else _hover_plate(enabled))
 	button.add_theme_stylebox_override("pressed", _plate(true, enabled))
 	button.add_theme_stylebox_override("disabled", _plate(false, false))
-	button.add_theme_color_override("font_color", TEXT_ON_LIT if lit else (_theme(_selected_index)["accent"] if enabled else GREY))
-	button.add_theme_color_override("font_hover_color", TEXT_ON_LIT if lit else _theme(_selected_index)["accent"].lightened(0.2))
+	button.add_theme_color_override("font_color", TEXT_ON_LIT if lit else (colors["accent"] if enabled else GREY))
+	button.add_theme_color_override("font_hover_color", TEXT_ON_LIT if lit else colors["accent"].lightened(0.2))
 	button.add_theme_color_override("font_pressed_color", TEXT_ON_LIT)
 	button.add_theme_color_override("font_disabled_color", GREY)
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -457,6 +458,14 @@ func _folder_label() -> String:
 func _layout() -> void:
 	_screen = get_viewport_rect().size
 	_origin = ((_screen - DESIGN) / 2.0).floor()
+	_layout_plates()
+	_layout_corners()
+	_layout_continue()
+	queue_redraw()
+
+
+## Columna central: ancho comun de las placas, posicion vertical del diseno y logo.
+func _layout_plates() -> void:
 	var column_width := minf(COLUMN_WIDTH, _screen.x - 32.0)
 	for plate in _plates:
 		plate.custom_minimum_size = Vector2(column_width, PLATE_HEIGHT)
@@ -467,7 +476,10 @@ func _layout() -> void:
 	var center_y := logo_y * 0.62 if logo_compact else logo_y
 	_logo.position = Vector2(_screen.x / 2.0, _origin.y + center_y)
 	_fit_logo()
-	# Herramientas arriba a la derecha y esquina abajo a la izquierda.
+
+
+## Herramientas arriba a la derecha, esquina abajo a la izquierda y placa de salir abajo.
+func _layout_corners() -> void:
 	_tools.position = Vector2(_screen.x - 10.0 - _tools.get_combined_minimum_size().x, 10.0)
 	_corner.position = Vector2(10.0, _screen.y - 10.0 - _corner.get_combined_minimum_size().y)
 	var exit_size := _exit_button.get_combined_minimum_size()
@@ -479,9 +491,12 @@ func _layout() -> void:
 	_update_button.position = Vector2(_exit_button.position.x - 10.0 - update_size.x, _screen.y - 10.0 - update_size.y)
 	_update_bar.size = Vector2(update_size.x, 8.0)
 	_update_bar.position = Vector2(_update_button.position.x, _update_button.position.y - 16.0)
+
+
+## Boton de continuar partida, centrado bajo el logo.
+func _layout_continue() -> void:
 	_continue_duel.size = Vector2(264, 58)
 	_continue_duel.position = Vector2((_screen.x - _continue_duel.size.x) / 2.0, _origin.y + (6 if import_mode else 190))
-	queue_redraw()
 
 
 func _start_music() -> void:
@@ -557,12 +572,28 @@ func _cycle_language(step := 1) -> void:
 func _language_updated() -> void:
 	if not Assets.LANGUAGES.has(Assets.lang):
 		Assets.set_language(Assets.LANG_FALLBACK)
-	# Misma instancia de fuente: se le cambian las caras en vez de reemplazarla, que en
-	# headless dispara un error de shaping al soltar la anterior.
+	_refresh_font()
+	_refresh_texts()
+	_refresh_tooltips()
+	_continue_duel.refresh()
+	_apply()
+	# Los textos nuevos cambian el tamano minimo de los grupos de botones: sin
+	# recolocar, la fila de herramientas desborda su posicion vieja.
+	_layout()
+	queue_redraw()
+
+
+## Misma instancia de fuente: se le cambian las caras en vez de reemplazarla, que en
+## headless dispara un error de shaping al soltar la anterior.
+func _refresh_font() -> void:
 	var faces := NativeFont.faces(Assets.lang)
 	if _font.font_names != faces:
 		_font.font_names = faces
 	_controls.refresh_font()
+
+
+## Textos de las placas que dependen del idioma (y del estado de actualizacion).
+func _refresh_texts() -> void:
 	_tool_language.text = LANG_CODES.get(Assets.lang, str(Assets.lang).to_upper())
 	_tool_language.tooltip_text = Tips.text("language", Assets.lang)
 	_tool_settings.text = _t("Ajustes", "Settings", "Einstellungen", "Réglages", "Impostazioni", "設定", "Configurações")
@@ -577,13 +608,6 @@ func _language_updated() -> void:
 	_corner_import.text = _import_label()
 	_corner_import.tooltip_text = Tips.text("import", Assets.lang)
 	_exit_button.text = _t("Salir", "Exit", "Beenden", "Quitter", "Esci", "終了", "Sair")
-	_refresh_tooltips()
-	_continue_duel.refresh()
-	_apply()
-	# Los textos nuevos cambian el tamano minimo de los grupos de botones: sin
-	# recolocar, la fila de herramientas desborda su posicion vieja.
-	_layout()
-	queue_redraw()
 
 
 ## Cada placa explica qué hace al pasar el mouse (hover con información).
@@ -714,19 +738,30 @@ func _open_game(index: int) -> void:
 			else (Game.GAMES[index] if index >= 0 and index < Game.GAMES.size() else "")
 	if not _has_content(index):
 		# Nada cargado: se avisa en vez de entrar a una pantalla en negro.
-		_notice.dialog_text = _t(
-			"Faltan los datos de %s: importalos (ISO, carpeta o recursos) antes de jugar." % _title_of(index),
-			"Missing %s data: import it (ISO, folder or resources) before playing." % _title_of(index),
-			"Fehlen die Daten von %s: importiere sie vor dem Spielen." % _title_of(index),
-			"Il manque les données de %s : importe-les avant de jouer." % _title_of(index),
-			"Servono i dati di %s: importali prima di giocare." % _title_of(index),
-			"%s のデータがありません。プレイ前にインポートしてください。" % _title_of(index),
-			"Faltam os dados de %s: importe-os (ISO, pasta ou recursos) antes de jogar." % _title_of(index))
-		_notice.popup_centered()
+		_show_missing_notice(index)
 		return
 	_leaving = true
 	_continue_duel.disabled = true
 	_controls.set_process_input(false)
+	_fade_out_to_game(title_id, mod)
+
+
+## Aviso de datos faltantes para el titulo de la placa `index`.
+func _show_missing_notice(index: int) -> void:
+	_notice.dialog_text = _t(
+		"Faltan los datos de %s: importalos (ISO, carpeta o recursos) antes de jugar." % _title_of(index),
+		"Missing %s data: import it (ISO, folder or resources) before playing." % _title_of(index),
+		"Fehlen die Daten von %s: importiere sie vor dem Spielen." % _title_of(index),
+		"Il manque les données de %s : importe-les avant de jouer." % _title_of(index),
+		"Servono i dati di %s: importali prima di giocare." % _title_of(index),
+		"%s のデータがありません。プレイ前にインポートしてください。" % _title_of(index),
+		"Faltam os dados de %s: importe-os (ISO, pasta ou recursos) antes de jogar." % _title_of(index))
+	_notice.popup_centered()
+
+
+## Fundido a negro (sobre todo el arbol), cambio de biblioteca si es un mod y apertura del
+## titulo. La capa negra sobrevive al launcher: el cambio de formato ocurre bajo negro.
+func _fade_out_to_game(title_id: String, mod: Dictionary) -> void:
 	var cover := CanvasLayer.new()
 	cover.layer = 100
 	var black := ColorRect.new()
@@ -734,7 +769,6 @@ func _open_game(index: int) -> void:
 	black.modulate.a = 0.0
 	black.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	cover.add_child(black)
-	# Sobrevive al launcher: el cambio de formato ocurre completamente bajo negro.
 	get_tree().root.add_child(cover)
 	var tween := create_tween()
 	tween.set_parallel(true)
@@ -838,6 +872,21 @@ func _apply() -> void:
 	var titles := _active_titles()
 	_logo.texture = _smooth(TitleArt.logo_texture(_selected_id())) if _selected_id() == "kaiba" else null
 	_fit_logo()
+	_apply_plates(titles)
+	_apply_enter()
+	# Todas las demas placas (herramientas, esquina, salir) siguen al juego elegido.
+	for button in [_tool_settings, _tool_language, _tool_sound, _corner_sync, _corner_info, _mods_plate, _corner_import, _exit_button, _update_button]:
+		_restyle(button, false)
+	_apply_download_bar()
+	for control in _styled:
+		_restyle_control(control)
+	if not _leaving:
+		_continue_duel.modulate.a = 0.45 if locked else 1.0
+	queue_redraw()  # el fondo y el arte dependen del juego elegido
+
+
+## Repinta las placas de la lista activa con el tema y el estado de cada titulo.
+func _apply_plates(titles: Array) -> void:
 	for i in _plates.size():
 		var plate := _plates[i]
 		var available := _available(i)
@@ -850,6 +899,10 @@ func _apply() -> void:
 		plate.add_theme_color_override("font_color", TEXT_ON_LIT if lit else (_theme(_selected_index)["accent"] if available else GREY))
 		plate.add_theme_color_override("font_hover_color", TEXT_ON_LIT if lit else _theme(_selected_index)["accent"].lightened(0.2))
 		plate.disabled = not _clickable(i)
+
+
+## Placa ENTRAR: habilitada solo si el juego elegido se puede abrir.
+func _apply_enter() -> void:
 	var can_open := _available(_selected_index)
 	_enter.disabled = not can_open
 	_enter.add_theme_stylebox_override("normal", _plate(false, can_open))
@@ -857,18 +910,13 @@ func _apply() -> void:
 	_enter.add_theme_stylebox_override("pressed", _plate(true, can_open))
 	_enter.add_theme_color_override("font_color", _theme(_selected_index)["accent"] if can_open else GREY)
 	_enter.text = str(ENTER_TEXT.get(Assets.lang, ENTER_TEXT["e"])) if can_open else str(CHOOSE_TEXT.get(Assets.lang, CHOOSE_TEXT["e"]))
-	# Todas las demas placas (herramientas, esquina, salir) siguen al juego elegido.
-	for button in [_tool_settings, _tool_language, _tool_sound, _corner_sync, _corner_info, _mods_plate, _corner_import, _exit_button, _update_button]:
-		_restyle(button, false)
-	# La barra de la descarga tambien toma el acento del juego elegido.
+
+
+## La barra de la descarga tambien toma el acento del juego elegido.
+func _apply_download_bar() -> void:
 	var bar_fill: StyleBoxFlat = _update_bar.get_theme_stylebox("fill")
 	if bar_fill != null:
 		bar_fill.bg_color = _theme(_selected_index)["accent"]
-	for control in _styled:
-		_restyle_control(control)
-	if not _leaving:
-		_continue_duel.modulate.a = 0.45 if locked else 1.0
-	queue_redraw()  # el fondo y el arte dependen del juego elegido
 
 
 ## El fondo se estira a la ventana: el logo lo acompana con la proporcion medida de

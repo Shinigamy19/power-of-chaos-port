@@ -232,14 +232,15 @@ func _hit(pos: Vector2) -> String:
 		return "panel" if _panel_rect().has_point(pos) else "outside"
 	if not chrome_visible:
 		return ""
-	if pos.distance_to(_sound_center()) <= RADIUS:
-		return "sound"
-	if pos.distance_to(_settings_center()) <= RADIUS:
-		return "settings"
-	if pos.distance_to(_exit_center()) <= RADIUS:
-		return "exit"
-	if pos.distance_to(_cloud_center()) <= RADIUS:
-		return "cloud"
+	return _medallion_hit(pos)
+
+
+## Medallon bajo `pos`: el de las herramientas o el de salir, o "" si ninguno.
+func _medallion_hit(pos: Vector2) -> String:
+	for pair in [["sound", _sound_center()], ["settings", _settings_center()],
+			["exit", _exit_center()], ["cloud", _cloud_center()]]:
+		if pos.distance_to(pair[1] as Vector2) <= RADIUS:
+			return pair[0]
 	if update_available and pos.distance_to(_update_center()) <= RADIUS:
 		return "update"
 	return ""
@@ -258,66 +259,89 @@ func _input(event: InputEvent) -> void:
 	var local_pos := Vector2.ZERO
 	if event is InputEventMouse:
 		local_pos = get_global_transform_with_canvas().affine_inverse() * event.position
-	if event is InputEventMouseMotion:
-		_hover = _hit(local_pos)
-		if event.device != InputEvent.DEVICE_ID_EMULATION and not _dragging and event.button_mask == 0:
-			_track_tooltip(local_pos)
-		else:
-			_clear_tooltip()
-		if _dragging:
-			_set_volume_from(local_pos.x)
-		if panel_open or _hover != "":
-			get_viewport().set_input_as_handled()
-		return
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		if not event.pressed:
-			if _dragging:
-				_dragging = false
-				_save()
-			if panel_open:
-				get_viewport().set_input_as_handled()
+		if _input_mouse(event, local_pos):
 			return
-		match _hit(local_pos):
-			"sound":
-				_toggle_mute()
-			"settings":
-				_open_panel(true)
-			"exit":
-				exit_requested.emit()
-			"update":
-				update_requested.emit()
-			"reset":
-				_focused_row = _reset_row()
-				_save_choice = "reset"
-				_request_reset()
-			"cloud":
-				open_cloud_dialog()
-			"pack":
-				_focused_row = _reset_row()
-				_save_choice = "pack"
-				_import_pack()
-			"hold", "menu":
-				pointer_mode = _hit(local_pos)
-				_focused_row = 6
-				_save_pointer_mode()
-			"close", "outside":
-				_open_panel(false)
-			"slider":
-				_focused_row = 0
-				_dragging = true
-				_set_volume_from(local_pos.x)
-			"aspect", "fps", "speed", "fast_play", "translations":
-				_focused_row = OPTION_KEYS.find(_hit(local_pos)) + 1
-				_cycle_option(_focused_row - 1, 1)
-			"panel":
-				pass
-			_:
-				return
-		get_viewport().set_input_as_handled()
-		return
 	if not panel_open:
 		return
-	# Arriba/abajo eligen fila; izquierda/derecha cambian su valor.
+	_input_panel_keys(event)
+	get_viewport().set_input_as_handled()
+
+
+## Raton: movimiento (hover, arrastre y tooltip) y clic izquierdo. Devuelve si lo atendio.
+func _input_mouse(event: InputEvent, local_pos: Vector2) -> bool:
+	if event is InputEventMouseMotion:
+		_mouse_motion(event, local_pos)
+		return true
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		_mouse_left(event, local_pos)
+		return true
+	return false
+
+
+## Movimiento del raton: hover, arrastre del volumen y tooltip.
+func _mouse_motion(event: InputEventMouseMotion, local_pos: Vector2) -> void:
+	_hover = _hit(local_pos)
+	if event.device != InputEvent.DEVICE_ID_EMULATION and not _dragging and event.button_mask == 0:
+		_track_tooltip(local_pos)
+	else:
+		_clear_tooltip()
+	if _dragging:
+		_set_volume_from(local_pos.x)
+	if panel_open or _hover != "":
+		get_viewport().set_input_as_handled()
+
+
+## Clic izquierdo: suelta el arrastre o ejecuta la accion de lo senalado.
+func _mouse_left(event: InputEventMouseButton, local_pos: Vector2) -> void:
+	if not event.pressed:
+		if _dragging:
+			_dragging = false
+			_save()
+		if panel_open:
+			get_viewport().set_input_as_handled()
+		return
+	var hit := _hit(local_pos)
+	match hit:
+		"sound":
+			_toggle_mute()
+		"settings":
+			_open_panel(true)
+		"exit":
+			exit_requested.emit()
+		"update":
+			update_requested.emit()
+		"reset":
+			_focused_row = _reset_row()
+			_save_choice = "reset"
+			_request_reset()
+		"cloud":
+			open_cloud_dialog()
+		"pack":
+			_focused_row = _reset_row()
+			_save_choice = "pack"
+			_import_pack()
+		"hold", "menu":
+			pointer_mode = hit
+			_focused_row = 6
+			_save_pointer_mode()
+		"close", "outside":
+			_open_panel(false)
+		"slider":
+			_focused_row = 0
+			_dragging = true
+			_set_volume_from(local_pos.x)
+		"aspect", "fps", "speed", "fast_play", "translations":
+			_focused_row = OPTION_KEYS.find(hit) + 1
+			_cycle_option(_focused_row - 1, 1)
+		"panel":
+			pass
+		_:
+			return
+	get_viewport().set_input_as_handled()
+
+
+## Teclado con el panel abierto: arriba/abajo eligen fila; izquierda/derecha cambian su valor.
+func _input_panel_keys(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		_open_panel(false)
 	elif event.is_action_pressed("ui_up"):
@@ -341,7 +365,6 @@ func _input(event: InputEvent) -> void:
 				_request_reset()
 		elif _focused_row >= 1:
 			_cycle_option(_focused_row - 1, 1)
-	get_viewport().set_input_as_handled()
 
 
 func _import_pack() -> void:
@@ -452,17 +475,22 @@ func _save_pointer_mode() -> void:
 
 func _draw() -> void:
 	if chrome_visible:
-		_medallion(_settings_center(), RADIUS, "gear", _hover == "settings" or panel_open)
-		_medallion(_sound_center(), RADIUS, "muted" if muted else "sound", _hover == "sound")
-		_medallion(_exit_center(), RADIUS, "exit", _hover == "exit")
-		_medallion(_cloud_center(), RADIUS, "cloud", _hover == "cloud")
-		draw_circle(_cloud_center() + Vector2(17, -17), 5, _cloud_dot())
-		if update_available:
-			_medallion(_update_center(), RADIUS, "update", _hover == "update")
-			draw_circle(_update_center() + Vector2(17, -17), 5, accent)
+		_draw_medallions()
 	if panel_open:
 		_draw_panel()
 	_draw_tooltip()
+
+
+## Medallones de la esquina inferior: ajustes, sonido, salir, Drive y actualizar.
+func _draw_medallions() -> void:
+	_medallion(_settings_center(), RADIUS, "gear", _hover == "settings" or panel_open)
+	_medallion(_sound_center(), RADIUS, "muted" if muted else "sound", _hover == "sound")
+	_medallion(_exit_center(), RADIUS, "exit", _hover == "exit")
+	_medallion(_cloud_center(), RADIUS, "cloud", _hover == "cloud")
+	draw_circle(_cloud_center() + Vector2(17, -17), 5, _cloud_dot())
+	if update_available:
+		_medallion(_update_center(), RADIUS, "update", _hover == "update")
+		draw_circle(_update_center() + Vector2(17, -17), 5, accent)
 
 
 func _dialog_visible() -> bool:
@@ -551,7 +579,16 @@ func draw_icon_on(surface: CanvasItem, name: String, center: Vector2, size: floa
 func _draw_panel() -> void:
 	draw_rect(Rect2(Vector2.ZERO, _screen()), Color(0.01, 0.0, 0.02, 0.72))
 	var r := _panel_rect()
-	# Placa plana como el resto del selector: sin sombra ni doble marco del reference.
+	_draw_panel_frame(r)
+	_draw_panel_rows(r)
+	if _mobile_controls():
+		_draw_touch_controls(r)
+	_draw_save_rows(r)
+
+
+## Marco plano (como el resto del selector: sin sombra ni doble marco del reference) y
+## cabecera con el titulo y el boton de cerrar.
+func _draw_panel_frame(r: Rect2) -> void:
 	var frame := StyleBoxFlat.new()
 	frame.bg_color = top.darkened(0.8)
 	frame.border_color = edge
@@ -568,6 +605,10 @@ func _draw_panel() -> void:
 	var arm := 6.0
 	for dir: Vector2 in [Vector2(1, 1), Vector2(1, -1)]:
 		draw_line(close_center - dir * arm, close_center + dir * arm, accent, 2.0, true)
+
+
+## Filas de musica y selectores (aspecto, FPS y simulacion).
+func _draw_panel_rows(r: Rect2) -> void:
 	var names := [Assets.port_label(2)]
 	names.append_array([Assets.pick("Aspecto", "Aspect", "アスペクト"), "FPS", Assets.pick("Simulación", "Simulation", "シミュレーション")])
 	var aspects := [Assets.pick("Estirado", "Stretched", "引き伸ばし"), Assets.pick("Original sin fondo", "Original, no background", "元の比率（背景なし）"), Assets.pick("Con overlay", "With overlay", "オーバーレイ")]
@@ -587,15 +628,22 @@ func _draw_panel() -> void:
 			_draw_slider()
 		else:
 			_draw_selector(box, values[row - 1], hot)
-	if _mobile_controls():
-		_label_mid(Assets.pick("Control táctil", "Touch controls", "タッチ操作"), Vector2(r.position.x + 36, _control_rect(_reset_row() - 1).get_center().y), 17, accent)
-		for mode in ["hold", "menu"]:
-			var box := _mode_rect(mode)
-			var selected: bool = pointer_mode == mode
-			_round_rect(box, Color(accent, 0.16) if selected else Color(0.03, 0.02, 0.02), 6, edge if selected else Color(edge, 0.4))
-			var label := Assets.pick("Mantener", "Hold", "長押し") if mode == "hold" else Assets.pick("Menú", "Menu", "メニュー")
-			var width := _font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
-			_label_mid(label, box.get_center() - Vector2(width / 2.0, 0), 16, accent if selected else edge)
+
+
+## Fila de control tactil (solo movil): mantener pulsado o menu.
+func _draw_touch_controls(r: Rect2) -> void:
+	_label_mid(Assets.pick("Control táctil", "Touch controls", "タッチ操作"), Vector2(r.position.x + 36, _control_rect(_reset_row() - 1).get_center().y), 17, accent)
+	for mode in ["hold", "menu"]:
+		var box := _mode_rect(mode)
+		var selected: bool = pointer_mode == mode
+		_round_rect(box, Color(accent, 0.16) if selected else Color(0.03, 0.02, 0.02), 6, edge if selected else Color(edge, 0.4))
+		var label := Assets.pick("Mantener", "Hold", "長押し") if mode == "hold" else Assets.pick("Menú", "Menu", "メニュー")
+		var width := _font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+		_label_mid(label, box.get_center() - Vector2(width / 2.0, 0), 16, accent if selected else edge)
+
+
+## Fila de datos de partida: reiniciar y, en Android con recursos, importar .pck.
+func _draw_save_rows(r: Rect2) -> void:
 	var reset_box := _save_rect("reset")
 	var reset_hot := _hover == "reset" or (_focused_row == _reset_row() and _save_choice == "reset")
 	_label_mid(Assets.pick("Partida", "Save data", "セーブデータ"), Vector2(r.position.x + 36, reset_box.get_center().y), 17, accent)

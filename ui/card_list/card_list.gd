@@ -307,49 +307,39 @@ func _keys_step() -> void:
 		return
 	var h := _hover
 	if h == -3:
-		if _key(4): _warp(-1)
-		if _key(2): _warp(-2)
+		_warp_keys({4: -1, 2: -2})
 	elif h == -2:
-		if _key(4): _warp(-1)
-		if _key(1): _warp(-3)
-		if _key(2): _warp(8)
+		_warp_keys({4: -1, 1: -3, 2: 8})
 	elif h < 0:
-		if _key(3): _warp(-3)
-		if _key(4): _warp(-1)
-		if _key(1): _warp(-1)
-		if _key(2): _warp(9)
+		_warp_keys({3: -3, 4: -1, 1: -1, 2: 9})
 	elif h < PER_PAGE:
 		_keys_step_cards(h)
 	else:
-		if _key(3): _warp(0x32)
-		if _key(4): _warp(0x33)
-		if _key(1): _warp(0x31 if _hover != 0x32 else 0x28)
-		if _key(2): _warp(-1)
+		_warp_keys({3: 0x32, 4: 0x33, 1: 0x31 if _hover != 0x32 else 0x28, 2: -1})
 
 
 ## Joey 47e280: los filtros estan abajo ("todas" a la izquierda, "solo" a la derecha).
 func _keys_step_joey() -> void:
 	var h := _hover
 	if h == -3:
-		if _key(3): _warp(0x33)
-		if _key(1): _warp(49)
+		_warp_keys({3: 0x33, 1: 49})
 	elif h == -2:
-		if _key(4): _warp(0x32)
-		if _key(1): _warp(40)
+		_warp_keys({4: 0x32, 1: 40})
 	elif h < 0:
-		if _key(4): _warp(-1)
-		if _key(1): _warp(-1)
-		if _key(2): _warp(9)
+		_warp_keys({4: -1, 1: -1, 2: 9})
 	elif h < PER_PAGE:
 		_keys_step_cards(h)
 	elif h == 0x33:
-		if _key(3): _warp(0x32)
-		if _key(4): _warp(-3)
-		if _key(1): _warp(0x31)
+		_warp_keys({3: 0x32, 4: -3, 1: 0x31})
 	else:
-		if _key(3): _warp(-2)
-		if _key(4): _warp(0x33)
-		if _key(1): _warp(0x28)
+		_warp_keys({3: -2, 4: 0x33, 1: 0x28})
+
+
+## Aplica la tabla tecla -> destino en su orden: cada tecla pulsada mueve el cursor.
+func _warp_keys(targets: Dictionary) -> void:
+	for code: int in targets:
+		if _key(code):
+			_warp(int(targets[code]))
 
 
 func _keys_step_cards(h: int) -> void:
@@ -637,20 +627,9 @@ func _frame_grid() -> void:
 	var frames := maxi(1, int(str(_scene.value(10))))
 	for row in ROWS:
 		for col in COLS:
-			var v := 0
-			if _flip < 0:
-				v = _flip - (row * 0x780 + col * 0x1440) / 0x140
-			else:
-				v = (-0xb640 - row * 0x780 + col * 0x1440) / 0x140 - _flip
-			var u := v + 0x100
-			var page := _prev_page
-			if u > 0x40:
-				u = 0x40
-				page = _page
-			elif u < 0:
-				u = 0
-			elif u > 0x1f:
-				page = _page
+			var flip := _grid_flip(row, col)
+			var u: int = flip[0]
+			var page: int = flip[1]
 			var slot := row * COLS + col
 			var shown := _shown_at(page * PER_PAGE + slot)
 			if shown < 0:
@@ -680,6 +659,25 @@ func _frame_grid() -> void:
 			_all = not _all
 			_rebuild()
 			_set_page(0, true)
+
+
+## Avance del volteo de la casilla (row, col): [u (0-0x40), pagina que se muestra].
+func _grid_flip(row: int, col: int) -> Array[int]:
+	var v := 0
+	if _flip < 0:
+		v = _flip - (row * 0x780 + col * 0x1440) / 0x140
+	else:
+		v = (-0xb640 - row * 0x780 + col * 0x1440) / 0x140 - _flip
+	var u := v + 0x100
+	var page := _prev_page
+	if u > 0x40:
+		u = 0x40
+		page = _page
+	elif u < 0:
+		u = 0
+	elif u > 0x1f:
+		page = _page
+	return [u, page]
 
 
 func _mini(index: int) -> Texture2D:
@@ -762,11 +760,7 @@ func _draw_ops(canvas: CanvasItem, layer: int) -> void:
 		if op["layer"] != layer:
 			continue
 		if op.has("outline"):
-			var r: Rect2 = op.outline
-			canvas.draw_rect(Rect2(r.position, Vector2(r.size.x, 1)), Color.WHITE)
-			canvas.draw_rect(Rect2(r.position.x, r.end.y - 1, r.size.x, 1), Color.WHITE)
-			canvas.draw_rect(Rect2(r.position, Vector2(1, r.size.y)), Color.WHITE)
-			canvas.draw_rect(Rect2(r.end.x - 1, r.position.y, 1, r.size.y), Color.WHITE)
+			_draw_outline(canvas, op.outline)
 			continue
 		var rect: Rect2 = op["rect"]
 		if op["key"] != null:
@@ -778,6 +772,14 @@ func _draw_ops(canvas: CanvasItem, layer: int) -> void:
 			canvas.draw_texture_rect(op["tex"], rect, false, color)
 		else:
 			canvas.draw_texture_rect_region(op["tex"], rect, op["src"], color)
+
+
+## Contorno blanco de un pixel alrededor del rectangulo (cuatro lineas).
+func _draw_outline(canvas: CanvasItem, r: Rect2) -> void:
+	canvas.draw_rect(Rect2(r.position, Vector2(r.size.x, 1)), Color.WHITE)
+	canvas.draw_rect(Rect2(r.position.x, r.end.y - 1, r.size.x, 1), Color.WHITE)
+	canvas.draw_rect(Rect2(r.position, Vector2(1, r.size.y)), Color.WHITE)
+	canvas.draw_rect(Rect2(r.end.x - 1, r.position.y, 1, r.size.y), Color.WHITE)
 
 
 class _Layer extends Node2D:

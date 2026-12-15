@@ -120,6 +120,11 @@ func _size(index: int) -> Vector2i:
 	return Vector2i(tex.get_size()) if tex != null else Vector2i.ZERO
 
 
+## 5664a0: 1 arriba, 2 abajo, 3 izquierda, 4 derecha, 6 decidir, 0x14 cancelar.
+const KEY_CODES := {KEY_UP: 1, KEY_DOWN: 2, KEY_LEFT: 3, KEY_RIGHT: 4, KEY_ENTER: 6,
+		KEY_KP_ENTER: 6, KEY_SPACE: 6, KEY_ESCAPE: 0x14, KEY_BACKSPACE: 0x14}
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouse:
 		_mouse = get_global_transform_with_canvas().affine_inverse() * event.position
@@ -131,9 +136,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif event.button_index == MOUSE_BUTTON_RIGHT:
 				_cancel = true
 	elif event is InputEventKey and event.pressed and not event.echo:
-		# 5664a0: 1 arriba, 2 abajo, 3 izquierda, 4 derecha, 6 decidir, 0x14 cancelar.
-		var code: int = {KEY_UP: 1, KEY_DOWN: 2, KEY_LEFT: 3, KEY_RIGHT: 4, KEY_ENTER: 6,
-				KEY_KP_ENTER: 6, KEY_SPACE: 6, KEY_ESCAPE: 0x14, KEY_BACKSPACE: 0x14}.get((event as InputEventKey).keycode, 0)
+		var code: int = KEY_CODES.get((event as InputEventKey).keycode, 0)
 		if code == 0x14 and _name.has_focus():
 			return
 		if code != 0:
@@ -214,91 +217,131 @@ func _step() -> void:
 	_glide_step()
 	match _state:
 		0:
-			_state = 1
-			_dir = 0
-			_t = 0
-			_warp(0)
-			# 44e900 escribe en el campo desde el principio (en Android abre el teclado).
-			_name.grab_focus()
-			_name.caret_column = _name.text.length()
+			_step_start()
 		1:
-			if _key(1): _warp(0)
-			elif _key(2): _warp(1)
-			# Clic en el recuadro: el campo toma el foco (44ecd0 pone el cursor de texto).
-			var field := Rect2(Vector2(_pos(4)), Vector2(_pos(5).x, maxf(_pos(5).y, _name.size.y)))
-			if _clicked and field.grow(4).has_point(_mouse):
-				_name.grab_focus()
-				_clicked = false
-			var on_switch := Rect2(Vector2(_pos(6)), Vector2(_size(6))).has_point(_mouse)
-			if (on_switch and _clicked) or _key(6):
-				var text := _name.text.strip_edges()
-				if text != "":
-					_name.release_focus()
-					_name.text = text
-					var lan: Dictionary = SaveData.data.get("lan", {})
-					lan["name"] = text
-					SaveData.data["lan"] = lan
-					SaveData.save()
-					_state = 2
-					_t = 0
-					_sound("decide")
-			if _back() and not _name.has_focus():
-				_leave("title", "return")
+			_step_name()
 		2:
-			# Persiana de -550 a -320 con la tabla de cosenos (a52ee8, paso 8 de 512).
-			var top := _pos(1).y
-			var mid := _pos(7).y
-			_shutter = ((0x10000 - DuelVisualMath.cos_fx((_t & 0x3f) * 8)) * (top - mid) >> 17) - top
-			_t += 1
-			if _t > 0x1f:
-				_state = 3
-				_t = 0
+			_step_shutter_down()
 		3:
-			if _t == 0:
-				_t = 1
-				_warp(2)
-			if _key(3): _warp(2); _sound("cursor")
-			elif _key(4): _warp(3); _sound("cursor")
-			_choice = -1
-			for i in 2:
-				var index := 9 + i
-				var r := Rect2(Vector2(_pos(1).x + _pos(index).x, _pos(index).y + _shutter), Vector2(_size(index)))
-				if r.has_point(_mouse):
-					_choice = int(i == 0)
-					if _decide():
-						_state = 4
-						_dir = 0
-						_t = 0
-						_sound("decide")
-			if _back() and _state == 3:
-				_leave("title", "return")
+			_step_choice()
 		4:
-			var mid := _pos(7).y
-			var bottom := _pos(11).y
-			var from := mid if _dir >= 0 else bottom
-			var to := bottom if _dir >= 0 else mid
-			_shutter = ((0x10000 - DuelVisualMath.cos_fx((_t * 8) & 0x1ff)) * (from - to) >> 17) - from
-			_t += 1
-			if _t > 0x1f:
-				_state = 5 if _dir >= 0 else 3
-				_t = 0
-				_dir = 0
+			_step_shutter_move()
 		5:
-			var err := Lan.browse(_name.text, game) if _choice == 0 else Lan.host(_name.text, game)
-			if err == OK:
-				_state = 6 if _choice == 0 else 7
-				_t = 0
-				_row = -1
-			else:
-				push_warning("LAN: no se pudo %s (%s)" % ["buscar partidas" if _choice == 0 else "crear la partida", error_string(err)])
-				_reverse()
+			_step_session()
 		6:
 			_list_step()
 		7:
 			_wait_step()
 		8:
-			Lan.close()
-			_leave("title", "")
+			_step_close()
+
+
+## Estado 0: primer paso, el puntero va al campo del nombre.
+func _step_start() -> void:
+	_state = 1
+	_dir = 0
+	_t = 0
+	_warp(0)
+	# 44e900 escribe en el campo desde el principio (en Android abre el teclado).
+	_name.grab_focus()
+	_name.caret_column = _name.text.length()
+
+
+## Estado 1: edicion del nombre; Decidir o clic en el interruptor lo guarda y pasa al 2.
+func _step_name() -> void:
+	if _key(1): _warp(0)
+	elif _key(2): _warp(1)
+	# Clic en el recuadro: el campo toma el foco (44ecd0 pone el cursor de texto).
+	var field := Rect2(Vector2(_pos(4)), Vector2(_pos(5).x, maxf(_pos(5).y, _name.size.y)))
+	if _clicked and field.grow(4).has_point(_mouse):
+		_name.grab_focus()
+		_clicked = false
+	var on_switch := Rect2(Vector2(_pos(6)), Vector2(_size(6))).has_point(_mouse)
+	if (on_switch and _clicked) or _key(6):
+		_save_name()
+	if _back() and not _name.has_focus():
+		_leave("title", "return")
+
+
+## Guarda el nombre escrito (si no esta vacio) y pasa al estado 2.
+func _save_name() -> void:
+	var text := _name.text.strip_edges()
+	if text == "":
+		return
+	_name.release_focus()
+	_name.text = text
+	var lan: Dictionary = SaveData.data.get("lan", {})
+	lan["name"] = text
+	SaveData.data["lan"] = lan
+	SaveData.save()
+	_state = 2
+	_t = 0
+	_sound("decide")
+
+
+## Estado 2: la persiana baja de -550 a -320 (tabla de cosenos a52ee8, paso 8 de 512).
+func _step_shutter_down() -> void:
+	var top := _pos(1).y
+	var mid := _pos(7).y
+	_shutter = ((0x10000 - DuelVisualMath.cos_fx((_t & 0x3f) * 8)) * (top - mid) >> 17) - top
+	_t += 1
+	if _t > 0x1f:
+		_state = 3
+		_t = 0
+
+
+## Estado 3: Anfitrion / Invitado; clic o Decidir pasa al 4.
+func _step_choice() -> void:
+	if _t == 0:
+		_t = 1
+		_warp(2)
+	if _key(3): _warp(2); _sound("cursor")
+	elif _key(4): _warp(3); _sound("cursor")
+	_choice = -1
+	for i in 2:
+		var index := 9 + i
+		var r := Rect2(Vector2(_pos(1).x + _pos(index).x, _pos(index).y + _shutter), Vector2(_size(index)))
+		if r.has_point(_mouse):
+			_choice = int(i == 0)
+			if _decide():
+				_state = 4
+				_dir = 0
+				_t = 0
+				_sound("decide")
+	if _back() and _state == 3:
+		_leave("title", "return")
+
+
+## Estado 4: la persiana baja a 0 (o vuelve a -320 si _dir < 0) en 32 ticks.
+func _step_shutter_move() -> void:
+	var mid := _pos(7).y
+	var bottom := _pos(11).y
+	var from := mid if _dir >= 0 else bottom
+	var to := bottom if _dir >= 0 else mid
+	_shutter = ((0x10000 - DuelVisualMath.cos_fx((_t * 8) & 0x1ff)) * (from - to) >> 17) - from
+	_t += 1
+	if _t > 0x1f:
+		_state = 5 if _dir >= 0 else 3
+		_t = 0
+		_dir = 0
+
+
+## Estado 5: crea la sesion (buscar partidas si es invitado, hospedar si es anfitrion).
+func _step_session() -> void:
+	var err := Lan.browse(_name.text, game) if _choice == 0 else Lan.host(_name.text, game)
+	if err == OK:
+		_state = 6 if _choice == 0 else 7
+		_t = 0
+		_row = -1
+	else:
+		push_warning("LAN: no se pudo %s (%s)" % ["buscar partidas" if _choice == 0 else "crear la partida", error_string(err)])
+		_reverse()
+
+
+## Estado 8: cierra la sesion y vuelve al titulo.
+func _step_close() -> void:
+	Lan.close()
+	_leave("title", "")
 
 
 ## 4207d0 estado 4 con +0xa0 = -1: la persiana vuelve a -320 (Anfitrion / Invitado).
@@ -397,15 +440,20 @@ func _sync_step() -> bool:
 			if Lan.is_host:
 				# 5bd2a0: semilla de la sesion (44b9c0) en dos mitades.
 				_seed = randi() & 0x7fffffff
-				var payload := PackedByteArray()
-				payload.resize(4)
-				payload.encode_u16(0, _seed & 0xffff)
-				payload.encode_u16(2, (_seed >> 16) & 0xffff)
-				Lan.send_message(0xf005, payload)
+				Lan.send_message(0xf005, _seed_payload(_seed))
 				_sync = Sync.DONE
 			elif (_sync_flags & 0x10) != 0:
 				_sync = Sync.DONE
 	return false
+
+
+## Semilla en el paquete 0xf005: dos mitades u16.
+func _seed_payload(seed: int) -> PackedByteArray:
+	var payload := PackedByteArray()
+	payload.resize(4)
+	payload.encode_u16(0, seed & 0xffff)
+	payload.encode_u16(2, (seed >> 16) & 0xffff)
+	return payload
 
 
 ## 5bd2d0 en la sala: un paquete por tick. false si hay error (sesion perdida o tipo ajeno).
@@ -467,15 +515,17 @@ func _deck_packet(deck: Dictionary) -> PackedByteArray:
 func _deck_from_packet(packet: PackedByteArray) -> Dictionary:
 	var n := packet[2]
 	var k := packet[3]
-	var main := PackedInt32Array()
-	var fusion := PackedInt32Array()
+	return {"main": _cards_from_packet(packet, 4, n), "side": PackedInt32Array(),
+			"fusion": _cards_from_packet(packet, 4 + n * 2, k)}
+
+
+## Lee `n` entradas u16 desde `start` como ids de carta (ignora las que no caben).
+func _cards_from_packet(packet: PackedByteArray, start: int, n: int) -> PackedInt32Array:
+	var out := PackedInt32Array()
 	for i in n:
-		if 4 + i * 2 + 1 < packet.size():
-			main.append(_cards.id_of(packet.decode_u16(4 + i * 2) & 0xfff))
-	for i in k:
-		if 4 + (n + i) * 2 + 1 < packet.size():
-			fusion.append(_cards.id_of(packet.decode_u16(4 + (n + i) * 2) & 0xfff))
-	return {"main": main, "side": PackedInt32Array(), "fusion": fusion}
+		if start + i * 2 + 1 < packet.size():
+			out.append(_cards.id_of(packet.decode_u16(start + i * 2) & 0xfff))
+	return out
 
 
 func _leave(next: String, sound: String) -> void:
