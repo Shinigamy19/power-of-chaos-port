@@ -11,6 +11,10 @@ extends SceneTree
 ## monstruo del invitado en el campo: es la carta que el usuario vio romper la partida.
 ## Se sigue esa carta en cada fotograma y se falla si cambia de lado mas veces que
 ## MAX_CONTROL_FLIPS (un bucle de control la pasa de un lado al otro sin parar).
+## La tercera y la cuarta juegan la fase de batalla (Yugi y Kaiba) con la misma entrada
+## que un humano (ficha de fase, atacante y objetivo, saliendo de la batalla cuando no
+## queda nada): los ataques que dibuja cada lado tienen que ser espejos y nunca caer en
+## el mismo bando.
 ## Uso: godot --headless --path . --script res://tests/lan_duel_test.gd
 
 const MAX_FRAMES := 60000
@@ -126,10 +130,26 @@ func _card_detail(duel: Duel, index: int) -> String:
 
 ## Entrada automatica: mantiene el hover del cursor y hace clic cada tanto.
 ## Si el anfitrion lleva Change of Heart en la mano la juega; si no, apunta al monstruo
-## rival o pasa turno con la ficha de fin de turno.
-func _policy(duel: Duel, click: bool, target_change_of_heart: bool) -> Dictionary:
+## rival o pasa turno con la ficha de fin de turno. En `battle` recorre la batalla del
+## jugador local como un humano: ficha de fase, atacante y objetivo.
+func _policy(duel: Duel, click: bool, target_change_of_heart: bool, battle := false) -> Dictionary:
 	var input := {"pressed": 0, "hover": {}, "phase": -1}
-	var main_phase: bool = ((duel.m.u16(0xa133f2) >> 1) & 7) == 2
+	var phase: int = (duel.m.u16(0xa133f2) >> 1) & 7
+	var turn: int = duel.m.u16(0xa133f2) & 1
+	# Como la interfaz real: solo se manda entrada cuando el motor espera al jugador
+	# (turno local, sin comando en curso ni cola pendiente, en estados de juego).
+	var waiting: bool = turn == 0 and not duel.is_running() and duel.m.u16(DuelMem.QUEUE_COUNT) == 0 \
+			and duel.m.u8(0xa16180) >= 2 and duel.m.u8(0xa16180) < 8
+	if battle and waiting:
+		if phase == 2:
+			# Ficha de fase: 3 entra en batalla si hay atacantes y 5 pasa el turno.
+			input["phase"] = 3 if duel.f571d30(0) != 0 else 5
+			if click:
+				input["pressed"] = CONFIRM
+			return input
+		if phase == 3:
+			return _battle_policy(duel, click)
+	var main_phase: bool = phase == 2
 	if main_phase and target_change_of_heart:
 		for i in _count(duel, 0, DuelMem.P_HAND_N):
 			var at: int = duel.f5419b0(0, DuelMem.LOC_HAND, i)
@@ -152,10 +172,50 @@ func _policy(duel: Duel, click: bool, target_change_of_heart: bool) -> Dictionar
 	return input
 
 
+## Entrada de la fase de batalla del jugador local, como la de un humano:
+## con el subestado 3 (elegir objetivo) se apunta a un monstruo rival; antes
+## (elegir atacante) se apunta a un monstruo propio que pueda atacar y se maneja el
+## menu de accion: el primer clic lo abre, el clic derecho cicla hasta la accion de
+## ataque (2) y el clic izquierdo la ejecuta. Sin nada que hacer se sale con la ficha
+## de fin de turno.
+func _battle_policy(duel: Duel, click: bool) -> Dictionary:
+	var input := {"pressed": 0, "hover": {}, "phase": -1}
+	var state: int = duel.m.u8(0xa133f4)
+	if state == 3:
+		for z in 5:
+			var zone := DuelMem.zone(1, z)
+			if (duel.m.u32(zone) & 0xfff) != 0 and (duel.m.u8(zone + 6) & 2) != 0:
+				input["hover"] = {"p": 1, "loc": 0, "i": z, "card": duel.m.u16(zone) & 0xfff}
+				if click:
+					input["pressed"] = CONFIRM
+				return input
+		return input
+	for z in 5:
+		var zone := DuelMem.zone(0, z)
+		if (duel.m.u32(zone) & 0xfff) != 0 and (duel.m.u8(zone + 6) & 1) == 0 \
+				and duel.f571810(0, z, 1) != 0:
+			input["hover"] = {"p": 0, "loc": 0, "i": z, "card": duel.m.u16(zone) & 0xfff}
+			if click:
+				var step: int = duel.m.u8(0xa1340c) & 0xff
+				var action: int = (duel.m.u32(0xa13408) >> 2) & 0xf
+				if step == 0:
+					input["pressed"] = CONFIRM
+				elif action == 2:
+					input["pressed"] = CONFIRM
+				else:
+					input["pressed"] = 0x100
+			return input
+	# Nada que atacar: se sale de la batalla (ficha 5 = fin de turno).
+	if click and (duel.m.u8(0xa1340c) & 0xff) == 0:
+		input["pressed"] = CONFIRM
+		input["phase"] = 5
+	return input
+
+
 ## Juega un duelo LAN completo entre dos motores y devuelve las observaciones.
-func _play(data_dir: String, base_deck: Dictionary, seed: int, change_of_heart: bool, battle := false) -> Dictionary:
-	var host := Duel.create(data_dir, "yugi")
-	var guest := Duel.create(data_dir, "yugi")
+func _play(data_dir: String, base_deck: Dictionary, seed: int, change_of_heart: bool, battle := false, game := "yugi") -> Dictionary:
+	var host := Duel.create(data_dir, game)
+	var guest := Duel.create(data_dir, game)
 	if host == null or guest == null:
 		return {"error": "motor no creado"}
 	var t_host := Loopback.new()
@@ -190,7 +250,7 @@ func _play(data_dir: String, base_deck: Dictionary, seed: int, change_of_heart: 
 		host.apply_scenario({"hands": h.hands, "field": h.field, "grave": h.grave, "lp": h.lp})
 		guest.apply_scenario({"hands": g.hands, "field": g.field, "grave": g.grave, "lp": g.lp})
 	if battle:
-		# Un monstruo en ataque por lado para forzar una batalla normal (no directa).
+		# Un monstruo en ataque por lado: el ataque puede ser normal (0x33) o directo.
 		var card := _first_monster(base_deck)
 		for duel in [host, guest]:
 			duel.apply_scenario({"field": [[{"card": card, "zone": 0, "c": 0}],
@@ -227,7 +287,7 @@ func _play(data_dir: String, base_deck: Dictionary, seed: int, change_of_heart: 
 		var progressed := false
 		for i in 2:
 			var duel: Duel = duels[i]
-			var input: Dictionary = _policy(duel, frames % 8 == 0, change_of_heart and not control_swapped)
+			var input: Dictionary = _policy(duel, frames % 8 == 0, change_of_heart and not control_swapped, battle)
 			duel.set_frame_input(int(input["pressed"]), 0, input["hover"], int(input["phase"]))
 			duel.frame()
 			if i == 0 and monster_index != 0:
@@ -284,7 +344,8 @@ func _play(data_dir: String, base_deck: Dictionary, seed: int, change_of_heart: 
 		var idle: bool = host.dialog_open.is_empty() and guest.dialog_open.is_empty() \
 				and host.list_open.is_empty() and guest.list_open.is_empty() \
 				and not host.is_running() and not guest.is_running() \
-				and host.m.u16(DuelMem.QUEUE_COUNT) == 0 and guest.m.u16(DuelMem.QUEUE_COUNT) == 0
+				and host.m.u16(DuelMem.QUEUE_COUNT) == 0 and guest.m.u16(DuelMem.QUEUE_COUNT) == 0 \
+				and t_host.queue.is_empty() and t_guest.queue.is_empty()
 		# Sonda de ataque en reposo: se encola la secuencia real de una batalla (abrir
 		# batalla 0x32, ataque 0x33, animacion 0x30 y resultado 0x31) primero en el
 		# anfitrion y despues en el invitado, para recorrer el espejo en los dos sentidos.
@@ -298,14 +359,6 @@ func _play(data_dir: String, base_deck: Dictionary, seed: int, change_of_heart: 
 				probes[1] = true
 				for cmd: Array in sequence:
 					guest.enqueue(cmd[0], cmd[1], cmd[2], cmd[3])
-		# Ataque directo real (0x34) de cada lado: la misma funcion que usa el motor.
-		if idle and battle:
-			if not probes[0] and frames > 200:
-				probes[0] = true
-				host._m_battle_direct(0, 0)
-			elif probes[0] and not probes[1] and frames > 400:
-				probes[1] = true
-				guest._m_battle_direct(0, 0)
 		if monster_index != 0:
 			var hs := _card_state(host, monster_index)
 			var gs := _card_state(guest, monster_index)
@@ -326,7 +379,7 @@ func _play(data_dir: String, base_deck: Dictionary, seed: int, change_of_heart: 
 		if idle:
 			var diff := _mirror_diff(host, guest)
 			if diff != "" and (diffs.is_empty() or diffs[-1] != diff):
-				diffs.append(diff)
+				diffs.append("f%d %s" % [frames, diff])
 		outcome = (host.m.u16(0xa133f2) & 0x60) >> 5
 		if outcome != 0:
 			break
@@ -352,6 +405,8 @@ func _play(data_dir: String, base_deck: Dictionary, seed: int, change_of_heart: 
 				break
 	# 0x31: el jugador se invierte, las banderas de resultado cambian de byte y el calculo de
 	# cartas que tiemblan (duel_basic_effects, modo battle_result) tiene que dar el espejo.
+	# El orden de las cartas no importa (son objetos independientes): se compara el conjunto
+	# con los lados del invitado pasados a la vista del anfitrion.
 	var anim_diff := ""
 	if anim31[0].size() != anim31[1].size():
 		anim_diff = "0x31 cantidad %d vs %d" % [anim31[0].size(), anim31[1].size()]
@@ -362,10 +417,13 @@ func _play(data_dir: String, base_deck: Dictionary, seed: int, change_of_heart: 
 			var mirror_ok: bool = h[0] == 1 - g[0] and h[1] == (((g[1] & 255) << 8) | (g[1] >> 8)) and h[2] == g[2] \
 					and h[3].size() == g[3].size()
 			if mirror_ok:
-				for n in h[3].size():
-					if h[3][n][0] != 1 - g[3][n][0] or h[3][n][1] != g[3][n][1]:
-						mirror_ok = false
-						break
+				var hs: Array = h[3].duplicate()
+				var gs: Array = []
+				for item: Array in g[3]:
+					gs.append([1 - item[0], item[1]])
+				hs.sort()
+				gs.sort()
+				mirror_ok = hs == gs
 			if not mirror_ok:
 				anim_diff = "0x31 %d: anfitrion %s invitado %s" % [k, str(h), str(g)]
 				break
@@ -415,8 +473,10 @@ func _run() -> void:
 		return
 	for case in [{"name": "duelo LAN normal", "coh": false, "seed": 424242},
 			{"name": "duelo LAN con Change of Heart", "coh": true, "seed": 424242},
-			{"name": "duelo LAN con batalla", "coh": false, "seed": 424242, "battle": true}]:
-		var r := _play(data_dir, base_deck, int(case["seed"]), bool(case["coh"]), bool(case.get("battle", false)))
+			{"name": "duelo LAN con batalla", "coh": false, "seed": 424242, "battle": true},
+			{"name": "duelo LAN con batalla (Kaiba)", "coh": false, "seed": 424242, "battle": true, "game": "kaiba"}]:
+		var r := _play(data_dir, base_deck, int(case["seed"]), bool(case["coh"]),
+				bool(case.get("battle", false)), str(case.get("game", "yugi")))
 		if r.has("error"):
 			_check(case["name"] + ": " + r["error"], false)
 			continue
@@ -436,11 +496,11 @@ func _run() -> void:
 		_check(case["name"] + ": sin desincronizacion", r["diffs"].is_empty(), "%d diferencias" % r["diffs"].size())
 		_check(case["name"] + ": ataques espejados", r["attack_diff"] == "", r["attack_diff"])
 		_check(case["name"] + ": animacion de batalla espejada", r["anim_diff"] == "", r["anim_diff"])
-		if not case["coh"]:
+		if not case["coh"] and not case.get("battle", false):
 			_check(case["name"] + ": sonda de ataque entregada", r["probes"][0] and r["probes"][1] \
 					and r["attacks"][0].size() >= 2 and r["attacks"][1].size() >= 2, str(r["attacks"]))
 		if case.get("battle", false):
-			_check(case["name"] + ": ataques directos reales", r["attacks"][0].size() >= 2,
+			_check(case["name"] + ": hubo ataques de verdad", r["attacks"][0].size() >= 1,
 					str(r["attacks"]))
 		_check(case["name"] + ": llego a un resultado", r["outcome"] != 0, "resultado " + str(r["outcome"]))
 		if r["stalled"]:
