@@ -131,6 +131,9 @@ func resolve(rel_path: String) -> String:
 			rel = rel.trim_suffix(ext) + ".png"
 	if rel.contains("?"):
 		var found: String = _lookup(rel.replace("?", lang))
+		if found == "" and lang == "p":
+			# No existe una edicion en portugues: el arte en espanol es lo mas cercano.
+			found = _lookup(rel.replace("?", "s"))
 		if found == "":
 			found = _lookup(rel.replace("?", LANG_FALLBACK))
 		return found
