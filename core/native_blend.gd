@@ -52,15 +52,20 @@ func at(key: Variant, value: Variant) -> Variant:
 		entry[1] = entry[2] if entry[0] == _tick - 1 and typeof(entry[2]) == typeof(value) else value
 		entry[0] = _tick
 	entry[2] = value
-	if not NativeClock.interpolate or _stalled or fraction >= 1.0 or entry[1] == value:
+	if not _can_mix() or entry[1] == value:
 		return value
 	return mix(entry[1], value, fraction)
+
+
+## Hay algo que mezclar: interpolacion activa y reloj a mitad de tick.
+func _can_mix() -> bool:
+	return NativeClock.interpolate and not _stalled and fraction < 1.0
 
 
 ## Angulo en radianes: mezcla por el camino corto.
 func angle(key: Variant, value: float) -> float:
 	at(key, value)
-	if not NativeClock.interpolate or _stalled or fraction >= 1.0:
+	if not _can_mix():
 		return value
 	return lerp_angle(_values[key][1], value, fraction)
 

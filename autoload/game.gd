@@ -130,26 +130,9 @@ func goto(screen: Node) -> void:
 		_scene_wipe.finish()
 		_scene_wipe = null
 	var effect := _scene_wipe_mode(_screen, screen)
-	var old_frame: Texture2D
-	var waves: Array[Node2D] = []
-	# El launcher es propio del port; el primer arranque no tiene snapshot previo.
-	var headless := DisplayServer.get_name() == "headless"
-	if not LauncherSettings.fast_play and current_game != "" and (not headless or Debug.headless_wipe) \
-			and is_instance_valid(_screen) and _screen.is_inside_tree() \
-			and _screen.get_script().resource_path.get_file() not in ["launcher.gd", "launcher_android.gd", "content_setup.gd"]:
-		# Sin ventana no hay imagen que barrer; el cotejo por valores (--ui-values) conserva el
-		# barrido con una imagen vacia porque retiene la pantalla nueva los mismos ticks.
-		if not headless:
-			for cursor in get_tree().get_nodes_in_group("duel_cursors"):
-				if _screen.is_ancestor_of(cursor) and cursor.is_visible_in_tree():
-					var layer: Node2D = cursor.take_transition_waves()
-					if layer != null: waves.append(layer)
-			# La onda se compone sobre el resultado, fuera de los dos snapshots.
-			if not waves.is_empty(): RenderingServer.force_draw(false)
-		var old_image := Image.create(1, 1, false, Image.FORMAT_RGBA8) if headless \
-				else _screen.get_viewport().get_texture().get_image()
-		if old_image != null and not old_image.is_empty():
-			old_frame = ImageTexture.create_from_image(old_image)
+	var captured := _capture_previous_screen()
+	var old_frame: Texture2D = captured["frame"]
+	var waves: Array[Node2D] = captured["waves"]
 	if is_instance_valid(_screen_host):
 		_screen_host.queue_free()
 		_screen_host = null
@@ -234,6 +217,31 @@ func _start_scene_wipe(old_frame: Texture2D, screen: Node, effect := 0x13, waves
 	RenderingServer.force_draw(false)
 	wipe.set_process(true)
 
+
+## Imagen de la pantalla anterior y ondas del cursor para el barrido, o vacias si no hay que
+## barrer (launcher propio del port, primer arranque, modo rapido).
+func _capture_previous_screen() -> Dictionary:
+	var old_frame: Texture2D
+	var waves: Array[Node2D] = []
+	# El launcher es propio del port; el primer arranque no tiene snapshot previo.
+	var headless := DisplayServer.get_name() == "headless"
+	if not LauncherSettings.fast_play and current_game != "" and (not headless or Debug.headless_wipe) \
+			and is_instance_valid(_screen) and _screen.is_inside_tree() \
+			and _screen.get_script().resource_path.get_file() not in ["launcher.gd", "launcher_android.gd", "content_setup.gd"]:
+		# Sin ventana no hay imagen que barrer; el cotejo por valores (--ui-values) conserva el
+		# barrido con una imagen vacia porque retiene la pantalla nueva los mismos ticks.
+		if not headless:
+			for cursor in get_tree().get_nodes_in_group("duel_cursors"):
+				if _screen.is_ancestor_of(cursor) and cursor.is_visible_in_tree():
+					var layer: Node2D = cursor.take_transition_waves()
+					if layer != null: waves.append(layer)
+			# La onda se compone sobre el resultado, fuera de los dos snapshots.
+			if not waves.is_empty(): RenderingServer.force_draw(false)
+		var old_image := Image.create(1, 1, false, Image.FORMAT_RGBA8) if headless \
+				else _screen.get_viewport().get_texture().get_image()
+		if old_image != null and not old_image.is_empty():
+			old_frame = ImageTexture.create_from_image(old_image)
+	return {"frame": old_frame, "waves": waves}
 
 
 func open_launcher() -> void:
@@ -334,8 +342,13 @@ func resume_duel(saved: Dictionary) -> void:
 	_show_normal_duel(game, saved.options, true, saved)
 
 
+## Escena del duelo normal: Joey tiene la suya, adaptada a su motor nativo.
+func _duel_scene_path(game: String) -> String:
+	return JOEY_NORMAL_DUEL_PATH if game == "joey" else NORMAL_DUEL_PATH
+
+
 func _show_normal_duel(game: String, start_options: int, checkpoint: bool, saved: Dictionary) -> void:
-	var path := JOEY_NORMAL_DUEL_PATH if game == "joey" else NORMAL_DUEL_PATH
+	var path := _duel_scene_path(game)
 	var script: GDScript
 	var thread: Thread = _duel_script_requests.get(path)
 	if thread != null:
@@ -363,7 +376,7 @@ func _show_normal_duel(game: String, start_options: int, checkpoint: bool, saved
 func _prepare_normal_duel_script(game: String) -> void:
 	if not Paths.android_platform():
 		return
-	var path := JOEY_NORMAL_DUEL_PATH if game == "joey" else NORMAL_DUEL_PATH
+	var path := _duel_scene_path(game)
 	if _duel_script_requests.has(path) or ResourceLoader.has_cached(path):
 		return
 	# Compilar el script y sus dependencias en un solo hilo. La escena se crea en el principal.
@@ -380,19 +393,29 @@ func _prepare_normal_duel_script(game: String) -> void:
 func start_normal_duel(game: String, mode := 0) -> void:
 	# 0x437f40 casos 0/1: match a cero.
 	duel_mode = mode
-	match_duel = 1
-	match_results = [0, 0, 0]
-	match_outcome = 0
+	_reset_match()
 	rival_deck = choose_rival_deck(game)
 	current_game = game
 	if LauncherSettings.fast_play:
 		open_janken(game)
 		return
-	var script: GDScript = load("res://ui/duel/bust_up_scene.gd") if game == "yugi" else load("res://ui/duel/bust_up_rival.gd")
+	var script := _bust_up_script(game)
 	var scene: Node2D = script.new(game)
 	scene.finished.connect(open_janken.bind(game), CONNECT_ONE_SHOT)
 	_prepare_normal_duel_script(game)
 	goto(scene)
+
+
+## Match a cero: primer duelo, sin resultados y sin ganador global.
+func _reset_match() -> void:
+	match_duel = 1
+	match_results = [0, 0, 0]
+	match_outcome = 0
+
+
+## Escena de busto de la entrada al duelo y del resultado (Yugi tiene la suya).
+func _bust_up_script(game: String) -> GDScript:
+	return load("res://ui/duel/bust_up_scene.gd") if game == "yugi" else load("res://ui/duel/bust_up_rival.gd")
 
 
 func open_janken(game: String) -> void:
@@ -421,9 +444,7 @@ func open_lan(game: String) -> void:
 		if game == "joey":
 			SaveData.init_joey_progress()
 		if next == "janken":
-			match_duel = 1
-			match_results = [0, 0, 0]
-			match_outcome = 0
+			_reset_match()
 			open_janken(game)
 		else:
 			Lan.close()
@@ -556,7 +577,7 @@ func finish_normal_duel(game: String, winner: int) -> void:
 	if LauncherSettings.fast_play:
 		open_title(game, "duel")
 		return
-	var script: GDScript = load("res://ui/duel/bust_up_scene.gd") if game == "yugi" else load("res://ui/duel/bust_up_rival.gd")
+	var script := _bust_up_script(game)
 	var scene: Node2D = script.new(game, winner)
 	scene.finished.connect(open_title.bind(game, "duel"), CONNECT_ONE_SHOT)
 	goto(scene)

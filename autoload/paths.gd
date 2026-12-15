@@ -32,7 +32,12 @@ func _init() -> void:
 
 
 func has_data() -> bool:
-	return FileAccess.file_exists(data_dir.path_join("inventory.json"))
+	return _has_inventory(data_dir)
+
+
+## La biblioteca de recursos se reconoce por su inventory.json.
+func _has_inventory(dir: String) -> bool:
+	return FileAccess.file_exists(dir.path_join("inventory.json"))
 
 
 func has_game(game: String) -> bool:
@@ -63,21 +68,21 @@ func _resolve_data_dir() -> String:
 	if cmdline_value("mobile-controls") == "true" and mount_user_content_pack():
 		return "res://data"
 	var portable := resources_path()
-	if FileAccess.file_exists(portable.path_join("inventory.json")):
+	if _has_inventory(portable):
 		return portable
 	if _allow_legacy():
 		var config := ConfigFile.new()
 		if config.load(_legacy_root().path_join("content.cfg")) == OK:
 			var imported := str(config.get_value("content", "data", ""))
-			if FileAccess.file_exists(imported.path_join("inventory.json")):
+			if _has_inventory(imported):
 				migration_source = imported
 				return imported
 		var previous := _base_dir().path_join("data")
-		if FileAccess.file_exists(previous.path_join("inventory.json")):
+		if _has_inventory(previous):
 			migration_source = previous
 			return previous
 	# Los fixtures/desarrollo no se trasladan automáticamente al abrir el editor.
-	if OS.has_feature("editor") and FileAccess.file_exists(_base_dir().path_join("data/inventory.json")):
+	if OS.has_feature("editor") and _has_inventory(_base_dir().path_join("data")):
 		return _base_dir().path_join("data")
 	return portable
 

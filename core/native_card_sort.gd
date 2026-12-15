@@ -8,12 +8,7 @@ static func sort_records(items: Array, key: Callable, first := 0, last := -1) ->
 	var stack: Array[Vector2i] = []
 	while true:
 		if hi - lo + 1 <= 8:
-			while hi > lo:
-				var largest := lo
-				for i in range(lo + 1, hi + 1):
-					if key.call(items[i]) > key.call(items[largest]): largest = i
-				_swap(items, largest, hi)
-				hi -= 1
+			_selection_tail(items, key, lo, hi)
 		else:
 			var mid := lo + ((hi - lo + 1) >> 1)
 			if key.call(items[lo]) > key.call(items[mid]): _swap(items, lo, mid)
@@ -58,6 +53,16 @@ static func sort_records(items: Array, key: Callable, first := 0, last := -1) ->
 		lo = pending.x
 		hi = pending.y
 
+## Cola de seleccion para tramos pequenos (<= 8): deja ordenado [lo, hi].
+static func _selection_tail(items: Array, key: Callable, lo: int, hi: int) -> void:
+	while hi > lo:
+		var largest := lo
+		for i in range(lo + 1, hi + 1):
+			if key.call(items[i]) > key.call(items[largest]): largest = i
+		_swap(items, largest, hi)
+		hi -= 1
+
+
 static func _swap(items: Array, a: int, b: int) -> void:
 	if a == b: return
 	var temporary: Variant = items[a]
@@ -74,12 +79,7 @@ static func sort_joey(items: Array, key: Callable, first := 0, last := -1) -> vo
 		var lo := bounds.x
 		var hi := bounds.y
 		if hi - lo + 1 <= 8:
-			while hi > lo:
-				var largest := lo
-				for i in range(lo + 1, hi + 1):
-					if key.call(items[i]) > key.call(items[largest]): largest = i
-				_swap(items, largest, hi)
-				hi -= 1
+			_selection_tail(items, key, lo, hi)
 			continue
 		_swap(items, lo + ((hi - lo + 1) >> 1), lo)
 		var left := lo

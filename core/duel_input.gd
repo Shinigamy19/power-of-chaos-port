@@ -36,10 +36,19 @@ static func slots(event: InputEventKey, game: String) -> int:
 				break
 	return found
 
+## Bit nativo de un grupo: en Joey, F1..F12 son los grupos7..18 y Home/Tab y cancelar
+## pasan a19/20.
+static func _slot_bit(game: String, slot: int) -> int:
+	if game != "joey" or slot < 7:
+		return BITS[slot]
+	if slot < 19:
+		return 0x10000 << (slot - 7)
+	return 0x400 if slot == 19 else 0x100
+
+
 static func bits(event: InputEventKey, game: String) -> int:
 	var groups := slots(event, game)
 	var result := 0
 	for slot in (JOEY_DEFAULTS.size() if game == "joey" else DEFAULTS.size()):
-		var bit: int = BITS[slot] if game != "joey" or slot < 7 else (0x10000 << (slot - 7) if slot < 19 else 0x400 if slot == 19 else 0x100)
-		if groups & (1 << slot): result |= bit
+		if groups & (1 << slot): result |= _slot_bit(game, slot)
 	return result

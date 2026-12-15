@@ -26,9 +26,7 @@ func _ready() -> void:
 		var info: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://build_info.json"))
 		if info is Dictionary:
 			current = str(info.get("version", current))
-	_http.timeout = 30
-	_http.body_size_limit = 4 * 1024 * 1024
-	_http.use_threads = true
+	HELPER.prepare_http(_http)
 	add_child(_http)
 	_http.request_completed.connect(_completed)
 
@@ -70,28 +68,15 @@ func _request(url: String, phase: String) -> void:
 
 
 static func version_parts(tag: String) -> Array:
-	var regex := RegEx.new()
-	regex.compile("^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-(alpha|beta|rc)\\.(\\d+))?$")
-	var found := regex.search(tag)
-	if found == null:
-		return []
-	return [found.get_string(1).to_int(), found.get_string(2).to_int(), found.get_string(3).to_int(),
-		["alpha", "beta", "rc", ""].find(found.get_string(4)), found.get_string(5).to_int()]
+	return HELPER.version_parts(tag)
 
 
 static func newer(candidate: String, installed: String) -> bool:
-	var a := version_parts(candidate)
-	var b := version_parts(installed)
-	if a.is_empty() or b.is_empty():
-		return false
-	for i in a.size():
-		if a[i] != b[i]:
-			return a[i] > b[i]
-	return false
+	return HELPER.newer(candidate, installed)
 
 
 static func trusted_asset(url: String) -> bool:
-	return url.begins_with(REPOSITORY + "/releases/download/") and not "?" in url and not "#" in url
+	return HELPER.trusted_asset(url, REPOSITORY)
 
 
 func select_release(releases: Array) -> void:
@@ -196,9 +181,7 @@ func cancel() -> void:
 
 
 func _cleanup_download() -> void:
-	_http.download_file = ""
-	_http.body_size_limit = 4 * 1024 * 1024
-	_http.timeout = 30
+	HELPER.reset_http(_http)
 	if _directory != "":
 		for name in ["PowerOfChaos.download", "apply-update.ps1", "update.json"]:
 			DirAccess.remove_absolute(_directory.path_join(name))

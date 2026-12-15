@@ -406,6 +406,14 @@ static func pkce_challenge(verifier: String) -> String:
 	return Marshalls.raw_to_base64(digest.finish()).replace("+", "-").replace("/", "_").replace("=", "")
 
 
+## MD5 de unos bytes como texto hexadecimal (el que compara Drive).
+static func _md5_hex(content: PackedByteArray) -> String:
+	var digest := HashingContext.new()
+	digest.start(HashingContext.HASH_MD5)
+	digest.update(content)
+	return digest.finish().hex_encode()
+
+
 static func _random_text(length: int) -> String:
 	const ALPHABET := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
 	var bytes := Crypto.new().generate_random_bytes(length)
@@ -697,10 +705,7 @@ func _upload_file(key: String, path: String, file_id: String) -> Dictionary:
 	var content := FileAccess.get_file_as_bytes(path)
 	if content.is_empty():
 		return {"error": "No se pudo leer %s." % key}
-	var digest := HashingContext.new()
-	digest.start(HashingContext.HASH_MD5)
-	digest.update(content)
-	var local_md5 := digest.finish().hex_encode()
+	var local_md5 := _md5_hex(content)
 	var properties := {"sync_key": key, "device": device_name(), "platform": OS.get_name()}
 	var response: Dictionary
 	if file_id != "":
@@ -858,10 +863,7 @@ func _upload() -> String:
 	var content := FileAccess.get_file_as_bytes(SaveData.path())
 	if content.is_empty():
 		return "No se pudo leer la partida local. / Could not read the local save."
-	var digest := HashingContext.new()
-	digest.start(HashingContext.HASH_MD5)
-	digest.update(content)
-	var uploaded_md5 := digest.finish().hex_encode()
+	var uploaded_md5 := _md5_hex(content)
 	var properties := {"device": device_name(), "platform": OS.get_name()}
 	var response: Dictionary
 	if _sync.get("file_id", "") != "":

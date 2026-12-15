@@ -143,9 +143,7 @@ func import_system_dat(system_dat: String, keep_deck_header := false) -> bool:
 	var block := SystemDat.decode(raw)
 	if block.is_empty():
 		return false
-	var by_index := {}
-	for card in CardDB.cards:
-		by_index[int(card["index"])] = int(card["internal_id"])
+	var by_index := _card_ids_by_index()
 	var head := SystemDat.header(raw)
 	var decks := {} if system_dat.begins_with("content://") else SystemDat.find_decks(system_dat)
 	var extra_deck := Paths.cmdline_value("import-deck")
@@ -224,6 +222,20 @@ static func _duel_script() -> Script:
 	return load("res://engine/core/duel.gd")
 
 
+## Indice de carta del original (CARD_ID) -> id interno del port.
+static func _card_ids_by_index() -> Dictionary:
+	var by_index := {}
+	for card in CardDB.cards:
+		by_index[int(card["index"])] = int(card["internal_id"])
+	return by_index
+
+
+## Copia el bloque del system.dat (0xa10120) a la memoria modelada del motor.
+static func _copy_block_to_memory(duel: Object, block: PackedByteArray) -> void:
+	for i in block.size():
+		duel.m.set_u8(0xa10120 + i, block[i])
+
+
 func _startup_decks(block: PackedByteArray, head: PackedByteArray, paths: Dictionary) -> Dictionary:
 	var decks := {}
 	var duel: Object = null
@@ -232,8 +244,7 @@ func _startup_decks(block: PackedByteArray, head: PackedByteArray, paths: Dictio
 		if duel == null:
 			push_warning("Sin imagen del motor de duelo: Deck.ydc se importa sin validar")
 		else:
-			for i in block.size():
-				duel.m.set_u8(0xa10120 + i, block[i])
+			_copy_block_to_memory(duel, block)
 	for game in GAMES:
 		if not paths.has(game):
 			continue
@@ -242,9 +253,7 @@ func _startup_decks(block: PackedByteArray, head: PackedByteArray, paths: Dictio
 			if not loaded.is_empty():
 				decks[game] = loaded
 			continue
-		var deck_head := Ydc.header(paths[game])
-		var header_matches := deck_head.size() == 8 and head.size() == 8 \
-				and deck_head[0] == head[0] and deck_head.decode_u32(4) == head.decode_u32(4)
+		var header_matches := Ydc.header_matches(Ydc.header(paths[game]), head)
 		decks[game] = _resolve_startup_deck(duel, game, loaded, header_matches)
 	if duel != null:
 		var updated := block.duplicate()
@@ -298,6 +307,16 @@ func _preserve_startup_deck(game: String, deck_data: Dictionary, reason := "nati
 	return DirAccess.rename_absolute(destination + ".tmp", destination) == OK
 
 
+## Conserva el mazo anterior antes de que el arranque nativo lo sustituya. Si no se puede,
+## la partida queda marcada con el error en vez de perder el mazo en silencio.
+func _preserve_or_fail(game: String, previous: Dictionary, reason := "native_startup_fallback") -> bool:
+	if _preserve_startup_deck(game, previous, reason):
+		return true
+	persistence_error = "No se pudo preservar el mazo anterior de " + game
+	push_error(persistence_error)
+	return false
+
+
 ## Joey 44aa00 ->5bea80 al pulsar Duelo/Match: la poda queda escrita aunque devuelva 0xb.
 ## Sin guardarla, activar LIMITED con prohibidas en el mazo daba el aviso en cada intento.
 func apply_deck_prune(game: String, pruned: Dictionary) -> bool:
@@ -316,9 +335,7 @@ func apply_deck_prune(game: String, pruned: Dictionary) -> bool:
 func _ensure_startup_deck(game: String) -> bool:
 	if _startup_checked.has(game) or game not in GAMES or persistence_error != "":
 		return false
-	var by_index := {}
-	for card: Dictionary in CardDB.cards:
-		by_index[int(card["index"])] = int(card["internal_id"])
+	var by_index := _card_ids_by_index()
 	# El mazo se valida aparte: sus contadores pueden ser precisamente los invalidos.
 	var source := data.duplicate()
 	source["decks"] = {}
@@ -335,9 +352,7 @@ func _ensure_startup_deck(game: String) -> bool:
 		if result.deck == previous:
 			_startup_checked[game] = true
 			return false
-		if not _preserve_startup_deck(game, previous, "native_startup_prune"):
-			persistence_error = "No se pudo preservar el mazo anterior de " + game
-			push_error(persistence_error)
+		if not _preserve_or_fail(game, previous, "native_startup_prune"):
 			return false
 		data["decks"][game] = result.deck
 		_startup_checked[game] = true
@@ -346,8 +361,7 @@ func _ensure_startup_deck(game: String) -> bool:
 	if duel == null:
 		push_warning("Sin imagen nativa para validar el mazo de " + game)
 		return false
-	for i in block.size():
-		duel.m.set_u8(0xa10120 + i, block[i])
+	_copy_block_to_memory(duel, block)
 	var previous: Dictionary = data.decks[game]
 	var resolved := _resolve_startup_deck(duel, game, previous)
 	for i in block.size():
@@ -357,9 +371,7 @@ func _ensure_startup_deck(game: String) -> bool:
 	if resolved == previous and projected.collection == data.collection and projected.seen == data.get("seen", {}):
 		_startup_checked[game] = true
 		return false
-	if resolved != previous and not _preserve_startup_deck(game, previous):
-		persistence_error = "No se pudo preservar el mazo anterior de " + game
-		push_error(persistence_error)
+	if resolved != previous and not _preserve_or_fail(game, previous):
 		return false
 	data["collection"] = projected.collection
 	data["seen"] = projected.seen
@@ -617,9 +629,7 @@ func export_system_dat(destination: String, game := "", header_key := -1) -> boo
 		head.encode_u32(4, header_key & 0xffffffff)
 	if head.size() != 8:
 		return false
-	var by_index := {}
-	for card in CardDB.cards:
-		by_index[int(card["index"])] = int(card["internal_id"])
+	var by_index := _card_ids_by_index()
 	var block := SystemDat.from_save(data, by_index, game)
 	var raw := SystemDat.encode(block, head)
 	if raw.is_empty():

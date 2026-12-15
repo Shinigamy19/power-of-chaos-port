@@ -166,6 +166,4 @@ static func revealed_mode(x: int, y: int, p: int, effect: int, width := 800, hei
 	return revealed(x, y, p, width)
 
 func _exit_tree() -> void:
-	if is_instance_valid(_screen):
-		_screen.process_mode = _previous_mode
-		_screen = null
+	_release_screen()

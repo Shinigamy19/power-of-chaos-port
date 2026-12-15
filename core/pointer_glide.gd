@@ -1,4 +1,5 @@
 class_name PointerGlide
+const NativeInput := preload("res://core/duel_input.gd")
 ## Objeto que desliza el puntero hasta un destino (Yugi DAT_005af868, Kaiba DAT_005b2888).
 ## - 0x45fff0 (Kaiba 0x462170) lo arranca desde la posicion actual con 0x51d610(0, 0x80, 6):
 ##   seis pasos con frenada en coseno, si la opcion DAT_005aed20+0xef5 esta activa (lo esta por
@@ -32,7 +33,7 @@ static func request(from: Vector2, target: Vector2, game_id := "") -> void:
 
 ## 0x45fff0: siempre.
 static func start(from: Vector2, target: Vector2, game_id := "") -> void:
-	if not preload("res://core/duel_input.gd").pointer_motion(game_id):
+	if not NativeInput.pointer_motion(game_id):
 		cancel()
 		return
 	active = true
@@ -63,7 +64,7 @@ static func note(at: Vector2) -> void:
 ## Un tick: devuelve la nueva posicion del puntero (en coordenadas de 800x600 de `node`) y la
 ## lleva tambien al puntero del sistema.
 static func step(node: CanvasItem, mouse: Vector2) -> Vector2:
-	if active and not preload("res://core/duel_input.gd").pointer_motion(_game_id): cancel()
+	if active and not NativeInput.pointer_motion(_game_id): cancel()
 	if not active:
 		return mouse
 	if mouse.distance_to(_at) > 1.0:

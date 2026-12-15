@@ -118,26 +118,38 @@ func resolve(rel_path: String) -> String:
 	var rel := rel_path.replace("\\", "/").to_lower()
 	var parts := rel.split("/")
 	if parts.size() == 4 and parts[1] == "voice" and parts[2] in ["stream", "internal"]:
-		var pack: Dictionary = _voice_packs.get(parts[0], {})
-		var choices: Array = [lang, pack.get("default", ""), "e"]
-		choices.append_array(pack.get("languages", []))
-		for language in choices:
-			var localized := "%s/voice/%s/%s/%s" % [parts[0], language, parts[2], parts[3]]
-			var voice := _lookup(localized)
-			if voice != "":
-				return voice
+		var voice := _resolve_voice(parts)
+		if voice != "":
+			return voice
 	for ext in [".bmp", ".yga"]:
 		if rel.ends_with(ext):
 			rel = rel.trim_suffix(ext) + ".png"
-	if rel.contains("?"):
-		var found: String = _lookup(rel.replace("?", lang))
-		if found == "" and lang == "p":
-			# No existe una edicion en portugues: el arte en espanol es lo mas cercano.
-			found = _lookup(rel.replace("?", "s"))
-		if found == "":
-			found = _lookup(rel.replace("?", LANG_FALLBACK))
-		return found
-	return _lookup(rel)
+	return _resolve_language(rel) if rel.contains("?") else _lookup(rel)
+
+
+## Voz localizada (juego/voz/{stream,internal}/archivo): el idioma activo, el del paquete y el
+## ingles; despues, los demas idiomas del paquete.
+func _resolve_voice(parts: PackedStringArray) -> String:
+	var pack: Dictionary = _voice_packs.get(parts[0], {})
+	var choices: Array = [lang, pack.get("default", ""), "e"]
+	choices.append_array(pack.get("languages", []))
+	for language in choices:
+		var voice := _lookup("%s/voice/%s/%s/%s" % [parts[0], language, parts[2], parts[3]])
+		if voice != "":
+			return voice
+	return ""
+
+
+## "?" es la letra de idioma: en portugues, sin traduccion, el arte en espanol es lo mas
+## cercano; si tampoco existe se usa el ingles.
+func _resolve_language(rel: String) -> String:
+	var found: String = _lookup(rel.replace("?", lang))
+	if found == "" and lang == "p":
+		# No existe una edicion en portugues: el arte en espanol es lo mas cercano.
+		found = _lookup(rel.replace("?", "s"))
+	if found == "":
+		found = _lookup(rel.replace("?", LANG_FALLBACK))
+	return found
 
 
 func _lookup(rel: String) -> String:

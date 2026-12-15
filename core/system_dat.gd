@@ -33,10 +33,7 @@ static func _decode_plain(raw: PackedByteArray) -> PackedByteArray:
 	if raw.size() != FILE_SIZE:
 		return PackedByteArray()
 	for j in 4:
-		var total: int = SUM_BASE[j]
-		for i in range(4 + j, PLAIN_SIZE, 4):
-			total += raw[i]
-		if raw[j] != (-total) & 0xff:
+		if raw[j] != _lane_checksum(raw, j):
 			return PackedByteArray()
 	var plain := PackedByteArray()
 	plain.resize(PLAIN_SIZE)
@@ -66,19 +63,29 @@ static func encode(block: PackedByteArray, head: PackedByteArray) -> PackedByteA
 		raw[at] |= shifted & 0xff
 		raw[at + 1] |= (shifted >> 8) & 0xff
 	for j in 4:
-		var total: int = SUM_BASE[j]
-		for i in range(4 + j, PLAIN_SIZE, 4):
-			total += raw[i]
-		raw[j] = (-total) & 0xff
+		raw[j] = _lane_checksum(raw, j)
 	return raw
+
+
+## 0x42d510: suma de un carril de 4 (empieza en 4+j) que debe quedar en raw[j].
+static func _lane_checksum(raw: PackedByteArray, lane: int) -> int:
+	var total: int = SUM_BASE[lane]
+	for i in range(4 + lane, PLAIN_SIZE, 4):
+		total += raw[i]
+	return (-total) & 0xff
 
 
 static func seal(block: PackedByteArray) -> void:
 	block.encode_u16(0x1182, 0xfba5)
+	block.encode_u16(0x1184, (-_checksum(block)) & 0xffff)
+
+
+## Suma de las 0x8c2 palabras del bloque, como la comprueba 0x53fc40 en +0x1184.
+static func _checksum(block: PackedByteArray) -> int:
 	var total := 0
 	for i in 0x8c2:
 		total += block.decode_u16(i * 2)
-	block.encode_u16(0x1184, (-total) & 0xffff)
+	return total
 
 
 ## Proyecta los campos conocidos y conserva todos los demas del bloque importado.
@@ -148,10 +155,7 @@ static func from_save(save: Dictionary, by_index: Dictionary, game: String) -> P
 static func block_valid(block: PackedByteArray) -> bool:
 	if block.size() != BLOCK_SIZE or block.decode_u16(0x1182) != 0xfba5:
 		return false
-	var total := 0
-	for i in 0x8c2:
-		total += block.decode_u16(i * 2)
-	return block.decode_u16(0x1184) == (-total) & 0xffff
+	return block.decode_u16(0x1184) == (-_checksum(block)) & 0xffff
 
 
 static func _pow_mod(base: int, exponent: int, modulus: int) -> int:

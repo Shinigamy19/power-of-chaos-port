@@ -18,7 +18,7 @@ static func prepare(licenses_only := false) -> String:
 	for relative: String in manifest:
 		if licenses_only and not relative.begins_with("licenses/"):
 			continue
-		if relative.is_absolute_path() or ":" in relative or ".." in relative.split("/"):
+		if not _safe_relative(relative):
 			push_error("Ruta de herramientas no válida")
 			return ""
 		var target := directory.path_join(relative)
@@ -69,13 +69,18 @@ static func _retire_previous(base: String) -> void:
 			continue
 		var pending := false
 		for relative: String in files:
-			if not relative.is_absolute_path() and not ":" in relative and not ".." in relative.split("/"):
+			if _safe_relative(relative):
 				DirAccess.remove_absolute(previous.path_join(relative))
 				pending = pending or FileAccess.file_exists(previous.path_join(relative))
 		if pending:
 			continue
 		DirAccess.remove_absolute(marker)
 		_prune_empty(previous)
+
+
+## Ruta relativa sin escapes: ni absoluta, ni con unidad, ni con "..".
+static func _safe_relative(path: String) -> bool:
+	return not path.is_absolute_path() and not ":" in path and not ".." in path.split("/")
 
 
 static func _prune_empty(path: String) -> void:

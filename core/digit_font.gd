@@ -68,13 +68,11 @@ func draw(canvas: CanvasItem, text: String, pos: Vector2, modulate := Color.WHIT
 		if ch.is_valid_int():
 			var src := Rect2(ch.to_int() * glyph_width, 0, glyph_width, digits.get_height())
 			canvas.draw_texture_rect_region(digits, Rect2(Vector2(x, pos.y), src.size), src, modulate)
-		elif symbols != null and symbol_chars.contains(ch):
-			var i := symbol_chars.find(ch)
-			var sx := 0.0
-			for k in i:
-				sx += symbol_widths[k]
-			var src := Rect2(sx, 0, symbol_widths[i], symbols.get_height())
-			canvas.draw_texture_rect_region(symbols, Rect2(Vector2(x, pos.y), src.size), src, modulate)
+		else:
+			var i := _symbol_index(ch)
+			if symbols != null and i != -1:
+				var src := Rect2(_symbol_offset(i), 0, symbol_widths[i], symbols.get_height())
+				canvas.draw_texture_rect_region(symbols, Rect2(Vector2(x, pos.y), src.size), src, modulate)
 		x += _char_width(ch)
 
 
@@ -89,7 +87,20 @@ func draw_right(canvas: CanvasItem, text: String, top_right: Vector2) -> void:
 func _char_width(ch: String) -> float:
 	if ch.is_valid_int():
 		return glyph_width
-	var i := symbol_chars.find(ch)
+	var i := _symbol_index(ch)
 	if i != -1 and i < symbol_widths.size():
 		return symbol_widths[i]
 	return glyph_width / 2.0   # espacio u otro caracter sin glifo
+
+
+## Indice del simbolo en su tira, o -1 si no esta.
+func _symbol_index(ch: String) -> int:
+	return symbol_chars.find(ch)
+
+
+## Desplazamiento horizontal del simbolo `index` dentro de la tira.
+func _symbol_offset(index: int) -> float:
+	var x := 0.0
+	for k in index:
+		x += symbol_widths[k]
+	return x

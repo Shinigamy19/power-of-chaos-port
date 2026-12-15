@@ -92,7 +92,7 @@ func play_music(rel_path: String, loop := true) -> void:
 	_music_rel_path = rel_path
 	_music.stream = _load(path)
 	_fades.erase(_music)
-	_music.set_meta("native_audio_class", 2 if "/voice/stream/" in rel_path else 1)
+	_music.set_meta("native_audio_class", _native_class(rel_path))
 	_music.volume_db = _db(rel_path)
 	_music.play()
 
@@ -142,7 +142,7 @@ func play_sfx(rel_path: String) -> void:
 		if p == _speech: continue
 		if not p.playing:
 			_fades.erase(p)
-			p.set_meta("native_audio_class", 2 if "/voice/stream/" in rel_path else 1)
+			p.set_meta("native_audio_class", _native_class(rel_path))
 			p.stream = _load(path)
 			p.volume_db = _db(rel_path)
 			p.play()
@@ -159,6 +159,11 @@ func _note_game_end(path: String, rel_path: String) -> void:
 	_game_ends[path] = start + int(ceil(stream.get_length() * NativeClock.HZ))
 	if _is_kaiba_speech(rel_path):
 		_game_speech_end = _game_ends[path]
+
+
+## Clase de buffer nativa: 2 para las voces en stream, 1 para el resto (tablas de Joey).
+static func _native_class(rel_path: String) -> int:
+	return 2 if "/voice/stream/" in rel_path else 1
 
 
 func _is_kaiba_speech(rel_path: String) -> bool:

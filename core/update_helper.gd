@@ -1,5 +1,7 @@
 extends RefCounted
 ## Static helper, separate process because Windows locks a running executable.
+## Tambien comparte la lectura de versiones y el estado del HTTPRequest de los actualizadores
+## de escritorio y Android, que publican el mismo formato de release.
 const SCRIPT := """
 $ErrorActionPreference = 'Stop'
 # Avoid inheriting PowerShell 7 module paths in the Windows PowerShell helper.
@@ -56,3 +58,44 @@ try {
     Remove-Item -LiteralPath $PSCommandPath -ErrorAction SilentlyContinue
 }
 """
+
+
+## "v1.2.3" o "v1.2.3-alpha.4" -> [mayor, menor, parche, canal, numero]; vacio si no encaja.
+static func version_parts(tag: String) -> Array:
+	var regex := RegEx.new()
+	regex.compile("^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-(alpha|beta|rc)\\.(\\d+))?$")
+	var found := regex.search(tag)
+	if found == null:
+		return []
+	return [found.get_string(1).to_int(), found.get_string(2).to_int(), found.get_string(3).to_int(),
+		["alpha", "beta", "rc", ""].find(found.get_string(4)), found.get_string(5).to_int()]
+
+
+static func newer(candidate: String, installed: String) -> bool:
+	var a := version_parts(candidate)
+	var b := version_parts(installed)
+	if a.is_empty() or b.is_empty():
+		return false
+	for i in a.size():
+		if a[i] != b[i]:
+			return a[i] > b[i]
+	return false
+
+
+## Solo URLs de descarga del propio repositorio, sin parametros ni fragmentos.
+static func trusted_asset(url: String, repository: String) -> bool:
+	return url.begins_with(repository + "/releases/download/") and not "?" in url and not "#" in url
+
+
+## HTTPRequest del actualizador en su modo normal (peticiones pequenas de metadatos).
+static func prepare_http(http: HTTPRequest) -> void:
+	http.timeout = 30
+	http.body_size_limit = 4 * 1024 * 1024
+	http.use_threads = true
+
+
+## Devuelve el HTTPRequest a ese modo tras una descarga (o al cancelarla).
+static func reset_http(http: HTTPRequest) -> void:
+	http.download_file = ""
+	http.body_size_limit = 4 * 1024 * 1024
+	http.timeout = 30

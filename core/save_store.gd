@@ -77,13 +77,16 @@ static func write_save(path: String, value: Dictionary) -> Error:
 		return err
 	# Tambien proteger danos aparecidos mientras el programa estaba abierto.
 	for candidate in [path, path + ".bak"]:
-		if FileAccess.file_exists(candidate) and not valid(read(candidate)):
-			var value_on_disk: Variant = read(candidate)
-			if value_on_disk is Dictionary and value_on_disk.has("version") and not supported_version(value_on_disk["version"]):
-				return ERR_INVALID_DATA
-			err = preserve(candidate)
-			if err != OK:
-				return err
+		if not FileAccess.file_exists(candidate):
+			continue
+		var value_on_disk: Variant = read(candidate)
+		if valid(value_on_disk):
+			continue
+		if value_on_disk is Dictionary and value_on_disk.has("version") and not supported_version(value_on_disk["version"]):
+			return ERR_INVALID_DATA
+		err = preserve(candidate)
+		if err != OK:
+			return err
 	var temporary := path + ".tmp"
 	var serialized := JSON.stringify(value, "\t")
 	err = write_text(temporary, serialized)

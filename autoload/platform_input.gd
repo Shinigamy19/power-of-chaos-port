@@ -141,11 +141,15 @@ func _target() -> Viewport:
 	return get_viewport()
 
 
-func _touch_position(position: Vector2) -> Vector2:
+## Transformacion de la pantalla del duelo cuando va en overlay; identidad si no.
+func _duel_transform() -> Transform2D:
 	if is_instance_valid(Game._screen_host) and Game._screen_host.has_method("duel_transform"):
-		var container: Transform2D = Game._screen_host.duel_transform()
-		return container.affine_inverse() * position
-	return position
+		return Game._screen_host.duel_transform()
+	return Transform2D.IDENTITY
+
+
+func _touch_position(position: Vector2) -> Vector2:
+	return _duel_transform().affine_inverse() * position
 
 
 func _process(delta: float) -> void:
@@ -156,10 +160,7 @@ func _process(delta: float) -> void:
 		cursor = cursor.clamp(area.position, area.end - Vector2.ONE)
 		_motion()
 		_pointer.show()
-	_pointer.position = cursor
-	if is_instance_valid(Game._screen_host) and Game._screen_host.has_method("duel_transform"):
-		var container: Transform2D = Game._screen_host.duel_transform()
-		_pointer.position = container * cursor
+	_pointer.position = _duel_transform() * cursor
 
 
 func _dispatch(event: InputEvent) -> void:

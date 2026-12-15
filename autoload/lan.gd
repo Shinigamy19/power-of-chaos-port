@@ -210,10 +210,15 @@ func _send_control(kind: int) -> void:
 	var packet := PackedByteArray()
 	packet.resize(2)
 	packet.encode_u16(0,kind)
+	_configure_peer(_remote_peer)
+	_peer.put_packet(packet)
+
+
+## Entrega fiable y ordenada por el canal 0 al jugador indicado.
+func _configure_peer(target: int) -> void:
 	_peer.set_transfer_mode(MultiplayerPeer.TRANSFER_MODE_RELIABLE)
 	_peer.set_transfer_channel(0)
-	_peer.set_target_peer(_remote_peer)
-	_peer.put_packet(packet)
+	_peer.set_target_peer(target)
 
 
 func _finish_close(lost: bool) -> void:
@@ -251,9 +256,7 @@ func send(packet: PackedByteArray) -> bool:
 		_log("envia %x (%d bytes)" % [packet.decode_u16(0), packet.size()])
 	if _peer == null or _remote_peer == 0 or terminated or state == State.CLOSING:
 		return false
-	_peer.set_transfer_mode(MultiplayerPeer.TRANSFER_MODE_RELIABLE)
-	_peer.set_transfer_channel(0)
-	_peer.set_target_peer(_remote_peer)
+	_configure_peer(_remote_peer)
 	return _peer.put_packet(packet) == OK
 
 
@@ -378,26 +381,31 @@ func _poll() -> void:
 		if _incoming.is_empty(): _lose()
 		return
 	if state == State.CLOSING:
-		if _remote_close_requested and not _close_ack_sent and _incoming.is_empty():
-			_send_control(CLOSE_ACK)
-			_close_ack_sent = true
-		# peer_disconnect_later waits for ENet's reliable outgoing queue. The
-		# explicit ACK also proves the remote application consumed the payload,
-		# so ENetMultiplayerPeer's client close cannot discard an unread f003.
-		# Only the ENet server initiates the physical disconnect. Simultaneous
-		# native close requests must not produce two concurrent disconnects.
-		if is_host and _close_notice_sent and _close_ack_received and _incoming.is_empty() and not _disconnect_queued:
-			_disconnect_queued = true
-			_peer.get_peer(_remote_peer).peer_disconnect_later()
-			_peer.host.flush()
-		if Time.get_ticks_msec() >= _close_deadline:
-			_close_timed_out = true
-			_finish_close(true)
+		_poll_closing()
 		return
 	# El invitado no llego a conectar (anfitrion desaparecido o lleno).
 	if state == State.JOINING and _remote_peer == 0 \
 			and _peer.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
 		_lose()
+
+
+## Cierre fiable: ACK al rival, desconexion ENet solo desde el anfitrion y plazo maximo.
+func _poll_closing() -> void:
+	if _remote_close_requested and not _close_ack_sent and _incoming.is_empty():
+		_send_control(CLOSE_ACK)
+		_close_ack_sent = true
+	# peer_disconnect_later waits for ENet's reliable outgoing queue. The
+	# explicit ACK also proves the remote application consumed the payload,
+	# so ENetMultiplayerPeer's client close cannot discard an unread f003.
+	# Only the ENet server initiates the physical disconnect. Simultaneous
+	# native close requests must not produce two concurrent disconnects.
+	if is_host and _close_notice_sent and _close_ack_received and _incoming.is_empty() and not _disconnect_queued:
+		_disconnect_queued = true
+		_peer.get_peer(_remote_peer).peer_disconnect_later()
+		_peer.host.flush()
+	if Time.get_ticks_msec() >= _close_deadline:
+		_close_timed_out = true
+		_finish_close(true)
 
 
 func _on_peer_connected(id: int) -> void:
@@ -412,9 +420,7 @@ func _on_peer_connected(id: int) -> void:
 	payload.resize(2)
 	payload.encode_u16(0, HELLO)
 	payload.append_array(("%s\n%s\n%s" % [MAGIC, game, local_name]).to_utf8_buffer())
-	_peer.set_transfer_mode(MultiplayerPeer.TRANSFER_MODE_RELIABLE)
-	_peer.set_transfer_channel(0)
-	_peer.set_target_peer(id)
+	_configure_peer(id)
 	_peer.put_packet(payload)
 	_hello_sent = true
 

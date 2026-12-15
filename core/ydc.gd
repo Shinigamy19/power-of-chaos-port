@@ -5,6 +5,9 @@ extends RefCounted
 ##   El editor exporta la cabecera de system.dat; herramientas sin cabecera usan 1/0.
 ##   y tres listas en este orden: principal, fusion, side; cada una u16 n + n x u16 id interno.
 
+## Orden de las listas dentro del archivo.
+const ZONES := ["main", "fusion", "side"]
+
 
 static func save(path: String, deck: Dictionary, head := PackedByteArray()) -> bool:
 	if not head.is_empty() and head.size() != 8: return false
@@ -17,7 +20,7 @@ static func save(path: String, deck: Dictionary, head := PackedByteArray()) -> b
 		f.store_32(0)
 	else:
 		f.store_buffer(head)
-	for zone in ["main", "fusion", "side"]:
+	for zone in ZONES:
 		var ids: Array = deck.get(zone, [])
 		f.store_16(ids.size())
 		for id in ids:
@@ -44,7 +47,7 @@ static func load(path: String) -> Dictionary:
 	f.get_32()
 	f.get_32()
 	var deck := {}
-	for zone in ["main", "fusion", "side"]:
+	for zone in ZONES:
 		if f.get_position() + 2 > f.get_length():
 			return {}
 		var n := f.get_16()

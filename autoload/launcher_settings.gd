@@ -2,6 +2,7 @@ extends Node
 ## Preferencias del port, independientes de los recursos y de la partida.
 const ASPECTS := ["stretch", "original", "overlay"]
 const FRAME_RATES := [30, 60, 0] # 0: frecuencia del monitor actual.
+const FULLSCREEN_MODES := [Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN]
 var aspect := "stretch"
 var frame_rate := 0
 var simulation_speed := 1.0
@@ -44,13 +45,13 @@ func save_preferences() -> void:
 	apply_timing()
 
 func toggle_fullscreen(window: Window) -> void:
-	if window.mode in [Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN]:
+	if window.mode in FULLSCREEN_MODES:
 		set_display_mode(window, windowed_mode)
 	else:
 		set_display_mode(window, Window.MODE_FULLSCREEN)
 
 func set_display_mode(window: Window, mode: Window.Mode) -> void:
-	var fullscreen := mode in [Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN]
+	var fullscreen := mode in FULLSCREEN_MODES
 	if fullscreen and window.mode in [Window.MODE_WINDOWED, Window.MODE_MAXIMIZED]:
 		windowed_mode = window.mode
 	window.mode = mode
