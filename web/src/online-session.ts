@@ -20,6 +20,7 @@
 
 import { Game } from './catalog.js';
 import {
+  activateContinuousTrap,
   activateHandSpell,
   activateMonsterEffect,
   activateSelfTrigger,
@@ -29,9 +30,10 @@ import {
   chooseFlipTarget,
   duelResult,
   endTurn,
+  enterBattle,
+  enterMain2,
   fusionSummon,
-  gameName,
-  newDuel,
+  newDuelFromDecks,
   nextPhase,
   normalSummon,
   resolveTriggerWindow,
@@ -118,9 +120,12 @@ export type DuelAction =
   | { kind: 'attack'; cardId: number; targetId?: number }
   | { kind: 'fusion'; resultId: number; materials: FusionMaterialRef[] }
   | { kind: 'activateSet'; cardId: number; choice?: number }
+  | { kind: 'activateContinuous'; cardId: number }
   | { kind: 'selfTrigger'; choice?: number }
   | { kind: 'resolveWindow' }
   | { kind: 'nextPhase' }
+  | { kind: 'enterBattle' }
+  | { kind: 'enterMain2' }
   | { kind: 'endTurn' }
   | { kind: 'surrender' };
 
@@ -148,12 +153,18 @@ export function applyDuelAction(state: DuelState, actor: Game, action: DuelActio
       return fusionSummon(state, actor, action.resultId, action.materials);
     case 'activateSet':
       return activateSetTrap(state, actor, action.cardId, action.choice ?? 0);
+    case 'activateContinuous':
+      return activateContinuousTrap(state, actor, action.cardId);
     case 'selfTrigger':
       return activateSelfTrigger(state, actor, action.choice ?? 0);
     case 'resolveWindow':
       return resolveTriggerWindow(state);
     case 'nextPhase':
       return nextPhase(state);
+    case 'enterBattle':
+      return enterBattle(state);
+    case 'enterMain2':
+      return enterMain2(state);
     case 'endTurn':
       return endTurn(state);
     case 'surrender':
@@ -325,41 +336,20 @@ function fnv1a64(text: string): string {
 // ------------------------------------------------------------ duel binding
 
 /**
- * Builds the shared duel from the handshake with the engine as it exists today.
- * `newDuel` takes only the second seat's deck and reads the first one from the
- * local storage, so this factory works when the local saved deck is the host's
- * (same profile or same machine). It refuses to start otherwise instead of
- * desyncing silently: a two-deck start is the hook the next unit needs.
+ * Builds the shared duel from the handshake: both seats, both decks, the
+ * opening player and the seed are explicit, so the host and the guest get the
+ * same state without reading any local saved deck.
  */
 export function duelFromHandshake(config: DuelStartConfig): DuelState {
   const firstGame = config.first === 'host' ? config.hostGame : config.guestGame;
-  const duel = newDuel(config.hostGame, config.guestGame, firstGame, config.guestDeck, config.seed);
-  const host = duel.players.get(config.hostGame);
-  const dealt = host ? [...host.hand.map((card) => card.id), ...host.deck] : [];
-  if (!host || !sameIds(dealt, config.hostDeck.main) || !sameList(host.fusionDeck, config.hostDeck.fusion)) {
-    throw new Error(
-      `online duel: the local saved deck of ${gameName(config.hostGame)} is not the host deck; ` +
-        'starting from two explicit decks is still missing (see web/README.md)',
-    );
-  }
-  return duel;
-}
-
-/** Multiset equality: the host deck is shuffled, so only the card counts can be compared. */
-function sameIds(a: number[], b: number[]): boolean {
-  if (a.length !== b.length) return false;
-  const counts = new Map<number, number>();
-  for (const id of a) counts.set(id, (counts.get(id) ?? 0) + 1);
-  for (const id of b) {
-    const left = counts.get(id) ?? 0;
-    if (left === 0) return false;
-    counts.set(id, left - 1);
-  }
-  return true;
-}
-
-function sameList(a: number[], b: number[]): boolean {
-  return a.length === b.length && a.every((value, index) => value === b[index]);
+  return newDuelFromDecks(
+    [
+      { game: config.hostGame, deck: config.hostDeck },
+      { game: config.guestGame, deck: config.guestDeck },
+    ],
+    firstGame,
+    config.seed,
+  );
 }
 
 // ------------------------------------------------------------------ messages
@@ -426,6 +416,8 @@ export function parseDuelAction(value: unknown): DuelAction | null {
     case 'setST':
     case 'selfTrigger':
     case 'nextPhase':
+    case 'enterBattle':
+    case 'enterMain2':
     case 'endTurn':
     case 'surrender':
     case 'resolveWindow': {
@@ -442,7 +434,8 @@ export function parseDuelAction(value: unknown): DuelAction | null {
     case 'activate':
     case 'effect':
     case 'changePos':
-    case 'activateSet': {
+    case 'activateSet':
+    case 'activateContinuous': {
       const cardId = asInt(record.cardId, 0, MAX_CARD_ID);
       const choice = optInt(record.choice, 0, MAX_CHOICE);
       if (cardId === null || choice === null) return null;
@@ -450,6 +443,7 @@ export function parseDuelAction(value: unknown): DuelAction | null {
       if (record.kind === 'activate') return { kind: 'activate', ...base };
       if (record.kind === 'effect') return { kind: 'effect', ...base };
       if (record.kind === 'changePos') return { kind: 'changePos', ...base };
+      if (record.kind === 'activateContinuous') return { kind: 'activateContinuous', cardId };
       return { kind: 'activateSet', ...base };
     }
     case 'flipTarget': {

@@ -6,6 +6,7 @@ import { RoomRelay, relayRoomUrl, type RelaySocket } from '../src/room-relay';
 import {
   OnlineSession,
   SESSION_VERSION,
+  applyDuelAction,
   duelFromHandshake,
   duelStateDigest,
   inputOwner,
@@ -259,10 +260,24 @@ describe('duel actions', () => {
     expect(parseDuelAction({ kind: 'flipTarget', choice: 3 })).toEqual({ kind: 'flipTarget', choice: 3 });
     expect(parseDuelAction({ kind: 'flipTarget' })).toBeNull();
     expect(parseDuelAction({ kind: 'selfTrigger' })).toEqual({ kind: 'selfTrigger' });
+    expect(parseDuelAction({ kind: 'activateContinuous', cardId: 9 })).toEqual({ kind: 'activateContinuous', cardId: 9 });
     expect(parseDuelAction({ kind: 'resolveWindow' })).toEqual({ kind: 'resolveWindow' });
+    expect(parseDuelAction({ kind: 'enterBattle' })).toEqual({ kind: 'enterBattle' });
+    expect(parseDuelAction({ kind: 'enterMain2' })).toEqual({ kind: 'enterMain2' });
     expect(parseDuelAction({ kind: 'endTurn' })).toEqual({ kind: 'endTurn' });
     expect(parseDuelAction({ kind: 'nope' })).toBeNull();
     expect(parseDuelAction('nextPhase')).toBeNull();
+  });
+
+  it('dispatches the phase actions to the engine for the acting seat', () => {
+    const duel = newDuel(Game.Yugi, Game.Kaiba, Game.Yugi, null, 1);
+    expect(endTurn(duel)).toBe(true); // Kaiba's turn: the opening turn is over
+    expect(applyDuelAction(duel, Game.Kaiba, { kind: 'enterBattle' })).toBe(true);
+    expect(duel.phase).toBe('Battle');
+    expect(applyDuelAction(duel, Game.Kaiba, { kind: 'enterMain2' })).toBe(true);
+    expect(duel.phase).toBe('Main2');
+    expect(applyDuelAction(duel, Game.Kaiba, { kind: 'endTurn' })).toBe(true);
+    expect(duel.turnPlayer).toBe(Game.Yugi);
   });
 });
 
@@ -332,16 +347,25 @@ describe('duelFromHandshake', () => {
     expect(inputOwner(a)).toBe(Game.Kaiba);
   });
 
-  it('refuses a host deck the local port cannot start from', () => {
+  it('starts from both explicit decks, not from the local saved deck', () => {
+    const hostDeck = { main: [9001, 9002, 9003, 9004, 9005, 9006, 9007, 9008, 9009, 9010], fusion: [408] };
+    const guestDeck = { main: [9011, 9012, 9013, 9014, 9015, 9016, 9017, 9018, 9019, 9020], fusion: [612] };
     const config: DuelStartConfig = {
       hostGame: Game.Yugi,
       guestGame: Game.Kaiba,
-      hostDeck: { main: [1, 2, 3], fusion: [] },
-      guestDeck: getDeck(Game.Kaiba),
+      hostDeck,
+      guestDeck,
       seed: 1,
       first: 'host',
     };
-    expect(() => duelFromHandshake(config)).toThrow(/two explicit decks/);
+    const a = duelFromHandshake(config);
+    const b = duelFromHandshake(config);
+    expect(duelStateDigest(a)).toBe(duelStateDigest(b));
+    const hostCards = [...a.players.get(Game.Yugi)!.hand.map((card) => card.id), ...a.players.get(Game.Yugi)!.deck].sort();
+    expect(hostCards).toEqual([...hostDeck.main].sort());
+    expect(a.players.get(Game.Yugi)!.fusionDeck).toEqual(hostDeck.fusion);
+    const guestCards = [...a.players.get(Game.Kaiba)!.hand.map((card) => card.id), ...a.players.get(Game.Kaiba)!.deck].sort();
+    expect(guestCards).toEqual([...guestDeck.main].sort());
   });
 });
 

@@ -226,7 +226,7 @@ describe('T34 UI parity — duel screen', () => {
     );
     expect(reject).toMatch(/playClip\('unable'/);
     const clicks = uiSrc.slice(uiSrc.indexOf('export function handleClick('));
-    expect(clicks).toMatch(/if \(!attack\(/);
+    expect(clicks).toMatch(/if \(!runHumanAction\(ui, \{ kind: 'attack'/);
     expect(clicks).toMatch(/rejectAction\(ui\)/);
   });
 

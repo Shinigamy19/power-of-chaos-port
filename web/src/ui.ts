@@ -20,6 +20,8 @@ import {
   handleTutorialKey, confirmTutorialSelection, type TutorialUiState,
 } from './tutorial-ui.js';
 import { handPickRows, handPickIndexAt, handPickChoice } from './hand-pick.js';
+import { OnlineLobby } from './lobby.js';
+import { type OnlineSession, type DuelAction, type DuelStartConfig } from './online-session.js';
 
 /** S9: exe terrain table (terrain.cpp:15-21) -> the shipped field art. */
 const FIELD_ART: Readonly<Record<number, string>> = {
@@ -173,7 +175,7 @@ const SELECT_TOOLS = [
 export interface UI {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
-  screen: 'select' | 'menu' | 'duelSub' | 'start' | 'rps' | 'duel' | 'options' | 'deck' | 'collection' | 'tournament' | 'replay' | 'tutorial';
+  screen: 'select' | 'menu' | 'duelSub' | 'start' | 'rps' | 'duel' | 'options' | 'deck' | 'collection' | 'tournament' | 'replay' | 'tutorial' | 'lan';
   duel: DuelState | null;
   selectedCardId: number | null;
   /** Índice en la mano de la carta seleccionada (con ids repetidos decide cuál se levanta). */
@@ -359,6 +361,10 @@ export interface UI {
   replayAutoSaved: boolean;
   /** Modo Tutorial (menú + reproducción de guiones); null hasta entrar. */
   tutorial: TutorialUiState | null;
+  /** Online lobby (null until the LAN entry opens it). */
+  lan: OnlineLobby | null;
+  /** Which lobby text field receives keys, if any. */
+  lanFocus: 'name' | 'relay' | null;
 }
 
 export function createUI(canvas: HTMLCanvasElement): UI {
@@ -422,6 +428,8 @@ export function createUI(canvas: HTMLCanvasElement): UI {
     replayStartingPlayer: 0,
     replayAutoSaved: false,
     tutorial: null,
+    lan: null,
+    lanFocus: null,
   };
   preloadImages(ui);
   return ui;
@@ -1157,6 +1165,10 @@ export function render(ui: UI): void {
   }
   if (screen === 'rps') {
     renderRps(ui);
+    return;
+  }
+  if (screen === 'lan') {
+    renderLan(ui);
     return;
   }
   if (screen === 'options') {
@@ -3413,30 +3425,54 @@ export function windowKeyAction(duel: DuelState | null, human: Game | null, key:
   return key === 'Escape' ? 'decline' : 'block';
 }
 
+/** The LAN session driving the current duel, if any. */
+function onlineSession(ui: UI): OnlineSession | null {
+  return ui.lan?.session ?? null;
+}
+
+/** Runs a human action locally, or relays it through the session in an online duel. */
+function runHumanAction(ui: UI, action: DuelAction, local: () => boolean): boolean {
+  const session = onlineSession(ui);
+  return session ? session.submit(action) : local();
+}
+
+/**
+ * True (and tells the player) when an online duel reaches an interaction the
+ * session cannot relay yet: the remaining pickers are the next unit.
+ */
+function onlinePickerBlocked(ui: UI): boolean {
+  if (!onlineSession(ui)) return false;
+  if (ui.duel) (ui.duel.notices ??= []).push('Esa acción todavía no está disponible en línea.');
+  return true;
+}
+
 /** Ejecuta la decisión del prompt por el camino del motor. */
 function applyWindowDecision(ui: UI, decision: WindowDecision): void {
   const duel = ui.duel;
   const human = ui.duelGame;
   if (!duel || human === null) return;
   if (decision === 'ignore') return; // ventana de la IA: no tocar, la responde su tick
-  if (decision === 'decline') { resolveTriggerWindow(duel); return; }
+  if (decision === 'decline') { runHumanAction(ui, { kind: 'resolveWindow' }, () => resolveTriggerWindow(duel)); return; }
   if (decision === 'activateSelf') {
     const trigger = duel.selfTriggers[0];
     // D12: Spear Cretin opens the two-step graveyard/position chooser for the
     // answering player; the self window stays open until the final answer.
     if (trigger?.cardId === kSpearCretinId) {
+      if (onlinePickerBlocked(ui)) return;
       openRevivePick(ui, duel, human, trigger.cardId, 'selfTrigger');
       return;
     }
-    activateSelfTrigger(duel, human);
+    runHumanAction(ui, { kind: 'selfTrigger' }, () => activateSelfTrigger(duel, human));
     return;
   }
   // 'discard:<id>@<zona>': Jammer 1029; choice = 1+zona del no-hechizo a descartar.
   if (decision.startsWith('discard:')) {
     const zone = Number(decision.slice(decision.indexOf('@') + 1));
-    activateSetTrap(duel, human, 1029, zone + 1);
+    runHumanAction(ui, { kind: 'activateSet', cardId: 1029, choice: zone + 1 }, () => activateSetTrap(duel, human, 1029, zone + 1));
     return;
   }
+  // Zone/target pickers of a window: not relayable online yet.
+  if (decision.startsWith('choose') && onlinePickerBlocked(ui)) return;
   // Boost trap: abre el selector de zona (la ventana sigue abierta).
   if (decision.startsWith('chooseBoost:')) {
     ui.boostPick = { cardId: Number(decision.slice('chooseBoost:'.length)) };
@@ -3463,7 +3499,8 @@ function applyWindowDecision(ui: UI, decision: WindowDecision): void {
   }
   // 'activate:<id>': el motor valida dueño/timing/setThisTurn; si rechaza, el
   // clic se ignora y la ventana sigue esperando.
-  activateSetTrap(duel, human, Number(decision.slice('activate:'.length)));
+  const cardId = Number(decision.slice('activate:'.length));
+  runHumanAction(ui, { kind: 'activateSet', cardId }, () => activateSetTrap(duel, human, cardId));
 }
 
 /** Prompt de ventana sobre el duelo (título + contexto + filas Activar/Omitir). */
@@ -3516,7 +3553,7 @@ function handleSummonPromptClick(ui: UI, x: number, y: number): boolean {
   }
   if (inRect(x, y, noX - SS(40), cy - SS(14), SS(80), SS(28))) {
     ui.summonPromptFor = null;
-    resolveTriggerWindow(duel); // NO
+    runHumanAction(ui, { kind: 'resolveWindow' }, () => resolveTriggerWindow(duel)); // NO
     return true;
   }
   return true; // el cuadro exige respuesta: otros clics no hacen nada
@@ -4742,54 +4779,77 @@ function applyCardAction(ui: UI, action: CardAction): void {
       const def = lookupCard(action.cardId);
       const need = def && !def.isSpell && !def.isTrap ? tributesFor(def.level) : 0;
       if (need > 0) {
+        if (onlinePickerBlocked(ui)) { ok = false; break; }
         ui.audio.playClip('ikenie', gameKey(human));
         ui.tributeConfirm = { cardId: action.cardId, need };
         ok = true; break;
       }
-      ok = normalSummon(duel, human, action.cardId); break;
+      ok = runHumanAction(ui, { kind: 'summon', cardId: action.cardId }, () => normalSummon(duel, human, action.cardId)); break;
     }
     case 'setMonster': {
       const def = lookupCard(action.cardId);
       const need = def && !def.isSpell && !def.isTrap ? tributesFor(def.level) : 0;
       if (need > 0) {
+        if (onlinePickerBlocked(ui)) { ok = false; break; }
         ui.audio.playClip('ikenie', gameKey(human));
         openTributePick(ui, action.cardId, 'set', need);
         ok = true; break;
       }
-      ok = setMonster(duel, human, action.cardId); break;
+      ok = runHumanAction(ui, { kind: 'setMonster', cardId: action.cardId }, () => setMonster(duel, human, action.cardId)); break;
     }
     case 'activate': {
       // Ritual: el original deja elegir los tributos (RitualPickPresenter).
-      if (findRitual(action.cardId)) { openRitualPick(ui, duel, human, action.cardId); ok = true; break; }
+      if (findRitual(action.cardId)) {
+        if (onlinePickerBlocked(ui)) { ok = false; break; }
+        openRitualPick(ui, duel, human, action.cardId); ok = true; break;
+      }
       // Monster Reborn: el original pregunta objetivo (ambos cementerios) y posición.
-      if (action.cardId === kMonsterRebornId) { openRevivePick(ui, duel, human, action.cardId); ok = true; break; }
+      if (action.cardId === kMonsterRebornId) {
+        if (onlinePickerBlocked(ui)) { ok = false; break; }
+        openRevivePick(ui, duel, human, action.cardId); ok = true; break;
+      }
       // D11: 1448/962 abren el selector de opción del prompt original
       // (atributo reescrito / ATK-DEF) antes de activar.
-      if (action.cardId === 1448 || action.cardId === 962) { openOptionPick(ui, action.cardId); ok = true; break; }
-      ok = activateHandSpell(duel, human, action.cardId, 0); break; // choice 0 = equip primero
+      if (action.cardId === 1448 || action.cardId === 962) {
+        if (onlinePickerBlocked(ui)) { ok = false; break; }
+        openOptionPick(ui, action.cardId); ok = true; break;
+      }
+      ok = runHumanAction(ui, { kind: 'activate', cardId: action.cardId, choice: 0 }, () => activateHandSpell(duel, human, action.cardId, 0)); break; // choice 0 = equip primero
     }
     // target elegido (filtros +8). Card 1059 reuses this exact path: cardActions
     // lists one `activateAt` row per own zone via targetChoices (the same
     // OfferOwnMonsters shape, choice = 1 + own-zone bit); no new UI framework.
     case 'activateAt':
-      if (action.cardId === 1448 || action.cardId === 962) { openOptionPick(ui, action.cardId, action.choice); ok = true; break; }
-      ok = activateHandSpell(duel, human, action.cardId, action.choice); break;
-    case 'setST': ok = setSpellTrap(duel, human, action.cardId); break;
+      if (action.cardId === 1448 || action.cardId === 962) {
+        if (onlinePickerBlocked(ui)) { ok = false; break; }
+        openOptionPick(ui, action.cardId, action.choice); ok = true; break;
+      }
+      ok = runHumanAction(ui, { kind: 'activate', cardId: action.cardId, choice: action.choice }, () => activateHandSpell(duel, human, action.cardId, action.choice)); break;
+    case 'setST':
+      ok = runHumanAction(ui, { kind: 'setST', cardId: action.cardId }, () => setSpellTrap(duel, human, action.cardId)); break;
     case 'effect': {
       // El original deja designar qué monstruos propios se ofrecen
       // (pickOfferedMonsters): choice = 1 + máscara de zonas.
       const fxDef = effectTable.find(action.cardId);
       const offer = fxDef?.ops.find((o) => o.kind === OpKind.OfferOwnMonsters);
-      if (offer && offer.param > 0) { openOfferPick(ui, action.cardId, offer.param); ok = true; break; }
-      ok = activateMonsterEffect(duel, human, action.cardId, 0); break;
+      if (offer && offer.param > 0) {
+        if (onlinePickerBlocked(ui)) { ok = false; break; }
+        openOfferPick(ui, action.cardId, offer.param); ok = true; break;
+      }
+      ok = runHumanAction(ui, { kind: 'effect', cardId: action.cardId, choice: 0 }, () => activateMonsterEffect(duel, human, action.cardId, 0)); break;
     }
-    case 'effectAt': ok = activateMonsterEffect(duel, human, action.cardId, action.choice); break;
-    case 'changePos': ok = changeBattlePosition(duel, human, action.cardId); break;
-    case 'changePosAt': ok = changeBattlePosition(duel, human, action.cardId, action.choice); break; // flip target elegido
-    case 'activateSet': ok = activateContinuousTrap(duel, human, action.cardId); break;
+    case 'effectAt':
+      ok = runHumanAction(ui, { kind: 'effect', cardId: action.cardId, choice: action.choice }, () => activateMonsterEffect(duel, human, action.cardId, action.choice)); break;
+    case 'changePos':
+      ok = runHumanAction(ui, { kind: 'changePos', cardId: action.cardId }, () => changeBattlePosition(duel, human, action.cardId)); break;
+    case 'changePosAt': // flip target elegido
+      ok = runHumanAction(ui, { kind: 'changePos', cardId: action.cardId, choice: action.choice }, () => changeBattlePosition(duel, human, action.cardId, action.choice)); break;
+    case 'activateSet':
+      ok = runHumanAction(ui, { kind: 'activateContinuous', cardId: action.cardId }, () => activateContinuousTrap(duel, human, action.cardId)); break;
     case 'fusion': {
       // El original pre-rellena con la sugerencia del motor pero deja elegir
       // las copias físicas (mano/campo) y confirma "Fusionar"/"Cancelar".
+      if (onlinePickerBlocked(ui)) { ok = false; break; }
       ui.fusionPick = { resultId: action.resultId, need: action.materials.length, chosen: action.materials.map((m) => ({ ...m })), confirm: false };
       ok = true; break;
     }
@@ -4808,10 +4868,10 @@ function applyCardAction(ui: UI, action: CardAction): void {
       ok = true; break;
     }
     case 'attackDirect':
-      ok = attack(duel, action.cardId);
+      ok = runHumanAction(ui, { kind: 'attack', cardId: action.cardId }, () => attack(duel, action.cardId));
       ui.selectedCardId = null; break;
     case 'surrender':
-      surrender(duel, human);
+      runHumanAction(ui, { kind: 'surrender' }, () => { surrender(duel, human); return true; });
       ok = true; break;
   }
   if (!ok) rejectAction(ui);
@@ -5508,7 +5568,6 @@ const SOON_TEXT: Record<string, string> = {
   'Torneo': 'El modo Torneo aún no está implementado en este port: falta el llavero de torneo.',
   'Modo Repetición': 'El modo Repetición aún no está implementado en este port: falta la grabación y reproducción de duelos.',
   'Tutorial': 'El modo Tutorial aún no está implementado en este port: falta el guion de tutorial del original.',
-  'Duelo LAN entre 2 jugadores': 'El modo Duelo LAN no está implementado en este port web.',
   'Construcción de Deck': 'El constructor de deck aún no está implementado en este port web.',
   'Lista de Cartas': 'La lista de cartas aún no está implementada en este port web.',
   'Opciones': 'Las opciones aún no están implementadas en este port web.',
@@ -5622,6 +5681,8 @@ export function handleClick(ui: UI, x: number, y: number): void {
           ui.screen = 'tournament';
         } else if (label === 'Modo Repetición') {
           openReplayViewer(ui);
+        } else if (label === 'Duelo LAN entre 2 jugadores') {
+          openLanLobby(ui);
         } else if (label === 'Tutorial') {
           ui.tutorial = newTutorialState(ui.menuGame ?? Game.Yugi);
           ui.duelGame = ui.menuGame ?? Game.Yugi; // perspectiva del tablero de fondo
@@ -5631,6 +5692,11 @@ export function handleClick(ui: UI, x: number, y: number): void {
         }
       });
     }
+    return;
+  }
+
+  if (ui.screen === 'lan') {
+    handleLanClick(ui, x, y);
     return;
   }
 
@@ -5887,10 +5953,10 @@ export function handleClick(ui: UI, x: number, y: number): void {
     if (inRect(x, y, SX(PILL_LEFT), SY(PILL_TOP + PILL_STEP * i), SS(40), SS(90))) {
       if (duel.turnPlayer !== playerGame) return; // turno propio nada más
       const phase = PHASES[i];
-      if (phase === 'Battle') enterBattle(duel);
+      if (phase === 'Battle') runHumanAction(ui, { kind: 'enterBattle' }, () => enterBattle(duel));
       else if (phase === 'Main2') {
-        if (duel.phase === 'Battle') enterMain2(duel);
-      } else if (phase === 'End') endTurn(duel);
+        if (duel.phase === 'Battle') runHumanAction(ui, { kind: 'enterMain2' }, () => enterMain2(duel));
+      } else if (phase === 'End') runHumanAction(ui, { kind: 'endTurn' }, () => endTurn(duel));
       ui.selectedCardId = null;
       return;
     }
@@ -5901,7 +5967,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
   {
     const ec = slotRect(END_CONTROLS);
     if (inRect(x, y, ec.x, ec.y, ec.w, ec.h)) {
-      endTurn(duel);
+      runHumanAction(ui, { kind: 'endTurn' }, () => endTurn(duel));
       ui.selectedCardId = null;
       return;
     }
@@ -5931,8 +5997,8 @@ export function handleClick(ui: UI, x: number, y: number): void {
       if (ui.selectedCardId === card.id) {
         if (duel.phase === 'Main1') {
           const def = lookupCard(card.id);
-          if (def && (def.isSpell || def.isTrap)) setSpellTrap(duel, playerGame, card.id);
-          else normalSummon(duel, playerGame, card.id);
+          if (def && (def.isSpell || def.isTrap)) runHumanAction(ui, { kind: 'setST', cardId: card.id }, () => setSpellTrap(duel, playerGame, card.id));
+          else runHumanAction(ui, { kind: 'summon', cardId: card.id }, () => normalSummon(duel, playerGame, card.id));
         }
         ui.selectedCardId = null;
         ui.selectedHandIndex = null;
@@ -5981,7 +6047,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
         return;
       }
       if (duel.phase === 'Battle' && ui.selectedCardId === card.id) {
-        if (!changeBattlePosition(duel, playerGame, card.id)) rejectAction(ui);
+        if (!runHumanAction(ui, { kind: 'changePos', cardId: card.id }, () => changeBattlePosition(duel, playerGame, card.id))) rejectAction(ui);
         ui.selectedCardId = null;
         return;
       }
@@ -6015,7 +6081,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
         // acepta — sin gate propio de summoningSick (el motor permite
         // atacar el turno de la invocación) y con openingTurn reflejado.
         if (attacker && canAttackNow(duel, attacker)) {
-          if (!attack(duel, attacker.id, target.id)) rejectAction(ui);
+          if (!runHumanAction(ui, { kind: 'attack', cardId: attacker.id, targetId: target.id }, () => attack(duel, attacker.id, target.id))) rejectAction(ui);
           ui.selectedCardId = null;
         } else if (attacker) rejectAction(ui); // no legal: el original avisa (unable)
       }
@@ -6027,7 +6093,7 @@ export function handleClick(ui: UI, x: number, y: number): void {
     const attacker = me.field.find((c) => c.id === ui.selectedCardId);
     // Mismo predicado que el ataque con objetivo (ver arriba).
     if (attacker && canAttackNow(duel, attacker)) {
-      if (!attack(duel, attacker.id)) rejectAction(ui);
+      if (!runHumanAction(ui, { kind: 'attack', cardId: attacker.id }, () => attack(duel, attacker.id))) rejectAction(ui);
       ui.selectedCardId = null;
       return;
     }
@@ -6120,6 +6186,274 @@ export function tickRps(ui: UI, now: number, dtMs = 16): void {
     ui.rpsAutoAt = 0;
   }
   // Si gana el humano NO hay timeout: espera su tap (RpsActivity.kt:511-512).
+}
+
+// --- Online lobby screen (the LAN entry) -------------------------------------
+// The canvas side of lobby.ts: it draws the lobby phase and forwards clicks
+// and keys. The lobby owns the connection; this file owns the layout.
+
+interface LanRect { x: number; y: number; w: number; h: number }
+
+const LAN_GAMES: Game[] = [Game.Yugi, Game.Kaiba, Game.Joey];
+const LAN_GAME_NAMES = ['Yugi', 'Kaiba', 'Joey'];
+const LAN_BACK: LanRect = { x: 636, y: 34, w: 130, h: 34 };
+const LAN_NAME: LanRect = { x: 150, y: 96, w: 300, h: 28 };
+const LAN_RELAY: LanRect = { x: 150, y: 132, w: 440, h: 28 };
+const LAN_GAME_LEFT: LanRect = { x: 150, y: 168, w: 34, h: 28 };
+const LAN_GAME_RIGHT: LanRect = { x: 416, y: 168, w: 34, h: 28 };
+const LAN_HOST: LanRect = { x: 60, y: 220, w: 170, h: 36 };
+const LAN_BROWSE: LanRect = { x: 246, y: 220, w: 170, h: 36 };
+const LAN_REFRESH: LanRect = { x: 432, y: 220, w: 170, h: 36 };
+const LAN_ROOM: LanRect = { x: 60, y: 316, w: 640, h: 26 };
+const LAN_ROOM_ROWS = 7;
+const LAN_CANCEL: LanRect = { x: 60, y: 540, w: 160, h: 32 };
+const LAN_HAND_Y = 330;
+const LAN_HAND_W = 130;
+const LAN_HAND_H = 100;
+const LAN_HANDS: { hand: Hand; x: number; label: string }[] = [
+  { hand: 'ROCK', x: 190, label: 'Piedra' },
+  { hand: 'PAPER', x: 340, label: 'Papel' },
+  { hand: 'SCISSORS', x: 490, label: 'Tijera' },
+];
+
+/** Relay of the web app: the local machine on the relay's default port. */
+function lanRelayBase(): string {
+  if (typeof location === 'undefined') return 'http://localhost:47830';
+  const scheme = location.protocol === 'https:' ? 'https' : 'http';
+  return `${scheme}://${location.hostname || 'localhost'}:47830`;
+}
+
+function lanDuelistName(game: Game): string {
+  const index = LAN_GAMES.indexOf(game);
+  return index >= 0 ? LAN_GAME_NAMES[index] : 'Yugi';
+}
+
+function lanHandName(hand: Hand): string {
+  return hand === 'ROCK' ? 'Piedra' : hand === 'PAPER' ? 'Papel' : 'Tijera';
+}
+
+function openLanLobby(ui: UI): void {
+  ui.lan?.close();
+  ui.lan = new OnlineLobby({
+    relayBase: lanRelayBase(),
+    name: '',
+    game: ui.menuGame ?? Game.Yugi,
+    handlers: {
+      onDuel: ({ state, game, config }) => beginOnlineDuel(ui, state, game, config),
+      // Show the reason in the lobby unless the duel already reached its end.
+      onStopped: () => {
+        if (!ui.duel || duelResult(ui.duel) === 'ongoing') ui.screen = 'lan';
+      },
+    },
+  });
+  ui.lanFocus = 'name';
+  ui.screen = 'lan';
+}
+
+function closeLanLobby(ui: UI): void {
+  ui.lan?.close();
+  ui.lan = null;
+  ui.lanFocus = null;
+  ui.duel = null;
+  ui.duelGame = null;
+  ui.selectedCardId = null;
+  ui.cardPopup = null;
+  ui.screen = ui.menuGame !== null ? 'duelSub' : 'select';
+}
+
+/** Opens the board of an online duel once both peers agree on the state. */
+function beginOnlineDuel(ui: UI, state: DuelState, game: Game, config: DuelStartConfig): void {
+  ui.duelGame = game;
+  ui.duel = state;
+  ui.blindsAt = performance.now();
+  ui.dealSounded = 0;
+  ui.lpSumSeen = [...state.players.values()].reduce((sum, player) => sum + player.lp, 0);
+  resetDuelFx(ui);
+  ui.selectedCardId = null;
+  ui.selectedHandIndex = null;
+  ui.cardPopup = null;
+  ui.ritualPick = null;
+  ui.revivePick = null;
+  ui.offerPick = null;
+  ui.optionPick = null;
+  ui.boostPick = null;
+  ui.twoProngedPick = null;
+  ui.selfTargetPick = null;
+  ui.flipPick = null;
+  ui.handPick = null;
+  ui.tributeConfirm = null;
+  ui.tributePick = null;
+  ui.fusionPick = null;
+  ui.graveViewer = null;
+  ui.hoveredCardId = null;
+  ui.awarded = false;
+  ui.outcomeRecorded = false;
+  ui.victory = null;
+  ui.summonPromptFor = null;
+  ui.summonPromptDoneFor = null;
+  ui.replayAutoSaved = false;
+  ui.replaySeed = config.seed;
+  ui.replayStartingPlayer = config.first === (ui.lan?.localSeat ?? 'host') ? 0 : 1;
+  const firstCard = state.players.get(game)?.hand[0];
+  ui.inspectedId = firstCard ? firstCard.id : null;
+  ui.inspectedOwner = firstCard ? game : null;
+  ui.inspectedZone = firstCard ? 'hand' : null;
+  ui.screen = 'duel';
+}
+
+function lanPixels(rect: LanRect): { x: number; y: number; w: number; h: number } {
+  return { x: SX(rect.x), y: SY(rect.y), w: SX(rect.w), h: SY(rect.h) };
+}
+
+function lanHit(x: number, y: number, rect: LanRect): boolean {
+  const r = lanPixels(rect);
+  return inRect(x, y, r.x, r.y, r.w, r.h);
+}
+
+function lanButton(ctx: CanvasRenderingContext2D, rect: LanRect, label: string, state: 'idle' | 'hover' | 'selected' | 'disabled' = 'idle'): void {
+  const r = lanPixels(rect);
+  titleButton(ctx, r.x, r.y, r.w, r.h, label, state);
+}
+
+function lanField(ctx: CanvasRenderingContext2D, rect: LanRect, label: string, value: string, focused: boolean): void {
+  const r = lanPixels(rect);
+  drawRect(ctx, r.x, r.y, r.w, r.h, focused ? '#3b2d12' : '#241a0c', true);
+  drawRect(ctx, r.x, r.y, r.w, r.h, focused ? '#ffd700' : '#8a6d2f', false, 2);
+  const align = ctx.textAlign;
+  const baseline = ctx.textBaseline;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.font = `${SS(13)}px monospace`;
+  ctx.fillStyle = '#b9a26a';
+  ctx.fillText(label, r.x + SS(10), r.y + r.h / 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(value + (focused ? '_' : ''), r.x + SS(96), r.y + r.h / 2);
+  ctx.textAlign = align;
+  ctx.textBaseline = baseline;
+}
+
+function lanRoomAt(x: number, y: number, count: number): number {
+  for (let index = 0; index < Math.min(count, LAN_ROOM_ROWS); index++) {
+    const top = LAN_ROOM.y + index * (LAN_ROOM.h + 4);
+    if (lanHit(x, y, { x: LAN_ROOM.x, y: top, w: LAN_ROOM.w, h: LAN_ROOM.h })) return index;
+  }
+  return -1;
+}
+
+function renderLan(ui: UI): void {
+  const lobby = ui.lan;
+  if (!lobby) return;
+  const { ctx } = ui;
+  drawRect(ctx, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT, '#0d0904', true);
+  drawRect(ctx, SX(24), SY(24), SX(752), SY(552), 'rgba(22,17,10,0.96)', true);
+  drawRect(ctx, SX(24), SY(24), SX(752), SY(552), '#d4af37', false, 3);
+  centerText(ctx, 'DUELO EN RED', SX(400), SY(58), '#ffd700', SS(22), true);
+  lanButton(ctx, LAN_BACK, 'Volver');
+
+  if (lobby.phase === 'connect' || lobby.phase === 'browsing') {
+    lanField(ctx, LAN_NAME, 'Nombre', lobby.name, ui.lanFocus === 'name');
+    lanField(ctx, LAN_RELAY, 'Relay', lobby.relayBase, ui.lanFocus === 'relay');
+    lanButton(ctx, LAN_GAME_LEFT, '<');
+    centerText(ctx, `Duelista: ${lanDuelistName(lobby.game)}`, SX(300), SY(190), '#f0e0b0', SS(14), true);
+    lanButton(ctx, LAN_GAME_RIGHT, '>');
+    centerText(ctx, `Mazo: ${lobby.selectedDeck().main.length} cartas`, SX(300), SY(212), '#b9a26a', SS(12));
+    lanButton(ctx, LAN_HOST, 'ANFITRIÓN');
+    lanButton(ctx, LAN_BROWSE, 'BUSCAR');
+    if (lobby.phase === 'browsing') {
+      lanButton(ctx, LAN_REFRESH, 'ACTUALIZAR');
+      if (lobby.rooms.length === 0) centerText(ctx, 'No hay salas abiertas.', SX(400), SY(360), '#b9a26a', SS(14));
+      lobby.rooms.slice(0, LAN_ROOM_ROWS).forEach((room, index) => {
+        const top = LAN_ROOM.y + index * (LAN_ROOM.h + 4);
+        const row = lanPixels({ x: LAN_ROOM.x, y: top, w: LAN_ROOM.w, h: LAN_ROOM.h });
+        drawRect(ctx, row.x, row.y, row.w, row.h, 'rgba(60,45,18,0.6)', true);
+        centerText(ctx, `${room.code}   ${room.name ?? ''}`, row.x + row.w / 2, row.y + row.h * 0.7, '#f0e0b0', SS(13));
+      });
+    }
+  } else if (lobby.phase === 'waiting') {
+    centerText(ctx, lobby.roomCode ? `Sala ${lobby.roomCode}` : 'Conectando con el relay...', SX(400), SY(140), '#f0e0b0', SS(16), true);
+    if (lobby.roomCode !== null && lobby.localSeat === 'host') {
+      centerText(ctx, 'Compartí el código con tu rival.', SX(400), SY(176), '#b9a26a', SS(13));
+    }
+    centerText(ctx, 'Esperando rival...', SX(400), SY(220), '#ffd700', SS(15));
+    lanButton(ctx, LAN_CANCEL, 'Cancelar');
+  } else if (lobby.phase === 'janken') {
+    centerText(ctx, `Rival: ${lobby.peerName || 'invitado'}`, SX(400), SY(120), '#f0e0b0', SS(15), true);
+    centerText(ctx, `Janken para ver quién empieza (ronda ${lobby.jankenRound})`, SX(400), SY(156), '#b9a26a', SS(13));
+    if (lobby.lastJanken) {
+      const { own, peer, result } = lobby.lastJanken;
+      const text = result === 'tie'
+        ? `Empate: ${lanHandName(own)} contra ${lanHandName(peer)}`
+        : `${lanHandName(own)} contra ${lanHandName(peer)}: ${result === 'win' ? '¡ganaste!' : 'ganó tu rival'}`;
+      centerText(ctx, text, SX(400), SY(192), '#ffd700', SS(14));
+    }
+    if (lobby.jankenOwn === null) {
+      centerText(ctx, 'Elegí tu mano:', SX(400), SY(312), '#f0e0b0', SS(14));
+      for (const option of LAN_HANDS) {
+        lanButton(ctx, { x: option.x, y: LAN_HAND_Y, w: LAN_HAND_W, h: LAN_HAND_H }, option.label);
+      }
+    } else {
+      centerText(ctx, `Esperando la mano del rival (${lanHandName(lobby.jankenOwn)})...`, SX(400), SY(370), '#b9a26a', SS(14));
+    }
+  } else if (lobby.phase === 'ended') {
+    centerText(ctx, lobby.error ?? 'La conexión terminó.', SX(400), SY(260), '#ff8080', SS(14), true);
+    lanButton(ctx, LAN_CANCEL, 'Volver');
+  }
+  if (lobby.error && lobby.phase !== 'ended') {
+    centerText(ctx, lobby.error, SX(400), SY(524), '#ff8080', SS(12));
+  }
+}
+
+function handleLanClick(ui: UI, x: number, y: number): void {
+  const lobby = ui.lan;
+  if (!lobby) return;
+  if (lanHit(x, y, LAN_BACK)) { closeLanLobby(ui); return; }
+  if (lobby.phase === 'connect' || lobby.phase === 'browsing') {
+    if (lanHit(x, y, LAN_NAME)) { ui.lanFocus = 'name'; return; }
+    if (lanHit(x, y, LAN_RELAY)) { ui.lanFocus = 'relay'; return; }
+    const pick = LAN_GAMES.indexOf(lobby.game);
+    if (lanHit(x, y, LAN_GAME_LEFT)) { lobby.pickGame(LAN_GAMES[(pick + LAN_GAMES.length - 1) % LAN_GAMES.length]); return; }
+    if (lanHit(x, y, LAN_GAME_RIGHT)) { lobby.pickGame(LAN_GAMES[(pick + 1) % LAN_GAMES.length]); return; }
+    if (lanHit(x, y, LAN_HOST)) { ui.lanFocus = null; lobby.host(); return; }
+    if (lanHit(x, y, LAN_BROWSE)) { ui.lanFocus = null; void lobby.browse(); return; }
+    if (lobby.phase === 'browsing') {
+      if (lanHit(x, y, LAN_REFRESH)) { void lobby.browse(); return; }
+      const index = lanRoomAt(x, y, lobby.rooms.length);
+      if (index >= 0) lobby.join(lobby.rooms[index].code);
+    }
+    return;
+  }
+  if (lobby.phase === 'waiting') {
+    if (lanHit(x, y, LAN_CANCEL)) lobby.cancel();
+    return;
+  }
+  if (lobby.phase === 'janken') {
+    if (lobby.jankenOwn !== null) return;
+    for (const option of LAN_HANDS) {
+      if (lanHit(x, y, { x: option.x, y: LAN_HAND_Y, w: LAN_HAND_W, h: LAN_HAND_H })) lobby.pickHand(option.hand);
+    }
+    return;
+  }
+  if (lobby.phase === 'ended' && lanHit(x, y, LAN_CANCEL)) closeLanLobby(ui);
+}
+
+function handleLanKey(ui: UI, key: string): void {
+  const lobby = ui.lan;
+  if (!lobby) return;
+  if (ui.lanFocus !== null) {
+    if (key === 'Escape' || key === 'Enter') { ui.lanFocus = null; return; }
+    if (key === 'Tab') { ui.lanFocus = ui.lanFocus === 'name' ? 'relay' : 'name'; return; }
+    if (key === 'Backspace') {
+      if (ui.lanFocus === 'name') lobby.setName(lobby.name.slice(0, -1));
+      else lobby.setRelayBase(lobby.relayBase.slice(0, -1));
+      return;
+    }
+    if (key.length === 1 && key >= ' ') {
+      if (ui.lanFocus === 'name') lobby.setName(lobby.name + key);
+      else lobby.setRelayBase(lobby.relayBase + key);
+    }
+    return;
+  }
+  if (key === 'Escape') closeLanLobby(ui);
 }
 
 /** Reinicia timelines y sink consumido al crear un duelo nuevo. */
@@ -6326,6 +6660,10 @@ export function handleKey(ui: UI, key: string): void {
     }
     return;
   }
+  if (ui.screen === 'lan') {
+    handleLanKey(ui, key);
+    return;
+  }
   if (ui.screen === 'rps') {
     if (key === 'Escape') {
       ui.audio.stopJankenLoop(); // si no, j_bm sigue sonando en el menú
@@ -6361,7 +6699,7 @@ export function handleKey(ui: UI, key: string): void {
     if (ui.fusionPick && key === 'Escape') { ui.fusionPick = null; return; }
     const keyAction = windowKeyAction(ui.duel, ui.duelGame, key);
     if (keyAction !== null) ui.cardPopup = null; // T30 manda sobre el popup
-    if (keyAction === 'decline') { resolveTriggerWindow(ui.duel!); return; }
+    if (keyAction === 'decline') { runHumanAction(ui, { kind: 'resolveWindow' }, () => resolveTriggerWindow(ui.duel!)); return; }
     if (keyAction === 'block') return;
     // Selectores de ritual/resurrección: Escape cancela, sin salir del duelo.
     if (ui.ritualPick) { ui.ritualPick = null; return; }
@@ -6381,6 +6719,10 @@ export function handleKey(ui: UI, key: string): void {
     if (ui.cardPopup) { ui.cardPopup = null; return; }
   }
   if (key === 'Escape') {
+    // Leaving an online duel also leaves its room.
+    ui.lan?.close();
+    ui.lan = null;
+    ui.lanFocus = null;
     ui.screen = ui.menuGame !== null ? 'menu' : 'select';
     ui.duel = null;
     ui.duelGame = null;
@@ -6419,17 +6761,20 @@ export function handleKey(ui: UI, key: string): void {
       } else {
         ui.screen = ui.menuGame !== null ? 'menu' : 'select';
       }
+      // The online room ends with the duel.
+      if (ui.lan) { ui.lan.close(); ui.lan = null; ui.lanFocus = null; }
       ui.duel = null;
       ui.duelGame = null;
       ui.selectedCardId = null;
       ui.cardPopup = null;
       return;
     }
-    nextPhase(duel);
+    runHumanAction(ui, { kind: 'nextPhase' }, () => nextPhase(duel));
   }
   if (key.toLowerCase() === 's' && ui.selectedCardId !== null && ui.duel !== null) {
     // Tecla S: setear la carta de la mano seleccionada (defensa boca abajo).
-    setMonster(ui.duel, ui.duelGame ?? ui.duel.turnPlayer, ui.selectedCardId);
+    const cardId = ui.selectedCardId;
+    runHumanAction(ui, { kind: 'setMonster', cardId }, () => setMonster(ui.duel!, ui.duelGame ?? ui.duel!.turnPlayer, cardId));
     ui.selectedCardId = null;
   }
 }

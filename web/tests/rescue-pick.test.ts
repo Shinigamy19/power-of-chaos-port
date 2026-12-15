@@ -25,6 +25,6 @@ describe('rescue chooser (Android RescuePickPresenter)', () => {
   });
 
   it('the existing effectAt action dispatches the chosen rescue to the engine', () => {
-    expect(ui()).toMatch(/case 'effectAt': ok = activateMonsterEffect\(duel, human, action\.cardId, action\.choice\)/);
+    expect(ui()).toMatch(/case 'effectAt':[\s\S]{0,400}?activateMonsterEffect\(duel, human, action\.cardId, action\.choice\)/);
   });
 });

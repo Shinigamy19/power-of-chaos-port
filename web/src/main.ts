@@ -181,6 +181,12 @@ if (typeof document !== 'undefined') {
   let lastFxCount = 0;
 
   function aiLoop(now: number) {
+    // Online duels have two humans: the peer plays from its own machine, so
+    // the local AI must never move for it.
+    if (ui.lan?.session) {
+      requestAnimationFrame(aiLoop);
+      return;
+    }
     const duel = ui.duel;
     const human = ui.duelGame;
 

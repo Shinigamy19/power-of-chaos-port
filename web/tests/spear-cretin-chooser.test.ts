@@ -80,7 +80,7 @@ describe('Spear Cretin chooser wiring (web UI)', () => {
     expect(src).toMatch(/activateSelfTrigger\(duel, human, choice\)/);
     // Monster Reborn's default flow stays untouched.
     expect(src).toMatch(/activateHandSpell\(duel, human, cardId, choice\)/);
-    expect(src).toMatch(/if \(action\.cardId === kMonsterRebornId\) \{ openRevivePick\(/);
+    expect(src).toMatch(/if \(action\.cardId === kMonsterRebornId\) \{[\s\S]{0,200}?openRevivePick\(/);
   });
 
   it('the picker is drawn and clicked while the self window stays open', () => {

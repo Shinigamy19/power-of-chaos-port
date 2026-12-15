@@ -27,6 +27,6 @@ describe('summon response confirmation (DuelActivity.showWindowPopup)', () => {
   it('SI opens the trap list; NO resolves (declines) the window', () => {
     const src = ui();
     expect(src).toMatch(/ui\.summonPromptFor && handleSummonPromptClick\(ui, x, y\)/);
-    expect(src).toMatch(/resolveTriggerWindow\(duel\); \/\/ NO/);
+    expect(src).toMatch(/runHumanAction\(ui, \{ kind: 'resolveWindow' \}, \(\) => resolveTriggerWindow\(duel\)\); \/\/ NO/);
   });
 });

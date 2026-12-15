@@ -32,7 +32,7 @@ describe('ritual tribute picker wiring (DuelActivity.startRitualPick)', () => {
   const ui = () => readFileSync(join(process.cwd(), 'src', 'ui.ts'), 'utf8');
 
   it('the Activar action opens the picker for a ritual spell', () => {
-    expect(ui()).toMatch(/case 'activate': \{\s*\/\/ Ritual[^\n]*\n\s*if \(findRitual\(action\.cardId\)\) \{ openRitualPick\(/);
+    expect(ui()).toMatch(/case 'activate': \{\s*\/\/ Ritual[^\n]*\n\s*if \(findRitual\(action\.cardId\)\) \{[\s\S]{0,200}?openRitualPick\(/);
   });
 
   it('candidates come from the field and the hand, skipping the spell and ritual monster', () => {

@@ -461,6 +461,12 @@ export function beginTurn(state: DuelState, game: Game, skipDraw: boolean): void
   resetAiMemo(state);
 }
 
+/** One seat of an explicit-deck start: who plays and with which deck. */
+export interface DuelSeatDeck {
+  game: Game;
+  deck: { main: number[]; fusion: number[] };
+}
+
 export function newDuel(
   game1: Game,
   game2: Game,
@@ -468,12 +474,32 @@ export function newDuel(
   rivalDeck?: { main: number[]; fusion: number[] } | null,
   seed?: number,
 ): DuelState {
-  const d1 = getDeck(game1);
-  const d2 = rivalDeck ?? getDeck(game2);
+  return newDuelFromDecks(
+    [{ game: game1, deck: getDeck(game1) }, { game: game2, deck: rivalDeck ?? getDeck(game2) }],
+    first ?? game1,
+    seed,
+  );
+}
+
+/**
+ * Starts a duel from two explicit decks, in seat order: seats[0] enters the
+ * players map first (side 0 of the fx events), exactly like game1 in newDuel.
+ * Both peers of an online duel call this with the same seats, opening player
+ * and seed, so they get identical states without depending on the local saved
+ * decks. `newDuel` is this function with the decks resolved from local storage.
+ */
+export function newDuelFromDecks(
+  seats: readonly [DuelSeatDeck, DuelSeatDeck],
+  first?: Game,
+  seed?: number,
+): DuelState {
+  const [seat1, seat2] = seats;
+  const game1 = seat1.game;
+  const game2 = seat2.game;
   // D15: seed opcional (replay). Sin seed el duelo sigue usando Math.random.
   const rng = seed !== undefined ? makeRng(seed) : undefined;
-  const p1 = newPlayer(game1, d1.main, d1.fusion, rng);
-  const p2 = newPlayer(game2, d2.main, d2.fusion, rng);
+  const p1 = newPlayer(game1, seat1.deck.main, seat1.deck.fusion, rng);
+  const p2 = newPlayer(game2, seat2.deck.main, seat2.deck.fusion, rng);
   const players = new Map<Game, Player>([
     [game1, p1],
     [game2, p2],

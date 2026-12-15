@@ -67,9 +67,9 @@ peer.
 
 `src/online-session.ts` is the duel session that plays over it:
 
-- **Handshake** (like the LAN mode of the Godot port): the host shares the duel
-  seed, its duelist and its deck in a `hello`; the guest answers with its own
-  duelist and deck. Both peers then build the same seeded duel.
+- **Handshake**: the host shares the duel seed, its duelist and its deck in a
+  `hello`; the guest answers with its own duelist and deck. Both peers then
+  build the same seeded duel from both explicit decks (`newDuelFromDecks`).
 - **Action relay**: only inputs travel. One action is sent per input window,
   owned by the turn player, or by the window owner while a response window is
   open; the peer applies exactly the same engine call.
@@ -77,10 +77,22 @@ peer.
   state (players, board, windows, pending choices and the RNG position). The
   first mismatch stops the session.
 
-Not wired yet (the next unit): the lobby UI, and a two-deck duel start.
-`newDuel` still reads the first seat's deck from local storage, so
-`duelFromHandshake` refuses to start when the local saved deck is not the
-host's; the engine needs a start from two explicit decks. The engine also keys
-players by `Game`, so both duelists must pick different characters.
+`src/lobby.ts` is the lobby in front of it and the `LAN` entry of the Joey duel
+menu opens it: name and duelist (its saved deck is what the handshake sends),
+relay address, room list and join, host/join, janken for the opening player,
+then the session starts and hands the board to the duel screen. The lobby also
+carries the relay events: waiting for a rival, the rival's name, and the
+desync/error messages. Room frames and session frames share the room: lobby
+frames are `{"t":"lobby",...}`, everything else belongs to the session and is
+buffered until it exists.
+
+Online duels go through the session at the main action points (card popup,
+response window, phases, attacks, position changes, hand plays). The remaining
+pickers are not relayable yet and are refused with a message in an online duel:
+tribute selection, ritual, Monster Reborn, option pick (1448/962), offered
+monsters, boost, two-pronged, self-target, flip target, hand target and fusion
+material selection. The engine also keys players by `Game`, so both duelists
+must pick different characters.
+
 
 

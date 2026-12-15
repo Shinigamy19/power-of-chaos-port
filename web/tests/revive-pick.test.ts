@@ -30,7 +30,7 @@ describe('revive picker wiring (DuelActivity RevivePresenter)', () => {
   const ui = () => readFileSync(join(process.cwd(), 'src', 'ui.ts'), 'utf8');
 
   it('the Activar action opens the picker for Monster Reborn', () => {
-    expect(ui()).toMatch(/case 'activate': \{[\s\S]*?if \(action\.cardId === kMonsterRebornId\) \{ openRevivePick\(/);
+    expect(ui()).toMatch(/case 'activate': \{[\s\S]*?if \(action\.cardId === kMonsterRebornId\) \{[\s\S]{0,200}?openRevivePick\(/);
   });
 
   it('targets come from both graveyards, own first', () => {
