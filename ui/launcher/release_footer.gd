@@ -15,6 +15,7 @@ var _reviewed_release := ""
 var _notes_finger := -1
 var _notes_drag_start := 0.0
 var _notes_scroll_start := 0
+var _font: Font
 const RELEASES_URL := Updates.REPOSITORY + "/releases"
 const HISTORY_LABELS := {
 	"s": "Historial de cambios", "e": "Changelog", "g": "Änderungsverlauf",
@@ -51,28 +52,40 @@ func _ready() -> void:
 	Updates.check_once()
 
 
-func _spanish() -> bool:
-	return Assets.lang == "s"
+## Tipografia del original para el idioma activo (MS Gothic en japones). Se mutan
+## las caras de una unica instancia: reemplazarla dispara un error de shaping al
+## liberarse la fuente anterior.
+func _apply_font() -> void:
+	var faces := NativeFont.faces(Assets.lang)
+	if _font == null:
+		_font = NativeFont.letters(Assets.lang)
+		for control in [_version, _status, _github, _licenses, _change_history, _update_message]:
+			control.add_theme_font_override("font", _font)
+		_notes.add_theme_font_override("normal_font", _font)
+		_notes.add_theme_font_override("bold_font", _font)
+	elif _font.font_names != faces:
+		_font.font_names = faces
 
 
 func hint() -> String:
 	match Updates.state:
-		"validating", "checking": return "Buscando actualizaciones…" if _spanish() else "Checking for updates…"
-		"available": return ("Disponible %s · Pulsa actualizar" if _spanish() else "%s available · Press update") % Updates.available
-		"current": return "Tienes la versión más reciente" if _spanish() else "You have the latest version"
-		"downloading": return "Descargando y verificando…" if _spanish() else "Downloading and verifying…"
-		"installing": return "Actualizando…" if _spanish() else "Installing update…"
+		"validating", "checking": return Assets.pick("Buscando actualizaciones…", "Checking for updates…", "アップデートを確認しています…")
+		"available": return Assets.pick("Disponible %s · Pulsa actualizar", "%s available · Press update", "%s が利用可能 · 更新を押してください") % Updates.available
+		"current": return Assets.pick("Tienes la versión más reciente", "You have the latest version", "最新バージョンです")
+		"downloading": return Assets.pick("Descargando y verificando…", "Downloading and verifying…", "ダウンロードと検証中…")
+		"installing": return Assets.pick("Actualizando…", "Installing update…", "更新をインストール中…")
 		# Android: el sistema confirma la instalación del APK descargado.
-		"ready": return "Actualización descargada · Pulsa actualizar para instalar" if _spanish() else "Update downloaded · Press update to install"
-		"opened": return "Confirma la instalación en Android" if _spanish() else "Confirm installation in Android"
-		"manual": return "Actualización con otra firma: consulta el aviso" if _spanish() else "Different signing key: see details"
-		"error": return "No se pudo comprobar o completar la actualización" if _spanish() else "Could not check or complete the update"
-	return "Actualizaciones desde GitHub" if _spanish() else "Updates from GitHub"
+		"ready": return Assets.pick("Actualización descargada · Pulsa actualizar para instalar", "Update downloaded · Press update to install", "アップデートをダウンロードしました · 更新を押してインストール")
+		"opened": return Assets.pick("Confirma la instalación en Android", "Confirm installation in Android", "Android でインストールを確認してください")
+		"manual": return Assets.pick("Actualización con otra firma: consulta el aviso", "Different signing key: see details", "署名が異なるアップデート: 詳細を確認してください")
+		"error": return Assets.pick("No se pudo comprobar o completar la actualización", "Could not check or complete the update", "アップデートを確認または完了できませんでした")
+	return Assets.pick("Actualizaciones desde GitHub", "Updates from GitHub", "GitHub からのアップデート")
 
 
 func refresh() -> void:
-	_version.text = ("Versión " if _spanish() else "Version ") + Updates.current
-	_licenses.text = "Licencias" if _spanish() else "Licenses"
+	_apply_font()
+	_version.text = Assets.pick("Versión ", "Version ", "バージョン ") + Updates.current
+	_licenses.text = Assets.pick("Licencias", "Licenses", "ライセンス")
 	_github.tooltip_text = Tips.text("github", Assets.lang)
 	_licenses.tooltip_text = Tips.text("licenses", Assets.lang)
 	_status.text = hint()
@@ -136,16 +149,14 @@ func _setup_review() -> void:
 func _show_release() -> void:
 	_reviewed_release = Updates.available
 	_change_history.text = HISTORY_LABELS.get(Assets.lang, HISTORY_LABELS["e"])
-	_dialog.title = ("Actualizar a %s" if _spanish() else "Update to %s") % _reviewed_release
+	_dialog.title = Assets.pick("Actualizar a %s", "Update to %s", "%s に更新") % _reviewed_release
 	_dialog.dialog_text = ""
-	_dialog.get_ok_button().text = "Actualizar" if _spanish() else "Update"
+	_dialog.get_ok_button().text = Assets.pick("Actualizar", "Update", "更新")
 	_dialog.get_ok_button().show()
-	_dialog.get_cancel_button().text = "Cancelar" if _spanish() else "Cancel"
-	_update_message.text = ("Android te pedirá confirmar la instalación." if _spanish()
-		else "Android will ask you to confirm installation.") if Paths.android_platform() else (
-		"El juego se reiniciará al instalar la actualización." if _spanish()
-		else "The game will restart to install the update.")
-	var empty_notes := "GitHub no publicó notas para esta versión." if _spanish() else "GitHub did not publish notes for this release."
+	_dialog.get_cancel_button().text = Assets.pick("Cancelar", "Cancel", "キャンセル")
+	_update_message.text = (Assets.pick("Android te pedirá confirmar la instalación.", "Android will ask you to confirm installation.", "Android がインストールの確認を求めます。") if Paths.android_platform() else (
+		Assets.pick("El juego se reiniciará al instalar la actualización.", "The game will restart to install the update.", "アップデートのインストール時にゲームが再起動します。")))
+	var empty_notes := Assets.pick("GitHub no publicó notas para esta versión.", "GitHub did not publish notes for this release.", "GitHub はこのリリースのノートを公開していません。")
 	var sections := PackedStringArray()
 	for release: Dictionary in Updates.release_history:
 		sections.append("## %s\n%s" % [release.tag, release.notes if not release.notes.is_empty() else empty_notes])

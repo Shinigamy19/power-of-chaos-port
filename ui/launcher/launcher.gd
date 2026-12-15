@@ -55,7 +55,7 @@ var _leaving := false
 var _started := false                     # ya sono la primera vuelta
 var _looped := false                      # vuelta actual es una repeticion (entra con fundido)
 var _time := 0.0
-var _font := ThemeDB.fallback_font
+var _font: Font
 var _screen := DESIGN                    # pantalla visible
 var _origin := Vector2.ZERO              # esquina de la composicion DESIGN centrada en ella
 var import_mode := false
@@ -102,6 +102,7 @@ func _exit_tree() -> void:
 
 
 func _ready() -> void:
+	_font = NativeFont.letters(Assets.lang)
 	add_child(_logo)
 	_build_column()
 	_build_tools()
@@ -259,6 +260,8 @@ func _hover_plate(enabled := true) -> StyleBoxFlat:
 ## Aplica la estetica del juego elegido a una placa ya creada (se repite en _apply
 ## para que TODOS los botones cambien de color con la seleccion).
 func _restyle(button: Button, lit: bool, enabled := true) -> void:
+	# Tipografia del original para el idioma activo (MS Gothic en japones).
+	button.add_theme_font_override("font", _font)
 	button.add_theme_stylebox_override("normal", _plate(lit, enabled))
 	button.add_theme_stylebox_override("hover", _plate(lit, enabled) if lit else _hover_plate(enabled))
 	button.add_theme_stylebox_override("pressed", _plate(true, enabled))
@@ -278,6 +281,7 @@ func _style_control(control: Control) -> void:
 
 ## El estilo de los controles importados tambien sigue al juego elegido.
 func _restyle_control(control: Control) -> void:
+	control.add_theme_font_override("font", _font)
 	control.add_theme_color_override("font_color", GOLD_LIGHT)
 	control.add_theme_font_size_override("font_size", 14)
 	control.add_theme_color_override("font_hover_color", Color.WHITE)
@@ -402,6 +406,12 @@ func _cycle_language(step := 1) -> void:
 func _language_updated() -> void:
 	if not Assets.LANGUAGES.has(Assets.lang):
 		Assets.set_language(Assets.LANG_FALLBACK)
+	# Misma instancia de fuente: se le cambian las caras en vez de reemplazarla, que en
+	# headless dispara un error de shaping al soltar la anterior.
+	var faces := NativeFont.faces(Assets.lang)
+	if _font.font_names != faces:
+		_font.font_names = faces
+	_controls.refresh_font()
 	_tool_language.text = LANG_CODES.get(Assets.lang, str(Assets.lang).to_upper())
 	_tool_language.tooltip_text = Tips.text("language", Assets.lang)
 	_tool_settings.text = _t("Ajustes", "Settings", "Einstellungen", "Réglages", "Impostazioni", "設定", "Configurações")

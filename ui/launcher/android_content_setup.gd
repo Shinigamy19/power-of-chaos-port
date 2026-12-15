@@ -120,6 +120,10 @@ func _plate_button() -> Button:
 
 
 func _refresh_texts() -> void:
+	# Caras del original para el idioma elegido en la placa (MS Gothic en japones).
+	var font := NativeFont.letters(_lang)
+	for control in [_title, _instructions, _status, _choose, _back, _language]:
+		control.add_theme_font_override("font", font)
 	_title.text = _text("pack_replace_title" if replace else "pack_title")
 	_instructions.text = _text("pack_replace_instructions" if replace else "pack_instructions")
 	_choose.text = _text("pack_choose")

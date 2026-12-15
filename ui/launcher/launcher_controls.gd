@@ -61,7 +61,7 @@ var _tip_point := Vector2.ZERO
 var _tip_at := 0.0
 var _tip_text := ""
 var _tip_paragraph := TextParagraph.new()
-var _font := ThemeDB.fallback_font
+var _font: Font
 var _reset_dialog := ConfirmationDialog.new()
 var _reset_result := AcceptDialog.new()
 var _cloud_dialog: AcceptDialog = preload("res://ui/launcher/cloud_dialog.gd").new()
@@ -71,6 +71,7 @@ var _save_choice := "reset"  # fila Partida: "reset" o "pack" (Importar .pck, so
 
 func _ready() -> void:
 	z_index = 10
+	_font = NativeFont.letters(Assets.lang)
 	add_child(_reset_dialog)
 	add_child(_reset_result)
 	_reset_dialog.confirmed.connect(_confirm_reset)
@@ -98,6 +99,16 @@ func _ready() -> void:
 ## Volumen efectivo de la musica (0..1).
 func level() -> float:
 	return 0.0 if muted else volume
+
+
+## Tipografia del original para el idioma activo (el launcher lo pide al cambiarlo).
+## Se mutan las caras de la instancia existente: reemplazarla dispara un error de
+## shaping en headless al liberarse la fuente anterior.
+func refresh_font() -> void:
+	var faces := NativeFont.faces(Assets.lang)
+	if _font.font_names != faces:
+		_font.font_names = faces
+	queue_redraw()
 
 
 func _process(delta: float) -> void:

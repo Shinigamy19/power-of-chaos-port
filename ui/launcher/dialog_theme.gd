@@ -55,7 +55,8 @@ static func _refresh_theme(dialog: AcceptDialog) -> void:
 
 
 static func theme() -> Theme:
-	var key := edge().to_html() + accent().to_html()
+	# El idioma entra en la clave: al pasar a japones cambia la tipografia, no solo la paleta.
+	var key := edge().to_html() + accent().to_html() + Assets.lang
 	if _theme != null and _theme_key == key:
 		return _theme
 	_theme_key = key
@@ -63,6 +64,8 @@ static func theme() -> Theme:
 	var light := accent()
 	var background := top().darkened(0.8)
 	_theme = Theme.new()
+	# Caras del original segun el idioma (MS Gothic en japones, Arial en occidente).
+	_theme.default_font = NativeFont.letters(Assets.lang)
 	_theme.default_font_size = 17
 	# Marco de la ventana incrustada: el margen superior deja sitio a la barra de titulo.
 	var border := StyleBoxFlat.new()

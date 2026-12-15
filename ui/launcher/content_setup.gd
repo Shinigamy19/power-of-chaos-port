@@ -89,6 +89,10 @@ func _heading() -> String:
 
 func _ready() -> void:
 	super._ready()
+	# Las letras sueltas de la pantalla comparten la tipografia del launcher (una sola
+	# instancia: al cambiar de idioma se mutan sus caras).
+	for control in [_subtitle, _hint, _status, _error_link]:
+		control.add_theme_font_override("font", _font)
 	_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_subtitle.add_theme_color_override("font_color", GOLD_LIGHT.darkened(0.15))
 	_subtitle.add_theme_font_size_override("font_size", 17)
