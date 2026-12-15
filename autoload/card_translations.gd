@@ -10,11 +10,13 @@ const LOCALES := {
 		"catalog": "res://translations/spanish-card-catalog.json",
 		"cache": "cards-spa.json",
 		"locale": "spa",
+		"site": "es",
 	},
 	"por": {
 		"catalog": "res://translations/portuguese-card-catalog.json",
 		"cache": "cards-por.json",
 		"locale": "por",
+		"site": "pt",
 	},
 }
 ## El paquete descargable y los contadores de la interfaz siguen siendo los del español.
@@ -126,7 +128,8 @@ func _valid_entry(locale: String, id: String, entry: Dictionary) -> bool:
 			and str(entry.name).sha256_text() == expected.get("approved_name_sha256", "") \
 			and approved_description.sha256_text() == expected.get("approved_description_sha256", "") \
 			and entry.get("description_verified") == true and entry.get("english_source_url", "") == ""
-	if entry.get("source_url") != source_url(expected.cid, "es"):
+	# La pagina oficial de origen es la del idioma del catalogo, no siempre la espanola.
+	if entry.get("source_url") != source_url(expected.cid, str(LOCALES[locale].site)):
 		return false
 	if not str(entry.get("english_source_url", "")).is_empty() and entry.english_source_url != source_url(expected.cid, "en"):
 		return false
