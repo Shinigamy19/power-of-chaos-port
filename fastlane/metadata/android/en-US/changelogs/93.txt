@@ -1,0 +1,6 @@
+Launcher fixes: touch close buttons on Android, update plate palette, fixed
+Cerrar in the resources panel, larger X touch area.
+Google Drive linking with the phone's Google accounts on Android.
+Update download progress bar.
+90/120/144/240 Hz frame rate options.
+LAN battle diagnostic shared from the Info window.
