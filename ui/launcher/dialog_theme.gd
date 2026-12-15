@@ -40,6 +40,10 @@ static func apply(dialog: AcceptDialog, danger := false) -> void:
 	# La paleta cambia con el juego elegido: se refresca cada vez que la ventana se abre.
 	if not dialog.about_to_popup.is_connected(_refresh_theme.bind(dialog)):
 		dialog.about_to_popup.connect(_refresh_theme.bind(dialog))
+	# Window no se cierra solo con la X: el pedido de cierre se atiende a mano (en Android
+	# el toque puede llegar solo como close_requested).
+	if not dialog.close_requested.is_connected(dialog.hide):
+		dialog.close_requested.connect(dialog.hide)
 	# Sin fondo propio: las esquinas redondeadas del contenido dejan ver el marco, no negro.
 	dialog.transparent_bg = true
 	dialog.get_ok_button().focus_mode = Control.FOCUS_ALL
