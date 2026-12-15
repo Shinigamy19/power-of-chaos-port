@@ -370,18 +370,18 @@ func f54bab0() -> int:
 	m.set_u8(0xa1194c + other * PS, m.u8(0xa1194c + other * PS) & 0xf7)
 	m.set_u8(0xa1194c + p * PS, m.u8(0xa1194c + p * PS) & 0xf7)
 	# Bits 14-15 de +6 de cada jugador: contador de 2 bits que baja uno si no es 0.
-	var u4 := m.u16(0xa1194a)
-	if (u4 >> 14) != 0:
-		u4 = (((u4 >> 14) - 1) * 0x4000) | (u4 & 0x3fff)
-		m.set_u16(0xa1194a, u4)
-	var u3 := m.u16(0xa1269e)
-	if (u3 >> 14) != 0:
-		u3 = (((u3 >> 14) - 1) * 0x4000) | (u3 & 0x3fff)
-		m.set_u16(0xa1269e, u3)
+	var counter_p := m.u16(0xa1194a)
+	if (counter_p >> 14) != 0:
+		counter_p = (((counter_p >> 14) - 1) * 0x4000) | (counter_p & 0x3fff)
+		m.set_u16(0xa1194a, counter_p)
+	var counter_rival := m.u16(0xa1269e)
+	if (counter_rival >> 14) != 0:
+		counter_rival = (((counter_rival >> 14) - 1) * 0x4000) | (counter_rival & 0x3fff)
+		m.set_u16(0xa1269e, counter_rival)
 	# Si a alguno le queda el contador a 0 se limpian los bits altos de los dos.
 	if (m.u32(0xa1194a) & 0xc000) == 0 or (m.u32(0xa1269e) & 0xc000) == 0:
-		m.set_u16(0xa1194a, u4 & 0x3fff)
-		m.set_u16(0xa1269e, u3 & 0x3fff)
+		m.set_u16(0xa1194a, counter_p & 0x3fff)
+		m.set_u16(0xa1269e, counter_rival & 0x3fff)
 	for pl in 2:
 		for z in 5:
 			var zone := DuelMem.zone(pl, z)
@@ -620,6 +620,15 @@ func f548e80() -> int:
 	return 0
 
 
+## Pasa la carta de la mano `hand_i` del jugador `p` a MOVING_CARD: comprueba que la
+## entrada es la que dice el comando, la copia y la marca como movida en la mano.
+func _take_from_hand(p: int, hand_i: int) -> void:
+	var slot := DuelMem.pl(p) + DuelMem.P_HAND + hand_i * 4
+	expect_card(cmd_a(), m.u32(slot), "mano[%d]" % hand_i)
+	f541cb0(DuelMem.MOVING_CARD, slot)
+	m.set_u32(slot, m.u32(slot) & 0xfffff000)
+
+
 ## 0xc4 FUN_00405750: colocar o invocar un monstruo desde la mano. `a` es el indice de la
 ## carta y `b` codifica: bits 0-3 zona de monstruo, bits 4-7 posicion en la mano, bit 8
 ## colocar boca abajo (si no, invocar boca arriba) y bit 9 posicion de batalla (1 = defensa).
@@ -636,10 +645,7 @@ func f405750() -> int:
 		0:
 			next_step()
 		1:
-			var slot := 0xa11fb8 + p * PS + hand_i * 4
-			expect_card(cmd_a(), m.u32(slot), "mano[%d]" % hand_i)
-			f541cb0(DuelMem.MOVING_CARD, slot)
-			m.set_u32(slot, m.u32(slot) & 0xfffff000)
+			_take_from_hand(p, hand_i)
 			present_card_motion(3, f401ad0(cmd_a()), animation_location(p, DuelMem.LOC_HAND, hand_i, bit8 << 1),
 				animation_field_location(p, z, bit9 | (bit8 << 1)), "hand_to_monster",
 				{"p": p, "card": cmd_a(), "zone": z, "b": b})
@@ -693,10 +699,7 @@ func f405950() -> int:
 			next_step()
 		1:
 			if not anim_busy():
-				var slot := 0xa11fb8 + p * PS + hand_i * 4
-				expect_card(cmd_a(), m.u32(slot), "mano[%d]" % hand_i)
-				f541cb0(DuelMem.MOVING_CARD, slot)
-				m.set_u32(slot, m.u32(slot) & 0xfffff000)
+				_take_from_hand(p, hand_i)
 				# zona del campo (0-10): magia/trampa = 5 + z, magia de campo = 10
 				present_card_motion(3, index, animation_location(p, DuelMem.LOC_HAND, hand_i, bit8 << 1),
 					animation_field_location(p, field_zone, bit8 << 1), "hand_to_spell",

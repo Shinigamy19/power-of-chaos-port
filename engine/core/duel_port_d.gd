@@ -1246,7 +1246,7 @@ func f54c6a0() -> int:
 ## DuelMem.PLAYER + P_ZONES (0xa1195c) + jugador * PS + z * 0x94; en el vinculo, el byte
 ## bajo es el jugador y el alto la zona.
 func f54c8a0(p1: int, z: int, pl: int, zz: int) -> int:
-	var zone := 0xa1195c + (p1 & 1) * PS + z * 0x94
+	var zone := DuelMem.zone(p1, z)
 	var i := 0
 	while i < m.u16(zone + 0x88):
 		var link := m.u16(zone + 0x08 + i * 2)

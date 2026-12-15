@@ -8,9 +8,9 @@ extends DuelPortG
 ## desplazamientos (+4, +6, +7, +8...) guardan banderas y coordenadas.
 
 ## Dirección de memoria de una zona: `loc` codifica el jugador en el bit 0 y
-## la zona en los bits 8+; base 0xa1195c, 0xd54 por jugador y 0x94 por zona.
+## la zona en los bits 8+ (DuelMem.zone).
 func _h_zone(loc: int) -> int:
-	return 0xa1195c + (loc & 1) * 0xd54 + (loc >> 8) * 0x94
+	return DuelMem.zone(loc, loc >> 8)
 
 ## FUN_00551050: objetivo válido para una magia boca arriba.
 ## Acepta las zonas 5 a 10 (magia/trampa), con carta (bits 0-11 de +0),
@@ -75,7 +75,7 @@ func f551230(p: int, idx: int) -> int:
 		0x1f9:
 			return 3000
 		0x404, 0x4bc:
-			return f53fbf0(m.u16(0xa11944 + (p & 1) * 0xd54))
+			return f53fbf0(m.u16(DuelMem.pl(p)))
 	return 0
 
 ## FUN_00551390: emite el pago de LP del efecto.
@@ -174,7 +174,7 @@ func f551c40(p: int, idx: int, location: int) -> int:
 func f551cb0(p: int, z: int, reason: int) -> int:
 	var e := m.local(20)
 	m.clear(e, 20)
-	var idx := m.u16(0xa1195c + (p & 1) * 0xd54 + z * 0x94) & 0xfff
+	var idx := m.u16(DuelMem.zone(p, z)) & 0xfff
 	m.set_u16(e, idx)
 	m.set_u32(e + 2, (((z & 0x3f) | (reason << 6)) << 4) | (p & 1))
 	if idx == 0:
@@ -226,7 +226,7 @@ func f552310(e: int) -> int:
 ## (entrada de zona con ID distinto de 0).
 func _h_monsters(p: int) -> int:
 	for z in range(5):
-		if m.u32(0xa1195c + (p & 1) * 0xd54 + z * 0x94) & 0xfff:
+		if m.u32(DuelMem.zone(p, z)) & 0xfff:
 			return 1
 	return 0
 
@@ -246,7 +246,7 @@ func f5523d0(e: int) -> int:
 func f552410(e: int) -> int:
 	var p := 1 - (m.u16(e + 2) & 1)
 	for z in range(5):
-		var a := 0xa1195c + p * 0xd54 + z * 0x94
+		var a := DuelMem.zone(p, z)
 		if (m.u32(a) & 0xfff) and not (m.u8(a + 6) & 2):
 			return 1
 	return 0
@@ -256,7 +256,7 @@ func f552410(e: int) -> int:
 ## objetivos para el ID de la carta.
 func f552460(e: int) -> int:
 	var p := m.u8(e + 2) & 1
-	if m.u16(0xa11944 + p * 0xd54) < 1000:
+	if m.u16(DuelMem.pl(p)) < 1000:
 		return 0
 	return int(f56ba50(p, f401a70(m.u16(e)), 0) > 0)
 
@@ -267,7 +267,7 @@ func f552460(e: int) -> int:
 func f552560(e: int) -> int:
 	var p := m.u8(e + 2) & 1
 	var id := s16(f401a70(m.u16(e)))
-	var lp := m.u16(0xa11944 + p * 0xd54)
+	var lp := m.u16(DuelMem.pl(p))
 	var fusion := m.u8(0xa11949 + p * 0xd54)
 	if id == 0x1a3:
 		return int(lp > 4999 and fusion != 0 and f56e660(p) != 0 and f543330(p) != 0)
@@ -282,7 +282,7 @@ func f552610(e: int, _unused: int, from_hand: int) -> int:
 	if from_hand:
 		return 0
 	var v := m.u16(e + 2)
-	return (m.u16(0xa11962 + (v & 1) * 0xd54 + ((v >> 4) & 0x3f) * 0x94) >> 12) & 1
+	return (m.u16(DuelMem.zone(v, (v >> 4) & 0x3f) + DuelMem.Z_FLAGS) >> 12) & 1
 
 ## FUN_00552650: exige más de un objetivo contando ambos jugadores
 ## (`f543480` para el jugador 1 y para el 0).
@@ -301,7 +301,7 @@ func f552680(e: int, _unused: int, from_hand: int) -> int:
 	var v := m.u16(e + 2)
 	if (v & 0xfc00) == 0x4000:
 		var p := m.u8(e + 6) & 1
-		var a := 0xa1195c + p * 0xd54 + m.u8(e + 7) * 0x94
+		var a := DuelMem.zone(p, m.u8(e + 7))
 		if (m.u32(a) & 0xfff) and not (m.u8(a + 6) & 1) and (v & 1) != m.u8(e + 6):
 			return 1
 	return int(f5431f0(v & 1, 1, 0) > 0)
@@ -321,7 +321,7 @@ func f5529b0(e: int, _unused: int, hand: int) -> int:
 	var p := v & 1
 	var z := (v >> 4) & 0x3f
 	if hand == 0 and s16(f5451f0(p, z)) == -1 and f543570(p) != -1:
-		return (m.u16(0xa11962 + p * 0xd54 + z * 0x94) >> 12) & 1
+		return (m.u16(DuelMem.zone(p, z) + DuelMem.Z_FLAGS) >> 12) & 1
 	return 0
 
 ## FUN_00552a20: comprueba la bandera de turno salvo en la fase inicial
@@ -350,7 +350,7 @@ func f552ab0(e: int, _unused: int, hand: int) -> int:
 
 ## FUN_00552b90: exige al menos 1000 LP (u16 de LP > 999).
 func f552b90(e: int) -> int:
-	return int(m.u16(0xa11944 + (m.u8(e + 2) & 1) * 0xd54) > 999)
+	return int(m.u16(DuelMem.pl(m.u8(e + 2))) > 999)
 
 ## FUN_00552cc0: monstruo invocado, boca arriba y con ATK máximo 2000.
 ## Exige motivo 5-7 (invocación), zona ocupada y visible, y que `f547c60`
@@ -359,7 +359,7 @@ func f552cc0(e: int) -> int:
 	var reason := m.u16(e + 2) >> 10
 	var p := m.u8(e + 6)
 	var z := m.u8(e + 7)
-	var a := 0xa1195c + (p & 1) * 0xd54 + z * 0x94
+	var a := DuelMem.zone(p, z)
 	return int(reason > 4 and reason < 8 and (m.u32(a) & 0xfff) != 0 and (m.u8(a + 6) & 2) != 0 and f547c60(p, z) < 2001)
 
 ## FUN_00552eb0: al menos dos monstruos propios y uno contrario
@@ -432,7 +432,7 @@ func f5533d0(e: int, other: int, hand: int) -> int:
 	if hand:
 		return 0
 	var reason := m.u16(e + 2) >> 10
-	var a := 0xa1195c + (m.u8(e + 6) & 1) * 0xd54 + m.u8(e + 7) * 0x94
+	var a := DuelMem.zone(m.u8(e + 6), m.u8(e + 7))
 	if reason > 30 and reason < 34 and (m.u32(a) & 0xfff):
 		return 1
 	return int(_h_chain_card_valid(other) and ctype(m.u16(other)) >= 21 and s16(f401a70(m.u16(other))) != 0x603)
@@ -446,7 +446,7 @@ func f553490(e: int, other: int, hand: int) -> int:
 ## FUN_00553520: reacción a una trampa (tipo 21) con más de 1000 LP.
 ## También exige carta enlazada válida y no venir de la mano.
 func f553520(e: int, other: int, hand: int) -> int:
-	return int(hand == 0 and _h_chain_card_valid(other) and ctype(m.u16(other)) == 21 and m.u16(0xa11944 + (m.u8(e + 2) & 1) * 0xd54) > 1000)
+	return int(hand == 0 and _h_chain_card_valid(other) and ctype(m.u16(other)) == 21 and m.u16(DuelMem.pl(m.u8(e + 2))) > 1000)
 
 ## FUN_005535a0: reacciona a una carta colocada (motivo 31-33) si existe un
 ## objetivo propio legal.
@@ -457,7 +457,7 @@ func f5535a0(e: int, _unused: int, hand: int) -> int:
 	var p := m.u8(e + 6)
 	var z := m.u8(e + 7)
 	var reason := m.u16(e + 2) >> 10
-	if hand or reason <= 30 or reason >= 34 or z >= 11 or not (m.u32(0xa1195c + (p & 1) * 0xd54 + z * 0x94) & 0xfff):
+	if hand or reason <= 30 or reason >= 34 or z >= 11 or not (m.u32(DuelMem.zone(p, z)) & 0xfff):
 		return 0
 	var own := m.u16(e + 2) & 1
 	if p == own and f543400(own, z) == 0:
@@ -509,7 +509,7 @@ func f553970(e: int, _unused: int, hand: int) -> int:
 		return 0
 	for p in range(2):
 		for z in range(11):
-			if m.u32(0xa1195c + p * 0xd54 + z * 0x94) & 0xfff:
+			if m.u32(DuelMem.zone(p, z)) & 0xfff:
 				return 1
 	return 0
 
@@ -522,7 +522,7 @@ func f5539d0(e: int, _unused: int, hand: int) -> int:
 ## `f551230` y la mano contraria no está vacía.
 func f553a00(e: int) -> int:
 	var p := m.u8(e + 2) & 1
-	return int(m.u16(0xa11944 + p * 0xd54) > f551230(p, m.u16(e)) and m.u8(0xa11946 + (1 - p) * 0xd54) != 0)
+	return int(m.u16(DuelMem.pl(p)) > f551230(p, m.u16(e)) and m.u8(0xa11946 + (1 - p) * 0xd54) != 0)
 
 ## FUN_00553a60: reacción a una magia/trampa contraria en zona 5-10 con
 ## objetivos alternativos para la 0x431 (`f554bc0`).
@@ -560,7 +560,7 @@ func f553b80(e: int) -> int:
 func f553be0(e: int) -> int:
 	var p := 1 - (m.u16(e + 2) & 1)
 	for z in range(5):
-		var a := 0xa1195c + p * 0xd54 + z * 0x94
+		var a := DuelMem.zone(p, z)
 		if (m.u32(a) & 0xfff) and (m.u8(a + 6) & 2):
 			return 1
 	return 0
@@ -582,7 +582,7 @@ func f553f80(e: int) -> int:
 func f554010() -> int:
 	for z in range(5):
 		for p in range(2):
-			var a := 0xa1195c + p * 0xd54 + z * 0x94
+			var a := DuelMem.zone(p, z)
 			if (m.u32(a) & 0xfff) and not (m.u8(a + 6) & 2):
 				return 1
 	return 0
@@ -600,7 +600,7 @@ func f554070(e: int) -> int:
 ## FUN_005540d0: invocación especial pagando 800 LP, solo con saldo mayor
 ## que el coste (LP >= 801); delega en `f553b80`.
 func f5540d0(e: int) -> int:
-	return f553b80(e) if m.u16(0xa11944 + (m.u8(e + 2) & 1) * 0xd54) >= 801 else 0
+	return f553b80(e) if m.u16(DuelMem.pl(m.u8(e + 2))) >= 801 else 0
 
 ## FUN_00554130: hay más de un monstruo en la posición 1 contando ambos
 ## jugadores (`f5431f0`).
@@ -612,10 +612,10 @@ func f554130() -> int:
 ## +6.
 func f554160(e: int) -> int:
 	var p := m.u8(e + 2) & 1
-	if m.u16(0xa11944 + p * 0xd54) < 1000:
+	if m.u16(DuelMem.pl(p)) < 1000:
 		return 0
 	for z in range(11):
-		var a := 0xa1195c + (1 - p) * 0xd54 + z * 0x94
+		var a := DuelMem.zone(1 - p, z)
 		if (m.u32(a) & 0xfff) and not (m.u8(a + 6) & 2):
 			return 1
 	return 0
@@ -672,7 +672,7 @@ func f554640() -> int:
 ## FUN_00554650: el jugador contrario tiene como máximo 3000 LP
 ## (u16 < 3001).
 func f554650(e: int) -> int:
-	return int(m.u16(0xa11944 + (1 - (m.u16(e + 2) & 1)) * 0xd54) < 3001)
+	return int(m.u16(DuelMem.pl(1 - (m.u16(e + 2) & 1))) < 3001)
 
 ## FUN_00554680: la mano contraria tiene más de cinco cartas y la propia
 ## menos de tres; exige además no venir de la mano.
@@ -707,7 +707,7 @@ func f554720(e: int) -> int:
 func f554b30(id: int, other: int, p: int, z: int) -> int:
 	if other == 0 or (s16(id) == 0x431 and ctype(m.u16(other)) != 22):
 		return 0
-	if f554910(m.u16(other)) != 0 and (m.u32(0xa1195c + (p & 1) * 0xd54 + z * 0x94) & 0xfff) and (p != m.u8(other + 12) or z != m.u8(other + 13)):
+	if f554910(m.u16(other)) != 0 and (m.u32(DuelMem.zone(p, z)) & 0xfff) and (p != m.u8(other + 12) or z != m.u8(other + 13)):
 		return f56e5b0(other, p, z)
 	return 0
 
@@ -764,7 +764,7 @@ func f554d60(e: int, _unused: int, hand: int) -> int:
 func f554e00(e: int, _unused: int, hand: int) -> int:
 	if hand or (m.u16(e + 2) & 0xfc00) != 0x2000 or m.u8(e + 6) == (m.u16(e + 2) & 1):
 		return 0
-	var a := 0xa1195c + (m.u8(e + 6) & 1) * 0xd54 + m.u8(e + 7) * 0x94
+	var a := DuelMem.zone(m.u8(e + 6), m.u8(e + 7))
 	if (m.u32(a) & 0xfff) and (m.u16(a + 6) & 1):
 		return (m.u8(a + 6) >> 1 & 1) ^ 1
 	return 0
@@ -813,7 +813,7 @@ func f554fe0(e: int, other: int, hand: int) -> int:
 	if hand or other or (m.u16(e + 2) & 0xfc00) != 0x4000:
 		return 0
 	var p := m.u8(e + 8)
-	var a := 0xa1195c + (p & 1) * 0xd54 + m.u8(e + 9) * 0x94
+	var a := DuelMem.zone(p, m.u8(e + 9))
 	return int((m.u32(a) & 0xfff) != 0 and p == (m.u16(e + 2) & 1) and f543010(p, 0x57d) > 0)
 
 ## Devuelve 1 si no hay cartas 0x58a en juego y `f56ba50` encuentra
@@ -868,7 +868,7 @@ func f555380(e: int) -> int:
 func f5554c0(e: int, _unused: int, hand: int) -> int:
 	if hand == 0 and (m.u16(e + 2) & 0xfc00) == 0x3800 and (m.u8(e + 8) & 15) != (m.u16(e + 2) & 1):
 		var v := m.u8(e + 9)
-		return m.u8(0xa11962 + (v & 1) * 0xd54 + (v >> 4) * 0x94) & 1
+		return m.u8(DuelMem.zone(v, v >> 4) + DuelMem.Z_FLAGS) & 1
 	return 0
 
 ## FUN_00555520: hay más de cuatro candidatos 0x60d y ninguna carta 0x453
@@ -881,7 +881,7 @@ func f555520(e: int) -> int:
 ## (con el jugador en el bit 15) y marca la entrada con 0x4000; después
 ## destruye con `f54e250`. Devuelve 0 también si no hay objetivo.
 func f555570(p: int, z: int) -> int:
-	var a := 0xa1195c + (p & 1) * 0xd54 + z * 0x94
+	var a := DuelMem.zone(p, z)
 	var idx := m.u16(a) & 0xfff
 	if idx == 0:
 		return 0
@@ -974,7 +974,7 @@ func f555e60(e: int) -> int:
 	if (m.u8(e + 10) & 7) == 1:
 		var p := m.u8(e + 12)
 		var z := m.u8(e + 13)
-		if (m.u16(0xa1195c + (p & 1) * 0xd54 + z * 0x94) & 0xfff) and f54ea40(p, z) != 0:
+		if (m.u16(DuelMem.zone(p, z)) & 0xfff) and f54ea40(p, z) != 0:
 			var v := m.u16(e + 2)
 			f54c860(v & 1, m.u16(e), (((v >> 4) & 0x3f) << 8) | (v & 1), 3)
 	return 0
@@ -1014,7 +1014,7 @@ func f551a40(e: int, other: int, hand: int) -> int:
 	var cost := f551230(p, idx)
 	if hand:
 		cost += (f542f30(1, 0x436) + f542f30(0, 0x436)) * 500
-	if m.u16(0xa11944 + p * 0xd54) <= cost or row < 0:
+	if m.u16(DuelMem.pl(p)) <= cost or row < 0:
 		return 0
 	var target_fn := effect_column(row, 0x8)
 	var condition_fn := effect_column(row, 0xc)
@@ -1036,7 +1036,7 @@ func f551a40(e: int, other: int, hand: int) -> int:
 ## 1 de +6); si el jugador es 0 pide ayuda al original (`f4437a0(4)`) y, con
 ## las marcas 0x200 (sin 0x400) de la zona, delega en `f551a40`.
 func f551dc0(other: int, p: int, z: int) -> int:
-	var a := 0xa1195c + (p & 1) * 0xd54 + z * 0x94
+	var a := DuelMem.zone(p, z)
 	var flags := m.u8(a + 6)
 	var idx := m.u16(a) & 0xfff
 	var e := m.local(20)
@@ -1090,7 +1090,7 @@ func f552090(other: int, p: int) -> int:
 				return 1
 	elif ctype(m.u16(other)) == 22:
 		for z in range(5):
-			var a := 0xa1195c + (p & 1) * 0xd54 + z * 0x94
+			var a := DuelMem.zone(p, z)
 			var idx := m.u16(a) & 0xfff
 			if (m.u8(a + 6) & 2) and idx != 0 and f551d40(p, z) == 0 and s16(f401a70(idx)) == 0x5f5:
 				return 1
@@ -1115,7 +1115,7 @@ func f5521a0(p: int, count: int) -> int:
 ## +6) y cuenta con `f550400` las zonas de monstruos de ambos jugadores.
 func f5524b0(e: int, _unused: int, hand: int) -> int:
 	var v := m.u16(e + 2)
-	if hand or ((v ^ m.u8(0xa133f2)) & 1) != 0 or (v & 0xfc00) != 0x800 or not (m.u8(0xa11962 + (v & 1) * 0xd54 + ((v >> 4) & 0x3f) * 0x94) & 2):
+	if hand or ((v ^ m.u8(0xa133f2)) & 1) != 0 or (v & 0xfc00) != 0x800 or not (m.u8(DuelMem.zone(v, (v >> 4) & 0x3f) + DuelMem.Z_FLAGS) & 2):
 		return 0
 	var count := 0
 	for p in range(2):
@@ -1133,7 +1133,7 @@ func _h_small_monster(e: int) -> int:
 	var p := m.u8(e + 2) & 1
 	var tmp := m.local(12)
 	for z in range(5):
-		var idx := m.u16(0xa1195c + p * 0xd54 + z * 0x94) & 0xfff
+		var idx := m.u16(DuelMem.zone(p, z)) & 0xfff
 		if idx and ctype(idx) < 21:
 			f546470(p, z, tmp)
 			if _s32c(m.u32(tmp + 4)) < 1001 and (m.u8(tmp + 2) & 0xe0) == 0x40:
@@ -1164,13 +1164,13 @@ func f552800(e: int, other: int, hand: int) -> int:
 	var own_z := (m.u16(e + 2) >> 4) & 0x3f
 	if id in [0x425, 0x426, 0x42b, 0x29f]:
 		for z in range(5, 10):
-			var idx := m.u16(0xa1195c + p * 0xd54 + z * 0x94) & 0xfff
+			var idx := m.u16(DuelMem.zone(p, z)) & 0xfff
 			if idx != 0 and z != own_z and ctype(idx) == 21:
 				return 1
 	elif id in [0x437, 0x46e, 0x46f, 0x53, 0xdf, 0x3ec]:
 		var q := m.u8(other + 12)
 		var z := m.u8(other + 13)
-		var idx := m.u16(0xa1195c + (q & 1) * 0xd54 + z * 0x94) & 0xfff
+		var idx := m.u16(DuelMem.zone(q, z)) & 0xfff
 		return int(idx != 0 and (q != p or z != own_z) and ctype(idx) == 21)
 	return 0
 
@@ -1199,7 +1199,7 @@ func f552d30(e: int) -> int:
 		return 0
 	var p := m.u8(e + 6)
 	var z := m.u8(e + 7)
-	var a := 0xa1195c + (p & 1) * 0xd54 + z * 0x94
+	var a := DuelMem.zone(p, z)
 	if not (m.u32(a) & 0xfff) or not (m.u8(a + 6) & 2) or p == (m.u16(e + 2) & 1):
 		return 0
 	match s16(f401a70(m.u16(e))):
@@ -1233,7 +1233,7 @@ func f552e00(e: int) -> int:
 ## exige `f56e600` y un candidato de la mano (`f57a490`, sin restricción).
 func f552ff0(e: int, _unused: int, hand: int) -> int:
 	var p := m.u16(e + 2) & 1
-	if hand or m.u16(0xa11944 + p * 0xd54) <= 499:
+	if hand or m.u16(DuelMem.pl(p)) <= 499:
 		return 0
 	var turn := m.u8(0xa133f2)
 	if ((p ^ turn) & 1) == 0:
@@ -1314,7 +1314,7 @@ func f551740() -> int:
 	elif m.u8(0xa15fe4) == 1 and f57a060(0xe0):
 		var p := m.u32(0xa161a4)
 		var z := m.u32(0xa161ac)
-		var a := 0xa1195c + (p & 1) * 0xd54 + z * 0x94
+		var a := DuelMem.zone(p, z)
 		var idx := m.u16(a) & 0xfff
 		if idx != 0 and (m.u8(a + 6) & 2) and s16(f401a70(idx)) in [0x39, 0x76d] and f579890():
 			f54ea40(p, z)
@@ -1362,7 +1362,7 @@ func f553710(e: int, _unused: int, hand: int) -> int:
 			return int(m.u8(e + 9) <= 4 and f5431b0(p) != 0 and f543330(p) >= 2 and f56ba50(p, 0x3b1, 0) > 1)
 		0x420, 0x2ad:
 			for z in range(10):
-				var a := 0xa1195c + (1 - p) * 0xd54 + z * 0x94
+				var a := DuelMem.zone(1 - p, z)
 				if (m.u32(a) & 0xfff) and not (m.u8(a + 6) & 1):
 					return 1
 	return 0
@@ -1454,7 +1454,7 @@ func f555240(e: int, _unused: int, hand: int) -> int:
 		return 0
 	for target_p in range(2):
 		for target_z in range(5):
-			var a := 0xa1195c + target_p * 0xd54 + target_z * 0x94
+			var a := DuelMem.zone(target_p, target_z)
 			if not (m.u32(a) & 0xfff) or not (m.u8(a + 6) & 2):
 				continue
 			for p in range(2):
@@ -1488,7 +1488,7 @@ func f5553e3(e: int) -> int:
 		return 0
 	for q in range(2):
 		for z in range(5):
-			var a := 0xa1195c + q * 0xd54 + z * 0x94
+			var a := DuelMem.zone(q, z)
 			var idx := m.u16(a) & 0xfff
 			if idx and (m.u8(a + 6) & 2):
 				var prop := f401a20(idx)
@@ -1518,7 +1518,7 @@ func f555620(e: int) -> int:
 		var found := false
 		for p in range(2):
 			for z in range(5, 10):
-				var a := 0xa1195c + p * 0xd54 + z * 0x94
+				var a := DuelMem.zone(p, z)
 				var idx := m.u16(a) & 0xfff
 				if idx and (m.u8(a + 6) & 2) and s16(f401a70(idx)) == 0x148:
 					f54e250(p, z, 1)
@@ -1526,7 +1526,7 @@ func f555620(e: int) -> int:
 		return 0x7f if found else 1
 	for p in range(2):
 		for z in range(5):
-			var a := 0xa1195c + p * 0xd54 + z * 0x94
+			var a := DuelMem.zone(p, z)
 			if (m.u32(a) & 0xfff) and (m.u16(a + 6) & 3) == 3 and s16(f545c40(p, z)) == 1:
 				f54e660(p, z, 0, 0)
 	return 1
@@ -1593,12 +1593,12 @@ func f555980(e: int) -> int:
 	var v := m.u16(e + 2)
 	var p := v & 1
 	var z := (v >> 4) & 0x3f
-	var a := 0xa1195c + p * 0xd54 + z * 0x94
+	var a := DuelMem.zone(p, z)
 	if (m.u32(a) & 0xfff) and (m.u8(a + 6) & 2):
 		issue((v << 15) | 0x94, z, 0, 0)
 		for q in range(2):
 			for target in range(5):
-				var b := 0xa1195c + q * 0xd54 + target * 0x94
+				var b := DuelMem.zone(q, target)
 				if (m.u32(b) & 0xfff) and (m.u8(b + 6) & 2) and s16(f545c40(q, target)) == 2:
 					f54c860(p, (z << 8) | p, (target << 8) | q, 2)
 	return 0
@@ -1613,7 +1613,7 @@ func f555a80(e: int) -> int:
 	if not (m.u8(e + 4) & 4) and (m.u8(e + 10) & 7) == 1:
 		var p := m.u8(e + 12)
 		var z := m.u8(e + 13)
-		var a := 0xa1195c + (p & 1) * 0xd54 + z * 0x94
+		var a := DuelMem.zone(p, z)
 		var idx := m.u16(a) & 0xfff
 		if idx:
 			if not (m.u8(a + 6) & 2):
@@ -1637,7 +1637,7 @@ func f555b70(e: int) -> int:
 	if (m.u8(e + 10) & 7) == 1:
 		var p := m.u8(e + 12)
 		var z := m.u8(e + 13)
-		if m.u16(0xa1195c + (p & 1) * 0xd54 + z * 0x94) & 0xfff:
+		if m.u16(DuelMem.zone(p, z)) & 0xfff:
 			var damage := 0
 			var id := s16(f401a70(m.u16(e)))
 			if id == 0x58:
@@ -1657,7 +1657,7 @@ func f555f40(e: int) -> int:
 	var v := m.u16(e + 2)
 	var p := v & 1
 	var z := (v >> 4) & 0x3f
-	if not (m.u32(0xa1195c + p * 0xd54 + z * 0x94) & 0xfff):
+	if not (m.u32(DuelMem.zone(p, z)) & 0xfff):
 		return 0
 	if f54fc80(e, m.u16(e + 12)) == 0:
 		m.set_u8(e + 4, m.u8(e + 4) | 8)

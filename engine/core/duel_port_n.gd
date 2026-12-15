@@ -293,7 +293,7 @@ func f57a060(mask: int) -> int:
 ## el tamaño de la mano. Devuelve 1 si la ubicación es seleccionable.
 func f579630(p: int, z: int, i: int, mask: int) -> int:
 	var shift := (p << 4) & 31
-	var a := 0xa1195c + (p & 1) * 0xd54 + (z + i) * 0x94
+	var a := DuelMem.zone(p, z + i)
 	var entry := m.u32(a) if z < 10 else 0
 	var flags := m.u8(a + 6) if z < 10 else 0
 	match z:
@@ -731,7 +731,7 @@ func f57c7a0() -> int:
 ## `p`: escribe 0xa15be0/0xa15be4/0xa15bec, deja 0xc en los bits 2-4 de 0xa15bee y llama a f57c710.
 func f57cad0(p: int, z: int) -> int:
 	m.set_u32(0xa15be0, (((z & 0xff) | 0x100) << 5 | (z & 0x1f)) << 1 | (m.u32(0xa15be0) & 0xf9c04000) | (p & 1))
-	m.set_u16(0xa15be4, m.u16(0xa1195c + (p & 1) * 0xd54 + z * 0x94) & 0xfff)
+	m.set_u16(0xa15be4, m.u16(DuelMem.zone(p, z)) & 0xfff)
 	m.set_u16(0xa15bec, 3)
 	m.set_u16(0xa15bee, (m.u16(0xa15bee) & 0xffef) | 0xc)
 	f57c710()
@@ -776,7 +776,7 @@ func f57cc50(p: int, card: int, a: int, flags: int, lo: int, hi: int) -> int:
 ## copia de la carta 0x436 en juego, sumando las de ambos jugadores.
 func f57ce60(p: int) -> int:
 	var count := f542f30(1, 0x436) + f542f30(0, 0x436)
-	return int(count * 500 < m.u16(0xa11944 + (p & 1) * 0xd54))
+	return int(count * 500 < m.u16(DuelMem.pl(p)))
 
 ## Empaqueta los bits de posición `v` en la mitad alta (bits 16+) del descriptor de invocación.
 func _n_pack_position(v: int) -> int:
@@ -902,7 +902,7 @@ func _n_best_stat(p: int, exclude: int, atk: int, defense: int, index_result: bo
 	var selected := -1
 	var tmp := m.local(12)
 	for z in range(5):
-		var a := 0xa1195c + (p & 1) * 0xd54 + z * 0x94
+		var a := DuelMem.zone(p, z)
 		if z == exclude or not (m.u32(a) & 0xfff):
 			continue
 		var hidden := not (m.u16(a + 6) & 2)
@@ -957,7 +957,7 @@ func f57d8b0(card: int, p: int, exclude: int) -> int:
 	var selected := -1
 	var best := -1
 	for z in range(5):
-		var a := 0xa1195c + (p & 1) * 0xd54 + z * 0x94
+		var a := DuelMem.zone(p, z)
 		if z == exclude or not (m.u32(a) & 0xfff) or not (m.u8(a + 6) & 2):
 			continue
 		if f54fc80(card, (z << 8) | (p & 0xff)) == 0:
@@ -1039,9 +1039,9 @@ func f57c440() -> int:
 	desc = m.u32(0xa15be0)
 	var p := desc & 1
 	var z := (desc >> 1) & 31
-	var entry := m.u32(0xa1195c + p * 0xd54 + z * 0x94)
+	var entry := m.u32(DuelMem.zone(p, z))
 	if entry & 0xfff:
-		var face := (m.u8(0xa11962 + p * 0xd54 + z * 0x94) & 2) != 0
+		var face := (m.u8(DuelMem.zone(p, z) + DuelMem.Z_FLAGS) & 2) != 0
 		var count := 0
 		if m.u8(0xa15bec) & 0x20:
 			count = f542f30(p, 0x595)
@@ -1583,7 +1583,7 @@ func f57a7c0(reason: int) -> int:
 		state = 4
 		v = m.u32(0xa15bf0)
 	if state == 4 or state == 5:
-		if state == 4 and not (m.u32(0xa1195c + (desc & 1) * 0xd54 + ((desc >> 1) & 31) * 0x94) & 0xfff):
+		if state == 4 and not (m.u32(DuelMem.zone(desc, (desc >> 1) & 31)) & 0xfff):
 			return 1
 		# Estado 5: respuesta del cuadro de 0x407 pedido en el estado 4 (la CPU deja 0).
 		if state == 5 and m.u16(0xa16178) != 0:
@@ -1615,7 +1615,7 @@ func f57a7c0(reason: int) -> int:
 			var p := v & 0x7f
 			var z := f543c60(p, ((v & 0xffff) >> 7 & 0xff) + 1000)
 			issue((0x8000 if p != 0 else 0) | 0x91, z, 0, 0)
-			var idx := m.u32(0xa1195c + (v & 1) * 0xd54 + z * 0x94) & 0xfff
+			var idx := m.u32(DuelMem.zone(v, z)) & 0xfff
 			f53baa0(((((p << 6) | (reason & 0x3f)) << 9 | (z & 31) | 0x20) << 16) | idx, (((desc >> 1) & 31) << 8) | (desc & 1))
 			_n_next_summon()
 			return 0

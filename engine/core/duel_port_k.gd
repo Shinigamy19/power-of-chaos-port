@@ -25,9 +25,9 @@ func _k_origin(e: int) -> int:
 func _k_opcode(e: int, opcode: int) -> int:
 	return (m.u16(e + 2) << 15) | opcode
 
-## Dirección de la zona z del jugador p: 0xa1195c + jugador * 0xd54 + zona * 0x94.
+## Dirección de la zona z del jugador p (DuelMem.zone).
 func _k_zone(p: int, z: int) -> int:
-	return 0xa1195c + (p & 1) * 0xd54 + z * 0x94
+	return DuelMem.zone(p, z)
 
 ## Emite `opcode` con el bit 0x8000 según p, tomando las dos palabras de la entrada actual
 ## de la cadena de selección (f4073b0) como argumentos.

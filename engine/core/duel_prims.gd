@@ -786,7 +786,7 @@ func f53d730(force: int) -> int:
 func f54b910(p: int, amount: int) -> int:
 	var before := m.u16(DuelMem.pl(p & 1))
 	if amount >= 0:
-		var at := 0xa11944 + (p & 1) * PS
+		var at := DuelMem.pl(p)
 		m.set_u16(at, m.u16(at) + amount)
 	else:
 		f541b90(0xa11944, p, -amount)

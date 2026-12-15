@@ -320,7 +320,7 @@ func f542280(index: int) -> int:
 
 ## FUN_00542c70: quita el vinculo i de las listas de la zona (+0x08 y +0x48, longitud +0x88).
 func f542c70(p: int, z: int, i: int) -> int:
-	var zone := 0xa1195c + (p & 1) * PS + z * 0x94
+	var zone := DuelMem.zone(p, z)
 	i = _s32(i)
 	var n := m.u16(zone + 0x88)
 	if i < n:
@@ -342,7 +342,7 @@ func f542c70(p: int, z: int, i: int) -> int:
 func f542f50(p: int, card_id: int) -> int:
 	var count := 0
 	for z in 5:
-		if (m.u8(0xa11962 + (p & 1) * PS + z * 0x94) & 2) != 0:
+		if (m.u8(DuelMem.zone(p, z) + DuelMem.Z_FLAGS) & 2) != 0:
 			if (f545c40(p, z) & 0xffff) == (card_id & 0xffff):
 				count += 1
 	return count
@@ -363,7 +363,7 @@ func f542fb0(p: int) -> int:
 func f543010(p: int, card_id: int) -> int:
 	var count := 0
 	for z in 5:
-		var zone := 0xa1195c + (p & 1) * PS + z * 0x94
+		var zone := DuelMem.zone(p, z)
 		if (m.u16(zone) & 0xfff) != 0 and (m.u8(zone + 6) & 2) != 0:
 			if s16(f401a70(m.u16(zone) & 0xfff)) == s16(card_id):
 				count += 1
@@ -374,7 +374,7 @@ func f543010(p: int, card_id: int) -> int:
 func f543130(p: int, card_id: int, pos: int) -> int:
 	var count := 0
 	for z in 5:
-		var zone := 0xa1195c + (p & 1) * PS + z * 0x94
+		var zone := DuelMem.zone(p, z)
 		if (m.u32(zone) & 0xfff) != 0 and (m.u16(zone + 6) & 2) != 0 \
 				and (m.u16(zone + 6) & 1) == (pos & 0xffff):
 			if s16(f401a70(m.u16(zone) & 0xfff)) == s16(card_id):
@@ -386,7 +386,7 @@ func f543130(p: int, card_id: int, pos: int) -> int:
 func f5431b0(p: int) -> int:
 	var count := 0
 	for z in 5:
-		if (m.u32(0xa1195c + (p & 1) * PS + z * 0x94) & 0xfff) != 0:
+		if (m.u32(DuelMem.zone(p, z)) & 0xfff) != 0:
 			count += 1
 	return count
 
@@ -396,7 +396,7 @@ func f5431b0(p: int) -> int:
 func f5431f0(p: int, face_up: int, not_bit0: int) -> int:
 	var count := 0
 	for z in 5:
-		var zone := 0xa1195c + (p & 1) * PS + z * 0x94
+		var zone := DuelMem.zone(p, z)
 		if (m.u32(zone) & 0xfff) != 0:
 			var ok1 := face_up == 0 or (m.u8(zone + 6) & 2) != 0
 			var ok2 := not_bit0 == 0 or (m.u8(zone + 6) & 1) == 0
@@ -409,7 +409,7 @@ func f5431f0(p: int, face_up: int, not_bit0: int) -> int:
 ## byte +0x12 del jugador (bits 0-4) y sin vinculo de tipo 2 a una carta 0x528.
 func f543260(p: int, z: int) -> int:
 	p &= 1
-	var zone := 0xa1195c + p * PS + z * 0x94
+	var zone := DuelMem.zone(p, z)
 	if (m.u32(zone) & 0xfff) != 0:
 		return 0
 	if ((1 << (z & 0x1f)) & 0xff & m.u8(0xa11956 + p * PS) & 0x1f) != 0:
@@ -448,7 +448,7 @@ func f543360(p: int) -> int:
 ## FUN_00543390: 1 si en la zona z de p hay un monstruo y nadie tiene la carta 0x58a boca
 ## arriba.
 func f543390(p: int, z: int) -> int:
-	var zone := 0xa1195c + (p & 1) * PS + z * 0x94
+	var zone := DuelMem.zone(p, z)
 	if (m.u16(zone) & 0xfff) != 0:
 		if ((f401a20(m.u16(zone) & 0xfff) >> 0x14) & 0x1f) < 0x15:
 			if f542f30(0, 0x58a) < 1:
@@ -465,7 +465,7 @@ func f543400(p: int, skip: int) -> int:
 		return 0
 	var count := 0
 	for z in 5:
-		if (m.u16(0xa1195c + (p & 1) * PS + z * 0x94) & 0xfff) != 0 and z != skip:
+		if (m.u16(DuelMem.zone(p, z)) & 0xfff) != 0 and z != skip:
 			if f543390(p, z) != 0:
 				count += 1
 	return count
@@ -521,7 +521,7 @@ func f543570(p: int) -> int:
 ## FUN_00543610: manda la carta de la zona al cementerio (o la excluye con banish) y vacia
 ## la zona.
 func f543610(p: int, z: int, banish: int) -> int:
-	var zone := 0xa1195c + (p & 1) * PS + z * 0x94
+	var zone := DuelMem.zone(p, z)
 	if banish != 0:
 		f5443a0(zone)
 	else:
@@ -536,7 +536,7 @@ func f543670(p: int, z: int) -> int:
 	var link := ((z & 0xff) << 8) | (p & 0xff)
 	for pl in 2:
 		for zz in 5:
-			var zone := 0xa1195c + (pl & 1) * PS + zz * 0x94
+			var zone := DuelMem.zone(pl, zz)
 			if m.u16(zone + 0x88) == 0:
 				continue
 			var i := 0
@@ -555,7 +555,7 @@ func f543670(p: int, z: int) -> int:
 ## FUN_00543740: manda la carta de la zona al cementerio, borra los vinculos a ella y vacia
 ## la zona.
 func f543740(p: int, z: int) -> int:
-	f544300(0xa1195c + (p & 1) * PS + z * 0x94)
+	f544300(DuelMem.zone(p, z))
 	f543670(p, z)
 	f542c40(p, z)
 	return 0
@@ -563,7 +563,7 @@ func f543740(p: int, z: int) -> int:
 
 ## FUN_00543780: excluye la carta de la zona y vacia la zona.
 func f543780(p: int, z: int) -> int:
-	f5443a0(0xa1195c + (p & 1) * PS + z * 0x94)
+	f5443a0(DuelMem.zone(p, z))
 	f542c40(p, z)
 	return 0
 
@@ -571,7 +571,7 @@ func f543780(p: int, z: int) -> int:
 ## FUN_005437c0: devuelve la carta de la zona a la mano de su propietario (las de fusion a
 ## su mazo de fusion), borra los vinculos a ella y vacia la zona.
 func f5437c0(p: int, z: int) -> int:
-	var zone := 0xa1195c + (p & 1) * PS + z * 0x94
+	var zone := DuelMem.zone(p, z)
 	if f542280(m.u16(zone) & 0xfff) == 0:
 		f544c50((m.u32(zone) >> 12) & 1, zone)
 	else:
@@ -584,7 +584,7 @@ func f5437c0(p: int, z: int) -> int:
 ## FUN_00543840: devuelve la carta de la zona encima del mazo de su propietario (las de
 ## fusion a su mazo de fusion), borra los vinculos a ella y vacia la zona.
 func f543840(p: int, z: int) -> int:
-	var zone := 0xa1195c + (p & 1) * PS + z * 0x94
+	var zone := DuelMem.zone(p, z)
 	if f542280(m.u16(zone) & 0xfff) == 0:
 		f542520((m.u32(zone) >> 12) & 1, zone)
 	else:

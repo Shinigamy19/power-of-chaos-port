@@ -655,7 +655,7 @@ func f582190(slot: int) -> int:
 	var enemy := 1 - player
 	if f544100(player, slot) == 0 or f56e600(player) == 0:
 		return 0
-	var zone := 0xa1195c + player * 0xd54 + slot * 0x94
+	var zone := DuelMem.zone(player, slot)
 	if (m.u8(zone + 6) & 2) != 0:
 		return 0
 	var id := f401a70(m.u32(zone) & 0xfff) & 0xffff
@@ -702,7 +702,7 @@ func f581e40() -> int:
 			elif id in [0x406, 0x409, 0x405, 0x482]:
 				var kind := 0x15 if id in [0x406, 0x409] else 0x16
 				for target in range(5, 10):
-					var zone := 0xa1195c + target * 0x94 + enemy * 0xd54
+					var zone := DuelMem.zone(enemy, target)
 					var entry := m.u16(zone) & 0xfff
 					if entry != 0 and ctype(entry) == kind and (m.u8(zone + 6) & 2) == 0:
 						place = true
@@ -744,7 +744,7 @@ func f583840() -> int:
 				m.set_u8(0xa1343a, slot + 1)
 				continue
 			var flip_allowed := f56e600(player)
-			var zone := 0xa1195c + player * 0xd54 + slot * 0x94
+			var zone := DuelMem.zone(player, slot)
 			var flags := m.u16(zone + 6)
 			var attack := f547c60(player, slot)
 			if (flags & 2) == 0:
@@ -824,7 +824,7 @@ func f57f090(effect: int) -> int:
 		0x3c0:
 			var attack := f547c60(p, z)
 			if target_z < 5:
-				var flags := m.u8(0xa11962 + (target_p & 1) * 0xd54 + target_z * 0x94)
+				var flags := m.u8(DuelMem.zone(target_p, target_z) + DuelMem.Z_FLAGS)
 				var defense := f547c80(target_p, target_z) if (flags & 1) != 0 else f547c60(target_p, target_z)
 				return int(defense <= attack)
 			return int(lp <= attack or attack > 1499)
@@ -855,7 +855,7 @@ func f57f090(effect: int) -> int:
 			if id == 0x41f and ((m.u16(effect + 2) & 1) == 0 or (m.u16(effect + 2) & 0xfc00) != 0x4000):
 				return 0
 			var attack := f547c60(p, z)
-			var flags := m.u8(0xa11962 + (target_p & 1) * 0xd54 + target_z * 0x94)
+			var flags := m.u8(DuelMem.zone(target_p, target_z) + DuelMem.Z_FLAGS)
 			var target_value := f547c60(target_p, target_z) if (flags & 1) == 0 else f547c80(target_p, target_z)
 			if target_value <= attack:
 				if lp <= f547c60(p, z) or (f5431b0(1) == 0 and f5431b0(0) > 1):
@@ -868,7 +868,7 @@ func f57f090(effect: int) -> int:
 			var count := 0
 			for player in range(2):
 				for slot in range(5):
-					var entry := m.u32(0xa1195c + player * 0xd54 + slot * 0x94) & 0xfff
+					var entry := m.u32(DuelMem.zone(player, slot)) & 0xfff
 					if entry != 0 and f542150(entry) != 0:
 						count += 1
 			if count * 500 > enemy_lp:
@@ -928,7 +928,7 @@ func f57fb00(effect: int) -> int:
 		var count := 0
 		for player in range(2):
 			for slot in range(5):
-				var entry := m.u32(0xa1195c + player * 0xd54 + slot * 0x94) & 0xfff
+				var entry := m.u32(DuelMem.zone(player, slot)) & 0xfff
 				if entry != 0 and f542150(entry) != 0:
 					count += 1
 		if m.u16(0xa11944) < count * 500 and f57f9c0(effect, 0x47e) != 0:
@@ -954,7 +954,7 @@ func f57fb00(effect: int) -> int:
 			return 0
 		if f57f9c0(effect, 0x2b1) != 0:
 			return 1
-		var zone := 0xa1195c + (m.u8(effect + 12) & 1) * 0xd54 + m.u8(effect + 13) * 0x94
+		var zone := DuelMem.zone(m.u8(effect + 12), m.u8(effect + 13))
 		if (m.u32(zone) & 0xfff) != 0 and f401a70(m.u16(zone) & 0xfff) in [0x136, 0x405]:
 			return 0
 	elif id == 0x3f0:
@@ -1408,7 +1408,7 @@ func f582360() -> int:
 ## `player` (0xa11944 + player * 0xd54) superen el coste f551230 y que 0xa133ec no
 ## bloquee el tipo (0x20 las magias, 0x40 las trampas).
 func _o_can_pay_spell(player: int, index: int) -> bool:
-	if m.u16(0xa11944 + player * 0xd54) <= f551230(player, index):
+	if m.u16(DuelMem.pl(player)) <= f551230(player, index):
 		return false
 	var kind := ctype(index)
 	return not (((m.u8(0xa133ec) & 0x20) != 0 and kind == 0x16) or ((m.u8(0xa133ec) & 0x40) != 0 and kind == 0x15))
@@ -1428,8 +1428,8 @@ func _o_priority_spell(id: int, player: int, from_hand: bool) -> bool:
 	match id:
 		0x15a:
 			if from_hand:
-				return m.u16(0xa11944 + enemy * 0xd54) < 2000 and m.u16(0xa11944 + player * 0xd54) > 1500
-			return m.u16(0xa11944 + enemy * 0xd54) < m.u16(0xa11944 + player * 0xd54) + 500
+				return m.u16(DuelMem.pl(enemy)) < 2000 and m.u16(DuelMem.pl(player)) > 1500
+			return m.u16(DuelMem.pl(enemy)) < m.u16(DuelMem.pl(player)) + 500
 		0x294:
 			return not from_hand and f57d6f0(0, -1, 1, 0) > 1499
 		0x29f, 0x437:
@@ -1446,12 +1446,12 @@ func _o_priority_spell(id: int, player: int, from_hand: bool) -> bool:
 			if from_hand:
 				return false
 			var hand := m.u8(0xa11946 + enemy * 0xd54)
-			return hand > 2 or hand * 200 > m.u16(0xa11944 + enemy * 0xd54)
+			return hand > 2 or hand * 200 > m.u16(DuelMem.pl(enemy))
 		0x42f:
 			return m.u8(0xa11946 + enemy * 0xd54) != 0
 		0x485, 0x486:
 			for slot in range(0 if id == 0x485 else 5, 5 if id == 0x485 else 10):
-				var zone := 0xa1195c + enemy * 0xd54 + slot * 0x94
+				var zone := DuelMem.zone(enemy, slot)
 				if (m.u32(zone) & 0xfff) != 0 and (m.u8(zone + 6) & 2) == 0:
 					return true
 	return false

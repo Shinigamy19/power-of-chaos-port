@@ -721,17 +721,25 @@ func _g_find_list_command(p: int, id: int, count_offset: int, list_offset: int, 
 			return i
 	return -1
 
+## Prepara la retirada de la carta de la zona z: si hay carta y no esta ya marcada, pone el
+## bit 2 de +0x90 (Z_CONTROL) para no repetir la operacion y devuelve su id; si no, -1.
+func _g_detach_zone(p: int, z: int) -> int:
+	var zone := DuelMem.zone(p, z)
+	var index := m.u16(zone) & 0xfff
+	if index == 0 or (m.u16(zone + 0x90) & 4) != 0:
+		return -1
+	m.set_u16(zone + 0x90, m.u16(zone + 0x90) | 4)
+	return f401a70(index)
+
+
 ## FUN_0054e340: excluye una carta del campo, distinguiendo fichas y modos.
 ## Marca el bit 2 de Z_CONTROL para no repetir la operación. El opcode es 0x79
 ## para fichas y 0x7b/0x7c (según mode) para el resto. Después, para monstruos
 ## llama a f54ca50, y siempre a f54dcf0.
 func f54e340(p: int, z: int, mode: int) -> int:
-	var zone := DuelMem.zone(p & 1, z)
-	var index := m.u16(zone) & 0xfff
-	if index == 0 or (m.u16(zone + 0x90) & 4) != 0:
+	var id := _g_detach_zone(p, z)
+	if id < 0:
 		return 0
-	m.set_u16(zone + 0x90, m.u16(zone + 0x90) | 4)
-	var id := f401a70(index)
 	var op := (0x7b if mode == 0 else 0x7c) if id < 0x780 or id > 1999 else 0x79
 	issue((0x8000 if p != 0 else 0) | op, z, 1, 0)
 	if z < 5:
@@ -744,12 +752,9 @@ func f54e340(p: int, z: int, mode: int) -> int:
 ## para fichas llama a f54e250. Si es monstruo, f54ca50 y
 ## f56a380(1 - jugador activo, 0x1b, ubicación). Siempre f54dcf0.
 func f54e420(p: int, z: int, argument: int) -> int:
-	var zone := DuelMem.zone(p & 1, z)
-	var index := m.u16(zone) & 0xfff
-	if index == 0 or (m.u16(zone + 0x90) & 4) != 0:
+	var id := _g_detach_zone(p, z)
+	if id < 0:
 		return 0
-	m.set_u16(zone + 0x90, m.u16(zone + 0x90) | 4)
-	var id := f401a70(index)
 	if id < 0x780 or id > 1999:
 		issue((0x8000 if p != 0 else 0) | 0x81, z, argument, 0)
 	else:
@@ -764,12 +769,9 @@ func f54e420(p: int, z: int, argument: int) -> int:
 ## Igual que f54e420 pero emite 0x82 (o f54e250 para fichas) y no notifica a
 ## f56a380 ni pasa argumento.
 func f54e510(p: int, z: int) -> int:
-	var zone := DuelMem.zone(p & 1, z)
-	var index := m.u16(zone) & 0xfff
-	if index == 0 or (m.u16(zone + 0x90) & 4) != 0:
+	var id := _g_detach_zone(p, z)
+	if id < 0:
 		return 0
-	m.set_u16(zone + 0x90, m.u16(zone + 0x90) | 4)
-	var id := f401a70(index)
 	if id < 0x780 or id > 1999:
 		issue((0x8000 if p != 0 else 0) | 0x82, z, 0, 0)
 	else:

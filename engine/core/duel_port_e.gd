@@ -231,7 +231,7 @@ func f563df0(p: int, code: int) -> int:
 	if (code & 0x8000) != 0:
 		return m.u32(0xa11fb8 + ((code & 0xfff) + (p & 1) * 0x355) * 4) & 0xfff
 	if (code & 0x4000) != 0:
-		return m.u32(0xa1195c + (code & 0xfff) * 0x94 + (p & 1) * PS) & 0xfff
+		return m.u32(DuelMem.zone(p, code & 0xfff)) & 0xfff
 	return code & 0xffff0000
 
 

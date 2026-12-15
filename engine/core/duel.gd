@@ -115,9 +115,9 @@ func apply_scenario(scenario: Dictionary) -> PackedStringArray:
 			if found < 0:
 				warnings.append("jugador %d: la carta 0x%x no esta en el mazo" % [p, int(wanted)])
 				continue
-			var a := m.u32(deck + top * 4)
+			var held := m.u32(deck + top * 4)
 			m.set_u32(deck + top * 4, m.u32(deck + found * 4))
-			m.set_u32(deck + found * 4, a)
+			m.set_u32(deck + found * 4, held)
 			top += 1
 		# Reservar las cartas del cementerio al fondo antes del reparto. Si la mano no esta
 		# fijada, el robo aleatorio podia consumirlas y dejar incompleto el escenario.
@@ -311,7 +311,7 @@ func frame() -> bool:
 ## (menos uno).
 func winner() -> int:
 	f53d730(1)
-	return (m.u16(0xa133f2) & 0x60) >> 5
+	return outcome()
 
 
 # --- Accesos que usa la escena ---------------------------------------------------------------

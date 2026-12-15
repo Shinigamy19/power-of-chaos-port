@@ -14,7 +14,7 @@ func f5439a0(base: int, p: int, card_id: int) -> int:
 	for z in 11:
 		var zb := base + q + 0x18 + z * 0x94
 		var ix := m.u16(zb) & 0xfff
-		if ix != 0 and (m.u32(0xa1195c + q + z * 0x94) & 0xfff) != 0 \
+		if ix != 0 and (m.u32(DuelMem.zone(p, z)) & 0xfff) != 0 \
 				and (m.u8(zb + DuelMem.Z_FLAGS) & 2) != 0 and (m.u8(zb + DuelMem.Z_EXTRA) & 4) == 0:
 			if (f401a70(ix) & 0xffff) == (card_id & 0xffff):
 				count += 1
@@ -25,7 +25,7 @@ func f5439a0(base: int, p: int, card_id: int) -> int:
 ## z de p hay en el campo: todas las zonas 0-4 del rival y las propias salvo z. 0 si la carta
 ## de z no esta boca arriba.
 func f543cf0(p: int, z: int) -> int:
-	var zone := 0xa1195c + (p & 1) * PS + z * 0x94
+	var zone := DuelMem.zone(p, z)
 	var ix := m.u16(zone) & 0xfff
 	if (m.u8(zone + DuelMem.Z_FLAGS) & 2) == 0:
 		return 0
@@ -39,7 +39,7 @@ func f543cf0(p: int, z: int) -> int:
 				side = 1 - p
 			elif z == j:
 				continue
-			var other_zone := 0xa1195c + (side & 1) * PS + j * 0x94
+			var other_zone := DuelMem.zone(side, j)
 			var other := m.u16(other_zone) & 0xfff
 			if other != 0 and (m.u8(other_zone + DuelMem.Z_FLAGS) & 2) != 0 and f541c10(other, ix) != 0:
 				count += 1
@@ -50,7 +50,7 @@ func f543cf0(p: int, z: int) -> int:
 ## jugador). Si ya existe (y kind no es 10) incrementa su contador (byte alto de +0x48).
 func f543e20(where: int, link: int, kind: int) -> int:
 	var z := (where >> 8) & 0xff
-	var zone := 0xa1195c + (where & 1) * PS + z * 0x94
+	var zone := DuelMem.zone(where, z)
 	var n := m.u16(zone + DuelMem.Z_LINK_COUNT)
 	if (kind & 0xffff) != 10:
 		for i in n:
@@ -68,7 +68,7 @@ func f543e20(where: int, link: int, kind: int) -> int:
 ## tipos 4-7 y 9-12 tambien debe coincidir link).
 func f543ee0(where: int, link: int, kind: int) -> int:
 	var z := (where >> 8) & 0xff
-	var zone := 0xa1195c + (where & 1) * PS + z * 0x94
+	var zone := DuelMem.zone(where, z)
 	var n := m.u16(zone + DuelMem.Z_LINK_COUNT)
 	for i in n:
 		if m.u8(zone + DuelMem.Z_LINK_KIND + i * 2) != (kind & 0xffff):
@@ -86,7 +86,7 @@ func f543ee0(where: int, link: int, kind: int) -> int:
 
 ## FUN_00543f80: escribe el vinculo i de la zona `where`.
 func f543f80(where: int, i: int, link: int, kind: int) -> int:
-	var at := 0xa1195c + (where & 1) * PS + ((where >> 8) & 0xff) * 0x94 + i * 2
+	var at := DuelMem.zone(where, (where >> 8) & 0xff) + i * 2
 	m.set_u16(at + DuelMem.Z_LINK_AT, link)
 	m.set_u16(at + DuelMem.Z_LINK_KIND, kind)
 	return 0
@@ -106,12 +106,12 @@ func f543fc0() -> int:
 ## de tipo 1, 2, 5, 7 o 10 hacia (z << 8 | p). Devuelve (zona << 8 | jugador) o 0xffff.
 ## Si la zona z de p esta vacia devuelve 0xffff sin buscar.
 func f544000(p: int, z: int) -> int:
-	if (m.u32(0xa1195c + (p & 1) * PS + z * 0x94) & 0xfff) == 0:
+	if (m.u32(DuelMem.zone(p, z)) & 0xfff) == 0:
 		return 0xffff
 	var target := ((z & 0xff) << 8) | (p & 0xff)
 	for pl in 2:
 		for j in 5:
-			var zone := 0xa1195c + pl * PS + j * 0x94
+			var zone := DuelMem.zone(pl, j)
 			if (m.u32(zone) & 0xfff) == 0 or (m.u8(zone + DuelMem.Z_FLAGS) & 2) == 0:
 				continue
 			for i in m.u16(zone + DuelMem.Z_LINK_COUNT):
@@ -154,7 +154,7 @@ func f544520(p: int, z: int) -> int:
 		if (v & 0xff) != 1 or (v >> 8) != z:
 			continue
 		var at := 0xa124b8 + q + i * 4
-		f541cb0(0xa1195c + z * 0x94 + q, at)
+		f541cb0(DuelMem.zone(p, z), at)
 		m.set_u8(0xa1194a + q, m.u8(0xa1194a + q) - 1)
 		var j := i
 		while j < m.u8(0xa1194a + q):
@@ -288,13 +288,13 @@ func f5451a0(p: int, z: int) -> int:
 ## zona enlazada) y 3 (el propio valor del vinculo como indice); ignora las zonas enlazadas
 ## con el bit 2 de +0x8f.
 func f545730(p: int, z: int, card_id: int) -> int:
-	var zone := 0xa1195c + (p & 1) * PS + z * 0x94
+	var zone := DuelMem.zone(p, z)
 	var count := 0
 	var i := 0
 	while i < m.u16(zone + DuelMem.Z_LINK_COUNT):
 		var link := m.u16(zone + DuelMem.Z_LINK_AT + i * 2)
 		var kind := m.u8(zone + DuelMem.Z_LINK_KIND + i * 2)
-		var lzone := 0xa1195c + (link & 1) * PS + ((link >> 8) & 0xff) * 0x94
+		var lzone := DuelMem.zone(link, (link >> 8) & 0xff)
 		if (m.u8(lzone + DuelMem.Z_EXTRA) & 4) == 0:
 			var ix := -1
 			match kind:
@@ -315,8 +315,7 @@ func f545730(p: int, z: int, card_id: int) -> int:
 ## 1 a la carta 0x60e (tipo 1, salvo con 0x601 en el campo o los bits 8/7 de 0xa133ec).
 ## 0 si la zona esta vacia.
 func f545c40(p: int, z: int) -> int:
-	var q := (p & 1) * PS
-	var zone := 0xa1195c + q + z * 0x94
+	var zone := DuelMem.zone(p, z)
 	var ix := m.u16(zone) & 0xfff
 	if ix == 0:
 		return 0
@@ -325,14 +324,14 @@ func f545c40(p: int, z: int) -> int:
 		return result
 	var best := 0
 	for j in 5:
-		var mz := 0xa1195c + q + j * 0x94
+		var mz := DuelMem.zone(p, j)
 		if (m.u32(mz) & 0xfff) != 0:
 			if (f401a70(m.u16(mz) & 0xfff) & 0xffff) == 0x2fa and (m.u32(mz) & 0x20000) != 0 \
 					and (m.u8(mz + DuelMem.Z_FLAGS) & 2) != 0 and m.u16(mz + 4) > best:
 				best = m.u16(mz + 4)
 				result = 10
 		for pl in 2:
-			var sz := 0xa11c40 + pl * PS + j * 0x94
+			var sz := DuelMem.zone(pl, 5 + j)
 			if (m.u32(sz) & 0xfff) == 0:
 				continue
 			if (f401a70(m.u16(sz) & 0xfff) & 0xffff) != 0x479 or (m.u8(sz + DuelMem.Z_FLAGS) & 2) == 0:
@@ -344,7 +343,7 @@ func f545c40(p: int, z: int) -> int:
 	var i := 0
 	while i < m.u16(zone + DuelMem.Z_LINK_COUNT):
 		var link := m.u16(zone + DuelMem.Z_LINK_AT + i * 2)
-		var lzone := 0xa1195c + (link & 1) * PS + ((link >> 8) & 0xff) * 0x94
+		var lzone := DuelMem.zone(link, (link >> 8) & 0xff)
 		var lix := m.u16(lzone) & 0xfff
 		if m.u8(zone + DuelMem.Z_LINK_KIND + i * 2) == 1 and lix != 0 and (m.u8(lzone + DuelMem.Z_EXTRA) & 4) == 0:
 			if f542f30(0, 0x601) == 0 and f542f30(1, 0x601) == 0 \
@@ -505,8 +504,7 @@ func f5460a0(out: int, index: int, atk_addr: int, def_addr: int) -> int:
 ## la magia de campo y los modificadores globales de 0xa133ec.
 func f546470(p: int, z: int, out: int) -> int:
 	var q := (p & 1) * PS
-	var zoff := z * 0x94 + q
-	var zone := 0xa1195c + zoff
+	var zone := DuelMem.zone(p, z)
 	m.set_u8(out + 2, 0)
 	var acc := m.local(8)   # local_44 (+0) y local_38 (+4): se pasan por direccion
 	var l24 := 0
@@ -548,14 +546,14 @@ func f546470(p: int, z: int, out: int) -> int:
 	# Cambios de tipo por colocacion mas reciente (como FUN_00545c40).
 	var best := 0
 	for j in 5:
-		var mz := 0xa1195c + q + j * 0x94
+		var mz := DuelMem.zone(p, j)
 		if (m.u32(mz) & 0xfff) != 0:
 			if (f401a70(m.u16(mz) & 0xfff) & 0xffff) == 0x2fa and (m.u32(mz) & 0x20000) != 0 \
 					and (m.u8(mz + DuelMem.Z_FLAGS) & 2) != 0 and m.u16(mz + 4) > best:
 				best = m.u16(mz + 4)
 				m.set_u16(out + 2, (m.u16(out + 2) & 0xffea) | 0xa)
 		for pl in 2:
-			var sz := 0xa11c40 + pl * PS + j * 0x94
+			var sz := DuelMem.zone(pl, 5 + j)
 			if (m.u32(sz) & 0xfff) == 0:
 				continue
 			if (f401a70(m.u16(sz) & 0xfff) & 0xffff) != 0x479 or (m.u8(sz + DuelMem.Z_FLAGS) & 2) == 0:
@@ -571,7 +569,7 @@ func f546470(p: int, z: int, out: int) -> int:
 		var cnt := m.u8(zone + 0x49 + i * 2)   # byte alto del u16 de Z_LINK_KIND: contador (f543e20)
 		var kind := m.u8(zone + DuelMem.Z_LINK_KIND + i * 2)
 		var lp := link & 0xff
-		var lzone := 0xa1195c + ((link >> 8) & 0xff) * 0x94 + (link & 1) * PS
+		var lzone := DuelMem.zone(link, (link >> 8) & 0xff)
 		var lix := m.u16(lzone) & 0xfff
 		match kind:
 			1:
@@ -590,8 +588,8 @@ func f546470(p: int, z: int, out: int) -> int:
 						match lid:
 							0x290:
 								var other := (~lp) & 1
-								var lp_own := m.u16(0xa11944 + (link & 1) * PS)
-								var lp_other := m.u16(0xa11944 + other * PS)
+								var lp_own := m.u16(DuelMem.pl(link))
+								var lp_other := m.u16(DuelMem.pl(other))
 								if lp_own < lp_other:
 									m.set_u32(out + 4, f445810(out_ix) << 1)
 								if lp_own > lp_other:
@@ -874,7 +872,7 @@ func f548690(old: int, new: int) -> int:
 	var old_z := (old >> 8) & 0xff
 	for pl in 2:
 		for z in 11:
-			var zone := 0xa1195c + pl * PS + z * 0x94
+			var zone := DuelMem.zone(pl, z)
 			if (m.u32(zone) & 0xfff) == 0:
 				continue
 			var i := 0
@@ -897,7 +895,7 @@ func f547ca0() -> int:
 	# La escena común necesita el asiento atacante en ambos modos.
 	present("cmd32", {"p": p})
 	for z in 5:
-		var zone := 0xa1195c + (p & 1) * PS + z * 0x94
+		var zone := DuelMem.zone(p, z)
 		var fl := m.u16(zone + DuelMem.Z_AUX)
 		if (fl & 4) != 0:
 			m.set_u16(zone + DuelMem.Z_AUX, (fl & 0xfffb) | 8)
@@ -988,7 +986,7 @@ func f547f50() -> int:
 
 ## 0x78 FUN_00547fc0: borra el indice de la carta de la zona a de p (deja las banderas).
 func f547fc0() -> int:
-	var at := 0xa1195c + (cmd_player() & 1) * PS + cmd_a() * 0x94
+	var at := DuelMem.zone(cmd_player(), cmd_a())
 	if cmd_a() < 10 and (m.u16(at) & 0xfff) != 0:
 		# La carta lógica sale antes del efecto de volteo; el objeto visual vive hasta 7a.
 		# En magias/trampas (zonas 5-9) el objeto visual sigue en su zona hasta que 0xb5 lo
@@ -1020,7 +1018,7 @@ func f548060() -> int:
 	var z := cmd_a()
 	match step():
 		0:
-			var zone := 0xa1195c + (p & 1) * PS + z * 0x94
+			var zone := DuelMem.zone(p, z)
 			if (m.u32(zone) & 0xfff) == 0:
 				finish()
 				return 0
@@ -1041,7 +1039,7 @@ func f548060() -> int:
 func f548140() -> int:
 	var p := cmd_player()
 	var z := cmd_a()
-	var zone := 0xa1195c + (p & 1) * PS + z * 0x94
+	var zone := DuelMem.zone(p, z)
 	match step():
 		0:
 			if (m.u32(zone) & 0xfff) != 0:
@@ -1069,7 +1067,7 @@ func f548140() -> int:
 func f548280() -> int:
 	var p := cmd_player()
 	var z := cmd_a()
-	var zone := 0xa1195c + (p & 1) * PS + z * 0x94
+	var zone := DuelMem.zone(p, z)
 	match step():
 		0:
 			if (m.u32(zone) & 0xfff) == 0:
@@ -1101,7 +1099,7 @@ func f548280() -> int:
 func f5484b0() -> int:
 	var p := cmd_player()
 	var z := cmd_a()
-	var zone := 0xa1195c + (p & 1) * PS + z * 0x94
+	var zone := DuelMem.zone(p, z)
 	match step():
 		0:
 			if (m.u32(zone) & 0xfff) == 0:
@@ -1151,8 +1149,8 @@ func f548730() -> int:
 				{"from": cmd_a(), "to": cmd_b(), "card": f401a70(index)})
 			next_step()
 		_:
-			var dst := 0xa1195c + (dp & 1) * PS + dz * 0x94
-			var src := 0xa1195c + (sp & 1) * PS + sz * 0x94
+			var dst := DuelMem.zone(dp, dz)
+			var src := DuelMem.zone(sp, sz)
 			m.copy(dst, src, 0x94)
 			f541cb0(dst, DuelMem.MOVING_CARD)
 			m.clear(src, 0x94)
@@ -1170,8 +1168,8 @@ func f548910() -> int:
 	var az := cmd_a() >> 8
 	var bp := cmd_b() & 0xff
 	var bz := cmd_b() >> 8
-	var za := 0xa1195c + (ap & 1) * PS + az * 0x94
-	var zb := 0xa1195c + (bp & 1) * PS + bz * 0x94
+	var za := DuelMem.zone(ap, az)
+	var zb := DuelMem.zone(bp, bz)
 	match step():
 		0:
 			if (m.u32(za) & 0xfff) != 0 and (m.u32(zb) & 0xfff) != 0:

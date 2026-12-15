@@ -18,8 +18,8 @@ func _a_step_clear() -> void:
 ## Avanza el paso borrando el contador de los bits 21-27: s &= 0xf01fffff y después
 ## s ^ ((s+1) ^ s) & 0x7f, que suma uno a los bits 0-6 sin tocar el resto.
 func _a_step_clear_hi() -> void:
-	var s := m.u32(DuelMem.CMD_STATE) & 0xf01fffff
-	m.set_u32(DuelMem.CMD_STATE, s ^ (((s + 1) ^ s) & 0x7f))
+	m.set_u32(DuelMem.CMD_STATE, m.u32(DuelMem.CMD_STATE) & 0xf01fffff)
+	next_step()
 
 
 ## Espera por fotogramas con el contador de los bits 7-13: un incremento por fotograma, como el
@@ -210,7 +210,7 @@ func f402d30() -> int:
 ## del duelo (0xa114b5 |= 0x41). Emite `lp_zero` y termina.
 func f402f20() -> int:
 	var p := cmd_player()
-	m.set_u16(0xa11944 + (p & 1) * PS, 0)
+	m.set_u16(DuelMem.pl(p), 0)
 	present("lp_zero", {"p": p})
 	m.set_u8(0xa114b5, m.u8(0xa114b5) | 0x41)
 	finish()
@@ -795,7 +795,7 @@ func f4068c0() -> int:
 			for k in 5:
 				var index := f401ad0(m.u16(0x59a5b8 + k * 4))
 				for z in 5:
-					if (m.u16(0xa11c40 + p * PS + z * 0x94) & 0xfff) == index:
+					if (m.u16(DuelMem.zone(p, 5 + z)) & 0xfff) == index:
 						found.append([k, z])
 						break
 			present("destiny_board", {"p": p, "cards": found})
