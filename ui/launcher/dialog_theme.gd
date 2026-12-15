@@ -55,6 +55,10 @@ static func apply(dialog: AcceptDialog, danger := false) -> void:
 	# Sin fondo propio: las esquinas redondeadas del contenido dejan ver el marco, no negro.
 	dialog.transparent_bg = true
 	dialog.get_ok_button().focus_mode = Control.FOCUS_ALL
+	# En Android el boton Aceptar puede recibir el toque sin que la ventana se cierre
+	# sola (igual que la X): se cierra a mano, salvo que el dialogo pida seguir abierto.
+	if not dialog.get_ok_button().pressed.is_connected(_close_on_ok.bind(dialog)):
+		dialog.get_ok_button().pressed.connect(_close_on_ok.bind(dialog))
 	if danger:
 		for state in ["normal", "hover", "pressed"]:
 			var style := _button(state)
@@ -76,6 +80,13 @@ static func _close_from_title(event: InputEvent, dialog: AcceptDialog) -> void:
 	if not pressed:
 		return
 	if _title_region(dialog).has_point(_window_local(dialog, event.position)):
+		dialog.hide()
+
+
+## Cierra la ventana al pulsar Aceptar salvo que el dialogo pida seguir abierto
+## (hide_on_ok en false, como el de la actualizacion que muestra el progreso).
+static func _close_on_ok(dialog: AcceptDialog) -> void:
+	if dialog.dialog_hide_on_ok:
 		dialog.hide()
 
 

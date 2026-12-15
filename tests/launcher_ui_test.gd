@@ -343,6 +343,18 @@ func _run() -> void:
 	_check("el confirmar de restaurar usa nuestro tema",
 			setup._sync_panel._confirm.theme == theme_script.theme())
 	setup._sync_panel._confirm.hide()
+	# El Aceptar puede no cerrar la ventana sola en Android: el tema la cierra a mano
+	# respetando a los diálogos que piden seguir abiertos (hide_on_ok en false).
+	var ok_button: Button = setup._sync_panel.get_ok_button()
+	ok_button.pressed.emit()
+	_check("el Aceptar de Sincronizar cierra el panel", not setup._sync_panel.visible)
+	setup._sync_panel.popup_centered()
+	setup._sync_panel.dialog_hide_on_ok = false
+	dialog_theme._close_on_ok(setup._sync_panel)
+	_check("el cierre manual del Aceptar respeta hide_on_ok", setup._sync_panel.visible)
+	setup._sync_panel.dialog_hide_on_ok = true
+	dialog_theme._close_on_ok(setup._sync_panel)
+	_check("el cierre manual del Aceptar cierra el panel", not setup._sync_panel.visible)
 	setup._sync_panel.hide()
 	setup._resource_import.open([] as Array[String])
 	await process_frame
