@@ -1,8 +1,10 @@
 extends Node
 ## Sincroniza saves/system.json entre PC y Android a traves de Google Drive.
 ## Vinculacion por navegador en escritorio (PKCE y respuesta a un puerto local 127.0.0.1).
-## Android usa Google Play Services. El codigo de dispositivo se conserva para sesiones antiguas
-## y como respaldo en escritorio cuando falta su cliente OAuth.
+## Android usa la cuenta de Google del telefono (AccountManager via JavaClassWrapper) y el
+## codigo de dispositivo queda como respaldo; con el plugin DriveAuthorization usa ese.
+## El codigo de dispositivo tambien se conserva para sesiones antiguas y para escritorio
+## cuando falta su cliente OAuth.
 ## Permiso drive.file (solo ve lo que crea el juego) y la
 ## API REST v3 sin SDK. A diferencia de SmartTube no sobrescribe a ciegas: compara los MD5
 ## local y remoto con los del ultimo acuerdo y, si cambiaron ambos, pregunta al jugador.
@@ -19,6 +21,7 @@ const FOLDER_MIME := "application/vnd.google-apps.folder"
 const FILE_FIELDS := "id,md5Checksum,modifiedTime,appProperties"
 const PENDING := "Hay cambios en Drive; se aplicarán al volver al selector. / Drive changes will apply back at the game selector."
 const Store = preload("res://core/save_store.gd")
+const AndroidAccounts = preload("res://core/android_accounts.gd")
 const CHECKPOINT_KEY := "duel-in-progress.bin"
 const BINARY_MIME := "application/octet-stream"
 
@@ -45,7 +48,14 @@ var _token_client := "tv"
 var browser_mode := false
 var _refresh_token := ""
 var _android_account := "" # ID de permiso de Drive, liga los tokens nuevos a la misma cuenta.
+## Cuenta de Google que emitio ese permiso (segunda linea del token): sin ella no se
+## puede volver a pedir token a AccountManager.
+var _android_account_name := ""
 var _android_auth: Object
+var _android_accounts: RefCounted
+## Cuentas Google para elegir cuando hay mas de una; la ventana de Drive las muestra.
+var android_accounts := PackedStringArray()
+var _resumed := true
 var _android_request := 0
 var _access_token := ""
 var _access_expiry := 0.0
@@ -65,6 +75,9 @@ var _upload_timer := Timer.new()
 func _ready() -> void:
 	if OS.has_feature("android") and Engine.has_singleton("DriveAuthorization"):
 		_android_auth = Engine.get_singleton("DriveAuthorization")
+	# Sin el plugin, Android usa las cuentas de Google del telefono via JavaClassWrapper.
+	if Paths.android_platform() and not is_instance_valid(_android_auth) and AndroidAccounts.bridge_available():
+		_android_accounts = AndroidAccounts.new()
 	_client_id = str(ProjectSettings.get_setting("cloud_sync/client_id", ""))
 	_client_secret = str(ProjectSettings.get_setting("cloud_sync/client_secret", ""))
 	_desktop_id = str(ProjectSettings.get_setting("cloud_sync/desktop_client_id", ""))
@@ -96,17 +109,17 @@ func reload() -> void:
 		last_sync = int(config.get_value("sync", "last_sync", 0))
 	_refresh_token = ""
 	_android_account = ""
+	_android_account_name = ""
 	_access_token = ""
 	_token_client = "tv"
 	var file := FileAccess.open_encrypted_with_pass(_token_path(), FileAccess.READ, _token_key())
 	if file != null:
-		_refresh_token = file.get_as_text().strip_edges()
-		if _refresh_token.begins_with("desktop:"):
-			_token_client = "desktop"
-			_refresh_token = _refresh_token.trim_prefix("desktop:")
-		elif _refresh_token.begins_with("android:"):
-			_token_client = "android"
-			_android_account = _refresh_token.trim_prefix("android:")
+		var session := parse_token_text(file.get_as_text())
+		_token_client = str(session.client)
+		_refresh_token = str(session.token)
+		if _token_client == "android":
+			_android_account = _refresh_token
+			_android_account_name = str(session.account_name)
 			_refresh_token = ""
 	_set_state("idle" if linked() else "off")
 
@@ -116,12 +129,14 @@ func reload() -> void:
 func available() -> bool:
 	if Paths.storage_error:
 		return false
-	if _token_client == "android" or (not linked() and uses_android_auth()):
+	if _token_client == "android":
+		return is_instance_valid(_android_auth) or uses_android_accounts()
+	if not linked() and uses_android_auth():
 		return is_instance_valid(_android_auth)
 	if linked():
 		var credentials := _token_credentials()
 		return credentials[0] != "" and credentials[1] != ""
-	return _use_browser_link() or (_client_id != "" and _client_secret != "")
+	return uses_android_accounts() or _use_browser_link() or (_client_id != "" and _client_secret != "")
 
 
 func _use_browser_link() -> bool:
@@ -132,8 +147,8 @@ func _use_browser_link() -> bool:
 func unavailable_reason() -> String:
 	if Paths.storage_error:
 		return "storage"
-	if Paths.android_platform() and not uses_android_auth():
-		# Sin el plugin de cuenta de Google, Android usa el flujo de codigo de dispositivo.
+	if Paths.android_platform() and not uses_android_auth() and not uses_android_accounts():
+		# Sin plugin ni cuentas del telefono, Android usa el flujo de codigo de dispositivo.
 		return "mobile_client" if _client_id == "" or _client_secret == "" else "credentials"
 	if uses_android_auth():
 		return "android_client"
@@ -146,6 +161,12 @@ func unavailable_reason() -> String:
 ## sin el, Android usa el mismo flujo de codigo de dispositivo que el resto.
 func uses_android_auth() -> bool:
 	return is_instance_valid(_android_auth)
+
+
+## Las cuentas de Google del telefono (sin plugin): JavaClassWrapper + AccountManager.
+func uses_android_accounts() -> bool:
+	return _android_accounts != null and not is_instance_valid(_android_auth) \
+			and _android_accounts.available()
 
 
 ## [id, secreto] del cliente que emitio el token guardado.
@@ -175,6 +196,8 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED and linked() and state != "linking":
 		_upload_timer.stop()
 		sync_now(false)
+	if what == NOTIFICATION_APPLICATION_RESUMED:
+		_resumed = true
 
 
 func _on_saved() -> void:
@@ -201,9 +224,133 @@ func link() -> void:
 	if uses_android_auth():
 		await _link_android(serial)
 		return
+	if uses_android_accounts():
+		var route := await _link_accounts(serial)
+		if route in ["linked", "error", "choose"]:
+			return
+		if serial != _link_serial:
+			return
+		# Sin cuentas o consentimiento cancelado: sigue el codigo de dispositivo.
+		if not _can_device_code():
+			_set_state("off", "No hay una cuenta de Google disponible para Drive. / No Google account is available for Drive.")
+			return
 	if browser_mode:
 		await _link_browser(serial)
 		return
+	await _link_device_code(serial)
+
+
+func _can_device_code() -> bool:
+	return _client_id != "" and _client_secret != ""
+
+
+## Vincula con las cuentas del telefono. Devuelve "linked", "error", "choose"
+## (la ventana elige) o "fallback" (seguir con el codigo de dispositivo).
+func _link_accounts(serial: int) -> String:
+	var names: PackedStringArray = _android_accounts.list_accounts()
+	if names.is_empty():
+		# Android 8+ no muestra cuentas hasta que el usuario las concede en el selector.
+		if _android_accounts.request_account_access():
+			_resumed = false
+			names = await _wait_accounts(serial)
+	if serial != _link_serial:
+		return "fallback"
+	if names.is_empty():
+		return "fallback"
+	if names.size() > 1:
+		android_accounts = names
+		changed.emit()
+		return "choose"
+	return await _authorize_account(names[0], true)
+
+
+## Tras el selector del sistema: espera a volver a la app y relee las cuentas.
+func _wait_accounts(serial: int) -> PackedStringArray:
+	var deadline := Time.get_ticks_msec() + 120000
+	while serial == _link_serial and Time.get_ticks_msec() < deadline:
+		await get_tree().create_timer(0.5).timeout
+		var names: PackedStringArray = _android_accounts.list_accounts()
+		if not names.is_empty():
+			return names
+		if _resumed:
+			return PackedStringArray() # volvio sin elegir: el usuario cancelo
+	return PackedStringArray()
+
+
+## Continua la vinculacion con la cuenta elegida en la ventana de Drive.
+func link_android_account(account_name: String) -> void:
+	if state != "linking" or not uses_android_accounts():
+		return
+	android_accounts = PackedStringArray()
+	changed.emit()
+	var serial := _link_serial
+	var route := await _authorize_account(account_name, true)
+	if serial != _link_serial or route != "fallback":
+		return
+	if _can_device_code():
+		await _link_device_code(serial)
+	else:
+		_set_state("off", "No se autorizó Drive. / Drive was not authorized.")
+
+
+## Pide el token de la cuenta y la vincula a su Drive. "linked", "fallback"
+## (consentimiento cancelado) o "error".
+func _authorize_account(account_name: String, interactive: bool) -> String:
+	var result := await _android_token(account_name, interactive)
+	if result.token == "":
+		if result.error in ["cancelled", "consent_required"]:
+			return "fallback"
+		_set_state("off", _accounts_error(result.error))
+		return "error"
+	var account := await _drive_account(result.token)
+	if account.is_empty():
+		_set_state("off", "No se pudo comprobar la cuenta en Drive. / Could not verify the account in Drive.")
+		return "error"
+	if not _store_token(account, "android", account_name):
+		_set_state("off", "No se pudo guardar la vinculación de Drive. / Could not save the Drive connection.")
+		return "error"
+	_android_account_name = account_name
+	_accept_token({"access_token": result.token})
+	_sync = {}
+	_set_state("idle")
+	sync_now(true)
+	return "linked"
+
+
+## Espera el callback de AccountManager con un limite de tiempo.
+func _android_token(account_name: String, interactive: bool) -> Dictionary:
+	var result := {}
+	var receive := func(token: String, error: String) -> void:
+		if result.is_empty():
+			result.merge({"token": token, "error": error})
+	_android_accounts.token_result.connect(receive)
+	var started: bool = _android_accounts.request_token(account_name, interactive)
+	var deadline := Time.get_ticks_msec() + 180000
+	while started and result.is_empty() and Time.get_ticks_msec() < deadline:
+		await get_tree().create_timer(0.1).timeout
+	_android_accounts.token_result.disconnect(receive)
+	return result if not result.is_empty() else {"token": "", "error": "timeout"}
+
+
+func _accounts_error(error: String) -> String:
+	match error:
+		"unavailable":
+			return "Las cuentas de Google no están disponibles en este teléfono. / Google accounts are not available on this phone."
+		"account_missing":
+			return "La cuenta de Google elegida ya no está en el teléfono. / The chosen Google account is no longer on this phone."
+		"consent_required":
+			return "Drive necesita autorización. Abrí Google Drive y volvé a conectar. / Drive needs authorization. Open Google Drive and connect again."
+		"cancelled":
+			return "No se autorizó Drive. / Drive was not authorized."
+		"timeout":
+			return "Google no respondió a tiempo. / Google did not respond in time."
+		"exception", "error_0":
+			return "Google no pudo autorizar Drive. Revisá que el cliente OAuth de Android (paquete y firma) exista en Google Cloud. / Google could not authorize Drive. Check the Android OAuth client (package and signature) in Google Cloud."
+	return "Google no pudo autorizar Drive (%s). Revisá que el cliente OAuth de Android (paquete y firma) exista en Google Cloud. / Google could not authorize Drive (%s). Check the Android OAuth client (package and signature) in Google Cloud." % [error, error]
+
+
+## Codigo de dispositivo: el jugador escribe un codigo en google.com/device.
+func _link_device_code(serial: int) -> void:
 	var response := await _post_form(_oauth + "/device/code", {"client_id": _client_id, "scope": SCOPE})
 	if serial != _link_serial:
 		return
@@ -432,6 +579,7 @@ func cancel_link() -> void:
 	if state == "linking":
 		_link_serial += 1
 		user_code = ""
+		android_accounts = PackedStringArray()
 		_set_state("off")
 
 
@@ -440,11 +588,14 @@ func unlink() -> void:
 		return
 	_unlinking = true
 	_link_serial += 1
+	android_accounts = PackedStringArray()
 	_upload_timer.stop()
 	if _token_client == "android" and linked():
 		_set_state("syncing")
 		if await _ensure_token():
 			_post_form(_oauth + "/revoke", {"token": _access_token})
+			if uses_android_accounts():
+				_android_accounts.invalidate(_access_token)
 	if _refresh_token != "":
 		_post_form(_oauth + "/revoke", {"token": _refresh_token}) # sin esperar: basta con olvidarlo aqui
 	_forget_session()
@@ -455,6 +606,8 @@ func unlink() -> void:
 func _forget_session() -> void:
 	_refresh_token = ""
 	_android_account = ""
+	_android_account_name = ""
+	android_accounts = PackedStringArray()
 	_token_client = "tv"
 	_access_token = ""
 	_sync = {}
@@ -916,6 +1069,8 @@ func _ensure_token(rejected_token := "") -> bool:
 	if _access_token != "" and Time.get_unix_time_from_system() < _access_expiry - 60.0:
 		return true
 	if _token_client == "android":
+		if uses_android_accounts():
+			return await _ensure_account_token(rejected_token)
 		var serial := _link_serial
 		var result := await _authorize_android(false, rejected_token)
 		if serial != _link_serial:
@@ -945,6 +1100,34 @@ func _ensure_token(rejected_token := "") -> bool:
 		return false
 	detail = _error_text(response, data)
 	return false
+
+
+## Renueva el token de la cuenta recordada sin abrir ventanas: la sincronizacion
+## automatica no debe interrumpir. Si el permiso se revoco, se avisa.
+func _ensure_account_token(rejected_token: String) -> bool:
+	if rejected_token != "":
+		_android_accounts.invalidate(rejected_token)
+	var account_name := _android_account_name
+	if account_name == "":
+		# Token de una version anterior (solo permiso de Drive): se migra solo si hay
+		# una unica cuenta de Google en el telefono.
+		var names: PackedStringArray = _android_accounts.list_accounts()
+		if names.size() != 1:
+			detail = "Volvé a conectar Drive para elegir la cuenta de Google. / Reconnect Drive to choose the Google account."
+			return false
+		account_name = names[0]
+	var result := await _android_token(account_name, false)
+	if result.token == "":
+		detail = _accounts_error(result.error)
+		return false
+	var account := await _drive_account(result.token)
+	if account.is_empty() or account != _android_account:
+		detail = "No se pudo confirmar la cuenta vinculada. / Could not verify the linked account."
+		return false
+	if _android_account_name == "":
+		_store_token(account, "android", account_name)
+	_accept_token({"access_token": result.token})
+	return true
 
 
 func _accept_token(data: Dictionary) -> void:
@@ -1020,17 +1203,45 @@ func _token_key() -> String:
 	return "poc-drive:" + OS.get_unique_id()
 
 
-func _store_token(token: String, client := "tv") -> bool:
+func _store_token(token: String, client := "tv", account_name := "") -> bool:
 	var file := FileAccess.open_encrypted_with_pass(_token_path(), FileAccess.WRITE, _token_key())
 	if file == null:
 		return false
-	# Android solo guarda la identidad de Drive. Los tokens antiguos llevan su prefijo original.
-	file.store_string(token if client == "tv" else client + ":" + token)
+	# Android guarda la identidad de Drive y, en otra linea, la cuenta de Google.
+	file.store_string(token_text(token, client, account_name))
 	file.close()
 	_refresh_token = "" if client == "android" else token
 	_android_account = token if client == "android" else ""
+	_android_account_name = account_name if client == "android" else ""
 	_token_client = client
 	return true
+
+
+## Texto de cloud_token.dat. Android agrega una segunda linea con la cuenta de Google
+## que emitio el permiso: sin ella no se puede volver a pedir token a AccountManager.
+static func token_text(token: String, client := "tv", account_name := "") -> String:
+	if client == "tv":
+		return token
+	var text := client + ":" + token
+	if client == "android" and account_name != "":
+		text += "\n" + account_name
+	return text
+
+
+## cloud_token.dat -> {client, token, account_name}. Tolera archivos anteriores
+## (una sola linea, sin cuenta).
+static func parse_token_text(text: String) -> Dictionary:
+	var lines := text.split("\n")
+	var value := lines[0].strip_edges() if not lines.is_empty() else ""
+	var result := {"client": "tv", "token": value,
+			"account_name": lines[1].strip_edges() if lines.size() > 1 else ""}
+	if value.begins_with("desktop:"):
+		result.client = "desktop"
+		result.token = value.trim_prefix("desktop:")
+	elif value.begins_with("android:"):
+		result.client = "android"
+		result.token = value.trim_prefix("android:")
+	return result
 
 
 func _save_state() -> void:

@@ -52,12 +52,30 @@ func _refresh() -> void:
 				lines.append(Assets.pick("Sincroniza cartas, barajas y resultados entre PC y Android con tu Google Drive. El juego solo puede ver los archivos que crea él mismo.",
 						"Sync cards, decks and results between PC and Android through your Google Drive. The game can only see the files it creates.",
 						"Google Drive でカード、デッキ、戦績を PC と Android の間で同期します。ゲームは自分が作成したファイルだけを見られます。"))
+				if CloudSync.uses_android_accounts():
+					lines.append(Assets.pick("En Android se usa la cuenta de Google abierta en el teléfono.",
+							"On Android the Google account signed in on the phone is used.",
+							"Android では端末にログイン済みの Google アカウントを使います。"))
 				_add(Assets.pick("Conectar", "Connect", "接続"), "link")
 			"linking":
 				if CloudSync.uses_android_auth():
 					lines.append(Assets.pick("Elige una cuenta de Google y permite el acceso a Drive.",
 							"Choose a Google account and grant Drive access.",
 							"Google アカウントを選んで Drive へのアクセスを許可してください。"))
+				elif CloudSync.uses_android_accounts():
+					if CloudSync.android_accounts.is_empty():
+						lines.append(Assets.pick("Elegí tu cuenta de Google en la ventana del sistema y permití el acceso a Drive.",
+								"Choose your Google account in the system window and allow Drive access.",
+								"システムの画面で Google アカウントを選び、Drive へのアクセスを許可してください。"))
+					else:
+						lines.append(Assets.pick("Elegí la cuenta de Google que usa Drive:",
+								"Choose the Google account that uses Drive:",
+								"Drive を使う Google アカウントを選んでください:"))
+						for account in CloudSync.android_accounts:
+							_add(account, "account:" + account)
+					lines.append(Assets.pick("La primera vez Google pide permiso para Drive.",
+							"The first time, Google asks for Drive permission.",
+							"初回は Google が Drive の許可を求めます。"))
 				elif CloudSync.browser_mode:
 					lines.append(Assets.pick("Se abrió tu navegador con la página de Google: elige tu cuenta y permite el acceso. Esta ventana se actualizará sola.",
 							"Your browser opened Google's page: choose your account and allow access. This window updates by itself.",
@@ -112,6 +130,10 @@ func _add(text: String, action: String) -> void:
 
 
 func _action(action: StringName) -> void:
+	var text := str(action)
+	if text.begins_with("account:"):
+		CloudSync.link_android_account(text.trim_prefix("account:"))
+		return
 	match action:
 		"link":
 			CloudSync.link()
