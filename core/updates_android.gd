@@ -4,7 +4,7 @@ extends Node
 ## always asks the user to confirm. A failed download or install falls back to the browser.
 signal changed
 const REPOSITORY := "https://github.com/Shinigamy19/power-of-chaos-port"
-const API := ""
+const API := "https://api.github.com/repos/Shinigamy19/power-of-chaos-port/releases"
 const HEADERS := ["Accept: application/vnd.github+json", "User-Agent: PowerOfChaos-AndroidUpdater"]
 const APK := "PowerOfChaos-Android.apk"
 const APK_ARMV7 := "PowerOfChaos-Android-ARMv7.apk"

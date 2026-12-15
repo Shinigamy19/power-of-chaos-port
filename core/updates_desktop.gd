@@ -3,7 +3,7 @@ extends Node
 signal changed
 
 const REPOSITORY := "https://github.com/Shinigamy19/power-of-chaos-port"
-const API := ""
+const API := "https://api.github.com/repos/Shinigamy19/power-of-chaos-port/releases"
 const HEADERS := ["Accept: application/vnd.github+json", "User-Agent: PowerOfChaos-Updater"]
 const HELPER = preload("res://core/update_helper.gd")
 var current := "v" + str(ProjectSettings.get_setting("application/config/version", "0.0.0"))

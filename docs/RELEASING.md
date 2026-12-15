@@ -1,0 +1,58 @@
+# Releasing
+
+How a release is prepared so the in-app updater can see it.
+
+## 1. Bump the version
+
+- `project.godot`: `config/version`.
+- `export_presets.cfg`: the Android preset's `version/name` and `version/code`
+  (the code must grow on every release; Android refuses to install a lower one).
+
+Commit it as `chore(release): bump to <version>`.
+
+## 2. Build identity (`build_info.json`)
+
+The updater reads the identity of the installed build from `res://build_info.json`.
+It is generated for each build and never committed (it is in `.gitignore`):
+
+```json
+{"version": "v0.1.0-alpha.88", "android_version_code": 88,
+ "android_signing_sha256": "<certificate SHA-256 of the release key>", "android_abi": "arm64"}
+```
+
+The certificate digest is the one `apksigner verify --print-certs` prints for the
+release APK; it must stay the same across releases or Android refuses the update.
+
+## 3. Export
+
+- Android: release export of the `Android Tablet` preset (arm64). The release
+  keystore is configured only while exporting (path, alias and password are never
+  committed).
+- Windows: `Windows Launcher` preset (single `.exe`, embedded pck).
+- Linux: `Linux` preset.
+
+Name the Android artifact `PowerOfChaos-Android.apk`, the Windows one
+`PowerOfChaos.exe` and the Linux one `PowerOfChaos.x86_64`: the updater looks for them
+by name.
+
+## 4. Android update metadata
+
+Each Android release carries `ANDROID_RELEASE.json` next to the APK:
+
+```json
+{"version_code": 88, "signing_certificate_sha256": "<cert digest>", "sha256": "<APK SHA-256>"}
+```
+
+The app only offers an update when the release has both the APK and this file, the
+metadata's `version_code` is greater than the installed one, the certificate matches
+the installed app and the downloaded APK matches the `sha256`.
+
+## 5. Publish
+
+```powershell
+gh release create "v0.1.0-alpha.88" --title "0.1.0-alpha.88" --notes "<changelog>" `
+  "<android apk>" "<ANDROID_RELEASE.json>" "<PowerOfChaos.exe>" "<PowerOfChaos.x86_64>"
+```
+
+The in-app check reads `https://api.github.com/repos/Shinigamy19/power-of-chaos-port/releases`,
+so the release must be published (not a draft) on that repository.

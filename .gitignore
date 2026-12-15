@@ -6,3 +6,6 @@ server/node_modules/
 
 # Metadatos de importacion de Godot generados sobre los assets del arbol de evidencia
 android/**/*.import
+
+# Identidad del build (la genera la publicacion, no se versiona).
+build_info.json
