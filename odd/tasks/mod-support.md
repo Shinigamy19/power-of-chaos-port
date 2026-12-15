@@ -344,3 +344,30 @@ that an unknown id fails cleanly in `Game.open_janken`, `launcher._track_stream`
 7. **Android pack validation** rejects any inventory game outside the three
    (`core/android_content_pack.gd:64-66`), so mods would need a new client-side
    registry before they can be packed.
+
+---
+
+## 7. Primera rebanada: registro de mods en el selector
+
+- **Registro**: `content.cfg` del perfil portable (nunca `res://`), seccion `[mods]`,
+  clave `entries`, un arreglo ordenado de `{"name": ..., "source": ...}`. El orden es
+  el de instalacion; los helpers viven en `core/mods.gd` (`load_entries`,
+  `save_entries`, `add_entry`, `remove_entry`).
+- **Selector**: la placa `Mods` aparece junto a `Info` solo con mods registrados y pasa
+  a decir `Base` mientras la lista de titulos muestra los mods (en su orden). Las
+  placas de mods quedan deshabilitadas con el motivo: su motor no esta portado.
+- **Importar mas recursos**: seccion de mods para elegir una carpeta (el nombre sale de
+  la carpeta), listarla y quitarla.
+
+### Marik the Darkness con datos reales
+
+- Lineage: **Joey**. La primera tabla de motor de `Marik_Pc.exe` (0x5DA000, 69632
+  bytes) coincide byte a byte con el perfil de Joey; la segunda (0x5EB000) y los
+  recursos de memoria difieren, y el arbol de `Data.dat` usa prefijo `m/`.
+- `pocx` tal cual lo rechaza: `locate` busca `Joey_Pc.exe` y `j/file/deck_j.txt`
+  (Marik trae `m/file/deck_j.txt`), y `validate` falla en 0x5EB000.
+- Conversion parcial en scratch (fuera del repositorio): usando el `Joey_Pc.exe`
+  original como perfil de motor y un alias del mazo, se extrajeron 3978 PNG, 167 TXT,
+  58 mazos, 125 WAV, 158 layouts y 4315 dialogos. La base de cartas no se pudo armar:
+  `card_pack.bin` es mas corto que `card_id.bin`.
+- Reproduccion: **no**. Falta un slot de variante en el motor y la base de cartas.

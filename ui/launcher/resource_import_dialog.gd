@@ -1,9 +1,12 @@
 extends Node
 ## Imports user-owned files into the launcher's portable profile.
 signal voice_requested(game: String)
+## El registro de mods cambio: el launcher que abrio esta ventana puede releerlo.
+signal mods_changed
 
 const DialogTheme = preload("res://ui/launcher/dialog_theme.gd")
 const Store = preload("res://core/save_store.gd")
+const Mods = preload("res://core/mods.gd")
 const REVIEW_SIZE := Vector2i(610, 430)
 const FORMATS := {"voice": "Voice.dat", "ydc": ".ydc", "ydr": ".ydr", "save": "system.dat / system.json",
 	"background": "PNG / JPEG / WebP", "default_background": ""}
@@ -34,6 +37,14 @@ const LABELS := {
 	"invalid": ["No se pudo leer o importar %s.", "Could not read or import %s.", "%s konnte nicht gelesen oder importiert werden.", "Impossible de lire ou d’importer %s.", "Impossibile leggere o importare %s.", "%s を読み込めないか、インポートできませんでした。", "Não foi possível ler ou importar %s."],
 	"done": ["Importado: %s", "Imported: %s", "Importiert: %s", "Importé : %s", "Importato: %s", "インポート済み: %s", "Importado: %s"],
 	"changed": ["Uno de los archivos cambió. Selecciona de nuevo el archivo que quieres importar.", "A file changed. Select the file to import again.", "Eine Datei wurde geändert. Wähle die Importdatei erneut.", "Un fichier a changé. Sélectionne de nouveau le fichier à importer.", "Un file è cambiato. Seleziona di nuovo il file da importare.", "ファイルが変更されました。インポートするファイルを選び直してください。", "Um dos arquivos mudou. Selecione de novo o arquivo que deseja importar."],
+	"mods": ["Mods instalados", "Installed mods", "Installierte Mods", "Mods installés", "Mod installati", "インストール済み MOD", "Mods instalados"],
+	"mods_hint": ["Se listan en el selector de juegos, en este orden. Se podrán jugar cuando su motor esté portado.", "They are listed in the game selector, in this order. They will be playable once their engine is ported.", "Sie erscheinen in dieser Reihenfolge im Spielauswahl. Spielbar, sobald ihre Engine portiert ist.", "Ils apparaissent dans cet ordre dans le sélecteur. Jouables quand leur moteur sera porté.", "Compaiono in questo ordine nel selettore. Saranno giocabili quando il loro motore sarà portato.", "この順番でゲーム選択に表示されます。エンジンが移植されるとプレイできます。", "Eles aparecem nesta ordem no seletor. Poderão ser jogados quando o motor deles for portado."],
+	"mod_add": ["Añadir mod", "Add mod", "Mod hinzufügen", "Ajouter un mod", "Aggiungi mod", "MOD を追加", "Adicionar mod"],
+	"mod_remove": ["Quitar", "Remove", "Entfernen", "Retirer", "Rimuovi", "削除", "Remover"],
+	"mod_none": ["No hay mods instalados.", "No mods installed yet.", "Noch keine Mods installiert.", "Aucun mod installé.", "Nessun mod installato.", "インストール済みの MOD はありません。", "Nenhum mod instalado."],
+	"mod_choose": ["Elige la carpeta del mod", "Choose the mod folder", "Wähle den Mod-Ordner", "Choisis le dossier du mod", "Scegli la cartella del mod", "MOD のフォルダーを選択", "Escolha a pasta do mod"],
+	"mod_added": ["Mod añadido: %s", "Mod added: %s", "Mod hinzugefügt: %s", "Mod ajouté : %s", "Mod aggiunto: %s", "MOD を追加しました: %s", "Mod adicionado: %s"],
+	"mod_removed": ["Mod quitado: %s", "Mod removed: %s", "Mod entfernt: %s", "Mod retiré : %s", "Mod rimosso: %s", "MOD を削除しました: %s", "Mod removido: %s"],
 }
 
 var review := AcceptDialog.new()
@@ -56,10 +67,20 @@ var _selected_kind := ""
 var _pending := {}
 ## true cuando la estructura de la ventana ya se construyo (reabrir solo repinta).
 var _built := false
+# --- seccion de mods -------------------------------------------------------------------
+var mod_picker := FileDialog.new()
+## Ruta del registro de mods: la del perfil, salvo que una prueba fije otra.
+var registry_path := ""
+var _mods_entries: Array = []
+var _mods_heading: Label
+var _mods_hint: Label
+var _mods_list: VBoxContainer
+var _mods_add: Button
+var _mods_status: Label
 
 
 func _ready() -> void:
-	for window: Window in [review, picker, confirm]:
+	for window: Window in [review, picker, confirm, mod_picker]:
 		add_child(window)
 	var backdrop := CanvasLayer.new()
 	backdrop.layer = 80
@@ -139,6 +160,10 @@ func _apply_palette() -> void:
 	_game_hint.add_theme_color_override("font_color", Color(accent, 0.76))
 	for kind in _action_formats:
 		_action_formats[kind].add_theme_color_override("font_color", Color(accent, 0.70))
+	if _mods_heading != null:
+		_mods_heading.add_theme_color_override("font_color", accent)
+		_mods_hint.add_theme_color_override("font_color", Color(accent, 0.76))
+		_mods_status.add_theme_color_override("font_color", Color(accent, 0.76))
 
 
 func _build() -> void:
@@ -182,6 +207,7 @@ func _build() -> void:
 			choice.pressed.connect(_update_voice)
 			choices.add_child(choice)
 			_replay_choices.append(choice)
+	_build_mods()
 	_box.add_child(_status)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.add_theme_font_size_override("font_size", 14)
@@ -197,12 +223,119 @@ func _build() -> void:
 	picker.use_native_dialog = true
 	picker.file_selected.connect(_selected)
 	picker.canceled.connect(_return_to_review)
+	# La carpeta de un mod se elige entera: registro de nombre + ruta, sin copiar datos.
+	mod_picker.access = FileDialog.ACCESS_FILESYSTEM
+	mod_picker.file_mode = FileDialog.FILE_MODE_OPEN_DIR
+	mod_picker.use_native_dialog = true
+	mod_picker.dir_selected.connect(_mod_selected)
 	confirm.wrap_controls = false
 	confirm.dialog_autowrap = true
 	confirm.confirmed.connect(_commit)
 	confirm.canceled.connect(func() -> void:
 		_pending.clear()
 		_return_to_review())
+
+
+## Seccion de mods: lista ordenada de carpetas registradas con su boton de quitar.
+func _build_mods() -> void:
+	var section := VBoxContainer.new()
+	section.add_theme_constant_override("separation", 6)
+	_mods_heading = Label.new()
+	_mods_heading.add_theme_font_size_override("font_size", 18)
+	section.add_child(_mods_heading)
+	_mods_hint = Label.new()
+	_mods_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_mods_hint.add_theme_font_size_override("font_size", 13)
+	section.add_child(_mods_hint)
+	_mods_list = VBoxContainer.new()
+	_mods_list.add_theme_constant_override("separation", 4)
+	section.add_child(_mods_list)
+	_mods_add = Button.new()
+	_mods_add.custom_minimum_size.y = 40
+	_mods_add.pressed.connect(_choose_mod)
+	section.add_child(_mods_add)
+	_mods_status = Label.new()
+	_mods_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_mods_status.add_theme_font_size_override("font_size", 13)
+	_mods_status.hide()
+	section.add_child(_mods_status)
+	_box.add_child(section)
+
+
+## Ruta del registro de mods en uso: la del perfil portable o la de una prueba.
+func _registry_path() -> String:
+	return registry_path if registry_path != "" else Paths.settings_path()
+
+
+func _choose_mod() -> void:
+	if Paths.storage_error:
+		return
+	mod_picker.title = text("mod_choose")
+	mod_picker.popup_centered_ratio(0.8)
+
+
+## Registra la carpeta elegida: el nombre visible es el de la carpeta y se agrega al
+## final para respetar el orden en que el jugador instala sus mods.
+func _mod_selected(path: String) -> void:
+	var source := path.simplify_path()
+	var name := Mods.folder_name(source)
+	_mods_entries = Mods.add_entry(_mods_entries, name, source)
+	if not Mods.save_entries(_mods_entries, _registry_path()):
+		_mods_status.text = text("invalid") % source
+		_mods_status.show()
+		return
+	_mods_status.text = text("mod_added") % name
+	_mods_status.show()
+	mods_changed.emit()
+	_refresh_mods()
+
+
+func _remove_mod(source: String) -> void:
+	_mods_entries = Mods.remove_entry(_mods_entries, source)
+	if not Mods.save_entries(_mods_entries, _registry_path()):
+		_mods_status.text = text("invalid") % source
+		_mods_status.show()
+		return
+	_mods_status.text = text("mod_removed") % Mods.folder_name(source)
+	_mods_status.show()
+	mods_changed.emit()
+	_refresh_mods()
+
+
+## Redibuja la lista en su orden actual (al abrir, agregar o quitar un mod).
+func _refresh_mods() -> void:
+	if not _built:
+		return
+	_mods_heading.text = text("mods")
+	_mods_hint.text = text("mods_hint")
+	_mods_add.text = text("mod_add")
+	_mods_add.disabled = Paths.storage_error
+	for child in _mods_list.get_children():
+		# Fuera del arbol ya: reabrir en el mismo frame no duplica la lista.
+		_mods_list.remove_child(child)
+		child.queue_free()
+	if _mods_entries.is_empty():
+		var empty := Label.new()
+		empty.text = text("mod_none")
+		empty.add_theme_font_size_override("font_size", 13)
+		_mods_list.add_child(empty)
+		return
+	for item in _mods_entries:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var label := Label.new()
+		label.text = str(item.get("name", ""))
+		label.tooltip_text = str(item.get("source", ""))
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		row.add_child(label)
+		var remove := Button.new()
+		remove.text = text("mod_remove")
+		remove.tooltip_text = str(item.get("source", ""))
+		remove.disabled = Paths.storage_error
+		remove.pressed.connect(_remove_mod.bind(str(item.get("source", ""))))
+		row.add_child(remove)
+		_mods_list.add_child(row)
 
 
 ## OptionButton con la identidad del port: placa oscura, borde dorado y flecha dorada.
@@ -289,6 +422,9 @@ func open(voice_games: Array[String]) -> void:
 		_buttons[kind].accessibility_description = FORMATS[kind]
 		_buttons[kind].disabled = Paths.storage_error or (kind not in ["background", "default_background"] and not Paths.has_data())
 		_buttons[kind].modulate.a = 0.48 if _buttons[kind].disabled else 1.0
+	_mods_entries = Mods.load_entries(_registry_path())
+	_mods_status.hide()
+	_refresh_mods()
 	_update_voice()
 	_status.text = ""
 	_show_review()

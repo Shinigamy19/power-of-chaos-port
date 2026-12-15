@@ -68,7 +68,12 @@ var logo_y := 170.0
 var heading_y := 108.0
 const Tips = preload("res://ui/launcher/tooltip_texts.gd")
 const DialogTheme = preload("res://ui/launcher/dialog_theme.gd")
+const Mods = preload("res://core/mods.gd")
 var _continue_duel := preload("res://ui/launcher/continue_duel.gd").new()
+## Registro ordenado de mods instalados (content.cfg) y si la lista de titulos los
+## muestra en vez de los tres juegos originales.
+var _mods: Array = []
+var _mods_view := false
 
 # --- interfaz de la referencia -------------------------------------------------------------
 var _logo := Sprite2D.new()              # logo del juego elegido, arriba y centrado
@@ -83,6 +88,8 @@ var _tool_language: Button
 var _tool_sound: Button
 var _corner_sync: Button
 var _corner_info: Button
+## Placa Mods/Base junto a Info: solo existe con mods registrados.
+var _mods_plate: Button
 var _corner_import: Button
 var _exit_button: Button
 var _update_button: Button
@@ -130,6 +137,7 @@ func _ready() -> void:
 	_update_bar.add_theme_stylebox_override("fill", bar_fill)
 	add_child(_update_bar)
 	Updates.changed.connect(_refresh_update)
+	_reload_mods()
 	_restore_selected()
 	_layout()
 	get_viewport().size_changed.connect(_layout)
@@ -202,6 +210,11 @@ func _build_corner() -> void:
 	_corner_info = _plate_button("", false)
 	_corner_info.pressed.connect(_open_info)
 	_top_left.add_child(_corner_info)
+	# Junto a Info: alterna entre la lista de juegos y la de mods instalados.
+	_mods_plate = _plate_button("", false)
+	_mods_plate.visible = false
+	_mods_plate.pressed.connect(_toggle_mods_view)
+	_top_left.add_child(_mods_plate)
 	_corner_import = _plate_button("", false)
 	_corner_import.pressed.connect(_open_import)
 	_corner.add_child(_corner_import)
@@ -229,6 +242,85 @@ func _open_import() -> void:
 func _import_label() -> String:
 	return _t("Importar / Exportar", "Import / Export", "Importieren / Exportieren",
 			"Importer / Exporter", "Importa / Esporta", "インポート / エクスポート", "Importar / Exportar")
+
+
+# --- mods ---------------------------------------------------------------------------------
+
+## Lee el registro guardado en el perfil y refresca la placa Mods/Base.
+func _reload_mods() -> void:
+	_set_mods(Mods.load_entries())
+
+
+## Fija la lista de mods (el registro real o entradas sinteticas de prueba).
+func _set_mods(entries: Array) -> void:
+	_mods = entries
+	if _mods.is_empty() and _mods_view:
+		_mods_view = false
+	if _mods_plate != null:
+		_mods_plate.visible = not _mods.is_empty()
+		_mods_plate.text = _mods_toggle_label()
+	_sync_plates()
+
+
+## La placa Mods/Base alterna la lista de titulos: los tres juegos o los mods en el
+## orden en que el jugador los instalo.
+func _toggle_mods_view() -> void:
+	if _mods.is_empty():
+		return
+	_mods_view = not _mods_view
+	_selected_index = 0
+	if _mods_plate != null:
+		_mods_plate.text = _mods_toggle_label()
+	_sync_plates()
+	_apply()
+	_restart_music()
+
+
+func _mods_toggle_label() -> String:
+	if _mods_view:
+		return _t("Base", "Base", "Basis", "Base", "Base", "ベース", "Base")
+	return _t("Mods", "Mods", "Mods", "Mods", "Mods", "MODS", "Mods")
+
+
+## Titulos de la lista activa: los tres juegos o los mods en su orden de instalacion.
+func _active_titles() -> Array:
+	var titles := []
+	if _mods_view:
+		for item in _mods:
+			titles.append(str(item.get("name", "")))
+		return titles
+	for game in Game.GAMES:
+		titles.append(Game.TITLES[game])
+	return titles
+
+
+## Ajusta la cantidad de placas a la lista activa: agrega las que faltan antes de
+## ENTRAR y oculta las que sobran (los indices de las existentes no cambian).
+func _sync_plates() -> void:
+	var titles := _active_titles()
+	while _plates.size() < titles.size():
+		var index := _plates.size()
+		var plate := _plate_button("", false)
+		plate.pressed.connect(_press_plate.bind(index))
+		_column.add_child(plate)
+		_column.move_child(plate, index)
+		_plates.append(plate)
+	for i in _plates.size():
+		_plates[i].visible = i < titles.size()
+		_plates[i].text = titles[i] if i < titles.size() else ""
+	_refresh_tooltips()
+	_layout()
+
+
+## Motivo corto por el que un mod listado todavia no se puede jugar.
+func _mod_reason() -> String:
+	return _t("Mod registrado · su motor aún no está portado al juego.",
+			"Mod registered · its engine is not ported into the game yet.",
+			"Mod registriert · seine Engine ist noch nicht im Spiel portiert.",
+			"Mod enregistré · son moteur n'est pas encore porté dans le jeu.",
+			"Mod registrato · il suo motore non è ancora portato nel gioco.",
+			"MOD 登録済み · この MOD のエンジンはまだ移植されていません。",
+			"Mod registrado · o motor dele ainda não foi portado para o jogo.")
 
 
 # --- placas y botones (titleButton del web / theme.plate de Android) ------------------------
@@ -374,9 +466,12 @@ func _start_music() -> void:
 	_music.play()
 
 
-## Pista original del juego elegido desde el pack instalado.
+## Pista original del juego elegido desde el pack instalado (sin pista en la vista de mods).
 func _track_stream() -> AudioStream:
-	var path := Assets.resolve(MUSIC[Game.GAMES[_selected_index]])
+	var game := _selected_id()
+	if not MUSIC.has(game):
+		return null
+	var path := Assets.resolve(MUSIC[game])
 	return Audio._load(path) if path != "" else null
 
 
@@ -445,6 +540,10 @@ func _language_updated() -> void:
 	_refresh_update()
 	_corner_sync.text = _t("Sincronizar", "Sync", "Synchronisieren", "Synchroniser", "Sincronizza", "同期", "Sincronizar")
 	_corner_info.text = _t("Info", "Info", "Info", "Infos", "Info", "情報", "Info")
+	if _mods_plate != null:
+		_mods_plate.text = _mods_toggle_label()
+		_mods_plate.tooltip_text = _t("Mods instalados", "Installed mods", "Installierte Mods",
+				"Mods installés", "Mod installati", "インストール済み MOD", "Mods instalados")
 	_corner_import.text = _import_label()
 	_corner_import.tooltip_text = Tips.text("import", Assets.lang)
 	_exit_button.text = _t("Salir", "Exit", "Beenden", "Quitter", "Esci", "終了", "Sair")
@@ -460,7 +559,10 @@ func _language_updated() -> void:
 ## Cada placa explica qué hace al pasar el mouse (hover con información).
 func _refresh_tooltips() -> void:
 	for i in _plates.size():
-		_plates[i].tooltip_text = Game.TITLES[Game.GAMES[i]]
+		if _mods_view:
+			_plates[i].tooltip_text = _mod_reason() if i < _mods.size() else ""
+		elif i < Game.GAMES.size():
+			_plates[i].tooltip_text = Game.TITLES[Game.GAMES[i]]
 	_enter.tooltip_text = _t("Abrir el juego elegido", "Open the chosen game", "Gewähltes Spiel öffnen",
 			"Ouvrir le jeu choisi", "Apri il gioco scelto", "選んだゲームを開く", "Abrir o jogo escolhido")
 	_tool_settings.tooltip_text = Tips.text("settings", Assets.lang)
@@ -521,7 +623,10 @@ func _press_plate(index: int) -> void:
 
 
 ## Recuerda el juego elegido entre aperturas (solo acciones explicitas, no el hover).
+## La vista de mods no se guarda: al reabrir siempre se arranca en los tres juegos.
 func _remember_selected() -> void:
+	if _mods_view:
+		return
 	var config := ConfigFile.new()
 	config.load(Paths.settings_path())
 	config.set_value("launcher", "game", Game.GAMES[clampi(_selected_index, 0, Game.GAMES.size() - 1)])
@@ -548,6 +653,9 @@ func _select_game(index: int) -> void:
 
 
 func _choose(index: int) -> void:
+	if _mods_view:
+		# Los mods se listan con su motivo: todavia no hay motor portado para jugarlos.
+		return
 	if not _available(index):
 		Game.open_launcher()
 		return
@@ -558,6 +666,8 @@ func _choose(index: int) -> void:
 
 ## El juego tiene datos cargados: no alcanza con estar en el inventario.
 func _has_content(index: int) -> bool:
+	if _mods_view:
+		return false
 	var game: String = Game.GAMES[index]
 	for relative in ["catalog.json", "duel/field/fie_normal.png"]:
 		if Assets.exists(game + "/" + relative):
@@ -637,14 +747,25 @@ func _sync_locked() -> bool:
 	return not import_mode and CloudSync.blocks_game_entry()
 
 
+## Id del juego elegido en la lista de los tres originales ("" en la vista de mods).
+func _selected_id() -> String:
+	if _mods_view or Game.GAMES.is_empty():
+		return ""
+	return Game.GAMES[clampi(_selected_index, 0, Game.GAMES.size() - 1)]
+
+
 ## El juego se puede jugar (biblioteca de escritorio; Android lo sobrescribe con
-## el inventario del paquete privado).
+## el inventario del paquete privado). Un mod listado todavia no se puede jugar.
 func _available(index: int) -> bool:
+	if _mods_view or index < 0 or index >= Game.GAMES.size():
+		return false
 	return Paths.has_game(Game.GAMES[index])
 
 
 ## Un titulo se puede elegir si esta instalado o si la pantalla ofrece importarlo.
 func _clickable(index: int) -> bool:
+	if _mods_view:
+		return false
 	return _available(index) or plates_enabled_for_missing
 
 
@@ -657,13 +778,15 @@ func _apply() -> void:
 	DialogTheme.set_palette(_theme(_selected_index))
 	_continue_duel.refresh_theme()
 	# Kaiba es el unico arte sin el nombre pintado; Yugi y Joey ya lo traen en el fondo.
-	_logo.texture = _smooth(TitleArt.logo_texture(Game.GAMES[_selected_index])) if _selected_index == 1 else null
+	# La vista de mods no tiene arte propio: cada placa explica por que no se puede jugar.
+	var titles := _active_titles()
+	_logo.texture = _smooth(TitleArt.logo_texture(_selected_id())) if _selected_id() == "kaiba" else null
 	_fit_logo()
 	for i in _plates.size():
 		var plate := _plates[i]
 		var available := _available(i)
-		var lit := i == _selected_index
-		plate.text = Game.TITLES[Game.GAMES[i]]
+		var lit := i == _selected_index and not _mods_view
+		plate.text = titles[i] if i < titles.size() else ""
 		plate.add_theme_stylebox_override("normal", _plate(lit, available))
 		plate.add_theme_stylebox_override("hover", _plate(lit, available))
 		plate.add_theme_stylebox_override("pressed", _plate(true, available))
@@ -679,7 +802,7 @@ func _apply() -> void:
 	_enter.add_theme_color_override("font_color", _theme(_selected_index)["accent"] if can_open else GREY)
 	_enter.text = str(ENTER_TEXT.get(Assets.lang, ENTER_TEXT["e"])) if can_open else str(CHOOSE_TEXT.get(Assets.lang, CHOOSE_TEXT["e"]))
 	# Todas las demas placas (herramientas, esquina, salir) siguen al juego elegido.
-	for button in [_tool_settings, _tool_language, _tool_sound, _corner_sync, _corner_info, _corner_import, _exit_button, _update_button]:
+	for button in [_tool_settings, _tool_language, _tool_sound, _corner_sync, _corner_info, _mods_plate, _corner_import, _exit_button, _update_button]:
 		_restyle(button, false)
 	# La barra de la descarga tambien toma el acento del juego elegido.
 	var bar_fill: StyleBoxFlat = _update_bar.get_theme_stylebox("fill")
@@ -720,7 +843,7 @@ func _fallback_background() -> Array[Color]:
 
 
 func _draw() -> void:
-	var art := TitleArt.background_texture(Game.GAMES[_selected_index])
+	var art := TitleArt.background_texture(_selected_id())
 	if art != null:
 		# Fondo del titulo del juego elegido, como el port Android.
 		draw_texture_rect(art, Rect2(Vector2.ZERO, _screen), false)
@@ -792,6 +915,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _move(step: int) -> void:
+	if _mods_view:
+		return
 	for unused in _plates.size():
 		_selected_index = wrapi(_selected_index + step, 0, _plates.size())
 		if _clickable(_selected_index):

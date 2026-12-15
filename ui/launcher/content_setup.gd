@@ -89,6 +89,10 @@ func _heading() -> String:
 
 func _ready() -> void:
 	super._ready()
+	# La vista de mods es del selector de juegos: aca las placas siguen siendo los tres
+	# juegos (sus filas ISO/carpeta se arman por indice).
+	if _mods_plate != null:
+		_mods_plate.visible = false
 	# Las letras sueltas de la pantalla comparten la tipografia del launcher (una sola
 	# instancia: al cambiar de idioma se mutan sus caras).
 	for control in [_subtitle, _hint, _status, _error_link]:
