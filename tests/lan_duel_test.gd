@@ -4,14 +4,20 @@ extends SceneTree
 ## juegan solos (respuestas automaticas y un clic periodico) y el test vigila:
 ##   - que la sesion avance y no se cuelgue (bloqueo = ningun comando en N fotogramas),
 ##   - que ambos lados vean el mismo duelo espejado (LP, manos, zonas y cementerios),
+##   - que los ataques (0x33) se vean iguales y espejados desde los dos lados,
 ##   - que la partida llegue a un resultado.
 ## La segunda partida fuerza Change of Heart (0x403) en la mano del anfitrion con un
 ## monstruo del invitado en el campo: es la carta que el usuario vio romper la partida.
+## Se sigue esa carta en cada fotograma y se falla si cambia de lado mas veces que
+## MAX_CONTROL_FLIPS (un bucle de control la pasa de un lado al otro sin parar).
 ## Uso: godot --headless --path . --script res://tests/lan_duel_test.gd
 
 const MAX_FRAMES := 60000
 const STALL_LIMIT := 3000
 const CONFIRM := 0x200
+## Cambios de lado permitidos para una carta con Change of Heart: tomar el control y
+## devolverlo al terminar el turno son dos; el margen cubre una resolucion partida en pasos.
+const MAX_CONTROL_FLIPS := 4
 
 var _fails := 0
 
@@ -86,6 +92,35 @@ func _mirror_diff(host: Duel, guest: Duel) -> String:
 			if a != b:
 				return "zona %d jugador %d: 0x%x vs 0x%x" % [z, p, a, b]
 	return ""
+
+
+## Lado, control efectivo y zona de la carta: el control sale de f54c6e0 con la entrada de
+## la zona (bit 12) y el bit 1 de Z_CONTROL. Devuelve [-1, -1, -1] si la carta no esta.
+func _card_state(duel: Duel, index: int) -> Array[int]:
+	for p in 2:
+		for z in 5:
+			var zone := DuelMem.zone(p, z)
+			if (duel.m.u16(zone) & 0xfff) == index:
+				var owner: int = ((duel.m.u32(zone) >> 12) & 1) ^ ((duel.m.u8(zone + DuelMem.Z_CONTROL) >> 1) & 1)
+				return [p, owner, z]
+	return [-1, -1, -1]
+
+
+## Detalle de la zona que tiene la carta: entrada, control, vinculos y controlador calculado.
+func _card_detail(duel: Duel, index: int) -> String:
+	for p in 2:
+		for z in 5:
+			var zone := DuelMem.zone(p, z)
+			if (duel.m.u16(zone) & 0xfff) == index:
+				var text := "p=%d z=%d entrada=%x control=%x f54c6e0=%d vinculos=%d" % [p, z,
+						duel.m.u32(zone), duel.m.u16(zone + DuelMem.Z_CONTROL),
+						duel.f54c6e0(p, z, 0), duel.m.u16(zone + DuelMem.Z_LINK_COUNT)]
+				for i in duel.m.u16(zone + DuelMem.Z_LINK_COUNT):
+					text += " [ref=%x tipo=%x extra=%x]" % [duel.m.u16(zone + DuelMem.Z_LINK_AT + i * 2),
+							duel.m.u8(zone + DuelMem.Z_LINK_KIND + i * 2),
+							duel.m.u8(zone + DuelMem.Z_LINK_KIND + i * 2 + 1)]
+				return text
+	return "fuera del campo"
 
 
 ## Entrada automatica: mantiene el hover del cursor y hace clic cada tanto.
@@ -163,6 +198,21 @@ func _play(data_dir: String, base_deck: Dictionary, seed: int, change_of_heart: 
 	if change_of_heart:
 		monster_index = host.f401ad0(_first_monster(base_deck)) & 0xfff
 	var control_swapped := false
+	# Seguimiento de la carta de Change of Heart: cada cambio de lado o de control se
+	# cuenta; un bucle de control la pasa de un lado al otro en cada resolucion.
+	var flips := 0
+	var owner_flips := 0
+	var side_mismatch := 0
+	var last_side := -1
+	var last_owner := -1
+	var flip_trace: Array[String] = []
+	# Ataques vistos por cada lado: [jugador atacante, zona origen, zona destino, defensor + 1].
+	# El protocolo espejado tiene que dar el mismo ataque invertido en el otro lado.
+	var attacks: Array = [[], []]
+	var event_pos := [0, 0]
+	# Sonda de ataque: se encola un 0x33 (solo presentacion) en cada lado para que el otro
+	# lo reciba espejado y se pueda comparar el ataque dibujado desde los dos puntos de vista.
+	var probes := [false, false]
 	while frames < MAX_FRAMES:
 		frames += 1
 		var progressed := false
@@ -178,11 +228,46 @@ func _play(data_dir: String, base_deck: Dictionary, seed: int, change_of_heart: 
 			if duel.executed != executed[i]:
 				executed[i] = duel.executed
 				progressed = true
-		# Con ambos lados quietos (sin ventanas ni comandos en curso), el espejo debe coincidir.
-		if host.dialog_open.is_empty() and guest.dialog_open.is_empty() \
+			# Eventos nuevos: solo interesan los ataques (0x33) para comparar los dos lados.
+			for k in range(event_pos[i], duel.events.size()):
+				var ev: Dictionary = duel.events[k]
+				if ev.get("kind", "") == "cmd" and int(ev.get("op", 0)) == 0x33:
+					var args: Array = ev.get("args", [0, 0, 0])
+					attacks[i].append([int(ev.get("p", 0)), int(args[0]), int(args[1]), int(args[2])])
+			event_pos[i] = duel.events.size()
+		# En reposo (sin comandos en vuelo) los dos lados deben ver lo mismo espejado; mientras
+		# un comando espejado viaja, uno lo aplico y el otro todavia no.
+		var idle: bool = host.dialog_open.is_empty() and guest.dialog_open.is_empty() \
 				and host.list_open.is_empty() and guest.list_open.is_empty() \
 				and not host.is_running() and not guest.is_running() \
-				and host.m.u16(DuelMem.QUEUE_COUNT) == 0 and guest.m.u16(DuelMem.QUEUE_COUNT) == 0:
+				and host.m.u16(DuelMem.QUEUE_COUNT) == 0 and guest.m.u16(DuelMem.QUEUE_COUNT) == 0
+		# Sonda de ataque en reposo: primero ataca el anfitrion y despues el invitado, para
+		# recorrer el 0x33 espejado en los dos sentidos.
+		if idle and not change_of_heart:
+			if not probes[0] and frames > 200:
+				probes[0] = true
+				host.enqueue(0x33, 0, 1, 2)
+			elif probes[0] and not probes[1] and frames > 400:
+				probes[1] = true
+				guest.enqueue(0x33, 0, 1, 2)
+		if monster_index != 0:
+			var hs := _card_state(host, monster_index)
+			var gs := _card_state(guest, monster_index)
+			if hs[0] >= 0 and last_side >= 0 and hs[0] != last_side:
+				flips += 1
+				if flip_trace.size() < 12:
+					flip_trace.append("f%d anfitrion %s || invitado %s" % [frames,
+							_card_detail(host, monster_index), _card_detail(guest, monster_index)])
+			if hs[0] >= 0:
+				last_side = hs[0]
+			if idle and hs[0] >= 0 and gs[0] >= 0 and hs[0] != 1 - gs[0]:
+				side_mismatch += 1
+			if hs[1] >= 0 and last_owner >= 0 and hs[1] != last_owner:
+				owner_flips += 1
+			if hs[1] >= 0:
+				last_owner = hs[1]
+		# Con ambos lados quietos (sin ventanas ni comandos en curso), el espejo debe coincidir.
+		if idle:
 			var diff := _mirror_diff(host, guest)
 			if diff != "" and (diffs.is_empty() or diffs[-1] != diff):
 				diffs.append(diff)
@@ -195,9 +280,24 @@ func _play(data_dir: String, base_deck: Dictionary, seed: int, change_of_heart: 
 			stall += 1
 			if stall >= STALL_LIMIT:
 				break
+	# Los ataques de los dos lados tienen que ser el mismo ataque visto al reves: el jugador
+	# se invierte y el defensor codificado (c = defensor + 1) tambien.
+	var attack_diff := ""
+	if attacks[0].size() != attacks[1].size():
+		attack_diff = "cantidad %d vs %d" % [attacks[0].size(), attacks[1].size()]
+	else:
+		for k in attacks[0].size():
+			var h: Array = attacks[0][k]
+			var g: Array = attacks[1][k]
+			if h[0] != 1 - g[0] or h[1] != g[1] or h[2] != g[2] or ((h[3] > 0) != (g[3] > 0)) \
+					or (h[3] > 0 and h[3] != 3 - g[3]):
+				attack_diff = "ataque %d: anfitrion %s invitado %s" % [k, str(h), str(g)]
+				break
 	return {"frames": frames, "executed": executed, "packets": [t_host.sent, t_guest.sent],
 			"outcome": outcome, "stalled": stall >= STALL_LIMIT, "diffs": diffs,
-			"change_of_heart_played": control_swapped, "host": host, "guest": guest}
+			"change_of_heart_played": control_swapped, "flips": flips, "owner_flips": owner_flips,
+			"side_mismatch": side_mismatch, "flip_trace": flip_trace, "attack_diff": attack_diff,
+			"attacks": attacks, "probes": probes, "host": host, "guest": guest}
 
 
 ## Estado interno relevante en el momento del cuelgue.
@@ -244,19 +344,32 @@ func _run() -> void:
 			continue
 		print("  ", case["name"], ": fotogramas=", r["frames"], " ejecutados=", r["executed"],
 				" paquetes=", r["packets"], " resultado=", r["outcome"], " bloqueo=", r["stalled"],
-				" CoH jugado=", r["change_of_heart_played"])
+				" CoH jugado=", r["change_of_heart_played"], " cambios de lado=", r["flips"],
+				" cambios de control=", r["owner_flips"], " desacuerdos de lado=", r["side_mismatch"])
+		for line in r["flip_trace"]:
+			print("    ", line)
 		if not r["diffs"].is_empty():
 			print("    primera diferencia: ", r["diffs"][0])
+		if r["attack_diff"] != "":
+			print("    ataque distinto: ", r["attack_diff"], " anfitrion=", r["attacks"][0], " invitado=", r["attacks"][1])
 		_check(case["name"] + ": intercambio paquetes ida y vuelta", r["packets"][0] > 0 and r["packets"][1] > 0)
 		_check(case["name"] + ": ambos lados ejecutaron comandos", r["executed"][0] > 0 and r["executed"][1] > 0, str(r["executed"]))
 		_check(case["name"] + ": sin bloqueo", not r["stalled"], "fotogramas " + str(r["frames"]))
 		_check(case["name"] + ": sin desincronizacion", r["diffs"].is_empty(), "%d diferencias" % r["diffs"].size())
+		_check(case["name"] + ": ataques espejados", r["attack_diff"] == "", r["attack_diff"])
+		if not case["coh"]:
+			_check(case["name"] + ": sonda de ataque entregada", r["probes"][0] and r["probes"][1] \
+					and r["attacks"][0].size() >= 2 and r["attacks"][1].size() >= 2, str(r["attacks"]))
 		_check(case["name"] + ": llego a un resultado", r["outcome"] != 0, "resultado " + str(r["outcome"]))
 		if r["stalled"]:
 			_dump(r["host"], "anfitrion")
 			_dump(r["guest"], "invitado")
 		if case["coh"]:
 			_check(case["name"] + ": la carta se jugó", r["change_of_heart_played"])
+			_check(case["name"] + ": sin bucle de control", r["flips"] <= MAX_CONTROL_FLIPS,
+					"%d cambios de lado" % r["flips"])
+			_check(case["name"] + ": ambos lados ven el mismo control", r["side_mismatch"] == 0,
+					"%d fotogramas en desacuerdo" % r["side_mismatch"])
 	_finish()
 
 

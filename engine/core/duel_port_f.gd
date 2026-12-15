@@ -1518,6 +1518,12 @@ func f53ea90() -> int:
 			a = b
 			if (m.u16(0xa15bc2) & 0xfff) == 0x31:
 				m.set_u16(0xa15bc8, ((c & 255) << 8) | (c >> 8))
+		0x33:
+			# Ataque (40cc00/40cc40): c lleva al defensor codificado como jugador + 1. El
+			# atacante ya viaja invertido en el opcode; el defensor tambien tiene que quedar
+			# del lado contrario o la animacion dibuja el ataque contra si mismo.
+			if c > 0 and c < 3:
+				m.set_u16(0xa15bc8, 3 - c)
 		0x64, 0x65, 0x66, 0x67, 0x68, 0x6a, 0x7d, 0x7e, 0xc2, 0xcb, 0xd2, 0xd3, 0xd4, 0xd7, 0xdb, 0xdc, 0xdd, 0xde:
 			a ^= 0x1000
 		0x77, 0xaa:
@@ -1531,6 +1537,14 @@ func f53ea90() -> int:
 			m.set_u16(0xa15bc6, (b & 0xff00) | ((1 - (b & 255)) & 255))
 		0x86, 0x87:
 			m.set_u16(0xa15bc6, (b & 0xff00) | ((1 - (b & 255)) & 255))
+			# El byte alto de c lleva el controlador del vinculo (54c6e0 lo lee con extra & 1
+			# para las cartas de control): viaja en el punto de vista de quien lo mando, asi
+			# que se invierte al aplicarlo. Solo al crear (0x86): el retiro (0x87) compara el
+			# tipo entero en 543ee0 y tiene que conservar el byte alto que uso el emisor.
+			if (m.u16(0xa15bc2) & 0xfff) == 0x86 and (c & 255) in [3, 0xd, 0xe] \
+					and f401a70(a) in [0x42c, 0x228, 0x280, 0x5ea, 0x403, 0x4e7]:
+				c ^= 0x100
+				m.set_u16(0xa15bc8, c)
 			if (c & 255) == 0 or ((c & 255) > 2 and (c & 255) != 5):
 				return 0
 			a = (a & 0xff00) | ((1 - (a & 255)) & 255)
