@@ -1,33 +1,47 @@
 class_name JoeyPortL
 extends JoeyPortK
-## Motor nativo de Joey, lote L de la etapa 2: casos del despacho 5b9470 sin funcion propia 0x59-0xac (_c5b9470_XX).
+## Motor nativo de Joey, lote L de la etapa 2: los casos del despacho 5b9470 sin funcion propia
+## de 0x59 a 0xac, implementados como _c5b9470_XX (XX = caso en hex).
 ## Cada funcion se llama f<direccion de Joey_Pc.exe> (o _c5b9470_XX para los casos del despacho)
 ## y sobrescribe su declaracion con la misma aridad. Cotejo: re/scripts/joey_specs/port_l.py.
 ##
 ## Todos los fragmentos de este lote (571670-573fa8) son cuerpos completos: abren su propio
-## marco, leen el comando solo de a550a0-a550a6 y terminan con ret hacia el llamador de 5b9470,
-## asi que los registros de entrada (EAX indice, ECX caso) no influyen salvo en bits altos de
-## argumentos que los llamados enmascaran. Los casos 0x7e y 0x7f escriben c = 0x20 y saltan a los
-## cuerpos de 0x75 y 0x76. Las palabras de ubicacion que se construyen sobre variables locales
-## sin inicializar acaban con todos sus bits fijados por el codigo (comprobado en el ASM).
+## marco, leen el comando solo de a550a0-a550a6 (opcode en +0, con el jugador en el bit 15, y los
+## argumentos a, b y c en +2, +4 y +6) y terminan con ret hacia el llamador de 5b9470, asi que
+## los registros de entrada (EAX indice, ECX caso) no influyen salvo en bits altos de argumentos
+## que los llamados enmascaran. Los casos 0x7e y 0x7f escriben c = 0x20 y saltan a los cuerpos de
+## 0x75 y 0x76. Las palabras de ubicacion que se construyen sobre variables locales sin
+## inicializar acaban con todos sus bits fijados por el codigo (comprobado en el ASM).
+##
+## Las auxiliares propias de este bloque llevan el prefijo _jl_: direccionan zonas y manos de un
+## jugador, arman entradas locales, componen la palabra de buzon de 570420 y agrupan los pasos
+## que comparten varios casos.
 
-## Carta en transito, objeto de zona del jugador 0 y mano del jugador 0 (el 1 suma 0xd44).
+## Direcciones base del jugador 0; para el jugador 1 se suma JoeyMem.PLAYER_SIZE (0xd44).
+## _JL_MOVED es la carta en transito: una ranura u32 contigua al estado del comando
+## (CMD_STATE + 4) donde 5675c0 deja una entrada nativa. _JL_ZONE es la base de las zonas
+## (JoeyMem.PLAYER + P_ZONES; 12 objetos de 0x90) y _JL_HAND la base de la mano
+## (JoeyMem.PLAYER + P_HAND, entradas u32).
 const _JL_MOVED := 0xa558b0
 const _JL_ZONE := 0xa55d74
 const _JL_HAND := 0xa56434
 
 
-## Objeto de zona z (sin enmascarar) del jugador p & 1.
+## Objeto de zona z (0-11; sin enmascarar) del jugador p & 1: _JL_ZONE mas el bloque del
+## jugador y z * JoeyMem.ZONE_SIZE (0x90). Solo se mira el bit 0 de p.
 static func _jl_zone(p: int, z: int) -> int:
 	return _JL_ZONE + (p & 1) * JoeyMem.PLAYER_SIZE + z * JoeyMem.ZONE_SIZE
 
 
-## Entrada i de la mano del jugador p & 1.
+## Entrada i de la mano del jugador p & 1: _JL_HAND mas el bloque del jugador e i * 4 (cada
+## entrada es un u32).
 static func _jl_hand(p: int, i: int) -> int:
 	return _JL_HAND + (p & 1) * JoeyMem.PLAYER_SIZE + i * 4
 
 
-## Entrada local (b << 16 | a) con el indice 12 bits sustituido por 402460(a & 0xfff).
+## Entrada local de 4 bytes para los casos que pasan (b << 16 | a) a una rutina de carta:
+## arma la palabra y sustituye su indice de 12 bits por 402460(a & 0xfff), conservando los bits
+## 12-31 (el nibble alto de a y todo b).
 func _jl_entry_ab() -> int:
 	var local := m.local(4)
 	m.set_u32(local, (cmd_b() << 16) | cmd_a())
@@ -36,16 +50,24 @@ func _jl_entry_ab() -> int:
 	return local
 
 
-## Palabra de ubicacion de 570420: (r << 15) | (w & 0x7fff), con r = 570420(w & 1, w >> 1, w >> 6).
+## Palabra de ubicacion que devuelve 570420: (r << 15) | (w & 0x7fff), con
+## r = 570420(w & 1, (w >> 1) & 0x1f, (w >> 6) & 0xff). w se recorta antes a 16 bits.
 func _jl_with_570420(w: int) -> int:
 	w &= 0xffff
 	var r := f570420(w & 1, (w >> 1) & 0x1f, (w >> 6) & 0xff)
 	return ((r << 0xf) | (w & 0x7fff)) & 0xffff
 
 
-## Joey 5b9470 caso 0x59 (opcodes 83, codigo en 571670): mueve la carta de la zona (a & 1, a >> 8)
-## a la zona (b & 1, b >> 8): paso 0 comprueba ambas zonas (<= 10), paso 1 avisa al buzon 40cdb0
-## y del paso 2 en adelante copia el objeto, vacia el origen y reescribe los vinculos (56b360).
+## Joey 5b9470 caso 0x59 (opcodes 83, codigo en 571670): mueve la carta de la zona
+## (a & 1, a >> 8) a la zona (b & 1, b >> 8).
+## - Paso 0: si alguna de las dos zonas pasa de 10, termina; si no, avanza.
+## - Paso 1: copia la entrada de origen a _JL_MOVED, compone las palabras de buzon del origen y
+##   del destino (el destino hereda los bits 14-15 de la palabra de origen, que son los bits 0-1
+##   de las banderas, y pierde el 14 si b >> 8 >= 5) y avisa a 40cdb0.
+## - Paso 2 o mas: copia el objeto destino <- origen (0x90 bytes, 5bde10), pasa _JL_MOVED al
+##   destino (5675c0), vacia el origen (5bddf0), apaga en la mascara a577f0 el bit
+##   ((a_lo << 4) + a_hi) & 0x1f, borra el bit 17 del estado del destino, borra el bit 0 de sus
+##   banderas si b >> 8 >= 5 y reescribe los vinculos (56b360); despues termina.
 func _c5b9470_59() -> int:
 	var a := cmd_a()
 	var b := cmd_b()
@@ -89,8 +111,13 @@ func _c5b9470_59() -> int:
 
 
 ## Joey 5b9470 caso 0x5b (opcodes 85, codigo en 5718c0): intercambia los objetos de las zonas
-## (a & 1, a >> 8) y (b & 1, b >> 8) dejando sus entradas en a550a6 y a558b0 (paso 0), avisa al
-## buzon 40ced0 (paso 1) y restaura las entradas cruzadas (paso 2).
+## za = (a & 1, a >> 8) y zb = (b & 1, b >> 8), leidas directamente de a550a2-a550a5.
+## - Paso 0: si za o zb no tienen carta, termina; si no, intercambia ambos objetos (5bde10 con
+##   una copia temporal de 0x90 bytes), limpia el bit 17 del estado de los dos, rota las
+##   referencias a -> ranura temporal (b_lo + 2) -> b -> a con 56b360, guarda el indice de a en
+##   c (a550a6) y el de b en _JL_MOVED (a558b0), y borra el indice de ambas entradas.
+## - Paso 1: avisa al buzon 40ced0 con las palabras de ubicacion de za y zb.
+## - Paso 2: repone el indice de a desde c y el de b desde _JL_MOVED, y termina.
 func _c5b9470_5b() -> int:
 	var a_lo := m.u8(JoeyMem.CMD + 2)
 	var a_hi := m.u8(JoeyMem.CMD + 3)
@@ -148,8 +175,8 @@ func _c5b9470_5b() -> int:
 	return 0
 
 
-## Joey 5b9470 caso 0x5c (opcodes 86, codigo en 571bc0): anade el vinculo (a, c) a la zona b
-## (56ab60).
+## Joey 5b9470 caso 0x5c (opcodes 86, codigo en 571bc0): anade a la zona b el vinculo (a, c)
+## con 56ab60(b, a, c) y termina.
 func _c5b9470_5c() -> int:
 	f56ab60(cmd_b(), cmd_a(), cmd_c())
 	cmd_finish()
@@ -157,8 +184,9 @@ func _c5b9470_5c() -> int:
 
 
 ## Joey 5b9470 caso 0x5d (opcodes 87, codigo en 571c40): quita de la zona b el vinculo de
-## referencia a: tipos 3/0xb-0xd (56aca0) si c & 0xff es 3 o esta fuera de 1-8, y el resto
-## (56abe0) en otro caso; todos los que coincidan si c >> 8 es 0.
+## referencia a. Si c & 0xff es 3 o queda fuera de 1-8 usa 56aca0 (tipos 3 y 0xb-0xd) y si no
+## 56abe0 (el resto); el tercer argumento es 1 (todos los que coincidan) cuando c >> 8 es 0 y 0
+## si no. Termina.
 func _c5b9470_5d() -> int:
 	var c := cmd_c()
 	var all := 1 if (c >> 8) == 0 else 0
@@ -171,8 +199,8 @@ func _c5b9470_5d() -> int:
 	return 0
 
 
-## Joey 5b9470 caso 0x5e (opcodes 88, codigo en 571cd0): contador +8 de la zona a & 0xff de p:
-## le suma b si c no es 0 o lo fija a b si c es 0.
+## Joey 5b9470 caso 0x5e (opcodes 88, codigo en 571cd0): sobre el contador u16 (+8) de la zona
+## a & 0xff de p, suma b si c no es 0 o lo fija a b si c es 0. Termina.
 func _c5b9470_5e() -> int:
 	var at := _jl_zone(cmd_p(), cmd_a() & 0xff) + JoeyMem.Z_COUNTER
 	if cmd_c() != 0:
@@ -183,8 +211,9 @@ func _c5b9470_5e() -> int:
 	return 0
 
 
-## Joey 5b9470 caso 0x5f (opcodes 8a, codigo en 571d70): si la zona a de p tiene carta, pone
-## (b & 0xf) en los bits 2-5 de sus banderas.
+## Joey 5b9470 caso 0x5f (opcodes 8a, codigo en 571d70): si la zona a de p tiene carta (indice
+## distinto de 0), pone (b & 0xf) en los bits 2-5 de sus banderas (+6) conservando el resto.
+## Termina siempre.
 func _c5b9470_5f() -> int:
 	var at := _jl_zone(cmd_p(), cmd_a())
 	if (m.u32(at) & 0xfff) != 0:
@@ -194,27 +223,30 @@ func _c5b9470_5f() -> int:
 	return 0
 
 
-## Joey 5b9470 caso 0x61 (opcodes 8d, codigo en 571de0): vacia los vinculos (+0xa) de la zona a
-## de p.
+## Joey 5b9470 caso 0x61 (opcodes 8d, codigo en 571de0): vacia los vinculos (+0xa) de la zona
+## a de p (ver _jl_clear_links).
 func _c5b9470_61() -> int:
 	return _jl_clear_links()
 
 
 ## Joey 5b9470 caso 0x6b (opcodes a2, codigo en 571de0, el mismo que 0x61): vacia los vinculos
-## de la zona a de p.
+## de la zona a de p (ver _jl_clear_links).
 func _c5b9470_6b() -> int:
 	return _jl_clear_links()
 
 
+## Cuerpo comun de 0x61 y 0x6b: pone a 0 el contador de vinculos (u16 +0xa) de la zona a de p y
+## termina el comando.
 func _jl_clear_links() -> int:
 	m.set_u16(_jl_zone(cmd_p(), cmd_a()) + JoeyMem.Z_LINKS_N, 0)
 	cmd_finish()
 	return 0
 
 
-## Joey 5b9470 caso 0x66 (opcodes 92, codigo en 573c30): marca la zona a de p (bit 14 de la
-## entrada si b & 1; estado | 8 si b & 4 y | 0x10000 si no; bit 1 del estado con 570710) y, en
-## las fases 6-7 del turno de p, quita el bit a de la mascara +0x10 del jugador.
+## Joey 5b9470 caso 0x66 (opcodes 92, codigo en 573c30): marca la zona a de p: pone el bit 14
+## de la entrada si b & 1; en el estado suma 8 si b & 4 y 0x10000 si no; y toca el bit 1 del
+## estado con 570710(p, a, 1, 0). Ademas, en las fases 6-7 del turno de p (turno & 0xe == 6 y p
+## es el jugador del turno), quita el bit a de la mascara u16 +0x10 del jugador. Termina.
 func _c5b9470_66() -> int:
 	var p := cmd_p()
 	var a := cmd_a()
@@ -236,9 +268,10 @@ func _c5b9470_66() -> int:
 	return 0
 
 
-## Joey 5b9470 caso 0x67 (opcodes 94, codigo en 573cf0): pone el bit 9 de las banderas (b & 1)
-## del objeto de la zona a + c de p; por encima de 10, la carta separada si a57840 la situa en
-## (p, a) o el objeto vacio a578f4.
+## Joey 5b9470 caso 0x67 (opcodes 94, codigo en 573cf0): pone el bit 9 de las banderas del
+## objeto de la zona a + c de p a (b & 1), conservando el resto. Si a + c pasa de 10 usa la
+## carta separada (JoeyMem.DETACHED) cuando a57840 la situa en (p, a), o el objeto vacio
+## (DETACHED_EMPTY) si no. Termina.
 func _c5b9470_67() -> int:
 	var p := cmd_p()
 	var a := cmd_a()
@@ -258,7 +291,8 @@ func _c5b9470_67() -> int:
 
 
 ## Joey 5b9470 caso 0x6d (opcodes a6, codigo en 573da0): escribe en la zona a & 0xff de p la
-## entrada (c << 16 | b) con el indice de la carta b (402460).
+## entrada (c << 16 | b) con el indice de 12 bits de la carta b sustituido por 402460(b & 0xfff)
+## (5675c0) y termina.
 func _c5b9470_6d() -> int:
 	var local := m.local(4)
 	m.set_u32(local, (cmd_c() << 16) | cmd_b())
@@ -270,9 +304,11 @@ func _c5b9470_6d() -> int:
 	return 0
 
 
-## Joey 5b9470 caso 0x6e (opcodes a7, codigo en 573e30): en el paso 0 manda la carta de la zona
-## a de p al cementerio (bit 20 de la entrada, 56a650 con b), marca a56430 si es un monstruo
-## propio que no es 0x780-0x783 y b es 0, y avisa al buzon 40cdb0; despues termina.
+## Joey 5b9470 caso 0x6e (opcodes a7, codigo en 573e30): solo en el paso 0 (en otro paso
+## termina). Toma la entrada de la zona a de p (5700f0), la marca para el cementerio (quita el
+## bit 19 y pone el 20) y, si es un monstruo propio (zona a < 5 y propietario p) cuya carta no
+## es 0x780-0x783 y b es 0, pone el bit 24 de a56430 del jugador; despues 56a650(p, a, b) y avisa
+## al buzon 40cdb0 con la entrada movida (destino 0xe si b es 0 y 0xf si no). Termina.
 func _c5b9470_6e() -> int:
 	var p := cmd_p()
 	var a := cmd_a()
@@ -303,7 +339,7 @@ func _c5b9470_6e() -> int:
 
 ## Joey 5b9470 caso 0x71 (opcodes b0, codigo en 573bd0): salvo en el turno remoto (bit 4 de
 ## a577fa con distinto jugador que a54e5c), si la cadena a55c80 tiene mas de un eslabon marca el
-## ultimo con el bit 2 (y el 3 si a no es 0).
+## ultimo (a55b1c + n * 20) con el bit 2 y, si a no es 0, tambien el 3. Termina.
 func _c5b9470_71() -> int:
 	var turn := m.u8(JoeyMem.TURN)
 	if (turn & 0x10) == 0 or ((m.u8(JoeyMem.MODE) ^ turn) & 1) == 0:
@@ -318,18 +354,24 @@ func _c5b9470_71() -> int:
 
 
 ## Joey 5b9470 caso 0x75 (opcodes c0, codigo en 5732d0): saca la carta a de la mano de p (paso
-## 1, buzon 40cdb0 hacia 0x5c) y la manda al cementerio con 56c590 (paso 2), con las banderas de
-## c (0x20 cara abajo, 1 bit 22). Con b = 0 no hace nada y el comando no termina.
+## 1: _jl_send_hand, buzon 40cdb0 hacia 0x5c) y la manda al cementerio con 56c590 (paso 2), con
+## las banderas de c (0x20 cara abajo, 1 bit 22). Con b = 0 no hace nada y el comando no
+## termina. Ver _jl_hand_to_grave.
 func _c5b9470_75() -> int:
 	return _jl_hand_to_grave(cmd_c())
 
 
-## Joey 5b9470 caso 0x7e (opcodes cc, codigo en 573bb0): c = 0x20 y el caso 0x75.
+## Joey 5b9470 caso 0x7e (opcodes cc, codigo en 573bb0): escribe c = 0x20 en el comando y hace
+## el caso 0x75 (cara abajo).
 func _c5b9470_7e() -> int:
 	m.set_u16(JoeyMem.CMD + 6, 0x20)
 	return _jl_hand_to_grave(cmd_c())
 
 
+## Cuerpo comun de 0x75 y 0x7e: con b = 0 no hace nada; el paso 0 solo avanza, el 1 envia la
+## entrada a de la mano de p al buzon hacia 0x5c (_jl_send_hand) y el 2 la retira (56d190),
+## ajusta la entrada movida segun c (0x20: quita el bit 19 y pone el 20; 1: pone el 22) y la
+## manda al cementerio (56c590); despues termina.
 func _jl_hand_to_grave(c: int) -> int:
 	var p := cmd_p()
 	var a := cmd_a()
@@ -355,8 +397,10 @@ func _jl_hand_to_grave(c: int) -> int:
 	return 0
 
 
-## Paso 1 comun de 0x75/0x76: la entrada a de la mano de p pasa a a558b0 y se vacia; buzon
-## 40cdb0 de (a << 6 | p | 0x8016) a (to | dueno).
+## Paso 1 comun de 0x75/0x76: copia la entrada a de la mano de p a _JL_MOVED (5675c0) y borra
+## el indice de la entrada original; avisa al buzon 40cdb0 con origen
+## ((a & 0xff) << 6) | (p & 1) | 0x8016 y destino ((movida >> 12) & 1) | to_base (0x805c en 0x75,
+## 0x805e en 0x76); avanza el paso.
 func _jl_send_hand(p: int, a: int, to_base: int) -> void:
 	var hand := _jl_hand(p, a)
 	f5675c0(_JL_MOVED, hand)
@@ -371,19 +415,26 @@ func _jl_send_hand(p: int, a: int, to_base: int) -> void:
 
 
 ## Joey 5b9470 caso 0x76 (opcodes c1, codigo en 573430): saca la carta a de la mano de p (paso
-## 1, buzon 40cdb0 hacia 0x5e) y, cuando 44ba10 no esta ocupado, la retira con 56d190 y 56c640
-## (paso 2) con las banderas de c (0x10, 0x20, 1). Con b = 0 o del paso 3 en adelante no hace
-## nada y el comando no termina.
+## 1: _jl_send_hand, buzon 40cdb0 hacia 0x5e) y, cuando 44ba10 no esta ocupado, la retira con
+## 56d190 y la excluye con 56c640 (paso 2), aplicando a la entrada movida las banderas de c
+## (0x10, 0x20, 1). Con b = 0 o del paso 3 en adelante no hace nada y el comando no termina.
+## Ver _jl_hand_to_banish.
 func _c5b9470_76() -> int:
 	return _jl_hand_to_banish(cmd_c())
 
 
-## Joey 5b9470 caso 0x7f (opcodes cd, codigo en 573bc0): c = 0x20 y el caso 0x76.
+## Joey 5b9470 caso 0x7f (opcodes cd, codigo en 573bc0): escribe c = 0x20 en el comando y hace
+## el caso 0x76.
 func _c5b9470_7f() -> int:
 	m.set_u16(JoeyMem.CMD + 6, 0x20)
 	return _jl_hand_to_banish(cmd_c())
 
 
+## Cuerpo comun de 0x76 y 0x7f: con b = 0 no hace nada; el paso 0 solo avanza, el 1 envia la
+## entrada a de la mano de p al buzon hacia 0x5e (_jl_send_hand) y el 2, cuando 44ba10 esta
+## libre, la retira (56d190, solo si b != 0), ajusta la entrada movida segun c (0x10: quita el
+## bit 20 y pone el 19; 0x20: quita el 19 y pone el 20; 1: pone el 22) y la excluye con
+## 56c640(movida, 0). Despues termina; del paso 3 en adelante no hace nada.
 func _jl_hand_to_banish(c: int) -> int:
 	var p := cmd_p()
 	var a := cmd_a()
@@ -414,8 +465,8 @@ func _jl_hand_to_banish(c: int) -> int:
 	return 0
 
 
-## Joey 5b9470 caso 0x77 (opcodes c2, codigo en 573720): 56d010 de p con la entrada
-## (b << 16 | a) e indice de la carta a.
+## Joey 5b9470 caso 0x77 (opcodes c2, codigo en 573720): 56d010(p, entrada) con la entrada
+## local (b << 16 | a) y el indice de la carta a (402460). Termina.
 func _c5b9470_77() -> int:
 	var local := _jl_entry_ab()
 	f56d010(cmd_p(), local)
@@ -424,8 +475,9 @@ func _c5b9470_77() -> int:
 
 
 ## Joey 5b9470 caso 0x78 (opcodes c3, codigo en 5735d0): saca la carta a de la mano de p (los
-## pasos 0 y 1 en el mismo tick; buzon 40cdb0 hacia 0x1a, con el bit 6 si b es 0) y la coloca
-## con 568c00 (b != 0) o 568ca0 (paso 2).
+## pasos 0 y 1 en el mismo tick: el 0 avanza y cae en el 1; buzon 40cdb0 hacia 0x1a, con el bit
+## 6 puesto si b es 0) y, del paso 2 en adelante, la coloca con 568c00 si b != 0 o con 568ca0 si
+## no; entonces termina.
 func _c5b9470_78() -> int:
 	var p := cmd_p()
 	var a := cmd_a()
@@ -455,9 +507,11 @@ func _c5b9470_78() -> int:
 	return 0
 
 
-## Joey 5b9470 caso 0x7c (opcodes c7, codigo en 573800): intercambio de cartas de mano: la b del
-## rival pasa a p (56cef0, buzon 40cdb0 de la mano rival a la propia; paso 0) y la recibe con
-## 56d010 (paso 1); la a de p pasa al rival (pasos 2 y 3); el paso 4 termina.
+## Joey 5b9470 caso 0x7c (opcodes c7, codigo en 573800): intercambio de cartas de mano entre p
+## y el rival q = ~p & 1. Paso 0: la b del rival pasa a p (56cef0) y el buzon 40cdb0 avisa de la
+## mano rival a la propia. Paso 1: esa entrada se quita de la mano rival (56d010). Pasos 2 y 3:
+## la a de p pasa al rival (56cef0) y se quita de la mano de p (56d010). Del paso 4 en adelante
+## termina.
 func _c5b9470_7c() -> int:
 	var p := cmd_p()
 	var q := (~p) & 1
@@ -480,8 +534,10 @@ func _c5b9470_7c() -> int:
 	return 0
 
 
-## Buzon 40cdb0(1) de 0x7c: de la posicion `pos` de la mano de `from_p` al final de la mano de
-## `to_p` (cuenta u16 +8 mas 0x3ff, ocho bits); ambas palabras pasan por 570420.
+## Buzon 40cdb0(1) de 0x7c: aviso desde la posicion `pos` de la mano de `from_p` hasta el final
+## de la mano de `to_p`. Las palabras son from_p | 0x16 | (pos << 6) y
+## (to_p & 1) | 0x16 | ((((cartas & 0x3ff) + 0x3ff) << 6) & 0x3fc0), ambas pasadas por 570420;
+## `cartas` es el u16 +8 de la mano de destino.
 func _jl_swap_mail(from_p: int, pos: int, to_p: int) -> void:
 	var from := m.local(4)
 	var to := m.local(4)
@@ -492,8 +548,8 @@ func _jl_swap_mail(from_p: int, pos: int, to_p: int) -> void:
 	f40cdb0(1, from, to)
 
 
-## Joey 5b9470 caso 0x7d (opcodes cb, codigo en 573790): 56cef0 de p con la entrada
-## (b << 16 | a) e indice de la carta a.
+## Joey 5b9470 caso 0x7d (opcodes cb, codigo en 573790): 56cef0(p, entrada) con la entrada
+## local (b << 16 | a) y el indice de la carta a (402460). Termina.
 func _c5b9470_7d() -> int:
 	var local := _jl_entry_ab()
 	f56cef0(cmd_p(), local)
@@ -501,18 +557,23 @@ func _c5b9470_7d() -> int:
 	return 0
 
 
-## Joey 5b9470 caso 0x82 (opcodes d0, codigo en 572cd0): busca la carta a de p con 56cac0 (paso 1;
-## si no esta, termina), la retira (56c870) con buzon 40cdb0 de 0x5c a 0x1a y la coloca con
-## 568c00 tras 5674a0 (paso 2).
+## Joey 5b9470 caso 0x82 (opcodes d0, codigo en 572cd0): busca la carta a de p con 56cac0
+## (paso 1; si no esta, termina), la retira (56c870) con buzon 40cdb0 de 0x5c a 0x1a y la
+## coloca con 568c00 tras 5674a0 (paso 2). Ver _jl_place_found.
 func _c5b9470_82() -> int:
 	return _jl_place_found(0x1a, true)
 
 
-## Joey 5b9470 caso 0x83 (opcodes d1, codigo en 572db0): como 0x82 con buzon hacia 0x5a y 568ca0.
+## Joey 5b9470 caso 0x83 (opcodes d1, codigo en 572db0): como 0x82 (ver _jl_place_found) pero
+## con el buzon hacia 0x5a y la colocacion con 568ca0.
 func _c5b9470_83() -> int:
 	return _jl_place_found(0x5a, false)
 
 
+## Cuerpo comun de 0x82 y 0x83: el paso 0 avanza; el 1 busca la carta a de p (indice 402460)
+## con 56cac0 y, si aparece, la retira (56c870), avisa al buzon 40cdb0 de 0x5c a `to_base` y
+## avanza, y si no aparece termina; el paso 2 la coloca tras 5674a0 con 568c00 (`face_up`) o
+## 568ca0, y termina.
 func _jl_place_found(to_base: int, face_up: bool) -> int:
 	var p := cmd_p()
 	var idx := f402460(cmd_a())
@@ -541,9 +602,10 @@ func _jl_place_found(to_base: int, face_up: bool) -> int:
 	return 0
 
 
-## Joey 5b9470 caso 0x84 (opcodes d2, codigo en 572ae0): retira de p la entrada (b << 16 | a)
-## (56c870) con buzon 40cdb0 de 0x5c al final de la mano (o a 0x58 si la carta es de clase 2;
-## pasos 0 y 1 en el mismo tick) y la anade con 568d10 (clase 2) o 56cef0 tras 5674a0 (paso 2).
+## Joey 5b9470 caso 0x84 (opcodes d2, codigo en 572ae0): retira de p la entrada local
+## (b << 16 | a) con 56c870 y avisa al buzon 40cdb0 de 0x5c al final de la mano (o a 0x58 si la
+## carta es de clase 2); los pasos 0 y 1 corren en el mismo tick. En el paso 2 la anade con
+## 568d10 (clase 2) o 56cef0 tras 5674a0.
 func _c5b9470_84() -> int:
 	var p := cmd_p()
 	var local := _jl_entry_ab()
@@ -576,8 +638,8 @@ func _c5b9470_84() -> int:
 	return 0
 
 
-## Joey 5b9470 caso 0x85 (opcodes d3, codigo en 572fb0): retira (56c870) la entrada
-## (b << 16 | a) con indice de la carta a, del jugador del bit 12 de a.
+## Joey 5b9470 caso 0x85 (opcodes d3, codigo en 572fb0): retira (56c870) la entrada local
+## (b << 16 | a) con el indice de la carta a, del jugador que indica el bit 12 de a. Termina.
 func _c5b9470_85() -> int:
 	var local := _jl_entry_ab()
 	f56c870((m.u32(local) >> 0xc) & 1, local)
@@ -585,9 +647,10 @@ func _c5b9470_85() -> int:
 	return 0
 
 
-## Joey 5b9470 caso 0x86 (opcodes d4, codigo en 572e90): retira de p la entrada (b << 16 | a)
-## (56c870, buzon 40cdb0 de 0x5c a 0x5e; paso 1) y, cuando 44ba10 no esta ocupado, la excluye con
-## 56c640 (paso 2). Del paso 3 en adelante no hace nada y el comando no termina.
+## Joey 5b9470 caso 0x86 (opcodes d4, codigo en 572e90): retira de p la entrada local
+## (b << 16 | a) (56c870, buzon 40cdb0 de 0x5c a 0x5e; paso 1) y, cuando 44ba10 no esta ocupado,
+## la excluye con 56c640 (paso 2, que termina). Del paso 3 en adelante no hace nada y el comando
+## no termina.
 func _c5b9470_86() -> int:
 	var p := cmd_p()
 	var local := _jl_entry_ab()
@@ -611,9 +674,11 @@ func _c5b9470_86() -> int:
 	return 0
 
 
-## Joey 5b9470 caso 0x87 (opcodes d6, codigo en 573010): con el paso a 0, cada tick saca la carta
-## de arriba del cementerio de p (570790/5708d0 hacia 0xc o 0xd segun 567ad0) con buzon 40cdb0,
-## hasta vaciarlo; entonces termina. Con otro paso no hace nada.
+## Joey 5b9470 caso 0x87 (opcodes d6, codigo en 573010): solo con el paso a 0 (con otro paso no
+## hace nada). Mientras el contador de cementerio de p (u16 +0xa; se mira su byte bajo) no sea
+## 0, cada tick toma la carta de arriba (5700f0(p, 0xe, (n & 0xff) - 1)), la quita con 570790,
+## la mete con 5708d0 en 0xc (fusion) o 0xd (mazo) segun 567ad0 y avisa al buzon 40cdb0 hacia
+## ese destino; cuando el contador queda a 0, la siguiente llamada termina.
 func _c5b9470_87() -> int:
 	if cmd_step() != 0:
 		return 0
@@ -636,16 +701,16 @@ func _c5b9470_87() -> int:
 	return 0
 
 
-## Joey 5b9470 caso 0x88 (opcodes d7, codigo en 573270): 56c590 de la entrada (b << 16 | a) con
-## indice de la carta a.
+## Joey 5b9470 caso 0x88 (opcodes d7, codigo en 573270): 56c590 de la entrada local
+## (b << 16 | a) con el indice de la carta a (402460). Termina.
 func _c5b9470_88() -> int:
 	f56c590(_jl_entry_ab())
 	cmd_finish()
 	return 0
 
 
-## Joey 5b9470 caso 0x8a (opcodes dc, codigo en 572a70): 569200 de p con la entrada
-## (b << 16 | a) e indice de la carta a.
+## Joey 5b9470 caso 0x8a (opcodes dc, codigo en 572a70): 569200(p, entrada) con la entrada
+## local (b << 16 | a) y el indice de la carta a (402460). Termina.
 func _c5b9470_8a() -> int:
 	var local := _jl_entry_ab()
 	f569200(cmd_p(), local)
@@ -653,9 +718,10 @@ func _c5b9470_8a() -> int:
 	return 0
 
 
-## Joey 5b9470 caso 0x8b (opcodes dd, codigo en 572780): retira de p la entrada (b << 16 | a) con
-## 569200 (paso 1; si no esta, termina; buzon 40cdb0 de 0x18 a 0x1c/0x1e segun c & 1) y, cuando
-## 44ba10 no esta ocupado, la manda con 56c640 (c & 1) o 56c590 (paso 2).
+## Joey 5b9470 caso 0x8b (opcodes dd, codigo en 572780): retira de p la entrada local
+## (b << 16 | a) con 569200 (paso 1; si no esta, termina) y avisa al buzon 40cdb0 de 0x18 a
+## 0x1c/0x1e segun c & 1; en el paso 2, cuando 44ba10 no esta ocupado, la manda con 56c640
+## (c & 1) o 56c590 y termina.
 func _c5b9470_8b() -> int:
 	var p := cmd_p()
 	var c1 := cmd_c() & 1
@@ -686,9 +752,9 @@ func _c5b9470_8b() -> int:
 	return 0
 
 
-## Joey 5b9470 caso 0x8c (opcodes de, codigo en 573170): retira la entrada (b << 16 | a) del
-## jugador del bit 12 de a con 56cd20 (paso 1, buzon 40cdb0 de 0x5e a 0x5c) y la manda con 56c590
-## (paso 2).
+## Joey 5b9470 caso 0x8c (opcodes de, codigo en 573170): retira la entrada local (b << 16 | a)
+## del jugador que indica el bit 12 de a con 56cd20 (paso 1, buzon 40cdb0 de 0x5e a 0x5c) y la
+## manda con 56c590 (paso 2, que termina).
 func _c5b9470_8c() -> int:
 	var local := _jl_entry_ab()
 	var owner := (m.u32(local) >> 0xc) & 1
