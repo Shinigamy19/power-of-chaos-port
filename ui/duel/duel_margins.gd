@@ -41,10 +41,9 @@ func _ready() -> void:
 	if _background.texture == null:
 		_background.visible = false  # sin fondo ni arte: el margen queda oscuro
 	_background.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	# Ajustar sin recortar: el hueco central del arte coincide con el contenido
-	# (en una ventana mas panoramica que el arte, COVER agrandaba el hueco y
-	# mostraba franjas de mas a los costados). Los bordes libres quedan oscuros.
-	_background.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	# Estirar el arte a toda la ventana: es el marco decorativo y el centro queda
+	# tapado por el area de juego de todos modos.
+	_background.stretch_mode = TextureRect.STRETCH_SCALE
 	_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_background)
 	_shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
