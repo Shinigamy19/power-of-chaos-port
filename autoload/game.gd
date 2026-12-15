@@ -593,6 +593,8 @@ func _overlay_key(screen: Node) -> String:
 	var script: Script = screen.get_script()
 	var path := script.resource_path if script != null else ""
 	match path:
+		"res://ui/title/title_screen.gd":
+			return game
 		"res://ui/deck_editor/deck_editor.gd":
 			return game + "-deck"
 		"res://ui/card_list/card_list.gd":
