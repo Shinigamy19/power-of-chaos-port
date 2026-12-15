@@ -1,7 +1,7 @@
 extends Node
 ## Preferencias del port, independientes de los recursos y de la partida.
 const ASPECTS := ["stretch", "original", "overlay"]
-const FRAME_RATES := [30, 60, 0] # 0: frecuencia del monitor actual.
+const FRAME_RATES := [30, 60, 90, 120, 144, 240, 0] # 0: frecuencia del monitor actual.
 const FULLSCREEN_MODES := [Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN]
 var aspect := "stretch"
 var frame_rate := 0
