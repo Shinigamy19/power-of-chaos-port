@@ -2,6 +2,11 @@
 
 How a release is prepared so the in-app updater can see it.
 
+## Versioning plan
+
+- The `0.1.0-alpha.<n>` series runs up to `alpha.100`.
+- After that the project moves to `0.2.0` and starts the beta series (`beta.1.0`).
+
 ## 1. Bump the version
 
 - `project.godot`: `config/version`.
