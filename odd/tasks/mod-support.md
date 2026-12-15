@@ -1,0 +1,346 @@
+# Mod support: the community fan games on this port
+
+Research task, read-only over code; no code was changed. Targets named by the
+maintainer: **Marik the Darkness, Chaos Reborn, Yugi Millennium Destiny, The Ancient
+Duel and Jaden the Fusion** - standalone fan games that ship their own executable and
+data folder, built on Joey's/Yugi's engine with extra cards and characters.
+
+## Summary
+
+- The port cannot run a mod's executable. The duel engine is a GDScript
+  reimplementation of routines ported from the three original binaries
+  (`docs/ARCHITECTURE.md:38-52`); a mod's code changes simply are not in it.
+- Realistic support means importing a mod's **data** into a variant slot bound to one
+  of the three ported engine lineages and serving its own art, voices, decks and text
+  on top. A data-only mod is feasible; a mod that changed engine code is only feasible
+  if those changes are identified and ported one by one.
+- The port is hard-wired to three ids in many small places, but most are string-keyed
+  tables that can grow. The genuinely engine-bound parts are the duel image
+  (`common/duel/<game>_image.bin`) and the per-game UI flow in `autoload/game.gd`.
+- No copy of any of the five mods exists on this machine (section 2), so the first
+  step has to be testable with the three originals (section 6).
+
+---
+
+## 1. How a mod maps onto the port
+
+### 1.1 What a mod installation contains
+
+A mod is a complete Power of Chaos installation: one executable (often renamed),
+`Data.dat`, `Voice.dat`, `Region.dat`, and a data tree internally prefixed with the
+base game's letter (`y/`, `k/` or `j/`). The engine lineage is therefore a property to
+detect, not a given: a mod's exe may be Joey's engine with different tables, or a
+patched Yugi exe.
+
+### 1.2 Proposed variant descriptor
+
+Every subsystem below currently keys off a game id string. The smallest model that
+fits all of them is one descriptor per playable entry:
+
+```
+id          "marik"                     # save key, resources/<id>, inventory key
+title       "Marik the Darkness"
+base        "joey"                      # engine lineage: yugi | kaiba | joey
+letter      "j"                         # prefix inside Data.dat
+image       "common/duel/marik_image.bin" # optional; base image when tables match
+pack_bit    8                           # card_pack bit for the mod's cards
+usable_mask ...                         # which packs it can use in duels
+theme       {accent, edge, top}          # launcher colours
+music       "<id>/voice/stream/menu.wav"
+art         title/list/bust/janken resource names
+```
+
+### 1.3 Import pipeline today
+
+1. `ui/launcher/content_setup.gd` detects a folder per game (`GAME_FOLDER_TOKENS`,
+   line 409) and calls `pocx.import_games` with one `--<game> <path>` argument per
+   source (`ui/launcher/content_setup.gd:590-611`).
+2. `pocx` (`C:\Users\erosd\OneDrive\Documentos\GitHub\Yu-Gi-Oh-Power-of-Chaos-Remake\tools\pocx`)
+   unpacks the ISO, locates a coherent installation (`tools/pocx/import_games.py:91-139`),
+   validates the executable against hard-coded engine-table hashes
+   (`tools/pocx/executable.py:8-15,102-120`), extracts `Data.dat`/`Voice.dat` and
+   writes `resources/<game>/...`, `common/...`, `inventory.json` and
+   `voice_manifest.json` (`tools/pocx/__main__.py:115-181`).
+3. The port mounts or reads that library (`autoload/paths.gd:39-50`), indexes it
+   case-insensitively (`autoload/assets.gd:39-57`) and loads the duel image for the
+   current game (`engine/core/duel.gd:22-44`).
+
+### 1.4 Engine variant detection
+
+Today there are exactly three lineages:
+
+- **Yugi** and **Kaiba** share `engine/core/duel.gd` (DuelMem model) with different
+  memory images: `common/duel/yugi_image.bin` and `common/duel/kaiba_image.bin`
+  (`engine/core/duel.gd:10,31-35`; the local install records 86 KB for each).
+- **Joey** has its own native chain under `engine/joey/` with `joey_image.bin`
+  (`engine/joey/joey_base.gd:10`, `ui/duel/joey_presentation_adapter.gd:92`;
+  the local install records 4.7 MB).
+- `rules_game` is a plain string (`engine/core/duel_base.gd:24`) with five
+  `"yugi"` and two `"kaiba"` comparisons in `engine/` and no `"joey"` ones.
+
+Detection should happen at import: validate the mod's exe against the base profiles,
+or scan for the known engine-table spans when addresses moved, then record
+`base` + table-compatibility in `inventory.json`. The engine image is exported from the
+mod's exe only when its tables match (`export_duel_image`, `tools/pocx/__main__.py:201-226`);
+otherwise the base game's image is reused and the importer must say so.
+
+### 1.5 Card data
+
+`pocx` extracts `common/bin/card_{id,intid,prop,pack}.bin` and
+`common/db/cards.json` (`engine/core/card_tables.gd:22-27`,
+`autoload/card_db.gd:34-43`). Each card carries `internal_id` and a `pack` bitmask
+(`tools/pocx/carddb.py:17-19,37-57`). The port maps pack bits to game ids in
+`autoload/card_db.gd:22-23` and the collection is shared across games, keyed by
+`internal_id` as a string (`autoload/save_data.gd:82-89`).
+
+Consequences for a variant:
+
+- It needs its own pack bit or an explicit alias to an existing one, plus a usable
+  mask (`PACK_BITS`/`USABLE_BITS`, `autoload/card_db.gd:22-23`).
+- Card ids must not collide with the base games or copies will be shared between the
+  mod and the original in the same save.
+- `pocx` builds `cards.json` from the **master** game only - the newest selected
+  (`tools/pocx/__main__.py:124,158-166`). A mod whose cards differ must be the master
+  of its import, or its extra cards are silently lost.
+
+### 1.6 Voices
+
+Voices are per game under `<game>/voice/<lang>/{internal,stream}/...`, resolved
+generically through `voice_manifest.json` (`autoload/assets.gd:55-65,120-140`).
+The manifest is keyed by game id (`tools/pocx/voices.py:12-50`), and `pocx` rejects a
+Voice.dat entry whose first path component is not the game being imported
+(`tools/pocx/voices.py:25`). A variant needs its own manifest key and either its own
+Voice.dat entries or a deliberate merge into the base game's voice set.
+
+### 1.7 Per-game assets
+
+`Assets` itself is not per-game: it indexes whatever is under the data root. The
+convention is the data tree. In the local converted copy (`PoC Data/resources`) each
+`<game>/` holds `bust_up, deck_c, duel, file, janken, list, title, try, tutorial,
+voice`, and `common/` holds shared `bin, card, cursor, db, duel, mini` plus
+`audio_native.json`. The launcher probes `<game>/catalog.json` and
+`<game>/duel/field/fie_normal.png` to decide a game has content
+(`ui/launcher/launcher.gd:560-565`), and `TitleArt` hard-codes the title files per
+game (`ui/title/title_art.gd:19-57`).
+
+### 1.8 Save data
+
+One portable save holds `collection`, `decks`, `stats`, `options`, each keyed by game
+id (`autoload/save_data.gd:460-482`), plus a `native_system` block imported from the
+original `system.dat`, whose offsets are shared by the three executables
+(`core/system_dat.gd:185-203`). A variant built on a modded `system.dat` may not fit
+those offsets; importing it blindly would corrupt stats and levels.
+
+---
+
+## 2. Local findings on this machine
+
+Searched `C:\Users\erosd\OneDrive\Documentos\GitHub` and its parent `Documentos` by
+folder/file name (`marik|millenn|jaden|reborn|ancient`), pruned of `.git`,
+`node_modules`, `.godot`, caches and build folders, bounded depth 6, plus full
+recursion of the likely data roots (`PoC Data`, `poc-remake-run`,
+`Yu-Gi-Oh-Power-of-Chaos-Remake`, `waifusandtcg`).
+
+- **No copy of any of the five mods was found.** No Marik, Millennium, Jaden or
+  Ancient data folder or executable exists on this machine.
+- The only name hits are original-game material: `reborn.wav/ogg` voice lines in
+  `PoC Data/resources/{yugi,kaiba,joey}/voice/s/internal/` (and the same in
+  `poc-remake-run`, `Rea-Projects/power-of-chaos-android` and
+  `Rea-Projects/power-of-chaos-web`), and `web/tests/reborn-fx.test.ts`.
+- The `pocx` importer source is available outside this repository at
+  `C:\Users\erosd\OneDrive\Documentos\GitHub\Yu-Gi-Oh-Power-of-Chaos-Remake\tools\pocx`
+  (the launcher finds it through `_tools_dir`, `ui/launcher/content_setup.gd:442-455`).
+  Packaged copies exist as
+  `C:\Users\erosd\OneDrive\Documentos\GitHub\PoC Data\tools\f5bb388cc1f6d4d2\pocx-import.exe`
+  and `C:\Users\erosd\OneDrive\Documentos\GitHub\poc-remake-run\PoC Data\tools\a339b1f5cff1320b\pocx-import.exe`.
+- Converted data for the three originals is installed at
+  `C:\Users\erosd\OneDrive\Documentos\GitHub\PoC Data\resources`; its
+  `inventory.json` lists only yugi/kaiba/joey and `common/duel/` holds the three
+  image bins.
+
+---
+
+## 3. Code points that assume exactly three games
+
+### 3.1 Identity and routing
+
+| Code point | Assumption | To accept a variant |
+|---|---|---|
+| `autoload/game.gd:4` | `GAMES := ["yugi", "kaiba", "joey"]` is the whole world | Derive from one registry of descriptors; keep order for the launcher |
+| `autoload/game.gd:6` | `TITLES` has exactly three entries | Move title into the descriptor |
+| `autoload/game.gd:294` | `game in ["yugi", "kaiba"]` chooses the tutorial lesson scene | Declare per-variant "has native tutorial" / presentation lineage |
+| `autoload/game.gd:304-309` | Tutorial branches: yugi, kaiba, else Joey replay | Route by lineage, not by id |
+| `autoload/game.gd:346-347` | Joey has its own duel scene (`joey_native_normal.gd`), everyone else `normal_duel.gd` | Choose by lineage |
+| `autoload/game.gd:366-369` | Joey's scene constructor takes one arg, the other two take `(game, options)` | Same lineage switch, documented per variant |
+| `autoload/game.gd:418` | Bust-up scene: yugi own, else rival | Per-variant UI profile |
+| `autoload/game.gd:423` | `{yugi, kaiba, joey}[game]` janken scene dictionary - unknown id errors | Fallback entry (Joey-style) or descriptor field |
+| `autoload/game.gd:507-547` | Rival-deck choice: Kaiba and Joey have native branches, Yugi inline | Per-variant strategy |
+| `autoload/game.gd:553` | `CardDB.PACK_BITS[game]` - unknown id errors | Pack bit in the descriptor |
+| `autoload/game.gd:613` | Overlay key only for the three ids | Accept any id with an overlay folder |
+
+### 3.2 Launcher
+
+| Code point | Assumption | To accept a variant |
+|---|---|---|
+| `ui/launcher/launcher.gd:19-23` | `THEMES` has three palettes, indexed positionally | Palette in the descriptor; keep clamp as a fallback |
+| `ui/launcher/launcher.gd:41-45` | `MUSIC` keyed by the three ids; `:379` indexes it directly | Descriptor field with a fallback |
+| `ui/launcher/launcher.gd:169` | One plate per `Game.GAMES` entry | Grows automatically once the registry grows |
+| `ui/launcher/launcher.gd:527,536-537` | Remember/restore the selected id via `Game.GAMES` | Same, but tolerate ids that disappeared |
+| `ui/launcher/launcher.gd:660` | Kaiba's logo is the special case (`_selected_index == 1`) | Descriptor flag "logo overlays art" |
+| `ui/launcher/launcher.gd:723` | Background from `TitleArt` per id | Add art entries per variant |
+| `ui/launcher/content_setup.gd:100` | Import rows loop over `Game.GAMES` | Registry |
+| `ui/launcher/content_setup.gd:276` | UI copy says "All-games folder"/"3 games" | Rephrase to "game folder" |
+| `ui/launcher/content_setup.gd:409` | `GAME_FOLDER_TOKENS` only knows yugi/kaiba/joey/joy | Add tokens per variant; a mod named "Yugi Millennium Destiny" currently matches **yugi** and would then fail exe validation |
+| `ui/launcher/content_setup.gd:413-437` | Detection fills `_sources[game]` and plate tooltips | Same with registry ids |
+| `ui/launcher/content_setup.gd:472` | Kaiba's US update is wired to the Kaiba title | Per-variant update rule or drop |
+| `ui/launcher/launcher_android.gd:23` | Availability = inventory has `Game.GAMES[index]` | Registry |
+| `ui/launcher/info_dialog.gd:154-164` | Info lists the three pools | Registry |
+| `ui/launcher/resource_import_dialog.gd:175,274-281,298` | Game picker has 3 entries + "all" | Registry |
+| `ui/launcher/transfer.gd:7` | `GAMES` for pack transfer | Registry |
+| `ui/boot/boot.gd:20-33` | `--start=` routes only known ids | Registry with a clean "unknown id" error |
+| `ui/title/title_art.gd:19-57` | Hard-coded title/logo paths per id, `null` otherwise | Descriptor resource names |
+| `ui/title/title_screen.gd:107-129` | Presentation branches (kaiba, joey, else yugi) | Lineage switch |
+| `ui/title/title_screen.gd:247-248` | Palette from `THEMES` by `Game.GAMES.find` | Descriptor palette |
+| `ui/title/title_options.gd:209-229` | Writes options to all three executables' slots | Decide which slots a variant shares |
+
+### 3.3 Importer (`pocx`, outside this repo)
+
+| Code point | Assumption | To accept a variant |
+|---|---|---|
+| `tools/pocx/__main__.py:27` | `GAMES = {"yugi": "y", "kaiba": "k", "joey": "j"}` | Add the variant's id/letter, or parameterize |
+| `tools/pocx/__main__.py:121-124` | Sources are `src/<id>/app/Data.dat`; master = newest of the three | Variant source layout and master order |
+| `tools/pocx/__main__.py:166` | Card pools per game id | Registry |
+| `tools/pocx/__main__.py:201-226` | Per-game exe names/hashes and starter-table addresses | Variant profile (hashes only, never game bytes) |
+| `tools/pocx/__main__.py:301,323` | `--game` choices are the three ids | Registry |
+| `tools/pocx/import_games.py:76` | Titles dictionary of three | Registry |
+| `tools/pocx/import_games.py:91-106` | Locate requires `<base>_pc.exe`, `voice.dat`, `region.dat`, `data.dat`/`data/` | Variant exe names or a content-based probe |
+| `tools/pocx/import_games.py:109-131` | Ownership determined by `deck_{letter}.txt` inside Data.dat; otherwise "foreign owner" error | Variant letter/deck rule |
+| `tools/pocx/import_games.py:135-138` | Exe must validate against base hashes, else `exe_incompatible` | Variant profile or explicit "unsupported exe" message |
+| `tools/pocx/import_games.py:210-235` | Audio native tables at fixed per-game exe addresses | Variant table map or skip voices |
+| `tools/pocx/import_games.py:430-437` | CLI only accepts `--yugi/--kaiba/--joey` and reimport choices | Add `--variant`/id list |
+| `tools/pocx/executable.py:8-15,102-120` | Engine table hashes per game; mod exe rejected | Add accepted hashes or fall back to a "best match" report |
+| `tools/pocx/systemdat.py:51-52` | `GAMES`/`EXE_GAME` for save import/export | Registry; a mod's system.dat offsets must be verified first |
+| `tools/pocx/voices.py:25` | Voice entries must start with the game id being imported | Variant id or documented merge |
+
+### 3.4 Duel engine
+
+| Code point | Assumption | To accept a variant |
+|---|---|---|
+| `engine/core/duel.gd:22-27` | Unknown game id is rejected; Joey goes to the native adapter | Registry: lineage decides the implementation |
+| `engine/core/duel.gd:10,31-35` | Image file yugi by default, kaiba special, fallbacks | Descriptor image, base fallback |
+| `engine/joey/joey_base.gd:10` | Joey's own image file | Variant image |
+| `engine/core/duel_base.gd:24` | `rules_game` defaults to yugi | Set from the descriptor |
+| `engine/core/duel_port_a.gd:690`, `duel_cmds.gd:714`, `duel_port_d.gd:133`, `duel_port_f.gd:779,799,1398`, `duel_port_g.gd:828` | Rules branches on `rules_game == "yugi"/"kaiba"` | A variant must map to a lineage value these branches understand, or be reviewed one by one |
+| `docs/ARCHITECTURE.md:44-46` | `duel_port_i` is Kaiba, `duel_port_k` Joey rules | Same lineage mapping |
+| `ui/duel/joey_presentation_adapter.gd:92,102` | Joey adapter sets `rules_game = "joey"` | Lineage |
+
+### 3.5 Content pack and Android
+
+| Code point | Assumption | To accept a variant |
+|---|---|---|
+| `autoload/paths.gd:43-50` | Installed games come from `inventory.json`'s `games` dict | Grows automatically |
+| `core/android_content_pack.gd:51` | Allowed file extensions (`json,bin,txt,png,webp,ogg,wav,ydr,ydc`) | Add mod-only formats if any |
+| `core/android_content_pack.gd:55-56` | Requires `inventory.json` and `common/db/cards.json` | Same |
+| `core/android_content_pack.gd:62-66` | Every inventory game must be one of the three | Registry check |
+| `core/android_content_pack.gd:67-69` | Each game needs `duel/field/fie_normal.{webp,png}` | Variant must provide it |
+| `core/android_content_pack.gd:72-74` | Joey needs `joey_image.bin`; yugi/kaiba accept either yugi or kaiba image | Map variant -> accepted engine files |
+
+### 3.6 Saves, replays, cloud
+
+| Code point | Assumption | To accept a variant |
+|---|---|---|
+| `autoload/save_data.gd:8` | `GAMES` of three | Registry |
+| `autoload/save_data.gd:248-257,273-284` | Startup deck validation split yugi/kaiba vs joey | Lineage switch |
+| `autoload/save_data.gd:336,462-467,498,516` | Per-game stats/decks/options initialization | Registry; old saves need migration defaults |
+| `autoload/save_data.gd:524-531` | Joey level fix-up | Only for variants that share Joey's stats |
+| `core/system_dat.gd:188-203` | Import/export loops over the three; Joey-specific offsets | Variant offset map per lineage |
+| `core/duel_checkpoint_store.gd:36` | Checkpoint game must be one of three | Registry |
+| `autoload/cloud_sync.gd:758,772` | Replay paths `replays/<game>/...` only for the three | Registry |
+
+### 3.7 Legacy tree
+
+The standalone older port under `godot/` (its own `project.godot`, "Power of Chaos
+Godot Port") repeats the same constants: `godot/scenes/main.gd:18`,
+`godot/scripts/info_dialog.gd:157`, `godot/autoload/cloud_sync.gd:581,595`. It is not
+the runtime of this port but should be kept consistent or explicitly declared frozen.
+
+---
+
+## 4. What the maintainer must provide
+
+For each mod to support, **from their own copy only**:
+
+1. The mod installation (exe, `Data.dat`, `Voice.dat`, `Region.dat`) or an already
+   unpacked folder with `data/` - the same input the launcher takes for the originals.
+2. The mod's exact name, version and author, for the descriptor and the Info screen.
+3. Which base game the mod was built on, if known (the probe in section 6 can decide).
+4. Whether the mod expects its cards to share the collection with the base game or to
+   be separate, and whether it changed rules/effects (this decides feasibility).
+5. Optionally its `system.dat`/starter deck if the maintainer wants save import.
+
+**Nothing of this goes into the repository.** The project ships no game data
+(`docs/ARCHITECTURE.md:103-108`); the importer reads the user's files at runtime and the
+repository may only hold metadata (ids, titles, engine-table hashes, offsets) - the
+same policy `pocx` already follows ("Only hashes/addresses, never original game
+bytes", `tools/pocx/executable.py:7`).
+
+---
+
+## 5. Minimal first step (testable without mod data)
+
+**Recommendation: add a lineage probe to `pocx` and test it against the three
+originals.**
+
+Because the mods are not available here, the first question that must be answered
+before any port change is: *does a mod share the engine tables of a ported lineage?*
+A small `pocx` command that:
+
+1. reads a candidate installation's exe (no execution, as `PE.read` already does);
+2. matches its engine-table spans against the known profiles by content, not by fixed
+   address (the tables can move);
+3. prints a report: best-matching lineage, matching/mismatching spans, card-table
+   sizes, and whether the duel image can be exported.
+
+Acceptance without mod data: run it on the three original installations and require
+yugi, kaiba and joey each to classify as themselves with all spans matching (the
+current `validate`, `tools/pocx/executable.py:102-120`, is the oracle). The report is
+also what the maintainer would paste here for each mod as soon as they have one.
+
+Second step, once a mod is classified: introduce the descriptor registry in section
+1.2 and make `Game.GAMES`, `Game.TITLES`, `SaveData.GAMES`, `CardDB.PACK_BITS`,
+`GAME_FOLDER_TOKENS` and the Android whitelist derive from it. That step is also fully
+testable without mod data: the existing headless suites must pass unchanged and one
+new test asserts the registry is exactly the three legacy ids/titles in order, and
+that an unknown id fails cleanly in `Game.open_janken`, `launcher._track_stream` and
+`Duel.create` instead of erroring on a dictionary index.
+
+---
+
+## 6. Risks
+
+1. **Unknown engine differences.** The port is tied to specific memory layouts, table
+   addresses and flags of the three originals. A mod that changed code, table layout
+   or card ids may be impossible to support without porting its changes - and its exe
+   is not redistributable, so that porting can only be validated with the maintainer's
+   own copy.
+2. **Card ids and pack bits.** The collection is shared by internal id across games
+   (`autoload/save_data.gd:82-89`) and pack bits are only three today
+   (`autoload/card_db.gd:22-23`). Collisions silently share copies between a mod and
+   an original; new bits must also be understood by `card_pack.bin` readers.
+3. **Save compatibility.** `system.dat` offsets are shared by the three executables
+   (`core/system_dat.gd:185-203`). A mod's save may have different offsets; importing
+   it could corrupt stats/levels.
+4. **Master-game extraction.** `pocx` builds `cards.json` from the newest selected
+   game (`tools/pocx/__main__.py:124,158-166`); a mod imported alongside its base can
+   lose its extra cards unless it is the master.
+5. **Legal.** The mods are fan content of Konami IP, themselves derivative works;
+   some may bundle Konami assets. The port must not distribute mod files or converted
+   data, and support must stay import-from-user-copy only. Mod authors' own art and
+   characters may carry separate licenses that should be credited.
+6. **False positives in folder detection.** `GAME_FOLDER_TOKENS` uses substring
+   matching (`ui/launcher/content_setup.gd:409-437`), so a mod named after a base game
+   is detected as that game and then fails executable validation with a confusing
+   error.
+7. **Android pack validation** rejects any inventory game outside the three
+   (`core/android_content_pack.gd:64-66`), so mods would need a new client-side
+   registry before they can be packed.
