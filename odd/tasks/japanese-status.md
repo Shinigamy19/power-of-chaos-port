@@ -14,14 +14,14 @@ unverified. Japanese is code `j` in this port: `Assets.LANGUAGES` (`autoload/ass
 | Language plumbing (`Assets` "?" resolution, `pick`, `text_language`) | complete | `autoload/assets.gd:9-11`, `77-81`, `107-108`, `117-150` |
 | Launcher UI strings (launcher `_t`/`_pick`, tooltip_texts, import_texts, resource_import_dialog, content_setup, info_dialog, sync_panel) | complete | `ui/launcher/tooltip_texts.gd:3-244`; `ui/launcher/import_texts.gd:5-200`; `ui/launcher/resource_import_dialog.gd:12-37`; `ui/launcher/content_setup.gd:54-70`; `ui/launcher/info_dialog.gd:28-55`; `ui/launcher/sync_panel.gd:25-68`; `ui/launcher/launcher.gd:33-36`, `293-301` |
 | Port-owned in-game UI strings (mobile_pointer, cloud dialog, continue duel, launcher_controls) | complete | `core/mobile_pointer.gd:64-85`; `ui/launcher/cloud_dialog.gd:23-99`; `ui/launcher/continue_duel.gd:64-97` |
-| Residual hardcoded ES/EN strings | partial | `ui/launcher/release_footer.gd:54-70`; `ui/duel/normal_duel.gd:122-131`; `ui/duel/duel_scenario.gd:116-120` |
-| Fonts | partial | `core/native_font.gd:9-23` implemented and tested (`tests/native_font_test.gd:19-31`), applied only at `ui/title/title_screen.gd:255` and `ui/duel/duel_wait_label.gd:27` |
+| Residual hardcoded ES/EN strings | partial | `ui/launcher/release_footer.gd:54-70`; the duel strings now go through `Assets.pick` with `j` (`ui/duel/normal_duel.gd:124-127`) and scenario names also match `jpn` (`ui/duel/duel_scenario.gd:118`) |
+| Fonts | complete | `core/native_font.gd:9-29` implemented and tested (`tests/native_font_test.gd:19-37`), applied at every text surface of the game UI and the launcher (section 3); glyph rendering per platform is an assumption, not verified |
 | Text assets from the original pack (`dlg_jpn.json`, `menu_j_ani0`, `cursor_j*`, `*_j.txt` layouts) | blocked | Code ready: `autoload/assets.gd:111-113`, `132-139`; needs the Japanese edition data |
 | Card names/descriptions (`cards.json` `jpn`) | blocked | `autoload/card_db.gd:55-62`; data is external |
 | Card sort tables (`card_sortjpn.bin`) | blocked | `ui/card_list/card_list.gd:31`, `141`; `ui/deck_editor/deck_editor.gd:396-400`; `ui/duel/joey_presentation_adapter.gd:1106-1108` |
 | Improved card texts (`card_translations`) | blocked | Spanish-only by design: `autoload/card_translations.gd:41`, `47`, `137` |
 | Japanese voices | blocked | `autoload/assets.gd:55-65`, `120-128` + external `voice_manifest.json` |
-| Tests | partial | `tests/native_font_test.gd:19-31`; `tests/launcher_ui_test.gd:504-510`; no test for the fallback chains |
+| Tests | partial | `tests/native_font_test.gd:19-37` (faces, weight, Western base); `tests/launcher_ui_test.gd:551-557` (`pick`); no test for the fallback chains |
 
 Legend: complete = Japanese covered with no external dependency; partial = implemented
 somewhere but with gaps; blocked = cannot progress without external data or a decision.
@@ -111,8 +111,10 @@ Surfaces with Japanese gaps:
 - `ui/launcher/release_footer.gd:54-70` - update status hints are Spanish or English only
   (`_spanish()` at `54-55`); a Japanese user sees English. The changelog label table does
   have `j` (`20-21`).
-- `ui/duel/normal_duel.gd:122-131` - the resume-error dialog is Spanish or English only.
-- `ui/duel/duel_scenario.gd:116-120` - scenario card names are matched only in `eng`/`spa`.
+- `ui/duel/normal_duel.gd:124-127` - closed: the resume-error dialog now uses
+  `Assets.pick(es, en, ja)` with Japanese; the Spanish and English strings are unchanged.
+- `ui/duel/duel_scenario.gd:118` - closed: scenario card names also match `jpn`
+  (`eng`/`spa` kept).
 - `ui/duel/duel_result.gd:524` - card names are drawn for every language except the English
   installation, so Japanese draws them (using `CardDB.name_of`, `529`).
 - Secondary project `godot/` (a second `project.godot`): its language list is
@@ -127,23 +129,27 @@ Surfaces with Japanese gaps:
 - `WESTERN` = Arial first (`9`); `JAPANESE` = MS Gothic, MS PGothic, Yu Gothic, Meiryo,
   Noto Sans JP, sans-serif (`10`).
 - `faces(lang)` returns `JAPANESE` only when `lang == "j"` (`14-15`); `letters()` builds a
-  `SystemFont` with those names and the requested weight (`19-23`).
-- Verified by `tests/native_font_test.gd:19-31` (Japanese first face is MS Gothic, others
-  stay Arial, weight respected).
+  `SystemFont` with those names and the requested weight (`19-23`); `faces_with_base()`
+  keeps a screen's own Western family (monospace for digits or the LAN name field) and
+  swaps in `JAPANESE` for Japanese (`26-29`).
+- Verified by `tests/native_font_test.gd:19-37` (Japanese first face is MS Gothic, others
+  stay Arial, weight respected, Western base preserved).
 
-Where it applies (`NativeFont.` call sites): only `ui/title/title_screen.gd:255` (LAN
-button) and `ui/duel/duel_wait_label.gd:27` (wait text). Everywhere else the code either
-uses the default theme font (`ui/launcher/launcher.gd:58`; `ui/launcher/launcher_controls.gd:64`)
-or hardcodes Western font lists: `ui/card_list/card_list.gd:443-446`,
-`ui/deck_editor/deck_editor.gd:293-294`, `ui/duel/duel_dialog_window.gd:765-766`,
-`ui/duel/replay_viewer.gd:387-397`, `ui/duel/tutorial_overlay.gd:52-55`,
-`ui/lan/lan_connect.gd:71`, `core/poc_dialog.gd:77`. `ui/duel/replay_viewer.gd:378`
-explicitly skips its Joey detail fonts when the language is Japanese without selecting a
-Japanese face instead.
+Where it applies: every text surface of the game UI uses the `NativeFont.` helpers:
+`ui/title/title_screen.gd:255` (LAN button), `ui/duel/duel_wait_label.gd:27` (wait text),
+`ui/card_list/card_list.gd:444-445` (detail text), `ui/deck_editor/deck_editor.gd:294`
+(bag text and trunk names), `ui/duel/duel_dialog_window.gd:766` (Joey option text),
+`ui/duel/replay_viewer.gd:387-395` (Joey detail text and digits),
+`ui/duel/tutorial_overlay.gd:52-53`, `ui/duel/joey_native_quick_messages.gd:15` (LAN
+balloons), `ui/lan/lan_connect.gd:72` (title text) and `94` (name field),
+`core/poc_dialog.gd:78` (modal text). The launcher UI switches its own fonts in
+`ui/launcher/launcher.gd:116`, `562`, `ui/launcher/launcher_controls.gd:74`, `108`,
+`ui/launcher/release_footer.gd:59-61`, `ui/launcher/dialog_theme.gd:161` and
+`ui/launcher/android_content_setup.gd:124`.
 
 Godot's `SystemFont`/theme fallback normally substitutes a system CJK font for missing
 glyphs, so Japanese probably renders, but not with the original's MS Gothic face and not
-guaranteed on every platform. That is an assumption: it was not verified by running Godot.
+guaranteed on every platform. That is an assumption: it was not verified in a rendered run.
 MS Gothic is a Windows font; on Android/Linux/macOS the JAPANESE list depends on Yu
 Gothic/Meiryo/Noto Sans JP being installed.
 
@@ -178,7 +184,8 @@ Already complete, no external data needed:
 - Japanese-specific text-reveal cadence (four glyphs per tick, the original's Japanese
   variant): `core/card_detail_reveal.gd:2-21`, applied at `ui/card_list/card_list.gd:506`,
   `ui/deck_editor/deck_editor.gd:717`, `ui/duel/replay_viewer.gd:437`.
-- Japanese font face selection logic (`core/native_font.gd:9-23`).
+- Japanese font face selection logic and its application to every text surface
+  (`core/native_font.gd:9-29`, section 3).
 - Code paths for Japanese sort files and card fields (they already ask for `jpn`).
 
 Cannot be completed without the original Japanese edition data (or an external card
@@ -200,11 +207,10 @@ Needs a decision, not data:
 
 ## Next units
 
-1. Apply the Japanese font chain to every text surface: centralize a font helper and use it
-   in card_list, deck_editor, duel dialog, replay viewer, tutorial overlay, LAN, poc_dialog
-   and the launcher; verify CJK rendering on Windows and Android.
-2. Close the ES/EN-only strings: `ui/launcher/release_footer.gd:58-70` and
-   `ui/duel/normal_duel.gd:122-131` (small table or `Assets.pick`).
+1. Verify CJK rendering on Windows and Android in a windowed run: the font chain is
+   already applied to every text surface (section 3).
+2. Close the last ES/EN-only strings: `ui/launcher/release_footer.gd:58-70` (update status
+   hints; the duel dialog in `ui/duel/normal_duel.gd` is done).
 3. Add fallback tests: `Assets.resolve` with `?` (j -> e), `dialog_texts` jpn -> eng,
    `CardDB.text` jpn -> eng, and a missing `card_sortjpn.bin` keeps the list stable.
 4. If a Japanese edition pack is obtained: import it and inventory which `j` resources are

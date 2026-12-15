@@ -21,3 +21,9 @@ static func letters(lang: String, weight := 400) -> SystemFont:
 	font.font_names = faces(lang)
 	font.font_weight = weight
 	return font
+
+
+## Igual que faces(), pero para textos con familia propia en occidente (cifras o el campo de
+## nombre del LAN): en japones manda la cadena japonesa y en el resto se conserva la base.
+static func faces_with_base(lang: String, base: PackedStringArray) -> PackedStringArray:
+	return PackedStringArray(JAPANESE) if lang == "j" else base

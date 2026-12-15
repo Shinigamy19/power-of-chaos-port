@@ -12,8 +12,7 @@ var _clock := 0.0
 func _ready() -> void:
 	z_index = 86
 	_layout = Assets.layout(DIR + "popup.txt")
-	var font := SystemFont.new()
-	font.font_names = PackedStringArray(["Arial"])
+	var font := NativeFont.letters(Assets.lang)
 	for side in 2:
 		var text := RichTextLabel.new()
 		text.bbcode_enabled = true

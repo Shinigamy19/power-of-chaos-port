@@ -32,5 +32,8 @@ func _run() -> void:
 	_check("letters respeta el peso", font.font_weight == 700)
 	var plain := NativeFont.letters("s")
 	_check("letters por defecto es normal", plain.font_weight == 400)
+	var mono := PackedStringArray(["Courier New", "Liberation Mono", "monospace"])
+	_check("faces_with_base conserva la base occidental", NativeFont.faces_with_base("s", mono) == mono)
+	_check("faces_with_base en japones usa MS Gothic", NativeFont.faces_with_base("j", mono)[0] == "MS Gothic")
 	print("OK (native font)" if _fails == 0 else "FAILED (%d)" % _fails)
 	quit(1 if _fails > 0 else 0)

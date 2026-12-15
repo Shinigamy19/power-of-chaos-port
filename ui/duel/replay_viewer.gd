@@ -391,7 +391,9 @@ func _set_joey_detail_fonts() -> void:
 	_description.add_theme_font_size_override("normal_font_size", 11)
 	_description.add_theme_constant_override("line_separation", 19 - ceili(body.get_height(11)))
 	var stats := SystemFont.new()
-	stats.font_names = PackedStringArray(["Courier New", "Liberation Mono", "monospace"])
+	# Cifras: Courier New en occidente y la cadena japonesa en japones (51b890).
+	stats.font_names = NativeFont.faces_with_base(Assets.lang,
+			PackedStringArray(["Courier New", "Liberation Mono", "monospace"]))
 	stats.font_weight = 700
 	_detail_stats.add_theme_font_override("font", stats)
 	_detail_stats.add_theme_font_size_override("font_size", 12)

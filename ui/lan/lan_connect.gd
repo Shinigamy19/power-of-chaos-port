@@ -89,8 +89,10 @@ func _setup_name() -> void:
 	for style in ["normal", "focus", "read_only"]:
 		_name.add_theme_stylebox_override(style, empty)
 	var name_font := SystemFont.new()
-	# 44e420 usa Courier New en las ediciones occidentales.
-	name_font.font_names = PackedStringArray(["Courier New", "Liberation Mono", "monospace"])
+	# 44e420 usa Courier New en las ediciones occidentales y la cadena japonesa (MS Gothic)
+	# cuando el idioma activo es japones (51b890); el resto de idiomas conserva su base.
+	name_font.font_names = NativeFont.faces_with_base(Assets.lang,
+			PackedStringArray(["Courier New", "Liberation Mono", "monospace"]))
 	_name.add_theme_font_override("font", name_font)
 	_name.add_theme_font_size_override("font_size", 12)
 	_name.add_theme_color_override("font_color", NAME_COLOR)
