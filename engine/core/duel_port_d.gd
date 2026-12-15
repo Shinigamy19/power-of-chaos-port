@@ -844,7 +844,7 @@ func f54af30() -> int:
 ## de 0xa15e5c (0x14 bytes por entrada; indice u16 en 0xa15fc0), solo si el indice es mayor
 ## que 1 y 0xa16181 o 0xa133f2 no tienen el bit 0. No consta que representa esa tabla.
 func f54af40() -> int:
-	if ((m.u8(0xa16181) & 1) == 0 or (m.u8(0xa133f2) & 1) == 0) and m.u16(0xa15fc0) > 1:
+	if not _remote_turn() and m.u16(0xa15fc0) > 1:
 		var at := 0xa15e5c + m.u16(0xa15fc0) * 0x14
 		m.set_u8(at, m.u8(at) | 4)
 		if cmd_a() != 0:

@@ -33,7 +33,7 @@ static func load_file(path: String) -> Ydr:
 
 
 static func parse(data: PackedByteArray) -> Ydr:
-	if data.size() < 0x18 or data.slice(0, 3).get_string_from_ascii() != MAGIC or data[3] != 0:
+	if not _has_header(data):
 		return null
 	if data.decode_u32(12) >= 1001:
 		var native := _parse_layout(data, true)
@@ -42,6 +42,11 @@ static func parse(data: PackedByteArray) -> Ydr:
 		if legacy != null: legacy.legacy_missing_local_player = true
 		return legacy
 	return _parse_layout(data, false)
+
+
+## Cabecera minima: "YGR\0" y 0x18 bytes.
+static func _has_header(data: PackedByteArray) -> bool:
+	return data.size() >= 0x18 and data.slice(0, 3).get_string_from_ascii() == MAGIC and data[3] == 0
 
 
 static func _parse_layout(data: PackedByteArray, has_local: bool) -> Ydr:
@@ -57,28 +62,40 @@ static func _parse_layout(data: PackedByteArray, has_local: bool) -> Ydr:
 	r.options = data.decode_u32(20 if has_local else 16)
 	r.seed = data.decode_u32(24 if has_local else 20)
 	for p in 2:
-		var deck := {}
-		for list_name in ["main", "fusion", "side"]:
-			if off + 2 > data.size(): return null
-			var n := data.decode_u16(off)
-			off += 2
-			if off + n * 2 > data.size(): return null
-			var ids := PackedInt32Array()
-			for i in n:
-				ids.append(data.decode_u16(off + i * 2))
-			off += n * 2
-			deck[list_name] = ids
-		r.decks.append(deck)
+		var read := _read_deck(data, off)
+		if read.is_empty(): return null
+		r.decks.append(read[0])
+		off = read[1]
 	if off + 4 > data.size(): return null
 	var count := data.decode_u32(off)
 	off += 4
 	if off + count * 8 != data.size():
 		return null
 	for i in count:
-		var o := off + i * 8
-		r.commands.append(PackedInt32Array([data.decode_u16(o), data.decode_u16(o + 2),
-				data.decode_u16(o + 4), data.decode_u16(o + 6)]))
+		r.commands.append(_read_command(data, off + i * 8))
 	return r
+
+
+## Lee los tres mazos de un jugador desde `off`: [mazos, nuevo off], o [] si no caben.
+static func _read_deck(data: PackedByteArray, off: int) -> Array:
+	var deck := {}
+	for list_name in ["main", "fusion", "side"]:
+		if off + 2 > data.size(): return []
+		var n := data.decode_u16(off)
+		off += 2
+		if off + n * 2 > data.size(): return []
+		var ids := PackedInt32Array()
+		for i in n:
+			ids.append(data.decode_u16(off + i * 2))
+		off += n * 2
+		deck[list_name] = ids
+	return [deck, off]
+
+
+## Comando de 8 bytes: opcode (bit 15 jugador) y tres argumentos u16.
+static func _read_command(data: PackedByteArray, o: int) -> PackedInt32Array:
+	return PackedInt32Array([data.decode_u16(o), data.decode_u16(o + 2),
+			data.decode_u16(o + 4), data.decode_u16(o + 6)])
 
 
 var first_player: int:
@@ -98,23 +115,11 @@ func to_bytes() -> PackedByteArray:
 	if duel_version >= 1001: header.append(local_player)
 	header.append_array([options, seed])
 	for v in header:
-		var b := PackedByteArray()
-		b.resize(4)
-		b.encode_u32(0, int(v) & 0xffffffff)
-		out.append_array(b)
+		out.append_array(_u32_bytes(int(v)))
 	for p in 2:
 		for list_name in ["main", "fusion", "side"]:
-			var ids: PackedInt32Array = decks[p].get(list_name, PackedInt32Array())
-			var b := PackedByteArray()
-			b.resize(2 + ids.size() * 2)
-			b.encode_u16(0, ids.size())
-			for i in ids.size():
-				b.encode_u16(2 + i * 2, ids[i] & 0xffff)
-			out.append_array(b)
-	var head := PackedByteArray()
-	head.resize(4)
-	head.encode_u32(0, commands.size())
-	out.append_array(head)
+			out.append_array(_u16_list_bytes(decks[p].get(list_name, PackedInt32Array())))
+	out.append_array(_u32_bytes(commands.size()))
 	for cmd in commands:
 		var b := PackedByteArray()
 		b.resize(8)
@@ -122,6 +127,24 @@ func to_bytes() -> PackedByteArray:
 			b.encode_u16(k * 2, cmd[k] & 0xffff)
 		out.append_array(b)
 	return out
+
+
+## u32 como 4 bytes (el orden del .ydr).
+static func _u32_bytes(value: int) -> PackedByteArray:
+	var b := PackedByteArray()
+	b.resize(4)
+	b.encode_u32(0, value & 0xffffffff)
+	return b
+
+
+## Lista u16 con su contador delante (formato de los mazos).
+static func _u16_list_bytes(values: PackedInt32Array) -> PackedByteArray:
+	var b := PackedByteArray()
+	b.resize(2 + values.size() * 2)
+	b.encode_u16(0, values.size())
+	for i in values.size():
+		b.encode_u16(2 + i * 2, values[i] & 0xffff)
+	return b
 
 
 func save(path: String) -> bool:

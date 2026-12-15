@@ -76,6 +76,11 @@ func _stamp_place_sequence(zone: int) -> void:
 	m.set_u16(DuelMem.PLACE_SEQ, m.u16(DuelMem.PLACE_SEQ) + 1)
 
 
+## 1 si el duelo es en red y le toca al rival: este lado no toca el estado del turno.
+func _remote_turn() -> bool:
+	return (m.u8(0xa16181) & 1) != 0 and (m.u8(0xa133f2) & 1) != 0
+
+
 ## Marca en +0x90 si la carta de la zona la controla el rival (bit 1).
 func _mark_control(zone: int, not_owner: bool) -> void:
 	m.set_u16(zone + DuelMem.Z_CONTROL, _with_bit(m.u16(zone + DuelMem.Z_CONTROL), 2, not_owner))

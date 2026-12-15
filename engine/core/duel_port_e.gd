@@ -186,39 +186,34 @@ func f54ef90(p: int, amount: int) -> int:
 ## repetir ex1/ex2 (se comparan con esos codigos). Primero busca el id exacto y despues acepta
 ## cualquier comodin (FUN_00563b40). Devuelve el codigo del material o 0xffff si no hay.
 func f563c20(p: int, card_id: int, ex1: int, ex2: int) -> int:
-	var q := (p & 1) * PS
 	var cid := card_id & 0xffff
 	var e1 := ex1 & 0xffff
 	var e2 := ex2 & 0xffff
+	var found := _material_code(p, func(ix: int) -> bool:
+		var id := f401a70(ix) & 0xffff
+		return id == cid or id == cid + 0x7d0, e1, e2)
+	if found != 0xffff:
+		return found
+	# Despues acepta cualquier comodin (FUN_00563b40).
+	return _material_code(p, func(ix: int) -> bool: return f563b40(f401a70(ix)) != 0, e1, e2)
+
+
+## Primer codigo de material (0x4000 | zona de monstruo o 0x8000 | posicion de la mano) cuya
+## entrada cumple `matches`, sin repetir ex1/ex2. 0xffff si no hay.
+func _material_code(p: int, matches: Callable, ex1: int, ex2: int) -> int:
+	var q := (p & 1) * PS
 	for z in 5:
 		var ix := m.u16(0xa1195c + q + z * 0x94) & 0xfff
-		if ix != 0:
-			if (f401a70(ix) & 0xffff) == cid or (f401a70(ix) & 0xffff) == cid + 0x7d0:
-				var r := z + 0x4000
-				if e1 != r and e2 != r:
-					return r
-	var i := 0
-	while i < m.u8(0xa11946 + q):
-		var ix := m.u16(0xa11fb8 + q + i * 4) & 0xfff
-		if (f401a70(ix) & 0xffff) == cid or (f401a70(ix) & 0xffff) == cid + 0x7d0:
-			var r := i + 0x8000
-			if e1 != r and e2 != r:
-				return r
-		i += 1
-	for z in 5:
-		var ix := m.u16(0xa1195c + q + z * 0x94) & 0xfff
-		if ix != 0 and f563b40(f401a70(ix)) != 0:
+		if ix != 0 and matches.call(ix):
 			var r := z + 0x4000
-			if e1 != r and e2 != r:
+			if ex1 != r and ex2 != r:
 				return r
-	i = 0
-	while i < m.u8(0xa11946 + q):
+	for i in m.u8(0xa11946 + q):
 		var ix := m.u16(0xa11fb8 + q + i * 4) & 0xfff
-		if ix != 0 and f563b40(f401a70(ix)) != 0:
+		if matches.call(ix):
 			var r := i + 0x8000
-			if e1 != r and e2 != r:
+			if ex1 != r and ex2 != r:
 				return r
-		i += 1
 	# El original solo fija ax = 0xffff (no todo eax); los llamadores usan los 16 bits bajos.
 	return 0xffff
 
@@ -380,6 +375,17 @@ func _e_remove(i: int) -> void:
 		m.set_u16(E_KIND + c * 2, m.u16(E_KIND + c * 2 + 2))
 		c += 1
 	m.set_u16(E_COUNT, m.u16(E_COUNT) - 1)
+
+
+## Quita de la lista del efecto las entradas que cumplen pred(entrada u32, i), revisando
+## desde el principio tras cada bajada.
+func _e_filter(pred: Callable) -> void:
+	var i := 0
+	while i < m.u16(E_COUNT):
+		if pred.call(m.u32(E_LIST + i * 4), i):
+			_e_remove(i)
+		else:
+			i += 1
 
 
 ## Atributo de la carta: bits 29-31 de prop (0x1d), los tres bits mas altos.
@@ -638,24 +644,9 @@ func f56ba50(p: int, card_id: int, a3: int) -> int:
 		return 0
 	var r := f542fb0(p)
 	if (force or r == 0) and not no_filter:
-		var k := 0
-		while k < m.u16(E_COUNT):
-			if f541ce0(f401a70(m.u16(E_LIST + k * 4) & 0xfff)) != 0:
-				_e_remove(k)
-			else:
-				k += 1
-	var i := 0
-	while i < m.u16(E_COUNT):
-		if (m.u32(E_LIST + i * 4) & 0x20000) != 0:
-			_e_remove(i)
-		else:
-			i += 1
-	i = 0
-	while i < m.u16(E_COUNT):
-		if f583e00(m.u16(E_LIST + i * 4) & 0xfff) != 0:
-			_e_remove(i)
-		else:
-			i += 1
+		_e_filter(func(at: int, _i: int) -> bool: return f541ce0(f401a70(at & 0xfff)) != 0)
+	_e_filter(func(at: int, _i: int) -> bool: return (at & 0x20000) != 0)
+	_e_filter(func(at: int, _i: int) -> bool: return f583e00(at & 0xfff) != 0)
 	return m.u16(E_COUNT)
 
 
@@ -801,39 +792,40 @@ func f571c30(base: int, p: int, _a3: int, a4: int) -> int:
 # --- Auxiliares puras fuera de los lotes (las usan las funciones de este modulo) ----------
 # Solo leen el estado del duelo: no emiten comandos ni escriben memoria.
 
+## Valor fijo segun el tipo de carta: 0 en magias/trampas/0x17, `special` en 0x18 y -1 cuando
+## hay que leer el campo de prop (los tipos de monstruo).
+func _kind_value(kind: int, special: int) -> int:
+	if kind <= 0x14:
+		return -1
+	if kind < 0x18:
+		return 0
+	return special if kind == 0x18 else -1
+
+
 ## FUN_004457d0 (indice en ESI): nivel de la carta: 0 para magia/trampa (tipos 0x15-0x17),
 ## 10 para el tipo 0x18 y, en el resto, los 4 bits de nivel de prop (0x19).
 func f4457d0(index: int) -> int:
-	var t := (f401a20(index) >> 0x14) & 0x1f
-	if t >= 0x15:
-		if t <= 0x17:
-			return 0
-		if t == 0x18:
-			return 10
+	var fixed := _kind_value((f401a20(index) >> 0x14) & 0x1f, 10)
+	if fixed >= 0:
+		return fixed
 	return (f401a20(index) >> 0x19) & 0xf
 
 
 ## FUN_00445810 (indice en ESI): ATK base: 0 para magia/trampa (tipos 0x15-0x17), 4000 para
 ## el tipo 0x18 y, en el resto, los 9 bits de prop en 0x09 multiplicados por 10.
 func f445810(index: int) -> int:
-	var t := (f401a20(index) >> 0x14) & 0x1f
-	if t >= 0x15:
-		if t <= 0x17:
-			return 0
-		if t == 0x18:
-			return 4000
+	var fixed := _kind_value((f401a20(index) >> 0x14) & 0x1f, 4000)
+	if fixed >= 0:
+		return fixed
 	return ((f401a20(index) >> 9) & 0x1ff) * 10
 
 
 ## FUN_00445850 (indice en ESI): DEF base: 0 para magia/trampa (tipos 0x15-0x17), 4000 para
 ## el tipo 0x18 y, en el resto, los 9 bits bajos de prop multiplicados por 10.
 func f445850(index: int) -> int:
-	var t := (f401a20(index) >> 0x14) & 0x1f
-	if t >= 0x15:
-		if t <= 0x17:
-			return 0
-		if t == 0x18:
-			return 4000
+	var fixed := _kind_value((f401a20(index) >> 0x14) & 0x1f, 4000)
+	if fixed >= 0:
+		return fixed
 	return (f401a20(index) & 0x1ff) * 10
 
 
@@ -883,7 +875,7 @@ func f5421c0(index: int) -> int:
 ## solo mira los 16 bits bajos del id.
 func f563b40(card_id: int) -> int:
 	var c := card_id & 0xffff
-	return 1 if c == 0x6c or c == 0x101 or c == 0x10c or c == 0x281 else 0
+	return int(c in [0x6c, 0x101, 0x10c, 0x281])
 
 
 ## FUN_00563b70: 1 si la carta `b` es material de la fusion `a` (tablas de 0x5aa890, parejas,
@@ -896,20 +888,24 @@ func f563b70(a: int, b: int) -> int:
 		u1 = (u1 + 0xf830) & 0xffff
 	if u2 >= 0x7d0:
 		u2 = (u2 + 0xf830) & 0xffff
-	var off := 0
-	while off < 0x13e:
-		if u1 == m.u16(0x5aa890 + off):
-			if m.u16(0x5aa892 + off) == u2 or m.u16(0x5aa894 + off) == u2:
-				return 1
-		off += 6
-	off = 0
-	while off < 0x20:
-		if u1 == m.u16(0x5aa9d0 + off):
-			if m.u16(0x5aa9d2 + off) == u2 or m.u16(0x5aa9d4 + off) == u2 \
-					or m.u16(0x5aa9d6 + off) == u2:
-				return 1
-		off += 8
+	if _fusion_table_has(0x5aa890, 0x13e, 6, 2, u1, u2) != 0:
+		return 1
+	if _fusion_table_has(0x5aa9d0, 0x20, 8, 3, u1, u2) != 0:
+		return 1
 	return 1 if f563b40(u2) != 0 else 0
+
+
+## Busca u1 como id de una tabla de fusion (entradas de `width` bytes: id y `materials` ids)
+## y devuelve 1 si u2 es uno de sus materiales.
+func _fusion_table_has(base: int, limit: int, width: int, materials: int, u1: int, u2: int) -> int:
+	var off := 0
+	while off < limit:
+		if u1 == m.u16(base + off):
+			for k in materials:
+				if m.u16(base + off + 2 + k * 2) == u2:
+					return 1
+		off += width
+	return 0
 
 
 ## FUN_00583e00: siempre 0 (filtro vacio de FUN_0056ba50: no descarta ninguna carta).

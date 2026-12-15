@@ -21,25 +21,37 @@ var packs := PackedInt32Array()
 
 func load_from(data_dir: String) -> bool:
 	var bin_dir := data_dir.path_join("common/bin")
-	var id_bytes := FileAccess.get_file_as_bytes(bin_dir.path_join("card_id.bin"))
-	var int_bytes := FileAccess.get_file_as_bytes(bin_dir.path_join("card_intid.bin"))
-	var prop_bytes := FileAccess.get_file_as_bytes(bin_dir.path_join("card_prop.bin"))
-	var pack_bytes := FileAccess.get_file_as_bytes(bin_dir.path_join("card_pack.bin"))
-	if id_bytes.is_empty() or int_bytes.is_empty() or prop_bytes.is_empty() or pack_bytes.is_empty():
+	var id_list := _load_u16(bin_dir.path_join("card_id.bin"))
+	var int_id_list := _load_u16(bin_dir.path_join("card_intid.bin"))
+	var prop_list := _load_u32(bin_dir.path_join("card_prop.bin"))
+	var pack_list := _load_u16(bin_dir.path_join("card_pack.bin"))
+	if id_list.is_empty() or int_id_list.is_empty() or prop_list.is_empty() or pack_list.is_empty():
 		return false
-	ids.resize(id_bytes.size() / 2)
-	for i in ids.size():
-		ids[i] = id_bytes.decode_u16(i * 2)
-	int_ids.resize(int_bytes.size() / 2)
-	for i in int_ids.size():
-		int_ids[i] = int_bytes.decode_u16(i * 2)
-	props.resize(prop_bytes.size() / 4)
-	for i in props.size():
-		props[i] = prop_bytes.decode_u32(i * 4)
-	packs.resize(pack_bytes.size() / 2)
-	for i in packs.size():
-		packs[i] = pack_bytes.decode_u16(i * 2)
+	ids = id_list
+	int_ids = int_id_list
+	props = prop_list
+	packs = pack_list
 	return true
+
+
+## Lee un .bin de u16 como enteros (vacio si el archivo no existe).
+func _load_u16(path: String) -> PackedInt32Array:
+	var raw := FileAccess.get_file_as_bytes(path)
+	var out := PackedInt32Array()
+	out.resize(raw.size() / 2)
+	for i in out.size():
+		out[i] = raw.decode_u16(i * 2)
+	return out
+
+
+## Lee un .bin de u32 como enteros de 64 bits (PackedInt64Array los guarda sin signo).
+func _load_u32(path: String) -> PackedInt64Array:
+	var raw := FileAccess.get_file_as_bytes(path)
+	var out := PackedInt64Array()
+	out.resize(raw.size() / 4)
+	for i in out.size():
+		out[i] = raw.decode_u32(i * 4)
+	return out
 
 
 ## FUN_00401a70

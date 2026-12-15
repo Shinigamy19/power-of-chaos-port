@@ -143,37 +143,45 @@ func f53b960(list: int, code: int, extra: int) -> int:
 	if (code & 0xffff) == 0:
 		return code
 	if (m.u8(0xa16181) & 1) != 0 and (m.u8(0xa133f2) & 1) != 0:
-		# Duelo en red en el turno del rival: se envia al otro equipo (FUN_0053ea40).
-		var v := (code & 0x7fffffff) if (code & 0x80000000) != 0 else (code | 0x80000000)
-		var buf := m.local(12)
-		m.set_u16(buf, list)
-		m.set_u16(buf + 2, v)
-		m.set_u16(buf + 4, v >> 16)
-		m.set_u16(buf + 6, extra)
-		m.set_u16(buf + 8, extra >> 16)
-		return f53ea40(0xf072, buf, 10)
-	var e: int
-	if list == 0:
-		e = 0xa15c00 + m.u16(0xa15fc2) * 0x14
-	else:
-		e = 0xa15e80 + m.u16(0xa15fc0) * 0x14
+		return _send_pending_effect(list, code, extra)
+	return _append_pending_effect(list, code, extra)
+
+
+## Duelo en red en el turno del rival: se envia al otro equipo (FUN_0053ea40).
+func _send_pending_effect(list: int, code: int, extra: int) -> int:
+	var v := (code & 0x7fffffff) if (code & 0x80000000) != 0 else (code | 0x80000000)
+	var buf := m.local(12)
+	m.set_u16(buf, list)
+	m.set_u16(buf + 2, v)
+	m.set_u16(buf + 4, v >> 16)
+	m.set_u16(buf + 6, extra)
+	m.set_u16(buf + 8, extra >> 16)
+	return f53ea40(0xf072, buf, 10)
+
+
+## Anade la entrada a la lista (0 -> 0xa15c00 con contador en 0xa15fc2; otra -> 0xa15e80 con
+## contador en 0xa15fc0) y marca el bit 0 de la zona del campo.
+func _append_pending_effect(list: int, code: int, extra: int) -> int:
+	var base := 0xa15e80 if list != 0 else 0xa15c00
+	var count_at := 0xa15fc0 if list != 0 else 0xa15fc2
+	var e := base + m.u16(count_at) * 0x14
 	m.set_u8(e + 4, m.u8(e + 4) & 0xe0)
 	m.set_u16(e, code)
 	m.set_u16(e + 6, extra)
-	var packed := ((((((code >> 16) & 0x1f) | ((code >> 25) << 6)) << 3) \
-			| ((code >> 21) & 7)) << 1) | ((code >> 31) & 1)
-	m.set_u16(e + 2, packed)
+	m.set_u16(e + 2, _pack_effect_code(code))
 	m.set_u16(e + 8, extra >> 16)
-	if list == 0:
-		m.set_u16(0xa15fc2, m.u16(0xa15fc2) + 1)
-	else:
-		m.set_u16(0xa15fc0, m.u16(0xa15fc0) + 1)
+	m.set_u16(count_at, m.u16(count_at) + 1)
 	var w := m.u16(e + 2)
 	if (w & 0x3f0) > 0xa0:
 		return w & 0x3f0
 	var at := 0xa119ec + (w & 1) * PS + ((w >> 4) & 0x3f) * 0x94
 	m.set_u8(at, m.u8(at) | 1)
 	return at
+
+
+## Reempaqueta el u32 del comando en el u16 +2: bit 0 jugador, bits 4-9 zona.
+func _pack_effect_code(code: int) -> int:
+	return ((((((code >> 16) & 0x1f) | ((code >> 25) << 6)) << 3) | ((code >> 21) & 7)) << 1) | ((code >> 31) & 1)
 
 
 ## FUN_0053baa0
@@ -239,6 +247,18 @@ func f540db0() -> int:
 	_dialog_constructor_closed = false
 	var kind := m.u32(0xa0fb04)
 	var arg := m.u32(0xa0fb00)
+	_construct_dialog(kind, arg)
+	if not _dialog_constructor_closed:
+		if auto_answer != -1:
+			f540d80(scripted_answer())
+		else:
+			_open_dialog_window(kind, arg)
+	m.set_u8(0xa0fb08, 0)
+	return 1
+
+
+## Crea la ventana del dialogo pedido (segun su tipo) o presenta el texto que no tiene ventana.
+func _construct_dialog(kind: int, arg: int) -> void:
 	match kind:
 		0:
 			present("dialog", {"type": 0, "text": _dialog_msg})
@@ -258,47 +278,40 @@ func f540db0() -> int:
 			present("dialog", {"type": 9, "text": _dialog_msg, "arg": arg})
 		_:
 			f431ee0(0)
-	if _dialog_constructor_closed:
-		pass # El constructor ya entregó la respuesta; la ranura queda inactiva.
-	elif auto_answer != -1:
-		f540d80(scripted_answer())
-	else:
-		# Todas las ventanas ocupan DAT_005af76c+0x11ec y bloquean el bucle hasta que la escena
-		# contesta con answer_dialog() (FUN_0042fda0 -> FUN_00540d80). Tipos: 0 mensaje con OK
-		# (431db0), 1 y los no listados Si/No (431ee0, el default del switch), 2/3 N botones
-		# sentaku (432050; en el 3 `arg` es la respuesta del clic derecho), 6 posicion
-		# (432240: carta en ataque = respuesta 0, en defensa = 1, boca abajo si el bit 16 de
-		# `arg` esta puesto), 7 moneda (432400: cara 0 / cruz 1), 8 cartas por descartar
-		# (432570: 0xa16101 iconos) y 9 niveles del ritual (4326a0: `arg` estrellas). Los tipos
-		# 8 y 9 no tienen botones.
-		var t := kind if kind in [0, 2, 3, 6, 7, 8, 9] else 1
-		dialog_open = {"type": t, "msg": _dialog_msg, "subs": dialog_subs_for_scene(),
-				"buttons": {0: 0, 1: 2, 2: 2, 3: 3, 6: 2, 7: 2}.get(t, 0),
-				"default": arg if t == 3 else -1}
-		match t:
-			4, 5:
-				dialog_open["icon_arg"] = arg
-			6:
-				dialog_open["card"] = arg & 0xffff
-				dialog_open["defense_face_down"] = (arg & 0xffff0000) != 0
-			8:
-				dialog_open["count"] = m.u8(0xa16101)
-			9:
-				dialog_open["level"] = arg
-		present("dialog_open", dialog_open.duplicate())
-	m.set_u8(0xa0fb08, 0)
-	return 1
+
+
+## Describe la ventana que espera la escena (dialog_open) para los tipos con interfaz.
+func _open_dialog_window(kind: int, arg: int) -> void:
+	# Todas las ventanas ocupan DAT_005af76c+0x11ec y bloquean el bucle hasta que la escena
+	# contesta con answer_dialog() (FUN_0042fda0 -> FUN_00540d80). Tipos: 0 mensaje con OK
+	# (431db0), 1 y los no listados Si/No (431ee0, el default del switch), 2/3 N botones
+	# sentaku (432050; en el 3 `arg` es la respuesta del clic derecho), 6 posicion
+	# (432240: carta en ataque = respuesta 0, en defensa = 1, boca abajo si el bit 16 de
+	# `arg` esta puesto), 7 moneda (432400: cara 0 / cruz 1), 8 cartas por descartar
+	# (432570: 0xa16101 iconos) y 9 niveles del ritual (4326a0: `arg` estrellas). Los tipos
+	# 8 y 9 no tienen botones.
+	var t := kind if kind in [0, 2, 3, 6, 7, 8, 9] else 1
+	dialog_open = {"type": t, "msg": _dialog_msg, "subs": dialog_subs_for_scene(),
+			"buttons": {0: 0, 1: 2, 2: 2, 3: 3, 6: 2, 7: 2}.get(t, 0),
+			"default": arg if t == 3 else -1}
+	match t:
+		4, 5:
+			dialog_open["icon_arg"] = arg
+		6:
+			dialog_open["card"] = arg & 0xffff
+			dialog_open["defense_face_down"] = (arg & 0xffff0000) != 0
+		8:
+			dialog_open["count"] = m.u8(0xa16101)
+		9:
+			dialog_open["level"] = arg
+	present("dialog_open", dialog_open.duplicate())
 
 
 ## FUN_005417e0: pide un dialogo con el mensaje `msg` (el texto lo forma FUN_005415c0 en la
 ## cadena global 0x5aa858; eso es presentacion): borra la respuesta (0xa16178-0xa1617d),
 ## tipo 0 y marca la peticion en 0xa0fb08.
 func f5417e0(msg: int) -> int:
-	m.set_u8(0xa1617a, 0)
-	m.set_u8(0xa1617b, 0)
-	m.set_u8(0xa1617c, 0)
-	m.set_u8(0xa1617d, 0)
-	m.set_u16(0xa16178, 0)
+	m.clear(0xa16178, 6)
 	m.set_u32(0xa0fb04, 0)
 	_dialog_msg = msg
 	_dialog_subs = []
@@ -312,10 +325,7 @@ func f5417e0(msg: int) -> int:
 ## FUN_00542280 (fuera del lote; la usan 0x5437c0 y 0x543840): 1 si la carta es un monstruo
 ## de clase 2 (de fusion, FUN_00541950).
 func f542280(index: int) -> int:
-	if ((f401a20(index) >> 0x14) & 0x1f) < 0x15:
-		if (f541950(index) & 0xffff) == 2:
-			return 1
-	return 0
+	return int(ctype(index) < 0x15 and (f541950(index) & 0xffff) == 2)
 
 
 ## FUN_00542c70: quita el vinculo i de las listas de la zona (+0x08 y +0x48, longitud +0x88).
@@ -361,24 +371,25 @@ func f542fb0(p: int) -> int:
 
 ## FUN_00543010: monstruos boca arriba de p con ese id.
 func f543010(p: int, card_id: int) -> int:
-	var count := 0
-	for z in 5:
-		var zone := DuelMem.zone(p, z)
-		if (m.u16(zone) & 0xfff) != 0 and (m.u8(zone + 6) & 2) != 0:
-			if s16(f401a70(m.u16(zone) & 0xfff)) == s16(card_id):
-				count += 1
-	return count
+	return _face_up_monsters(p, card_id)
 
 
 ## FUN_00543130: monstruos boca arriba de p con ese id y el bit 0 de las banderas igual a pos.
 func f543130(p: int, card_id: int, pos: int) -> int:
+	return _face_up_monsters(p, card_id, pos)
+
+
+## Monstruos boca arriba de p con ese id; `pos` < 0 no filtra por la posicion (bit 0).
+func _face_up_monsters(p: int, card_id: int, pos := -1) -> int:
 	var count := 0
 	for z in 5:
 		var zone := DuelMem.zone(p, z)
-		if (m.u32(zone) & 0xfff) != 0 and (m.u16(zone + 6) & 2) != 0 \
-				and (m.u16(zone + 6) & 1) == (pos & 0xffff):
-			if s16(f401a70(m.u16(zone) & 0xfff)) == s16(card_id):
-				count += 1
+		if (m.u16(zone) & 0xfff) == 0 or (m.u16(zone + 6) & 2) == 0:
+			continue
+		if pos >= 0 and (m.u16(zone + 6) & 1) != (pos & 0xffff):
+			continue
+		if s16(f401a70(m.u16(zone) & 0xfff)) == s16(card_id):
+			count += 1
 	return count
 
 
@@ -414,17 +425,13 @@ func f543260(p: int, z: int) -> int:
 		return 0
 	if ((1 << (z & 0x1f)) & 0xff & m.u8(0xa11956 + p * PS) & 0x1f) != 0:
 		return 0
-	var i := 0
-	if m.u16(zone + 0x88) != 0:
-		while true:
-			if m.u8(zone + 0x48 + i * 2) == 2:
-				var link := m.u16(zone + 8 + i * 2)
-				var other := m.u16(DuelMem.zone(link & 1, (link >> 8) & 0xff)) & 0xfff
-				if other != 0 and s16(f401a70(other)) == 0x528:
-					return 0
-			i += 1
-			if i >= m.u16(zone + 0x88):
-				break
+	for i in m.u16(zone + 0x88):
+		if m.u8(zone + 0x48 + i * 2) != 2:
+			continue
+		var link := m.u16(zone + 8 + i * 2)
+		var other := m.u16(DuelMem.zone(link & 1, (link >> 8) & 0xff)) & 0xfff
+		if other != 0 and s16(f401a70(other)) == 0x528:
+			return 0
 	return 1
 
 
@@ -475,28 +482,22 @@ func f543400(p: int, skip: int) -> int:
 ## face_up cuentan las boca arriba y con face_down las boca abajo; sin ninguno, todas.
 func f543480(p: int, face_up: int, face_down: int, with_field: int) -> int:
 	var count := 0
-	var limit := (1 if with_field != 0 else 0) + 10
-	var i := 5
-	if limit > 5:
-		p &= 1
-		var z := 5
-		while true:
-			var zone := 0xa1195c + z * 0x94 + p * PS
-			if (m.u32(zone) & 0xfff) != 0:
-				var up := (m.u8(zone + 6) & 2) != 0
-				var ok := false
-				if face_up == 0:
-					ok = (not up) if face_down != 0 else true
-				elif face_down != 0:
-					ok = true
-				else:
-					ok = up
-				if ok:
-					count += 1
-			i += 1
-			z = i & 0xffff
-			if z >= limit:
-				break
+	var limit := 10 + (1 if with_field != 0 else 0)
+	var q := (p & 1) * PS
+	for z in range(5, limit):
+		var zone := 0xa1195c + z * 0x94 + q
+		if (m.u32(zone) & 0xfff) == 0:
+			continue
+		var up := (m.u8(zone + 6) & 2) != 0
+		var ok := true
+		if face_up == 0:
+			ok = (not up) if face_down != 0 else true
+		elif face_down != 0:
+			ok = true
+		else:
+			ok = up
+		if ok:
+			count += 1
 	return count
 
 
@@ -537,18 +538,13 @@ func f543670(p: int, z: int) -> int:
 	for pl in 2:
 		for zz in 5:
 			var zone := DuelMem.zone(pl, zz)
-			if m.u16(zone + 0x88) == 0:
-				continue
 			var i := 0
-			while true:
-				match m.u8(zone + 0x48 + i * 2):
-					1, 2, 5, 7, 10:
-						if m.u16(zone + 8 + i * 2) == link:
-							f542c70(pl, zz, i)
-							i -= 1
-				i += 1
-				if i >= m.u16(zone + 0x88):
-					break
+			while i < m.u16(zone + 0x88):
+				var kind := m.u8(zone + 0x48 + i * 2)
+				if kind in [1, 2, 5, 7, 10] and m.u16(zone + 8 + i * 2) == link:
+					f542c70(pl, zz, i)
+				else:
+					i += 1
 	return 0
 
 
@@ -571,24 +567,27 @@ func f543780(p: int, z: int) -> int:
 ## FUN_005437c0: devuelve la carta de la zona a la mano de su propietario (las de fusion a
 ## su mazo de fusion), borra los vinculos a ella y vacia la zona.
 func f5437c0(p: int, z: int) -> int:
-	var zone := DuelMem.zone(p, z)
-	if f542280(m.u16(zone) & 0xfff) == 0:
-		f544c50((m.u32(zone) >> 12) & 1, zone)
-	else:
-		f5425e0((m.u32(zone) >> 12) & 1, zone)
-	f543670(p, z)
-	f542c40(p, z)
+	_return_zone_card(p, z, false)
 	return 0
 
 
 ## FUN_00543840: devuelve la carta de la zona encima del mazo de su propietario (las de
 ## fusion a su mazo de fusion), borra los vinculos a ella y vacia la zona.
 func f543840(p: int, z: int) -> int:
+	_return_zone_card(p, z, true)
+	return 0
+
+
+## Devuelve la carta de la zona a la mano (o al mazo si `to_deck`) de su propietario, borra
+## los vinculos que apuntan a ella y vacia la zona.
+func _return_zone_card(p: int, z: int, to_deck: bool) -> void:
 	var zone := DuelMem.zone(p, z)
-	if f542280(m.u16(zone) & 0xfff) == 0:
-		f542520((m.u32(zone) >> 12) & 1, zone)
+	var owner := (m.u32(zone) >> 12) & 1
+	if f542280(m.u16(zone) & 0xfff) != 0:
+		f5425e0(owner, zone)
+	elif to_deck:
+		f542520(owner, zone)
 	else:
-		f5425e0((m.u32(zone) >> 12) & 1, zone)
+		f544c50(owner, zone)
 	f543670(p, z)
 	f542c40(p, z)
-	return 0

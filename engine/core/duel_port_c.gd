@@ -124,6 +124,11 @@ func f544000(p: int, z: int) -> int:
 
 # --- Excluidas y cementerio -------------------------------------------------------------
 
+## Las cartas de Fusion/Side (id 0x780-1999) no se guardan en las pilas.
+func _is_extra_deck_id(card_id: int) -> bool:
+	return card_id >= 0x780 and card_id < 2000
+
+
 ## FUN_00544450: excluye la carta con informacion (zona << 8 | 1) y marca el bit de la zona
 ## en +0x12 del jugador (no limpia el bit 18 de la entrada, a diferencia de FUN_005443a0).
 func f544450(entry_addr: int, zone_i: int) -> int:
@@ -134,7 +139,7 @@ func f544450(entry_addr: int, zone_i: int) -> int:
 	if (entry & 0xfff) == 0:
 		return 0
 	var ix := m.u16(entry_addr) & 0xfff
-	if f401a70(ix) >= 0x780 and f401a70(ix) < 2000:
+	if _is_extra_deck_id(f401a70(ix)):
 		return 0
 	f541cb0(dst, entry_addr)
 	m.set_u16(0xa125f8 + q + m.u8(0xa1194a + q) * 2, ((zone_i & 0xff) << 8) | 1)
@@ -175,7 +180,7 @@ func f544610(entry_addr: int) -> int:
 	var n := m.u8(count_at)
 	if (entry & 0xfff) == 0:
 		return 0
-	if f401a70(entry & 0xfff) >= 0x780 and f401a70(m.u16(entry_addr) & 0xfff) < 2000:
+	if _is_extra_deck_id(f401a70(entry & 0xfff)):
 		return 0
 	f541cb0(0xa124b8 + q + n * 4, entry_addr)
 	m.set_u16(0xa125f8 + q + m.u8(count_at) * 2, 2)
@@ -197,10 +202,7 @@ func f544890(p: int, index: int) -> int:
 		return 0
 	var at := 0xa12238 + q + i * 4
 	f541cc0(at, 0xa12238 + q + n * 4)
-	while i < m.u8(0xa11948 + q):
-		f541cb0(at, at + 4)
-		i += 1
-		at += 4
+	_shift_entries(0xa12238 + q, 0xa11948 + q, i)
 	return 0
 
 
@@ -308,6 +310,23 @@ func f545730(p: int, z: int, card_id: int) -> int:
 	return count
 
 
+## 1 si la zona mz es una 0x2fa boca arriba con el bit 17 y se coloco despues de `best`.
+func _is_latest_2fa(mz: int, best: int) -> bool:
+	return (m.u32(mz) & 0xfff) != 0 and (f401a70(m.u16(mz) & 0xfff) & 0xffff) == 0x2fa \
+			and (m.u32(mz) & 0x20000) != 0 and (m.u8(mz + DuelMem.Z_FLAGS) & 2) != 0 \
+			and m.u16(mz + 4) > best
+
+
+## 1 si la zona sz tiene una magia/trampa 0x479 boca arriba sin el bit 10 (su tipo esta en los
+## bits 11-15 de +0x8e) y se coloco despues de `best`.
+func _is_latest_479(sz: int, best: int) -> bool:
+	if (m.u32(sz) & 0xfff) == 0:
+		return false
+	if (f401a70(m.u16(sz) & 0xfff) & 0xffff) != 0x479 or (m.u8(sz + DuelMem.Z_FLAGS) & 2) == 0:
+		return false
+	return (m.u16(sz + DuelMem.Z_AUX) & 0x400) == 0 and m.u16(sz + 4) > best
+
+
 ## FUN_00545c40: tipo efectivo (bits 20-24 de prop) del monstruo de la zona z de p. Si esta
 ## boca arriba en una zona 0-4 lo cambian, por orden de colocacion mas reciente: la carta
 ## 0x2fa propia con el bit 17 (tipo 10), la magia/trampa 0x479 boca arriba de cualquier
@@ -325,21 +344,14 @@ func f545c40(p: int, z: int) -> int:
 	var best := 0
 	for j in 5:
 		var mz := DuelMem.zone(p, j)
-		if (m.u32(mz) & 0xfff) != 0:
-			if (f401a70(m.u16(mz) & 0xfff) & 0xffff) == 0x2fa and (m.u32(mz) & 0x20000) != 0 \
-					and (m.u8(mz + DuelMem.Z_FLAGS) & 2) != 0 and m.u16(mz + 4) > best:
-				best = m.u16(mz + 4)
-				result = 10
+		if _is_latest_2fa(mz, best):
+			best = m.u16(mz + 4)
+			result = 10
 		for pl in 2:
 			var sz := DuelMem.zone(pl, 5 + j)
-			if (m.u32(sz) & 0xfff) == 0:
-				continue
-			if (f401a70(m.u16(sz) & 0xfff) & 0xffff) != 0x479 or (m.u8(sz + DuelMem.Z_FLAGS) & 2) == 0:
-				continue
-			var spell_aux := m.u16(sz + DuelMem.Z_AUX)
-			if (spell_aux & 0x400) == 0 and m.u16(sz + 4) > best:
+			if _is_latest_479(sz, best):
 				best = m.u16(sz + 4)
-				result = spell_aux >> 0xb
+				result = m.u16(sz + DuelMem.Z_AUX) >> 0xb
 	var i := 0
 	while i < m.u16(zone + DuelMem.Z_LINK_COUNT):
 		var link := m.u16(zone + DuelMem.Z_LINK_AT + i * 2)
@@ -547,21 +559,14 @@ func f546470(p: int, z: int, out: int) -> int:
 	var best := 0
 	for j in 5:
 		var mz := DuelMem.zone(p, j)
-		if (m.u32(mz) & 0xfff) != 0:
-			if (f401a70(m.u16(mz) & 0xfff) & 0xffff) == 0x2fa and (m.u32(mz) & 0x20000) != 0 \
-					and (m.u8(mz + DuelMem.Z_FLAGS) & 2) != 0 and m.u16(mz + 4) > best:
-				best = m.u16(mz + 4)
-				m.set_u16(out + 2, (m.u16(out + 2) & 0xffea) | 0xa)
+		if _is_latest_2fa(mz, best):
+			best = m.u16(mz + 4)
+			m.set_u16(out + 2, (m.u16(out + 2) & 0xffea) | 0xa)
 		for pl in 2:
 			var sz := DuelMem.zone(pl, 5 + j)
-			if (m.u32(sz) & 0xfff) == 0:
-				continue
-			if (f401a70(m.u16(sz) & 0xfff) & 0xffff) != 0x479 or (m.u8(sz + DuelMem.Z_FLAGS) & 2) == 0:
-				continue
-			var spell_aux := m.u16(sz + DuelMem.Z_AUX)
-			if (spell_aux & 0x400) == 0 and m.u16(sz + 4) > best:
+			if _is_latest_479(sz, best):
 				best = m.u16(sz + 4)
-				m.set_u16(out + 2, (spell_aux >> 0xb) | (m.u16(out + 2) & 0xffe0))
+				m.set_u16(out + 2, (m.u16(sz + DuelMem.Z_AUX) >> 0xb) | (m.u16(out + 2) & 0xffe0))
 	# Vinculos de la zona.
 	var i := 0
 	while i < m.u16(zone + DuelMem.Z_LINK_COUNT):
@@ -930,7 +935,7 @@ func f547d70() -> int:
 ## 7-8 y 11-14 y pone los bits 9-10 (PENDIENTE: significado).
 func f547dd0() -> int:
 	var p := cmd_player()
-	if (m.u8(0xa16181) & 1) == 0 or (m.u8(0xa133f2) & 1) == 0:
+	if not _remote_turn():
 		m.set_u16(0xa11958, 0)
 		m.set_u16(0xa126ac, 0)
 		if cmd_a() != 0:
@@ -944,7 +949,7 @@ func f547dd0() -> int:
 ## 0x38 FUN_00547e50: bits 11-13 de 0xa114c0 = bits 8-10 de a; con b, ademas 0xa133f4 = 0
 ## y en 0xa133f2 limpia los bits 7 y 10-14 y pone los bits 8-9.
 func f547e50() -> int:
-	if (m.u8(0xa16181) & 1) == 0 or (m.u8(0xa133f2) & 1) == 0:
+	if not _remote_turn():
 		m.set_u16(0xa114c0, ((m.u8(0xa14f23) & 7) << 0xb) | (m.u32(0xa114c0) & 0xc7ff))
 		if cmd_b() != 0:
 			m.set_u8(0xa133f4, 0)
@@ -955,7 +960,7 @@ func f547e50() -> int:
 
 ## 0x39 FUN_00547ec0: como 0x38 pero en los bits 8-10 de 0xa114c0.
 func f547ec0() -> int:
-	if (m.u8(0xa16181) & 1) == 0 or (m.u8(0xa133f2) & 1) == 0:
+	if not _remote_turn():
 		m.set_u16(0xa114c0, ((m.u8(0xa14f23) & 7) << 8) | (m.u32(0xa114c0) & 0xf8ff))
 		if cmd_b() != 0:
 			m.set_u8(0xa133f4, 0)
@@ -976,7 +981,7 @@ func f547f30() -> int:
 func f547f50() -> int:
 	var p := cmd_player()
 	var a := cmd_a()
-	if (m.u8(0xa16181) & 1) == 0 or (m.u8(0xa133f2) & 1) == 0:
+	if not _remote_turn():
 		m.set_u8(0xa133f4, 0)
 		m.set_u16(0xa133f2, (m.u16(0xa133f2) & 0x85ff) | 0x580)
 	f5715c0(p, a)
