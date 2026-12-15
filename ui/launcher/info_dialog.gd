@@ -100,6 +100,9 @@ func _add_frame(box: VBoxContainer) -> void:
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	frame.add_child(scroll)
+	# Sin esto el contenido del scroll queda a su ancho minimo (1 caracter con
+	# autowrap) y todo el texto se parte en columnas de una palabra.
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(box)
 	_split.add_child(frame)
 	_frames.append(frame)
@@ -166,7 +169,7 @@ func _fill_creator() -> void:
 	_action_link(_creator, _label("licenses"), _open_licenses)
 	_link(_creator, _label("github"), AUTHOR_URL)
 	_link(_creator, "shinigamy19.tech", CONTACT_URL)
-	_heading(_creator, _label("donate"))
+	_title(_creator, _label("donate"))
 	_text(_creator, str(DONATE_TEXT[_lang()]))
 	for channel in DONATE_CHANNELS:
 		_link(_creator, channel[0], channel[1])
