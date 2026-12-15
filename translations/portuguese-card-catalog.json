@@ -54,14 +54,16 @@
       "english_name": "Blue Medicine",
       "legacy_description_sha256": "554725e060051278aeca9b4833c280cd97711823d2babcdf44595eaca8601d4e",
       "password": "20871001",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1007": {
       "cid": 4841.0,
       "english_name": "Raimei",
       "legacy_description_sha256": "7e0172e8a7123b04ca72028088feebdcdcb57d1a8e8a306a7bc2b28dd29298df",
       "password": "56260110",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1008": {
       "cid": 4842.0,
@@ -103,14 +105,16 @@
       "english_name": "Burning Spear",
       "legacy_description_sha256": "f7c4e5122ca1eabcb59272b1e75d38536a99202c146bbfd23112afc02bf4415e",
       "password": "18937875",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1013": {
       "cid": 4847.0,
       "english_name": "Gust Fan",
       "legacy_description_sha256": "e41e7e91c62a3da19a5db8efdfbe3f53dcb131fa7452ca1567125b30399fb6bd",
       "password": "55321970",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1015": {
       "cid": 4849.0,
@@ -229,7 +233,8 @@
       "english_name": "Magic Thorn",
       "legacy_description_sha256": "005d647c268c609b57c8829eb7d3e6df2e8e983d128d1e2ac5d3650e1ae6d38c",
       "password": "53119267",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1040": {
       "cid": 4872.0,
@@ -950,7 +955,8 @@
       "english_name": "Spirit of the Books",
       "legacy_description_sha256": "8a127a887885c81b849e7dfb59e7258b0e87944a0c400c1b3d2ee8402140e134",
       "password": "14037717",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1160": {
       "cid": 4966.0,
@@ -1097,7 +1103,8 @@
       "english_name": "Seal of the Ancients",
       "legacy_description_sha256": "8be2941c7159bed98832f1c3f91a861a703837a25ab9cea4126944f092fb6b94",
       "password": "97809599",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "119": {
       "cid": 4126.0,
@@ -1741,28 +1748,32 @@
       "english_name": "Flying Fish",
       "legacy_description_sha256": "1d083bd8168039c4aaac51fdae09c63834930cd50071cd4696a9b578de9e0ebb",
       "password": "31987274",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1407": {
       "cid": 5066.0,
       "english_name": "Amphibian Beast",
       "legacy_description_sha256": "d56c7ae45afbdb5b4d2f1ba019fa9859dff55704a4cc7e8ab4392238ccb77572",
       "password": "67371383",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1408": {
       "cid": 5090.0,
       "english_name": "Shining Abyss",
       "legacy_description_sha256": "76f8688b9c08f1a6bdef2edd2265ff74597b26b3ae519aa49174283cc27781f5",
       "password": "87303357",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1409": {
       "cid": 5092.0,
       "english_name": "Gadget Soldier",
       "legacy_description_sha256": "3e5a0097e83ac37991bb72cee567dc0ffabf1f30f1ba9f36049431baa1d59ca6",
       "password": "86281779",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "141": {
       "cid": 4148.0,
@@ -1776,7 +1787,8 @@
       "english_name": "Grand Tiki Elder",
       "legacy_description_sha256": "59f852a711341fb8a4dcdee8286173e10db2cb7c1feaa53a0e9e7ef119b7d124",
       "password": "13676474",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1411": {
       "cid": 5094.0,
@@ -1797,14 +1809,16 @@
       "english_name": "Nuvia the Wicked",
       "legacy_description_sha256": "98d5cc9c54c1079028cd552dd35edd6abb7e66967fadb65db490ea60b8548a42",
       "password": "12953226",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1414": {
       "cid": 5101.0,
       "english_name": "Chosen One",
       "legacy_description_sha256": "276339a851b9d517e2683c851b6e5aac0cecc314159b2cbc394d6395a5c80cbd",
       "password": "21888494",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1415": {
       "cid": 5102.0,
@@ -1825,7 +1839,8 @@
       "english_name": "Mask of Dispel",
       "legacy_description_sha256": "562af2c09f2ac8c517a7466252652cb7d4e0aebdcf4bc5f322ef0b86e50b3d52",
       "password": "20765952",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1418": {
       "cid": 5106.0,
@@ -1853,7 +1868,8 @@
       "english_name": "Return of the Doomed",
       "legacy_description_sha256": "6c7399bb590a195cf4c61ec517cd58efcd83fc1eeb9f3f4b7cad65ad15ef0f9d",
       "password": "19827717",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1422": {
       "cid": 5110.0,
@@ -1916,14 +1932,16 @@
       "english_name": "Lady Panther",
       "legacy_description_sha256": "825fc3bcb709201ee7f902bb187fe349f29cc9b852e6a5612f84588e0a376a06",
       "password": "38480590",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1431": {
       "cid": 5194.0,
       "english_name": "The Unfriendly Amazon",
       "legacy_description_sha256": "6d14ae015b5c78fd1004e80a963788b8c4d15c6719d82dda503a7a08692e512b",
       "password": "65475294",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1432": {
       "cid": 5195.0,
@@ -1937,14 +1955,16 @@
       "english_name": "Crimson Sentry",
       "legacy_description_sha256": "12c7e5a1d6fbee74aa7d58acbfc6308e9bb9e3a40e0b8efb24edf4727c9d3f84",
       "password": "28358902",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1434": {
       "cid": 5197.0,
       "english_name": "Fire Princess",
       "legacy_description_sha256": "888ceb0bff5d83031abdefe3d330f3c5e1c0abe259cb2c0fc5dd4f1b147bbc44",
       "password": "64752646",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1435": {
       "cid": 5198.0,
@@ -1965,21 +1985,24 @@
       "english_name": "Spirit of the Breeze",
       "legacy_description_sha256": "cb64447adc5c8ee5669aa5d73ea3cdb2166d6d683adddcbc5157a0ee80ea1055",
       "password": "53530069",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1438": {
       "cid": 5201.0,
       "english_name": "Dancing Fairy",
       "legacy_description_sha256": "225082a709175138a49146cc1550f753f0734863b81dc41c12223d5eff92a81a",
       "password": "90925163",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1439": {
       "cid": 5202.0,
       "english_name": "Fairy Guardian",
       "legacy_description_sha256": "f9f94d3a82bca61017e82ab441a1c4d7115e8c3e2f290dfb8fb5c1acfd28ac9c",
       "password": "22419772",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1440": {
       "cid": 5203.0,
@@ -1993,35 +2016,40 @@
       "english_name": "Cure Mermaid",
       "legacy_description_sha256": "73e14acabb1d005cf5fc91e5b01c0497b7bc636f3bc618d4c5816c284932ebb0",
       "password": "85802526",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1442": {
       "cid": 5205.0,
       "english_name": "Hysteric Fairy",
       "legacy_description_sha256": "6b17583f3aeb8f8a6546a51224b0c3ad6126797695fe3785caba088d664986ca",
       "password": "21297224",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1443": {
       "cid": 5206.0,
       "english_name": "Bio-Mage",
       "legacy_description_sha256": "b9fb783e7480a5f7a2bb138a43a176e239907eaed43d8ec2f902ff921ad7295f",
       "password": "58696829",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1444": {
       "cid": 5207.0,
       "english_name": "The Forgiving Maiden",
       "legacy_description_sha256": "ad12f8e46453d9cbc59767e5ac7a1b86826dabfc1ccd31ae611806e118755e48",
       "password": "84080938",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1445": {
       "cid": 5208.0,
       "english_name": "St. Joan",
       "legacy_description_sha256": "9331bae9f9de59da5d88aee810f4c471fd81d6b8423829f2c26eda992a73c8fa",
       "password": "21175632",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1446": {
       "cid": 5209.0,
@@ -2084,7 +2112,8 @@
       "english_name": "The Portrait's Secret",
       "legacy_description_sha256": "213cbf7b280950df091b628579d7145efb1c74852f5f39c905d77cb424804f1a",
       "password": "32541773",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1502": {
       "cid": 5220.0,
@@ -2119,28 +2148,32 @@
       "english_name": "Boneheimer",
       "legacy_description_sha256": "03fa82fd80cd7670146a3d00d14d84ac5647673a739d25f49997d981a8b32c55",
       "password": "98456117",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1507": {
       "cid": 5048.0,
       "english_name": "Flame Dancer",
       "legacy_description_sha256": "f1348ad4485026cdad54f8d327770e8a293871253fd2a88557d5a12a7acd4ca0",
       "password": "12883044",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1508": {
       "cid": 5086.0,
       "english_name": "Spherous Lady",
       "legacy_description_sha256": "fde474735a6e6733c02691a6242a3a735a66a63c2c7b7f36d73efa2883a12972",
       "password": "52121290",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1509": {
       "cid": 5079.0,
       "english_name": "Lightning Conger",
       "legacy_description_sha256": "2702056c1f402d43789b48d4986368addd478f468de0cdd43bac73b81888ab63",
       "password": "27671321",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1510": {
       "cid": 5247.0,
@@ -2182,7 +2215,8 @@
       "english_name": "Soul of Purity and Light",
       "legacy_description_sha256": "c9260452cef1b307872d4981d817c40ef0e84457d4b42a7a4c941270b280b323",
       "password": "77527210",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1516": {
       "cid": 5252.0,
@@ -2224,14 +2258,16 @@
       "english_name": "Tornado Bird",
       "legacy_description_sha256": "6f1be784e7c528d8c39106c367c580cdf0f72ca46ecd5f2678ad3fd9fe41adfd",
       "password": "71283180",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1522": {
       "cid": 5258.0,
       "english_name": "Dreamsprite",
       "legacy_description_sha256": "73d2fa633d93ec53cbc6c58a6573bf8318cbd843ed6ffeb3d1ec9e0d567c50ef",
       "password": "08687195",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1523": {
       "cid": 5245.0,
@@ -2245,7 +2281,8 @@
       "english_name": "Supply",
       "legacy_description_sha256": "77244570d4540a7e920f758f87e5cfc89ed3dc3428210461b01e235284ee2a56",
       "password": "44072894",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1525": {
       "cid": 5260.0,
@@ -2280,7 +2317,8 @@
       "english_name": "Dark Spirit of the Silent",
       "legacy_description_sha256": "97da9865fdea5eed13600d72a4ba5dc3822130ecc26ce5acd571d4a4d0f456cc",
       "password": "93599951",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1530": {
       "cid": 5262.0,
@@ -2301,28 +2339,32 @@
       "english_name": "Skull Lair",
       "legacy_description_sha256": "f97f53221cc0aa10d7ba0db37539dcf77394fd5fbfb4fdbe5e2e635fa3b2bc41",
       "password": "06733059",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1533": {
       "cid": 5265.0,
       "english_name": "Graverobber's Retribution",
       "legacy_description_sha256": "f4d8553c44ef47be97a9806e79002e1f0f208fc0b671d33d9ee0cefade105782",
       "password": "33737664",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1534": {
       "cid": 5266.0,
       "english_name": "Deal of Phantom",
       "legacy_description_sha256": "f5aedee90e1f91a60ba1bd933b92af672b4569cbbc89b1d5405151cf42713e21",
       "password": "69122763",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1535": {
       "cid": 5267.0,
       "english_name": "Destruction Punch",
       "legacy_description_sha256": "2c5825e5ad9c09f268fec186c9bafabf61904243b1381b07144204f7146f6da4",
       "password": "05616412",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1536": {
       "cid": 5268.0,
@@ -2336,21 +2378,24 @@
       "english_name": "The Emperor's Holiday",
       "legacy_description_sha256": "f2556283fdb3ed5252fa6624da3a6aea80f646c2a5428022101e25bc95bb0f97",
       "password": "68400115",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1538": {
       "cid": 5225.0,
       "english_name": "The Dark Door",
       "legacy_description_sha256": "93f5dcb06e551ab00b030acb5a9817ad2a6f03e732b05d6136677d6e0f08ccaa",
       "password": "30606547",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1539": {
       "cid": 5246.0,
       "english_name": "Spiritualism",
       "legacy_description_sha256": "8a5d72898b5e449b975d57c00d195bd9c9e5564b8e00ebe489eaa9690acbb26b",
       "password": "15866454",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "154": {
       "cid": 4161.0,
@@ -2364,7 +2409,8 @@
       "english_name": "Cyclon Laser",
       "legacy_description_sha256": "f447382ebd6952866978f73b06bafc70c188b98b8b1cbba0c5091f659214cb6c",
       "password": "05494820",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1541": {
       "cid": 5271.0,
@@ -2399,7 +2445,8 @@
       "english_name": "Bait Doll",
       "legacy_description_sha256": "8e18c47a5c4c61658f93c7ace545bc5801ba33015a2db7df613d161f5c565162",
       "password": "07165085",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1546": {
       "cid": 5118.0,
@@ -2420,7 +2467,8 @@
       "english_name": "Ekibyo Drakmord",
       "legacy_description_sha256": "56ef1dafa498ba8ab37234ec0b0244ad5992b8e68b1b5b01fbf69fb4ee8f6ed7",
       "password": "69954399",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1549": {
       "cid": 5278.0,
@@ -2441,14 +2489,16 @@
       "english_name": "Dragonic Attack",
       "legacy_description_sha256": "9fe752158a20215aa9eb1424aebbe4e7d9c96055954322b669ee78741d868c11",
       "password": "32437102",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1551": {
       "cid": 5280.0,
       "english_name": "Spirit Elimination",
       "legacy_description_sha256": "1c4999c6612f77c1a8e0d30904a88308398101b81fc48ec260d473508bb74c06",
       "password": "69832741",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "1552": {
       "cid": 5281.0,
@@ -2504,7 +2554,8 @@
       "english_name": "The Judgement Hand",
       "legacy_description_sha256": "90d9f01e814809a00012f8e9685806d180f3ff33db8a427e638cdb91fa56c441",
       "password": "28003512",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "165": {
       "cid": 4172.0,
@@ -2777,14 +2828,16 @@
       "english_name": "Beautiful Headhuntress",
       "legacy_description_sha256": "b29e3eedfec5b9ca5d699a20e11fa493b115f564df4b71628323725f87abd7c5",
       "password": "16899564",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "234": {
       "cid": 4241.0,
       "english_name": "Wodan the Resident of the Forest",
       "legacy_description_sha256": "a1d67c2b67541d213da52bf0915c001f39fa3b28e2da0d142a2a1869199e094f",
       "password": "42883273",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "235": {
       "cid": 4242.0,
@@ -2854,7 +2907,8 @@
       "english_name": "Beastking of the Swamps",
       "legacy_description_sha256": "551dd5e968587901e85b66b7782bc1724a07ad61504db2b77fce5d9cc6011383",
       "password": "99426834",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "26": {
       "cid": 4033.0,
@@ -2994,14 +3048,16 @@
       "english_name": "Cyber Soldier of Darkworld",
       "legacy_description_sha256": "a841a9194ca634d062d5b3f61896bd4613fa9a4db97420d392fbf14b556734ca",
       "password": "75559356",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "298": {
       "cid": 4305.0,
       "english_name": "Sonic Maid",
       "legacy_description_sha256": "46cb1ae8c50c943b8ed480cf40d10d650c01f0cbec5852d53b5253b038f8500d",
       "password": "38942059",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "299": {
       "cid": 4306.0,
@@ -3057,7 +3113,8 @@
       "english_name": "Elf's Light",
       "legacy_description_sha256": "596b206ab236061e187f642aa14832015e16fa0b53f3cfe752116017c6330a26",
       "password": "39897277",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "307": {
       "cid": 4314.0,
@@ -3071,7 +3128,8 @@
       "english_name": "Steel Shell",
       "legacy_description_sha256": "3bbd3fda44172abacc792372b0a994d9b0a4f4539faf8ecd8267b527ddffc958",
       "password": "02370081",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "309": {
       "cid": 4316.0,
@@ -3302,7 +3360,8 @@
       "english_name": "Soul of the Pure",
       "legacy_description_sha256": "864d741d0f169d52fce9ae6899ccc4fae0f9c388e90b4db566a8f856fab82d48",
       "password": "47852924",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "341": {
       "cid": 4348.0,
@@ -3358,42 +3417,48 @@
       "english_name": "Dark-Piercing Light",
       "legacy_description_sha256": "89e71db59caedcd55727d22755bdfa37c2b028765f454958d2471c2e57eeea3a",
       "password": "45895206",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "350": {
       "cid": 4357.0,
       "english_name": "Yaranzo",
       "legacy_description_sha256": "811e08f09afe975b89c83c5794d93b4f9ef26a19587a9da7b78f80ecf4a9bfe2",
       "password": "71280811",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "352": {
       "cid": 4359.0,
       "english_name": "Takriminos",
       "legacy_description_sha256": "c308c1dc7484ec748b79d3b3a29e12cd46aee5ddf4b74d8a2b0cf37cf02c929e",
       "password": "44073668",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "353": {
       "cid": 4360.0,
       "english_name": "Stuffed Animal",
       "legacy_description_sha256": "4892028c4e1428b63a02605a52f4dc9991f00c8cd8b77c5f241431509557e708",
       "password": "71068263",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "354": {
       "cid": 4361.0,
       "english_name": "Megasonic Eye",
       "legacy_description_sha256": "f2c5da579fb02c2da88ddedb416627a0722398ca2d69ac30c4f75a20c71121c7",
       "password": "07562372",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "356": {
       "cid": 4363.0,
       "english_name": "Yamadron",
       "legacy_description_sha256": "4d1c2c6810fa0dc1579aa3d0073c47d18d4760c4d3dc202e4f395e4430bf9ca1",
       "password": "70345785",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "357": {
       "cid": 4364.0,
@@ -3407,7 +3472,8 @@
       "english_name": "Three-Legged Zombies",
       "legacy_description_sha256": "86aa52bc0e046d16c271c3e6144759daa76c2d988c659fb58790f07e4881baac",
       "password": "33734439",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "36": {
       "cid": 4043.0,
@@ -3435,7 +3501,8 @@
       "english_name": "Fairy's Gift",
       "legacy_description_sha256": "11b2f5229f824673c1175054a49ecb40b7b62d466622ddb86f0e73d90dad5cdc",
       "password": "68401546",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "365": {
       "cid": 4372.0,
@@ -3617,7 +3684,8 @@
       "english_name": "Dancing Elf",
       "legacy_description_sha256": "a79cd9b3df2af02a813f26bdbe640b2c10eebf457c242300a3d384abd20376a6",
       "password": "59983499",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "395": {
       "cid": 4402.0,
@@ -3652,7 +3720,8 @@
       "english_name": "Ushi Oni",
       "legacy_description_sha256": "423528ac61208c4799229add8ed52dbeb9f2d53a70ab9965ce8bab5dde2ec4b5",
       "password": "48649353",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "402": {
       "cid": 4409.0,
@@ -3729,7 +3798,8 @@
       "english_name": "Sky Dragon",
       "legacy_description_sha256": "e8818c0e5b59cf34eccaffde42994e189d32137b2257396f66e5d807bfe1b06f",
       "password": "95288024",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "424": {
       "cid": 4431.0,
@@ -3750,7 +3820,8 @@
       "english_name": "Goddess of Whim",
       "legacy_description_sha256": "636a2736d7008ce8620498fd0950f93e1041737bc72a81e4b05c9a9ecca102fd",
       "password": "67959180",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "429": {
       "cid": 4436.0,
@@ -3799,14 +3870,16 @@
       "english_name": "Oscillo Hero #2",
       "legacy_description_sha256": "4741f96cae9b452ea25239ebb2456bc62f9eb5cbb9ce9ce72aa0c113d385d189",
       "password": "27324313",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "443": {
       "cid": 4450.0,
       "english_name": "Turu-Purun",
       "legacy_description_sha256": "df93d51d9fdd49758374807dd182f7a84badb383a83b691380cfa46d1df544b1",
       "password": "59053232",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "446": {
       "cid": 4453.0,
@@ -3918,7 +3991,8 @@
       "english_name": "Cockroach Knight",
       "legacy_description_sha256": "92c3bf8059ce4445956591e1572d3fd4b1814f0f11a2e1cd1a7399497bcb906a",
       "password": "33413638",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "479": {
       "cid": 4486.0,
@@ -4002,7 +4076,8 @@
       "english_name": "Dragon Seeker",
       "legacy_description_sha256": "b9257b9611d3a2c1621b398f75c900ef4a1e26b9ea3d95c5ad276c796ed3026a",
       "password": "28563545",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "5": {
       "cid": 4012.0,
@@ -4044,7 +4119,8 @@
       "english_name": "Bean Soldier",
       "legacy_description_sha256": "724dfa42e5a440a6e877e1f67975d4b41e45603b053d715ba196a9f2a8cdb6f2",
       "password": "84990171",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "511": {
       "cid": 4518.0,
@@ -4065,7 +4141,8 @@
       "english_name": "The Statue of Easter Island",
       "legacy_description_sha256": "063df50279ceeaec7e59031c607e494d117e792b5f979553c21ce271753a444b",
       "password": "10262698",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "515": {
       "cid": 4522.0,
@@ -4093,7 +4170,8 @@
       "english_name": "Turtle Bird",
       "legacy_description_sha256": "a6d0b0127573e0f00417dac01ca339bf8e89f4b004c6659ceb227b5ba14da111",
       "password": "72929454",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "52": {
       "cid": 4059.0,
@@ -4170,7 +4248,8 @@
       "english_name": "Corroding Shark",
       "legacy_description_sha256": "7bc2dab6e18cdd3adc42dc116c52789759bdb122bb72bee3512a6512bdc28dce",
       "password": "34290067",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "539": {
       "cid": 4546.0,
@@ -4184,7 +4263,8 @@
       "english_name": "Giant Flea",
       "legacy_description_sha256": "6508222c4dd585d4bec396ccb0a0e78c6d3ffd6086ec7ebba886980b66c7507f",
       "password": "41762634",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "540": {
       "cid": 4547.0,
@@ -4212,14 +4292,16 @@
       "english_name": "Dharma Cannon",
       "legacy_description_sha256": "246532d2e81062db7b775c856583492263585744e0be0184a3764f476f86ad4f",
       "password": "96967123",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "545": {
       "cid": 4552.0,
       "english_name": "Wow Warrior",
       "legacy_description_sha256": "91c69c9d250b29eaa8de49c4e0e8fa3163fa944321f6bad30ede8ea537a5694f",
       "password": "69750536",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "546": {
       "cid": 4553.0,
@@ -4254,7 +4336,8 @@
       "english_name": "Winged Dragon, Guardian of the Fortress #2",
       "legacy_description_sha256": "9ffc40e15a859fa5f9abc730793c7c5675d8bd2641356f2a30bb1108e1e6047d",
       "password": "57405307",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "552": {
       "cid": 4559.0,
@@ -4289,7 +4372,8 @@
       "english_name": "Oscillo Hero",
       "legacy_description_sha256": "0bb3ad00e5ec2e77e11d822cd66ba76109859c9a836dc7a3b4b082aad7d1e2d9",
       "password": "82065276",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "56": {
       "cid": 4063.0,
@@ -4359,7 +4443,8 @@
       "english_name": "Patrol Robo",
       "legacy_description_sha256": "8c1265be1293f3540c997bbf2b378652fc2938bec07f45bcf9430746d68f044c",
       "password": "76775123",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "58": {
       "cid": 4065.0,
@@ -4401,7 +4486,8 @@
       "english_name": "Greenkappa",
       "legacy_description_sha256": "a2b8e228aa4db6dd897893517653dc8f84a96b82c30fe9d3a8fbb572849dbd3e",
       "password": "61831093",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "59": {
       "cid": 4066.0,
@@ -4471,7 +4557,8 @@
       "english_name": "Shining Friendship",
       "legacy_description_sha256": "3ee0bc8867c6efdc06ce6f656a08959f88a96d6fb488931dbfa35bbee8b14ad0",
       "password": "82085619",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "608": {
       "cid": 4615.0,
@@ -4534,7 +4621,8 @@
       "english_name": "Warrior of Tradition",
       "legacy_description_sha256": "f2f69ce605bb230b0c46918d1c59bc00e06bad128cb3a2cd94ea220fe488415e",
       "password": "56413937",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "62": {
       "cid": 4069.0,
@@ -4583,7 +4671,8 @@
       "english_name": "Maiden of the Moonlight",
       "legacy_description_sha256": "37b771d505d225ff3ee5146cb312b18c4ee96cf6c025dc57e16e77f9f5e05ab9",
       "password": "79629370",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "631": {
       "cid": 4638.0,
@@ -4618,7 +4707,8 @@
       "english_name": "Queen of Autumn Leaves",
       "legacy_description_sha256": "42ce7011350b9cc1755604d97c8c4a381ea58decbfdc4d38cea9ab72abdfc8a2",
       "password": "04179849",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "64": {
       "cid": 4071.0,
@@ -4639,7 +4729,8 @@
       "english_name": "Mystical Sheep #1",
       "legacy_description_sha256": "551dd5e968587901e85b66b7782bc1724a07ad61504db2b77fce5d9cc6011383",
       "password": "30451366",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "642": {
       "cid": 4649.0,
@@ -4765,7 +4856,8 @@
       "english_name": "Novox's Prayer",
       "legacy_description_sha256": "98e25324b5616a1fd5ca3b6fb1cdba87859bf99e787ccb15b8a64a8d296e4781",
       "password": "ffffffff",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "68": {
       "cid": 4075.0,
@@ -4800,7 +4892,8 @@
       "english_name": "Goblin Fan",
       "legacy_description_sha256": "09e26a4bc0d616f229d419a15112da6c513c95fa53abbe41c080c14b41ec982b",
       "password": "04149689",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "688": {
       "cid": 4695.0,
@@ -4828,7 +4921,8 @@
       "english_name": "Revival of Dokurorider",
       "legacy_description_sha256": "11cffca55e11ce5ed72fde4523def74ffefdfc5ab39dfa51c588e899254b2725",
       "password": "ffffffff",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "70": {
       "cid": 4077.0,
@@ -4856,7 +4950,8 @@
       "english_name": "Skull Guardian",
       "legacy_description_sha256": "1c63ac317793c1ed1a9b0fd332e9e2f7640b1659b221a781255e767dfd079ab4",
       "password": "ffffffff",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "704": {
       "cid": 4711.0,
@@ -4912,7 +5007,8 @@
       "english_name": "Dokurorider",
       "legacy_description_sha256": "a50c2e09c0fd548e0b547e82ba1e8be5e278fcaf2b5f6211aefca301b6cc9b80",
       "password": "ffffffff",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "720": {
       "cid": 4727.0,
@@ -4975,7 +5071,8 @@
       "english_name": "Dark-Eyes Illusionist",
       "legacy_description_sha256": "7fad4518a8ddf538eb2c6ff91db629446c54a7db8b1905315c7f6ff0ae6667f9",
       "password": "38247752",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "73": {
       "cid": 4080.0,
@@ -5150,7 +5247,8 @@
       "english_name": "Total Defense Shogun",
       "legacy_description_sha256": "957a3b910d3ea53d242ff6b72ca922c8d004252e32f84521b60892f626118e0e",
       "password": "75372290",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "798": {
       "cid": 4790.0,
@@ -5374,7 +5472,8 @@
       "english_name": "Mesmeric Control",
       "legacy_description_sha256": "d0621003e0c83c05411f518505dafd9fc2f723ffe2c0c6dc75bec8f98932950c",
       "password": "48642904",
-      "review_description": false
+      "review_description": true,
+      "fan_translation": true
     },
     "98": {
       "cid": 4105.0,
