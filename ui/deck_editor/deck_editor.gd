@@ -290,7 +290,8 @@ func _ready() -> void:
 	# estos scripts van por idioma (Joey solo los trae en ingles): "?" usa el de reserva
 	for name in ["dlg_export_ok", "dlg_export_cancel", "dlg_import_ok", "dlg_import_cancel"]:
 		_scripts[name] = Assets.layout("%s%s_?.txt" % [_dir, name])
-	_text_font.font_names = PackedStringArray(["Arial", "Liberation Sans", "Roboto", "sans-serif"])
+	# 51b890: Arial en occidente, MS Gothic en japones (se mutan las caras existentes).
+	_text_font.font_names = NativeFont.faces(Assets.lang)
 	_trunk_name_font.font_names = _text_font.font_names
 	_trunk_name_font.font_weight = 700
 	# Y457ae0 (constructor de la bolsa) pone a 0 el estado y el progreso del despliegue

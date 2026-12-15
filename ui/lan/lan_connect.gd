@@ -68,7 +68,8 @@ func _ready() -> void:
 		_tex.append(null if resource.to_lower() == "null.bmp" else Assets.texture(DIR + resource))
 	# 420310: +0xcc = -(y de la persiana) => arriba del todo, asomando por abajo.
 	_shutter = -_pos(1).y
-	_font.font_names = PackedStringArray(["Arial", "Liberation Sans", "Roboto", "sans-serif"])
+	# 51b890: Arial en occidente, MS Gothic en japones (se mutan las caras existentes).
+	_font.font_names = NativeFont.faces(Assets.lang)
 	_font.font_weight = 700
 	_setup_name()
 	_mouse = get_local_mouse_position()

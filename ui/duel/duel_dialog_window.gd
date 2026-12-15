@@ -762,9 +762,8 @@ func _joey_option_sprite(name: String, center: Vector2, alpha := 1.0) -> void:
 ## 487e70/488080: el texto, con sangría y colores, se centra como bloque.
 ## Una línea vacía añade únicamente el interlineado de ocho píxeles.
 func _prepare_joey_option_text(lines: PackedStringArray) -> void:
-	var font := SystemFont.new()
-	font.font_names = PackedStringArray(["Arial", "Liberation Sans", "Roboto", "sans-serif"])
-	font.font_weight = 700
+	# 51b890: Arial en occidente, MS Gothic en japones.
+	var font := NativeFont.letters(Assets.lang, 700)
 	_joey_option_font = font
 	for line in lines:
 		var plain := DialogText.strip_marks(line)

@@ -375,20 +375,17 @@ func _setup_detail() -> void:
 	_detail_stats.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_detail_stats)
 	if game == "joey":
-		if Assets.lang != "j":
-			_set_joey_detail_fonts()
+		_set_joey_detail_fonts()
 		_detail_icons = load("res://ui/duel/duel_detail_icons.gd").new()
 		_detail_icons.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		add_child(_detail_icons)
 
 
 func _set_joey_detail_fonts() -> void:
-	# 41b3e0 usa Arial para el texto latino y Courier New para el renglón de cifras.
-	var body := SystemFont.new()
-	body.font_names = PackedStringArray(["Arial", "Liberation Sans", "Roboto", "sans-serif"])
-	var title := SystemFont.new()
-	title.font_names = body.font_names
-	title.font_weight = 700
+	# 41b3e0 usa Arial para el texto latino (MS Gothic en japones, 51b890) y Courier New
+	# para el renglon de cifras.
+	var body := NativeFont.letters(Assets.lang)
+	var title := NativeFont.letters(Assets.lang, 700)
 	_description.add_theme_font_override("normal_font", body)
 	_description.add_theme_font_override("bold_font", title)
 	_description.add_theme_font_size_override("normal_font_size", 11)

@@ -21,8 +21,12 @@ func _run() -> void:
 	var japan := NativeFont.faces("j")
 	_check("occidente usa Arial primero", west.size() > 0 and west[0] == "Arial", str(west))
 	_check("japones usa MS Gothic primero", japan.size() > 0 and japan[0] == "MS Gothic", str(japan))
-	for lang in ["e", "g", "f", "i"]:
+	_check("japones no pide Arial", not japan.has("Arial"))
+	_check("ambas listas terminan en sans-serif de reserva",
+			west[west.size() - 1] == "sans-serif" and japan[japan.size() - 1] == "sans-serif")
+	for lang in ["e", "g", "f", "i", "p"]:
 		_check("idioma %s sigue en Arial" % lang, NativeFont.faces(lang)[0] == "Arial")
+	_check("faces japones coincide con la constante", japan == PackedStringArray(NativeFont.JAPANESE))
 	var font := NativeFont.letters("j", 700)
 	_check("letters arma la cara japonesa", font.font_names.size() > 0 and font.font_names[0] == "MS Gothic")
 	_check("letters respeta el peso", font.font_weight == 700)

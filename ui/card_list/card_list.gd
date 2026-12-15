@@ -440,11 +440,9 @@ func _build_detail() -> void:
 	_text_clip.clip_contents = true
 	_text_clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_text_clip)
-	var font := SystemFont.new()
-	font.font_names = PackedStringArray(["Arial", "Liberation Sans", "Roboto", "sans-serif"])
-	var bold := SystemFont.new()
-	bold.font_names = font.font_names
-	bold.font_weight = 700
+	# 51b890: Arial en occidente, MS Gothic en japones.
+	var font := NativeFont.letters(Assets.lang)
+	var bold := NativeFont.letters(Assets.lang, 700)
 	_text.bbcode_enabled = true
 	_text.visible_characters_behavior = TextServer.VC_CHARS_AFTER_SHAPING
 	_text.scroll_active = false

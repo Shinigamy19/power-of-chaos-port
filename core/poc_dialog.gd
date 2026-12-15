@@ -74,7 +74,8 @@ func _draw_native_transition() -> bool:
 func _init(bg: Texture2D, top_left := Vector2(-1, -1)) -> void:
 	background = bg
 	position = top_left if top_left.x >= 0 else ((Vector2(800, 600) - bg.get_size()) / 2.0).floor()
-	_font.font_names = PackedStringArray(["Arial", "Liberation Sans", "Roboto", "sans-serif"])
+	# 51b890: Arial en occidente, MS Gothic en japones.
+	_font.font_names = NativeFont.faces(Assets.lang)
 	z_index = 100
 
 

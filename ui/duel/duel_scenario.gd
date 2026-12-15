@@ -16,7 +16,7 @@ extends RefCounted
 ##       "lp": [8000, 100]                  # opcional: LP tras el reparto
 ##     }
 ##
-## Las cartas se indican por id interno (numero o "0x..") o por nombre (ingles o espanol).
+## Las cartas se indican por id interno (numero o "0x..") o por nombre (ingles, espanol o japones).
 ## `hands[p]` se roba en ese orden: las cinco primeras son la mano inicial y la sexta el
 ## primer robo; si faltan en el mazo se anaden a el. `field[p]` usa el comando 0xf4 de los
 ## tutoriales: zona 0-4 monstruo (c: 0 ataque, 1 defensa, +10 boca abajo), zona 5-9
@@ -103,7 +103,7 @@ func _ids(values: Array) -> PackedInt32Array:
 	return out
 
 
-## Id interno de una carta indicada por numero, "0x..." o nombre (ingles o espanol).
+## Id interno de una carta indicada por numero, "0x..." o nombre (ingles, espanol o japones).
 func resolve(value: Variant) -> int:
 	if value is int or value is float:
 		return int(value)
@@ -115,7 +115,7 @@ func resolve(value: Variant) -> int:
 	var lower := text.to_lower()
 	for card: Dictionary in _card_list():
 		var names: Dictionary = card.get("names", {})
-		for lang in ["eng", "spa"]:
+		for lang in ["eng", "spa", "jpn"]:
 			if String(names.get(lang, "")).to_lower() == lower:
 				return int(card["internal_id"])
 	errors.append("carta desconocida: %s" % text)

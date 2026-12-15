@@ -121,9 +121,10 @@ func _ready() -> void:
 
 func _show_resume_error() -> void:
 	var dialog := AcceptDialog.new()
-	dialog.title = "Continuar" if Assets.lang == "s" else "Continue"
-	dialog.dialog_text = ("No se pudo cargar el duelo con los datos instalados." if Assets.lang == "s"
-			else "The duel could not be loaded with the installed game data.")
+	dialog.title = Assets.pick("Continuar", "Continue", "続行")
+	dialog.dialog_text = Assets.pick("No se pudo cargar el duelo con los datos instalados.",
+			"The duel could not be loaded with the installed game data.",
+			"インストールされたデータでデュエルを読み込めませんでした。")
 	preload("res://ui/launcher/dialog_theme.gd").apply(dialog)
 	add_child(dialog)
 	dialog.confirmed.connect(Game.open_launcher)
