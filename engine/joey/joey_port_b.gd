@@ -1,30 +1,43 @@
 class_name JoeyPortB
 extends JoeyPortA
-## Motor nativo de Joey, lote B de la etapa 1: 5699a0-56b220 (fin de M1 y principio de M2: recuentos, vinculos).
-## Cada funcion se llama f<direccion de Joey_Pc.exe> y sobrescribe su declaracion de joey_decl.gd
-## con la misma aridad. Cotejo: re/scripts/joey_specs/port_b.py.
+## Motor nativo de Joey, lote B de la etapa 1: 5699a0-56b220 (fin de M1 y principio de M2:
+## recuentos de cartas y gestion de vinculos entre objetos).
+## Cada funcion se llama f<direccion de Joey_Pc.exe> y sobrescribe su declaracion de
+## joey_decl.gd con la misma aridad. Cotejo: re/scripts/joey_specs/port_b.py.
+##
+## Las zonas se direccionan con _jb_za: bloque de jugador de 0xd44 bytes y objeto de zona de
+## 0x90. Los vinculos de una zona son dos listas paralelas, referencias (Z_LINK_REF) y tipos
+## (Z_LINK_KIND), con su contador (Z_LINKS_N); gran parte del lote las recorre, compara y
+## compacta con 5695e0.
 ##
 ## 56a6fd no se porta: son los tres NOP de relleno entre 56a680 y 56a700 (Ghidra lo tomo por
 ## funcion); nada la llama ni salta a ella.
 
 
-## Objeto de zona z del jugador p & 1, con z sin enmascarar y la aritmetica de 32 bits del original.
+## Objeto de zona z del jugador p & 1: 0xa55d74 es la zona 0 del jugador 0 (JoeyMem.PLAYER +
+## P_ZONES), con 0xd44 bytes por jugador y 0x90 por zona. z no se enmascara (una zona fuera
+## de 0-11, o -1, lee el hueco vecino como el original) y el resultado se reduce a 32 bits,
+## igual que la aritmetica de la CPU.
 static func _jb_za(p: int, z: int) -> int:
 	return (0xa55d74 + (p & 1) * 0xd44 + z * 0x90) & 0xffffffff
 
 
-## Condicion activa de un objeto de zona: bit 1 de las banderas y bits 1 y 5 del estado a cero.
+## Condicion activa de un objeto de zona: el bit 1 de las banderas (boca arriba) vale 1 y el
+## estado (Z_STATUS) tiene a cero los bits 1 y 5. Se combinan las tres condiciones y se mira
+## el bit 0 del resultado.
 func _jb_active(za: int) -> bool:
 	var st := m.u32(za + JoeyMem.Z_STATUS)
 	return ((m.u8(za + JoeyMem.Z_FLAGS) >> 1) & ~(st >> 5) & ~(st >> 1) & 1) != 0
 
 
-## Joey FUN_005699a0: 569820 sin zona excluida.
+## Joey FUN_005699a0: recuento de 569820 para el jugador p sin zona excluida (0xffffffff no
+## coincide con ninguna zona 0-10).
 func f5699a0(p: int, card_id: int) -> int:
 	return f569820(p, card_id, 0xffffffff)
 
 
-## Joey FUN_005699c0: 569820 sumado para los dos jugadores (primero el 1).
+## Joey FUN_005699c0: 569820 sumado para los dos jugadores, primero el 1 y despues el 0, sin
+## zona excluida. El total se reduce a 32 bits.
 func f5699c0(card_id: int) -> int:
 	var a := f569820(1, card_id, 0xffffffff)
 	var b := f569820(0, card_id, 0xffffffff)
@@ -32,7 +45,9 @@ func f5699c0(card_id: int) -> int:
 
 
 ## Joey FUN_005699f0: cuantas cartas boca arriba con ese id tiene p en el campo, salvo la zona
-## `skip`: zonas 0-4 si es monstruo; si no, 5-10 sin el bit 1 del estado.
+## `skip`. Si la carta es monstruo (tipo < 0x15) mira las zonas 0-4; si no, las 5-10 y exige
+## ademas el bit 1 del estado a cero. Cada zona cuenta si esta ocupada (entrada & 0xfff), no
+## es `skip`, su identidad (f4022e0) coincide con card_id y tiene el bit 1 de las banderas.
 func f5699f0(p: int, card_id: int, skip: int) -> int:
 	var count := 0
 	var kind := f4025d0(f402460(card_id)) & 0xffff
@@ -54,20 +69,24 @@ func f5699f0(p: int, card_id: int, skip: int) -> int:
 	return count
 
 
-## Joey FUN_00569ae0: 5699f0 sin zona excluida.
+## Joey FUN_00569ae0: 5699f0 sin zona excluida (skip 0xffffffff).
 func f569ae0(p: int, card_id: int) -> int:
 	return f5699f0(p, card_id, 0xffffffff)
 
 
-## Joey FUN_00569b00: 5699f0 sumado para los dos jugadores (primero el 1).
+## Joey FUN_00569b00: 5699f0 sumado para los dos jugadores, primero el 1 y despues el 0, sin
+## zona excluida. El total se reduce a 32 bits.
 func f569b00(card_id: int) -> int:
 	var a := f5699f0(1, card_id, 0xffffffff)
 	var b := f5699f0(0, card_id, 0xffffffff)
 	return (b + a) & 0xffffffff
 
 
-## Joey FUN_00569b30: magias/trampas activas de p (zonas 5-10) con ese id, sin 56b440 y con el
-## contador de las banderas (bits 2-5) por debajo de `limit` (comparacion con signo).
+## Joey FUN_00569b30: magias/trampas activas de p (zonas 5-10) con ese id. Por cada zona
+## ocupada descarta la carta si su identidad no coincide o no esta activa (_jb_active), si
+## 56b440 con la identidad de la entrada (propietario + numero de colocacion * 2) da distinto
+## de 0, o si el contador de las banderas (bits 2-5) no es menor que `limit` (comparacion con
+## signo). Devuelve cuantas quedan.
 func f569b30(p: int, card_id: int, limit: int) -> int:
 	var count := 0
 	for z in range(5, 11):
@@ -85,7 +104,8 @@ func f569b30(p: int, card_id: int, limit: int) -> int:
 	return count
 
 
-## Joey FUN_00569bf0: monstruos boca arriba de p cuyo valor de 56f6d0 es `value`.
+## Joey FUN_00569bf0: monstruos boca arriba de p (zonas 0-4) cuyo valor de 56f6d0 coincide con
+## `value` en los 16 bits bajos.
 func f569bf0(p: int, value: int) -> int:
 	var count := 0
 	for z in 5:
@@ -95,7 +115,8 @@ func f569bf0(p: int, value: int) -> int:
 	return count
 
 
-## Joey FUN_00569c50: cartas con ese id en las zonas 0-10 de p (sin mirar si estan vacias).
+## Joey FUN_00569c50: cartas con ese id en las zonas 0-10 de p, sin mirar si estan vacias:
+## cuenta toda zona cuya identidad (f4022e0 de los 12 bits de la entrada) coincida en 16 bits.
 func f569c50(p: int, card_id: int) -> int:
 	var count := 0
 	for z in 11:
@@ -104,12 +125,15 @@ func f569c50(p: int, card_id: int) -> int:
 	return count
 
 
-## Joey FUN_00569cb0: 1 si 569720 encuentra la carta 0x3ba en p.
+## Joey FUN_00569cb0: 1 si 569720 encuentra la carta 0x3ba en p (resultado con signo >= 0); 0
+## si devuelve -1.
 func f569cb0(p: int) -> int:
 	return int(_s32(f569720(p, 0x3ba)) >= 0)
 
 
-## Joey FUN_00569cd0: monstruos boca arriba de p con ese id y el bit 0 de las banderas igual a `bit`.
+## Joey FUN_00569cd0: monstruos boca arriba de p (zonas 0-4) con ese id y el bit 0 de las
+## banderas igual a `bit`. Descarta zonas vacias y las que no estan boca arriba; compara la
+## identidad y `bit` en 16 bits.
 func f569cd0(p: int, card_id: int, bit: int) -> int:
 	var count := 0
 	for z in 5:
@@ -124,7 +148,7 @@ func f569cd0(p: int, card_id: int, bit: int) -> int:
 	return count
 
 
-## Joey FUN_00569d50: zonas de monstruo ocupadas de p (short).
+## Joey FUN_00569d50: zonas de monstruo ocupadas de p (0-4), truncado a 16 bits (short).
 func f569d50(p: int) -> int:
 	var count := 0
 	for z in 5:
@@ -133,8 +157,9 @@ func f569d50(p: int) -> int:
 	return count & 0xffff
 
 
-## Joey FUN_00569d90: monstruos de p, si `face_up` solo boca arriba (bit 1) y si `no_bit0` solo
-## sin el bit 0 de las banderas (short).
+## Joey FUN_00569d90: monstruos ocupados de p (zonas 0-4), truncado a 16 bits (short). Con
+## `face_up` distinto de 0 solo cuenta los boca arriba (bit 1) y con `no_bit0` distinto de 0
+## solo los que tienen el bit 0 de las banderas a cero.
 func f569d90(p: int, face_up: int, no_bit0: int) -> int:
 	var count := 0
 	for z in 5:
@@ -149,9 +174,15 @@ func f569d90(p: int, face_up: int, no_bit0: int) -> int:
 	return count & 0xffff
 
 
-## Joey FUN_00569e10: 1 si la zona z de p esta libre de bloqueos: ni un vinculo tipo 2 del objeto
-## de jugador de p (zona 11) hacia una carta 0x528 activa que apunte a z, ni una marca 0x40 de
-## la lista de +0xc88 (contador en +0xc) de cualquier jugador para (p, z).
+## Joey FUN_00569e10: 1 si la zona z de p esta libre de bloqueos, 0 si algo la bloquea.
+## Primer bloqueo: en el objeto de jugador de p (la zona 11, con el contador de vinculos en
+## +0x64e y los tipos desde +0x690) un vinculo de tipo 2 hacia una carta 0x528 activa que
+## apunte a z. El destino sale de la referencia del vinculo (u16 0x40 bytes antes del tipo,
+## Z_LINK_REF = Z_LINK_KIND - 0x40): jugador en el bit 0 y zona en el byte alto, sin limite;
+## z se compara con el byte alto del tipo.
+## Segundo bloqueo: una marca 0x40 en la lista de +0xc88 (contador en +0xc) de cualquier
+## jugador para (p, z); el byte siguiente lleva el jugador en el bit 0 y la zona en los bits
+## 4-7.
 func f569e10(p: int, z: int) -> int:
 	var player := JoeyMem.pl(p)
 	var i := 0
@@ -176,14 +207,15 @@ func f569e10(p: int, z: int) -> int:
 	return 1
 
 
-## Joey FUN_00569f70: 1 si la zona z de p esta vacia y 569e10 la deja usar.
+## Joey FUN_00569f70: 1 si la zona z de p esta vacia y 569e10 la deja usar; 0 si no.
 func f569f70(p: int, z: int) -> int:
 	if (m.u32(_jb_za(p, z)) & 0xfff) != 0:
 		return 0
 	return int(f569e10(p, z) != 0)
 
 
-## Joey FUN_00569fc0: mascara de las zonas de monstruo bloqueadas (bit p * 5 + z) para la pantalla.
+## Joey FUN_00569fc0: mascara de las zonas de monstruo bloqueadas (bit p * 5 + z, jugador 0 y
+## 1, zonas 0-4) para la pantalla. Se la pasa a 4497b0 y devuelve siempre 0.
 func f569fc0() -> int:
 	var mask := 0
 	var bit := 0
@@ -196,7 +228,7 @@ func f569fc0() -> int:
 	return 0
 
 
-## Joey FUN_0056a000: zonas de monstruo de p que 569f70 da por utilizables.
+## Joey FUN_0056a000: numero de zonas de monstruo de p (0-4) que 569f70 da por utilizables.
 func f56a000(p: int) -> int:
 	var count := 0
 	for z in 5:
@@ -205,9 +237,11 @@ func f56a000(p: int) -> int:
 	return count
 
 
-## Joey FUN_0056a030: primera zona de monstruo utilizable de p; con el bit 0 de a577ec evita
-## antes las zonas de origen (a57840 bits 0 y 8-10, carta en a57864) y destino (bits 1 y 11-13,
-## carta en a578f4) del combate. -1 si no hay.
+## Joey FUN_0056a030: primera zona de monstruo utilizable de p, o -1 (0xffffffff) si no hay.
+## Con el bit 0 de a577ec puesto evita primero las zonas del combate: la de origen (a57840
+## bits 0 y 8-10, carta en a57864) se salta solo si tiene carta, y la de destino (bits 1 y
+## 11-13, carta en a578f4) se salta solo si tiene carta. Si ese bit no esta puesto, o el
+## recorrido con combate no devuelve nada, recorre las utilizables sin mirar el combate.
 func f56a030(p: int) -> int:
 	if (m.u8(0xa577ec) & 1) != 0:
 		for z in 5:
@@ -224,7 +258,8 @@ func f56a030(p: int) -> int:
 	return 0xffffffff
 
 
-## Joey FUN_0056a0d0: 56a140 salvo para los ids 0x781-0x782.
+## Joey FUN_0056a0d0: 56a140 salvo para los ids 0x781-0x782, que devuelven 0 sin llamar a
+## 56a140. El id se lee con f4022e0 de los 12 bits de la entrada.
 func f56a0d0(who: int, p: int, z: int) -> int:
 	var card_id := f4022e0(m.u16(_jb_za(p, z)) & 0xfff) & 0xffff
 	if card_id >= 0x781 and card_id <= 0x782:
@@ -232,8 +267,10 @@ func f56a0d0(who: int, p: int, z: int) -> int:
 	return f56a140(who, p, z)
 
 
-## Joey FUN_0056a140: 1 si `who` controla el monstruo de la zona z de p: ocupada, z < 5, sin
-## 0x58a en el campo y, si no es suyo, con un vinculo 0x4c4 (56da10) cuyo byte alto es `who`.
+## Joey FUN_0056a140: 1 si `who` controla el monstruo de la zona z de p: la zona esta ocupada
+## y z < 5 (comparacion con signo), no hay ninguna 0x58a en el campo de ningun jugador
+## (5699c0) y, si who no es el propietario p, existe un vinculo 0x4c4 (56da10) cuyo byte alto
+## de tipo es who.
 func f56a140(who: int, p: int, z: int) -> int:
 	var za := _jb_za(p, z)
 	if (m.u16(za) & 0xfff) == 0:
@@ -251,8 +288,9 @@ func f56a140(who: int, p: int, z: int) -> int:
 	return 1
 
 
-## Joey FUN_0056a200: suma de 56a0d0 sobre los monstruos de ambos jugadores salvo la zona `skip`
-## (z << 8 | p); 0 si hay 0x58a en el campo.
+## Joey FUN_0056a200: suma de 56a0d0 sobre los monstruos de ambos jugadores (zonas 0-4) salvo
+## la zona `skip`, codificada como z << 8 | p; 0 si hay 0x58a en el campo. El total se reduce
+## a 32 bits.
 func f56a200(who: int, skip: int) -> int:
 	if _s32(f5699c0(0x58a)) > 0:
 		return 0
@@ -264,7 +302,8 @@ func f56a200(who: int, skip: int) -> int:
 	return total
 
 
-## Joey FUN_0056a290: como 56a200 con 56a140 (sin la excepcion de 0x781-0x782).
+## Joey FUN_0056a290: como 56a200 pero sumando 56a140, sin la excepcion de 0x781-0x782; 0 si
+## hay 0x58a en el campo.
 func f56a290(who: int, skip: int) -> int:
 	if _s32(f5699c0(0x58a)) > 0:
 		return 0
@@ -276,9 +315,9 @@ func f56a290(who: int, skip: int) -> int:
 	return total
 
 
-## Joey FUN_0056a320: magias/trampas de p en las zonas 5-9 (y la 10 si `with_field`). Con
-## `face_up` y sin `face_down` cuenta las boca arriba; con `face_down` y sin `face_up`, las boca
-## abajo; con ambos o ninguno, todas (short).
+## Joey FUN_0056a320: magias/trampas de p en las zonas 5-9 (y la 10, campo, si `with_field`).
+## Con `face_up` y sin `face_down` cuenta las boca arriba; con `face_down` y sin `face_up`, las
+## boca abajo; con ambos o ninguno, todas. Truncado a 16 bits (short).
 func f56a320(p: int, face_up: int, face_down: int, with_field: int) -> int:
 	var count := 0
 	var end := int(with_field != 0) + 10
@@ -300,12 +339,13 @@ func f56a320(p: int, face_up: int, face_down: int, with_field: int) -> int:
 	return count & 0xffff
 
 
-## Joey FUN_0056a3c0: 1 si la zona z de p esta vacia.
+## Joey FUN_0056a3c0: 1 si la zona z de p esta vacia (entrada & 0xfff == 0).
 func f56a3c0(p: int, z: int) -> int:
 	return int((m.u32(_jb_za(p, z)) & 0xfff) == 0)
 
 
-## Joey FUN_0056a400: primera zona de magia/trampa (5-9) vacia de p; -1 si no hay.
+## Joey FUN_0056a400: primera zona de magia/trampa (5-9) vacia de p, o -1 (0xffffffff) si no
+## hay. No considera la zona de campo 10.
 func f56a400(p: int) -> int:
 	for z in range(5, 10):
 		if f56a3c0(p, z) != 0:
@@ -313,7 +353,8 @@ func f56a400(p: int) -> int:
 	return 0xffffffff
 
 
-## Joey FUN_0056a430: 1 si p puede colocar la magia/trampa del indice: subtipo 2 o una zona 5-9 libre.
+## Joey FUN_0056a430: 1 si p puede colocar la magia/trampa del indice `index`: si su subtipo
+## (f402700) es 2, o si le queda libre alguna zona 5-9. La zona de campo 10 no cuenta.
 func f56a430(p: int, index: int) -> int:
 	if (f402700(index) & 0xffff) == 2:
 		return 1
@@ -324,7 +365,8 @@ func f56a430(p: int, index: int) -> int:
 
 
 ## Joey FUN_0056a490: quita de todas las zonas (0-11 de ambos jugadores) los vinculos de tipo
-## 1-2 y 4-8 que apuntan a la zona (p, z) (referencia z << 8 | p, en bytes).
+## 1-2 y 4-8 que apuntan a la zona (p, z), con la referencia z << 8 | p en bytes. Recorre cada
+## lista y compacta con 5695e0; al quitar no avanza el indice porque la lista se desplaza.
 func f56a490(p: int, z: int) -> int:
 	var key := ((z & 0xff) << 8) | (p & 0xff)
 	for s in 2:
@@ -341,7 +383,8 @@ func f56a490(p: int, z: int) -> int:
 	return 0
 
 
-## Joey FUN_0056a570: retira la carta de la zona con 56c590, sus vinculos entrantes y vacia el objeto.
+## Joey FUN_0056a570: retira la carta de la zona con 56c590, quita sus vinculos entrantes
+## (56a490) y vacia el objeto de zona (56a5c0).
 func f56a570(p: int, z: int) -> int:
 	f56c590(_jb_za(p, z))
 	f56a490(p, z)
@@ -349,13 +392,15 @@ func f56a570(p: int, z: int) -> int:
 	return 0
 
 
-## Joey FUN_0056a5c0: vacia el objeto de la zona z de p (0x90 bytes).
+## Joey FUN_0056a5c0: vacia el objeto de la zona z de p con f5bddf0 (memset a cero de 0x90
+## bytes).
 func f56a5c0(p: int, z: int) -> int:
 	f5bddf0(_jb_za(p, z), 0x90)
 	return 0
 
 
-## Joey FUN_0056a600: como 56a570 retirando la carta con 56c640(objeto, 0).
+## Joey FUN_0056a600: como 56a570 pero retirando la carta con 56c640(objeto, 0); despues
+## quita los vinculos entrantes y vacia el objeto.
 func f56a600(p: int, z: int) -> int:
 	f56c640(_jb_za(p, z), 0)
 	f56a490(p, z)
@@ -363,15 +408,16 @@ func f56a600(p: int, z: int) -> int:
 	return 0
 
 
-## Joey FUN_0056a650: 56a600 si `mode`, si no 56a570.
+## Joey FUN_0056a650: elige entre 56a600 (mode distinto de 0) y 56a570 (mode 0).
 func f56a650(p: int, z: int, mode: int) -> int:
 	if mode != 0:
 		return f56a600(p, z)
 	return f56a570(p, z)
 
 
-## Joey FUN_0056a680: manda la carta de la zona a su propietario (568d10 si 567ad0, si no
-## 56cef0), quita sus vinculos entrantes y vacia el objeto.
+## Joey FUN_0056a680: manda la carta de la zona a su propietario: 568d10 si 567ad0 la
+## clasifica y si no 56cef0, en ambos casos con el propietario (bit 12 de la entrada) y el
+## objeto de zona. Despues quita los vinculos entrantes y vacia el objeto.
 func f56a680(p: int, z: int) -> int:
 	var za := _jb_za(p, z)
 	if f567ad0(m.u16(za) & 0xfff) != 0:
@@ -383,7 +429,8 @@ func f56a680(p: int, z: int) -> int:
 	return 0
 
 
-## Joey FUN_0056a700: como 56a680 con 568c00 en lugar de 56cef0.
+## Joey FUN_0056a700: como 56a680 con 568c00 en lugar de 56cef0 (568d10 sigue dependiendo de
+## 567ad0).
 func f56a700(p: int, z: int) -> int:
 	var za := _jb_za(p, z)
 	if f567ad0(m.u16(za) & 0xfff) != 0:
@@ -395,7 +442,8 @@ func f56a700(p: int, z: int) -> int:
 	return 0
 
 
-## Joey FUN_0056a780: 1 si p tiene un monstruo boca arriba con 5675f0 y sin 56b440.
+## Joey FUN_0056a780: 1 si p tiene algun monstruo boca arriba (zonas 0-4) con 5675f0
+## distinto de 0 y sin 56b440 (con la identidad de la entrada); 0 si no.
 func f56a780(p: int) -> int:
 	for z in 5:
 		var za := _jb_za(p, z)
@@ -410,7 +458,8 @@ func f56a780(p: int) -> int:
 	return 0
 
 
-## Joey FUN_0056a810: 1 si todos los monstruos boca arriba de p tienen 56f9e0 entre 3 y 5.
+## Joey FUN_0056a810: 1 si todos los monstruos boca arriba de p tienen 56f9e0 entre 3 y 5
+## (inclusive); 0 en cuanto uno queda fuera. Sin monstruos boca arriba devuelve 1.
 func f56a810(p: int) -> int:
 	for z in 5:
 		var za := _jb_za(p, z)
@@ -421,7 +470,8 @@ func f56a810(p: int) -> int:
 	return 1
 
 
-## Joey FUN_0056a880: magias (tipo 0x16) boca arriba de p en las zonas 5-9.
+## Joey FUN_0056a880: magias (tipo 0x16 segun 4025d0) boca arriba de p en las zonas 5-9. La
+## zona de campo 10 no cuenta.
 func f56a880(p: int) -> int:
 	var count := 0
 	for z in range(5, 10):
@@ -432,7 +482,9 @@ func f56a880(p: int) -> int:
 	return count
 
 
-## Joey FUN_0056a8e0: cartas del cementerio de p con ese tipo (4025d0).
+## Joey FUN_0056a8e0: cartas del cementerio de p cuyo tipo (4025d0) es `kind`. Recorre las
+## entradas u32 de P_GRAVE leyendo su mitad baja hasta P_GRAVE_N; 0 si el cementerio esta
+## vacio.
 func f56a8e0(p: int, kind: int) -> int:
 	var player := JoeyMem.pl(p)
 	var count := 0
@@ -446,8 +498,9 @@ func f56a8e0(p: int, kind: int) -> int:
 	return count
 
 
-## Joey FUN_0056a960: cartas boca abajo de p (zonas 0-10) con el bit 10 de las banderas y sin el
-## bit 5 del estado; con `card_id` distinto de 0, solo las de ese id. El primer argumento no se usa.
+## Joey FUN_0056a960: cartas boca abajo de p en las zonas 0-10: ocupadas, sin el bit 1 de las
+## banderas, con el bit 10 puesto y sin el bit 5 del estado; con `card_id` distinto de 0, solo
+## las de ese id. El primer argumento no se usa.
 func f56a960(_unused: int, p: int, card_id: int) -> int:
 	var count := 0
 	for z in 11:
@@ -464,8 +517,9 @@ func f56a960(_unused: int, p: int, card_id: int) -> int:
 	return count
 
 
-## Joey FUN_0056a9e0: primera zona 5-10 de p con esa carta boca abajo, el bit 10 de las banderas
-## y sin el bit 5 del estado; -1 si no hay.
+## Joey FUN_0056a9e0: primera zona 5-10 de p con esa carta boca abajo, el bit 10 de las
+## banderas puesto y sin el bit 5 del estado; -1 (0xffffffff) si no hay. Compara el indice de
+## la carta (f402460) con los 12 bits de la entrada; el indice se recalcula en cada vuelta.
 func f56a9e0(p: int, card_id: int) -> int:
 	for z in range(5, 11):
 		var za := _jb_za(p, z)
@@ -478,13 +532,15 @@ func f56a9e0(p: int, card_id: int) -> int:
 	return 0xffffffff
 
 
-## Joey FUN_0056aa50: 56a960 con el puntero fijo a55d64.
+## Joey FUN_0056aa50: 56a960 con el primer argumento fijo a 0xa55d64 (el campo +4 del bloque
+## del jugador 0), que 56a960 ignora.
 func f56aa50(p: int, card_id: int) -> int:
 	return f56a960(0xa55d64, p, card_id)
 
 
-## Joey FUN_0056aa70: monstruos boca arriba (zonas 0-4 de ambos jugadores, salvo la propia) para
-## los que 5674e0(su indice, el de la zona) da distinto de 0. 0 si la zona no esta boca arriba.
+## Joey FUN_0056aa70: monstruos boca arriba (zonas 0-4 de ambos jugadores, salvo la propia)
+## para los que 5674e0(su indice, el de la zona) da distinto de 0. 0 si la zona no esta boca
+## arriba o esta vacia.
 func f56aa70(p: int, z: int) -> int:
 	var za := _jb_za(p, z)
 	var own := m.u16(za) & 0xfff
@@ -512,8 +568,11 @@ func f56aa70(p: int, z: int) -> int:
 	return count
 
 
-## Joey FUN_0056ab60: anade el vinculo (ref, tipo) a la zona `at` (byte 0 jugador, byte 1 zona)
-## sin comprobar el maximo.
+## Joey FUN_0056ab60: anade el vinculo (ref, tipo) a la zona `at` (byte 0 jugador, byte 1
+## zona) sin comprobar el maximo de 32 vinculos. El hueco es el contador actual mas el paso de
+## zona y de jugador en unidades de vinculo (0x48 por zona y 0x6a2 por jugador, que en bytes
+## son 0x90 y 0xd44); referencias en 0xa55d80 y tipos en 0xa55dc0 (Z_LINK_REF y Z_LINK_KIND de
+## la zona 0 del jugador 0). Despues incrementa el contador.
 func f56ab60(at: int, ref: int, kind: int) -> int:
 	var q := at & 1
 	var z := (at >> 8) & 0xff
@@ -526,7 +585,8 @@ func f56ab60(at: int, ref: int, kind: int) -> int:
 
 
 ## Joey FUN_0056abe0: quita de la zona `at` el primer vinculo (o todos si `all`) de tipo 1-2 o
-## 4-8 con esa referencia. 5695e0 recibe el byte 0 de `at` sin enmascarar.
+## 4-8 con esa referencia. 5695e0 recibe el byte 0 de `at` sin enmascarar (no se aplica & 1).
+## Al quitar y seguir buscando no avanza el indice, porque la lista se compacta.
 func f56abe0(at: int, ref: int, all: int) -> int:
 	var p8 := at & 0xff
 	var z := (at >> 8) & 0xff
@@ -545,7 +605,9 @@ func f56abe0(at: int, ref: int, all: int) -> int:
 
 
 ## Joey FUN_0056aca0: quita de la zona `at` el primer vinculo (o todos si `all`) de tipo 3 u
-## 0xb-0xd cuya referencia (sus bits 13-15 si los tiene) es `ref`.
+## 0xb-0xd (11-13) cuya referencia es `ref`. En estos tipos la referencia puede llevar una
+## marca en los bits 13-15: si alguno esta puesto se compara solo esa parte alta; si no, el
+## u16 entero.
 func f56aca0(at: int, ref: int, all: int) -> int:
 	var p8 := at & 0xff
 	var z := (at >> 8) & 0xff
@@ -567,8 +629,10 @@ func f56aca0(at: int, ref: int, all: int) -> int:
 
 
 ## Joey FUN_0056ad50: quita de las cartas 0x48a activas (zonas 5-10 de ambos jugadores) los
-## vinculos tipo 0xb de 0x48a cuyo byte alto es la identidad de la carta apuntada (propietario +
-## identidad * 2).
+## vinculos tipo 0xb cuya referencia es el indice de 0x48a y cuyo byte alto es la identidad de
+## la carta apuntada (propietario + identidad * 2). La identidad sale de la entrada en
+## entry_at: bit 12 de propietario y numero de colocacion (bits 24-30) * 2. Recorre cada lista
+## de atras hacia adelante.
 func f56ad50(entry_at: int) -> int:
 	var entry := m.u32(entry_at)
 	var key := ((entry >> 12) & 1) + ((entry >> 24) & 0x7f) * 2
@@ -587,8 +651,11 @@ func f56ad50(entry_at: int) -> int:
 	return 0
 
 
-## Joey FUN_0056aea0: fin de turno de los vinculos (zonas ocupadas y objeto de jugador): quita
-## los de tipo 0 y, en los de tipo 3 y 0xc, descuenta los turnos del nibble alto (quitandolos a 0).
+## Joey FUN_0056aea0: fin de turno de los vinculos de las zonas ocupadas y del objeto de
+## jugador (zona 11, que se procesa aunque este vacia): quita los de tipo 0 y, en los de tipo
+## 3 y 0xc, descuenta un turno del nibble alto del byte bajo (se quitan al llegar a 0). El
+## nibble se reescribe como valor de 12 bits, (turnos - 1) << 4, conservando el nibble bajo y
+## el byte alto.
 func f56aea0() -> int:
 	for s in 2:
 		for z in 12:
@@ -612,9 +679,11 @@ func f56aea0() -> int:
 	return 0
 
 
-## Joey FUN_0056af90: al cambiar la carta de la zona: quita sus vinculos de tipo 6, 8, 0xb y 0xc,
-## los de tipo 8 de los monstruos que apuntan a ella, limpia las banderas (& 0xfe03) y pone el
-## bit 9 a las cartas de la lista fija de ids.
+## Joey FUN_0056af90: al cambiar la carta de la zona z de p (si esta vacia no hace nada):
+## quita sus vinculos de tipo 6, 8, 0xb y 0xc, quita los de tipo 8 de los monstruos (zonas 0-4
+## de ambos jugadores) que apuntan a ella (referencia z << 8 | p), limpia las banderas con
+## & 0xfe03 (conserva los bits 0-1 y 9-15) y pone el bit 9 a las cartas de la lista fija de
+## ids.
 func f56af90(p: int, z: int) -> int:
 	var za := _jb_za(p, z)
 	if (m.u32(za) & 0xfff) == 0:
@@ -644,7 +713,9 @@ func f56af90(p: int, z: int) -> int:
 	return 0
 
 
-## Joey FUN_0056b1c0: reescribe el vinculo i de la zona `at` (byte 0 jugador, byte 1 zona).
+## Joey FUN_0056b1c0: reescribe el vinculo i de la zona `at` (byte 0 jugador, byte 1 zona)
+## con la referencia `ref` y el tipo `kind`, en el mismo hueco que calcula 56ab60 (0x48 por
+## zona y 0x6a2 por jugador). No toca el contador ni comprueba el indice.
 func f56b1c0(at: int, i: int, ref: int, kind: int) -> int:
 	var slot := (i + ((at >> 8) & 0xff) * 0x48 + (at & 1) * 0x6a2) & 0xffffffff
 	m.set_u16((0xa55d80 + slot * 2) & 0xffffffff, ref)
@@ -652,7 +723,8 @@ func f56b1c0(at: int, i: int, ref: int, kind: int) -> int:
 	return 0
 
 
-## Joey FUN_0056b220: 1 si el nibble bajo de a577f4 es el valor de 569660.
+## Joey FUN_0056b220: 1 si el nibble bajo de a577f4 coincide con el valor de 569660(p),
+## comparando en 16 bits.
 func f56b220(p: int) -> int:
 	var v := f569660(p) & 0xffff
 	return int((m.u8(0xa577f4) & 0xf) == v)
