@@ -44,6 +44,10 @@ static func apply(dialog: AcceptDialog, danger := false) -> void:
 	# el toque puede llegar solo como close_requested).
 	if not dialog.close_requested.is_connected(dialog.hide):
 		dialog.close_requested.connect(dialog.hide)
+	# La X del titulo no recibe touch en Android (godotengine/godot#108300): se atiende
+	# el toque dentro de su region a mano.
+	if not dialog.window_input.is_connected(_close_from_title):
+		dialog.window_input.connect(_close_from_title.bind(dialog))
 	# Sin fondo propio: las esquinas redondeadas del contenido dejan ver el marco, no negro.
 	dialog.transparent_bg = true
 	dialog.get_ok_button().focus_mode = Control.FOCUS_ALL
@@ -56,6 +60,22 @@ static func apply(dialog: AcceptDialog, danger := false) -> void:
 
 static func _refresh_theme(dialog: AcceptDialog) -> void:
 	dialog.theme = theme()
+
+
+## Cierra la ventana si el toque/clic cae en la region de la X del titulo. En Android la
+## X dibujada no recibe el evento, pero la ventana si lo ve por window_input.
+static func _close_from_title(event: InputEvent, dialog: AcceptDialog) -> void:
+	if dialog == null or not dialog.visible:
+		return
+	var pressed: bool = (event is InputEventMouseButton and event.pressed) \
+			or (event is InputEventScreenTouch and event.pressed)
+	if not pressed:
+		return
+	var title_height := float(dialog.get_theme_constant("title_height")) if dialog.has_theme_constant("title_height") else 36.0
+	var local := Rect2(Vector2(dialog.size.x - 48.0, 0.0), Vector2(48.0, maxf(title_height, 36.0)))
+	# La posicion puede venir en coordenadas de la ventana o de quien la embebe.
+	if local.has_point(event.position) or Rect2(Vector2(dialog.position) + local.position, local.size).has_point(event.position):
+		dialog.hide()
 
 
 static func theme() -> Theme:
