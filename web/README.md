@@ -57,3 +57,12 @@ bundles are skipped in that case, with `[needs extracted assets]` in their name
 - `tests/` — Vitest suites and fixtures.
 - `tools/` — extractor (`tools/extract/`), dev server and observation harness.
 - `index.html` — entry page for the served app.
+
+## Online rooms
+
+`src/room-relay.ts` is the browser client for the room relay in `server/`: it
+builds the relay URLs, lists waiting rooms and speaks the `room`/`peer`/`bye`
+control protocol over a WebSocket, forwarding every other frame verbatim to the
+peer. The duel session that would play over it (and the LAN menu entry) is not
+wired yet.
+
