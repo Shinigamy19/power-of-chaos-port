@@ -4,7 +4,7 @@ extends Node
 ## su instalación en el sistema (core/updates_android.gd).
 signal changed
 
-const REPOSITORY := ""
+const REPOSITORY := "https://github.com/Shinigamy19/power-of-chaos-port"
 const _FORWARDED := [&"current", &"available", &"release_notes", &"release_history", &"state", &"detail", &"_http"]
 
 # Por el script y no por el autoload: las pruebas pueden compilar este archivo antes.

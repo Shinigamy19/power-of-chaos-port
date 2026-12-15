@@ -3,7 +3,7 @@ extends Node
 ## app storage, verifies it against ANDROID_RELEASE.json and opens the system installer, which
 ## always asks the user to confirm. A failed download or install falls back to the browser.
 signal changed
-const REPOSITORY := ""
+const REPOSITORY := "https://github.com/Shinigamy19/power-of-chaos-port"
 const API := ""
 const HEADERS := ["Accept: application/vnd.github+json", "User-Agent: PowerOfChaos-AndroidUpdater"]
 const APK := "PowerOfChaos-Android.apk"

@@ -2,7 +2,7 @@ extends Node
 ## Sólo actualiza el ejecutable Windows; la biblioteca y los guardados son externos.
 signal changed
 
-const REPOSITORY := ""
+const REPOSITORY := "https://github.com/Shinigamy19/power-of-chaos-port"
 const API := ""
 const HEADERS := ["Accept: application/vnd.github+json", "User-Agent: PowerOfChaos-Updater"]
 const HELPER = preload("res://core/update_helper.gd")
