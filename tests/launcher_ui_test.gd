@@ -187,6 +187,32 @@ func _run() -> void:
 				_check("el panel de Info entra en pantalla",
 						child.get_contents_minimum_size().x <= root.get_visible_rect().size.x,
 						str(child.get_contents_minimum_size()))
+				# Cerrar con el toque de Android: el adaptador de DialogTheme traduce el
+				# toque a raton sobre la ventana embebida (sin emulacion del proyecto).
+				var dialog_theme = load("res://ui/launcher/dialog_theme.gd")
+				var touch := InputEventScreenTouch.new()
+				touch.index = 0
+				touch.pressed = true
+				touch.position = child.get_ok_button().get_global_rect().get_center()
+				dialog_theme._touch_window(touch, child)
+				await process_frame
+				await process_frame
+				touch = touch.duplicate()
+				touch.pressed = false
+				dialog_theme._touch_window(touch, child)
+				await process_frame
+				await process_frame
+				_check("el botón Cerrar de Info responde al toque", not child.visible)
+				# La X del titulo: el toque puede llegar con el desplazamiento de la
+				# ventana ya sumado y aun asi debe reconocerse.
+				child.popup_centered()
+				await process_frame
+				var x_touch := InputEventScreenTouch.new()
+				x_touch.index = 0
+				x_touch.pressed = true
+				x_touch.position = Vector2(child.position) + Vector2(child.size.x - 34, 32)
+				dialog_theme._close_from_title(x_touch, child)
+				_check("la X del título de Info cierra la ventana", not child.visible)
 				child.queue_free()
 		_check("Info abre una ventana aparte", info_open)
 
@@ -335,6 +361,19 @@ func _run() -> void:
 			resource_dialog._box.get_child_count() == dialog_children,
 			"%d -> %d" % [dialog_children, resource_dialog._box.get_child_count()])
 	_check("el diálogo de recursos tiene una sola grilla de acciones", grids == 1, str(grids))
+	# Con la ventana ya abierta en su tamano real, Cerrar no puede tapar la lista.
+	resource_dialog.review.size = Vector2i(610, 430)
+	await process_frame
+	var scroll_rect: Rect2 = resource_dialog._scroll.get_global_rect()
+	var close_rect: Rect2 = resource_dialog._close.get_global_rect()
+	_check("Cerrar no tapa el contenido del diálogo de recursos",
+			not close_rect.intersects(scroll_rect), "%s vs %s" % [close_rect, scroll_rect])
+	_check("la lista y Cerrar entran en la ventana",
+			resource_dialog.review.get_visible_rect().encloses(close_rect)
+			and resource_dialog.review.get_visible_rect().encloses(scroll_rect),
+			"%s en %s" % [close_rect, resource_dialog.review.get_visible_rect()])
+	_check("la lista del diálogo de recursos conserva alto",
+			resource_dialog._scroll.size.y >= 120.0, str(resource_dialog._scroll.size))
 	resource_dialog.review.hide()
 	setup._open_info()
 	await process_frame

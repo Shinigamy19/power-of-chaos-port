@@ -19,6 +19,55 @@ func _sources(entries: Array) -> Array:
 	return entries.map(func(item: Dictionary) -> String: return str(item.get("source", "")))
 
 
+func _u32(value: int) -> PackedByteArray:
+	return PackedByteArray([value & 0xff, (value >> 8) & 0xff, (value >> 16) & 0xff, (value >> 24) & 0xff])
+
+
+## Arreglo de bytes de ese tamano, todo en cero.
+func _blob(size: int) -> PackedByteArray:
+	var bytes := PackedByteArray()
+	bytes.resize(size)
+	return bytes
+
+
+## Borra una carpeta de scratch con todo su contenido.
+func _remove_tree(path: String) -> void:
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return
+	for folder in dir.get_directories():
+		_remove_tree(path.path_join(folder))
+	for file in dir.get_files():
+		DirAccess.remove_absolute(path.path_join(file))
+	DirAccess.remove_absolute(path)
+
+
+## Escribe un Data.dat KCEJYUGI sin comprimir (solo cabecera e indice: es lo que lee
+## el registro de mods para detectar el motor y el estado de las tablas de cartas).
+func _write_archive(path: String, files: Dictionary) -> void:
+	var names: Array = files.keys()
+	var offset := 12 + names.size() * 0x10C
+	var index := PackedByteArray()
+	index.append_array("KCEJYUGI".to_ascii_buffer())
+	index.append_array(_u32(names.size()))
+	var payload := PackedByteArray()
+	for name: String in names:
+		var bytes: PackedByteArray = files[name]
+		var swapped := PackedByteArray()
+		for byte in name.to_ascii_buffer():
+			swapped.append(((byte << 4) | (byte >> 4)) & 0xff)
+		swapped.resize(0x100)
+		index.append_array(swapped)
+		index.append_array(_u32(offset))
+		index.append_array(_u32(bytes.size()))
+		index.append_array(_u32(bytes.size()))
+		offset += bytes.size()
+		payload.append_array(bytes)
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_buffer(index + payload)
+	file.close()
+
+
 func _run() -> void:
 	await process_frame
 	var mods = load("res://core/mods.gd")
@@ -68,6 +117,66 @@ func _run() -> void:
 		var profile_config := ConfigFile.new()
 		_check("el content.cfg del perfil sigue siendo valido", profile_config.load(profile) == OK,
 				profile)
+
+	# --- descriptor del mod: motor base, carpeta de datos y base de cartas ---
+	var raw := scratch.path_join("Marik Raw")
+	DirAccess.make_dir_recursive_absolute(raw)
+	_write_archive(raw.path_join("Data.dat"), {
+		"m/file/deck_j.txt": "0\n".to_ascii_buffer(),
+		"bin#/card_id.bin": _blob(2230),
+		"bin#/card_pack.bin": _blob(2229),
+	})
+	var raw_entry: Dictionary = mods.entry("Marik The Darkness", raw)
+	_check("el motor se detecta por la letra del mazo del rival (j -> Joey)",
+			mods.base_of(raw_entry) == "joey", mods.base_of(raw_entry))
+	var cards: Dictionary = mods.card_status(raw_entry)
+	_check("la base de cartas cruda se mide desde el indice de Data.dat",
+			str(cards.get("state", "")) == "pack_short" and int(cards.get("cards", 0)) == 1115
+			and int(cards.get("packs", 0)) == 1114 and int(cards.get("card_pack_bytes", 0)) == 2229
+			and int(cards.get("expected_bytes", 0)) == 2230, str(cards))
+	_check("un mod sin datos convertidos no es jugable",
+			not bool(mods.profile(raw_entry).get("playable", true)) and mods.route(raw_entry).is_empty())
+	_check("un motor declarado gana sobre la deteccion",
+			mods.base_of({"source": raw, "base": "kaiba"}) == "kaiba")
+	entries = mods.add_entry([], "Marik The Darkness", raw)
+	entries[0]["base"] = "joey"
+	entries[0]["data"] = "C:/datos/marik"
+	mods.save_entries(entries, config)
+	loaded = mods.load_entries(config)
+	_check("motor y carpeta de datos sobreviven a guardar y leer",
+			str(loaded[0].get("base", "")) == "joey" and str(loaded[0].get("data", "")) == "C:/datos/marik",
+			str(loaded))
+	# Carpeta convertida: inventory con el juego base y las tablas completas.
+	var converted := scratch.path_join("Marik Convertido")
+	DirAccess.make_dir_recursive_absolute(converted.path_join("common/bin"))
+	var inventory := FileAccess.open(converted.path_join("inventory.json"), FileAccess.WRITE)
+	inventory.store_string('{"games": {"joey": {}}}')
+	inventory.close()
+	for table_name in ["card_id.bin", "card_pack.bin"]:
+		var table := FileAccess.open(converted.path_join("common/bin").path_join(table_name), FileAccess.WRITE)
+		table.store_buffer(_blob(2230))
+		table.close()
+	var converted_entry: Dictionary = mods.entry("Marik Convertido", converted)
+	_check("el inventario convertido detecta el motor", mods.base_of(converted_entry) == "joey",
+			mods.base_of(converted_entry))
+	_check("con las tablas completas la base de cartas es usable",
+			str(mods.card_status(converted_entry).get("state", "")) == "ok",
+			str(mods.card_status(converted_entry)))
+	var converted_profile: Dictionary = mods.profile(converted_entry)
+	_check("un mod convertido con su motor y sus cartas es jugable",
+			bool(converted_profile.get("playable", false)), str(converted_profile))
+	var route: Dictionary = mods.route(converted_entry)
+	_check("la ruta del duelo usa el motor base y la carpeta del mod",
+			str(route.get("game", "")) == "joey" and str(route.get("data_dir", "")) == converted,
+			str(route))
+	# Entrar cambia la biblioteca; salir la devuelve (el selector no queda en el mod).
+	var paths := root.get_node("Paths")
+	var library: String = paths.data_dir
+	_check("entrar a un mod cambia la carpeta de datos", not mods.enter(converted_entry).is_empty()
+			and paths.data_dir == converted, paths.data_dir)
+	_check("salir del mod devuelve la biblioteca", mods.leave() and paths.data_dir == library,
+			paths.data_dir)
+	_check("sin haber entrado, salir no hace nada", not mods.leave())
 
 	# --- vista Mods/Base del selector ---
 	var game := root.get_node("Game")
@@ -119,6 +228,19 @@ func _run() -> void:
 	launcher._toggle_mods_view()
 	_check("con menos mods las placas sobrantes se ocultan",
 			launcher._plates[0].visible and not launcher._plates[1].visible)
+	# Un mod con motor, datos convertidos y cartas se puede elegir; el otro explica su bloqueo.
+	launcher._toggle_mods_view()
+	launcher._set_mods([raw_entry, converted_entry])
+	launcher._toggle_mods_view()
+	_check("un mod bloqueado deshabilita su placa y nombra la base de cartas",
+			launcher._plates[0].disabled and launcher._plates[0].tooltip_text.contains("card_pack"),
+			launcher._plates[0].tooltip_text)
+	_check("un mod jugable habilita su placa", not launcher._plates[1].disabled,
+			launcher._plates[1].tooltip_text)
+	launcher._press_plate(1)
+	await process_frame
+	_check("con un mod jugable ENTRAR se habilita", not launcher._enter.disabled)
+	launcher._toggle_mods_view()
 	launcher._set_mods([])
 	_check("al quedarse sin mods la vista vuelve a los juegos",
 			not launcher._mods_plate.visible and not launcher._mods_view
@@ -127,6 +249,8 @@ func _run() -> void:
 	await process_frame
 
 	# --- seccion de mods del dialogo "Importar mas recursos" ---
+	# El registro vuelve a su estado conocido: las pruebas del descriptor lo cambiaron.
+	mods.save_entries([{"name": "Valido", "source": "C:/valido"}], config)
 	var dialog: Node = load("res://ui/launcher/resource_import_dialog.gd").new()
 	root.add_child(dialog)
 	await process_frame
@@ -154,7 +278,7 @@ func _run() -> void:
 	await process_frame
 
 	DirAccess.remove_absolute(config)
-	DirAccess.remove_absolute(folder)
-	DirAccess.remove_absolute(scratch)
+	_remove_tree(scratch)
 	print("OK (mods tests)" if _fails == 0 else "FAILED (%d)" % _fails)
 	quit(0 if _fails == 0 else 1)
+

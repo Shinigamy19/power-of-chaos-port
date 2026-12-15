@@ -75,21 +75,47 @@ static func _close_from_title(event: InputEvent, dialog: AcceptDialog) -> void:
 			or (event is InputEventScreenTouch and event.pressed)
 	if not pressed:
 		return
-	var title_height := float(dialog.get_theme_constant("title_height")) if dialog.has_theme_constant("title_height") else 36.0
-	# Margen generoso: la densidad cambia el tamano real de la X entre pantallas.
-	var local := Rect2(Vector2(dialog.size.x - 72.0, 0.0), Vector2(72.0, maxf(title_height * 1.5, 48.0)))
-	# La posicion puede venir en coordenadas de la ventana o de quien la embebe.
-	if local.has_point(event.position) or Rect2(Vector2(dialog.position) + local.position, local.size).has_point(event.position):
+	if _title_region(dialog).has_point(_window_local(dialog, event.position)):
 		dialog.hide()
 
 
+## Region de la X del titulo en coordenadas de la ventana. Margen generoso: la densidad
+## cambia el tamano real de la X entre pantallas.
+static func _title_region(dialog: Window) -> Rect2:
+	var title_height := float(dialog.get_theme_constant("title_height")) if dialog.has_theme_constant("title_height") else 36.0
+	return Rect2(Vector2(dialog.size.x - 72.0, 0.0), Vector2(72.0, maxf(title_height * 1.5, 48.0)))
+
+
+## Posicion del evento en coordenadas locales de la ventana. window_input la entrega asi
+## normalmente, pero segun el emisor puede venir en coordenadas de la raiz (con el
+## desplazamiento de la ventana ya sumado) o de la pantalla fisica (con la escala del
+## estirado): se prueban las tres y gana la que cae dentro de la ventana.
+static func _window_local(window: Window, position: Vector2) -> Vector2:
+	var area := Rect2(Vector2.ZERO, Vector2(window.size))
+	if area.has_point(position):
+		return position
+	var window_screen := window.get_screen_transform()
+	var root := window.get_tree().root if window.get_tree() != null else null
+	var candidates := [window_screen.affine_inverse() * position]
+	if root != null:
+		candidates.push_front(window_screen.affine_inverse() * (root.get_screen_transform() * position))
+	for candidate: Vector2 in candidates:
+		if area.has_point(candidate):
+			return candidate
+	return position
+
+
 ## Traduce el touch de Android a raton sobre la ventana embebida (sus botones lo esperan).
+## La X del titulo queda para _close_from_title y una ventana ya cerrada no recibe nada.
 static func _touch_window(event: InputEvent, window: Window) -> void:
 	if not event is InputEventScreenTouch or event.index != 0: return
+	if window == null or not window.visible: return
+	var local := _window_local(window, event.position)
+	if _title_region(window).has_point(local): return
 	var tree := window.get_tree()
 	if tree == null: return
 	var root := tree.root
-	var point: Vector2 = root.get_screen_transform().affine_inverse() * (window.get_screen_transform() * event.position)
+	var point: Vector2 = root.get_screen_transform().affine_inverse() * (window.get_screen_transform() * local)
 	var motion := InputEventMouseMotion.new()
 	motion.position = point
 	motion.global_position = point

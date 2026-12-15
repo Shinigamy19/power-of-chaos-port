@@ -7,14 +7,34 @@ extends RefCounted
 ##   [mods]
 ##   entries=[{"name": "Marik the Darkness", "source": "C:/.../Marik The Darkness"}]
 ## El orden del arreglo es el orden en que el jugador instalo sus mods.
+##
+## Cada entrada puede ademas declarar:
+##   "base": linaje del motor que la juega (yugi | kaiba | joey). Si falta se detecta.
+##   "data": carpeta de datos CONVERTIDA del mod (la que lee el port). Si falta se usa
+##           "source": una instalacion original (Data.dat) solo se inspecciona, no se juega.
+## Los datos del mod nunca se copian al repositorio: esta clase solo lee cabeceras,
+## indices y tamanos de la copia del usuario.
 
 const SECTION := "mods"
 const KEY := "entries"
+## Linajes de motor portados, en el orden de los originales.
+const ENGINES := ["yugi", "kaiba", "joey"]
+## Letra del mazo del rival dentro de Data.dat -> linaje del motor.
+const DECK_ENGINES := {"y": "yugi", "k": "kaiba", "j": "joey"}
+const ARCHIVE_MAGIC := "KCEJYUGI"
+const ARCHIVE_ENTRY := 0x10C
+const ARCHIVE_NAME := 256
 
 
-## Entrada de un mod: nombre visible y carpeta de origen.
-static func entry(name: String, source: String) -> Dictionary:
-	return {"name": name, "source": source}
+## Entrada de un mod: nombre visible y carpeta de origen. `base` y `data` son
+## opcionales y solo se guardan cuando se declaran.
+static func entry(name: String, source: String, base := "", data := "") -> Dictionary:
+	var result := {"name": name, "source": source}
+	if base in ENGINES:
+		result["base"] = base
+	if data != "":
+		result["data"] = data
+	return result
 
 
 ## Lee el registro en orden. Cada entrada conserva el orden en que se instalo.
@@ -40,7 +60,8 @@ static func add_entry(entries: Array, name: String, source: String) -> Array:
 	var result := _sanitize(entries)
 	var index := _source_index(result, source)
 	if index >= 0:
-		result[index] = entry(name, source)
+		# Conserva la declaracion previa (motor/datos) al renombrar la misma carpeta.
+		result[index] = entry(name, source, str(result[index].get("base", "")), str(result[index].get("data", "")))
 	else:
 		result.append(entry(name, source))
 	return result
@@ -60,6 +81,119 @@ static func folder_name(source: String) -> String:
 	return source.replace("\\", "/").trim_suffix("/").get_file()
 
 
+# --- motor y datos -------------------------------------------------------------------------
+
+## Carpeta de datos que lee el port: la convertida declarada o la de origen.
+static func data_dir(entry: Dictionary) -> String:
+	var data := str(entry.get("data", "")).strip_edges()
+	return data if data != "" else str(entry.get("source", "")).strip_edges()
+
+
+## Linaje del motor del mod. La declaracion explicita gana; si falta se detecta por
+## los datos convertidos (inventory.json) o por la letra del mazo del rival dentro de
+## Data.dat (m/file/deck_j.txt en Marik, que conserva la "j" de Joey).
+static func base_of(entry: Dictionary) -> String:
+	var declared := str(entry.get("base", ""))
+	if declared in ENGINES:
+		return declared
+	var dir := data_dir(entry)
+	var installed := _inventory_engines(dir)
+	if installed.size() == 1:
+		return installed[0]
+	for name: String in _archive_index(dir.path_join("Data.dat")):
+		var parts := name.split("/")
+		if parts.size() == 3 and parts[1] == "file" and parts[2].begins_with("deck_") \
+				and parts[2].ends_with(".txt"):
+			var engine: String = DECK_ENGINES.get(parts[2].substr(5, 1), "")
+			if engine != "":
+				return engine
+	return ""
+
+
+## Estado de la base de cartas del mod, sin copiar sus datos:
+##   {"state": "ok"|"missing"|"pack_short", ...}
+## "pack_short" es el caso de Marik: card_pack.bin (2229 B) no cubre todas las
+## entradas de card_id.bin (2230 B), asi que la carta 1114 queda sin su byte alto.
+static func card_status(entry: Dictionary) -> Dictionary:
+	var dir := data_dir(entry)
+	var bin_dir := dir.path_join("common/bin")
+	var id_bytes := -1
+	var pack_bytes := -1
+	if FileAccess.file_exists(bin_dir.path_join("card_id.bin")):
+		id_bytes = FileAccess.get_file_as_bytes(bin_dir.path_join("card_id.bin")).size()
+		pack_bytes = FileAccess.get_file_as_bytes(bin_dir.path_join("card_pack.bin")).size()
+	else:
+		var index := _archive_index(dir.path_join("Data.dat"))
+		var prefix := _data_prefix(index)
+		# Las tablas compartidas viven en la raiz del archivo (bin#/); algunas
+		# instalaciones las guardan bajo el prefijo del juego.
+		id_bytes = _entry_size(index, prefix + "/bin#/card_id.bin")
+		pack_bytes = _entry_size(index, prefix + "/bin#/card_pack.bin")
+		if id_bytes < 0:
+			id_bytes = _entry_size(index, "bin#/card_id.bin")
+		if pack_bytes < 0:
+			pack_bytes = _entry_size(index, "bin#/card_pack.bin")
+	if id_bytes < 0 or pack_bytes < 0:
+		return {"state": "missing"}
+	if pack_bytes < id_bytes:
+		return {"state": "pack_short", "cards": id_bytes / 2, "packs": pack_bytes / 2,
+				"card_pack_bytes": pack_bytes, "expected_bytes": id_bytes}
+	return {"state": "ok", "cards": id_bytes / 2, "card_pack_bytes": pack_bytes}
+
+
+## Todo lo que la interfaz necesita de un mod: motor, datos y si se puede jugar.
+## `playable` exige datos convertidos con el juego base instalado y base de cartas completa.
+static func profile(entry: Dictionary) -> Dictionary:
+	var base := base_of(entry)
+	var dir := data_dir(entry)
+	var converted := FileAccess.file_exists(dir.path_join("inventory.json"))
+	var card := card_status(entry)
+	var has_base := converted and _inventory_engines(dir).has(base)
+	return {"name": str(entry.get("name", "")), "source": str(entry.get("source", "")),
+			"base": base, "engine": base, "data_dir": dir, "converted": converted,
+			"card": card, "playable": base != "" and has_base and str(card.get("state", "")) == "ok"}
+
+
+## Destino del duelo de un mod jugable: su motor y su carpeta de datos. Vacio si no
+## se puede jugar (la placa del selector queda deshabilitada con el motivo).
+static func route(entry: Dictionary) -> Dictionary:
+	var info := profile(entry)
+	if not info.playable:
+		return {}
+	return {"game": info.base, "data_dir": info.data_dir}
+
+
+## Carpeta de la biblioteca anterior a entrar a un mod, para devolverla al volver.
+static var _return_dir := ""
+
+
+## Entra a un mod jugable: su carpeta de datos pasa a ser la del port, se
+## reindexan los recursos y se recarga la base de cartas. Devuelve la ruta usada,
+## o {} si no se puede jugar.
+static func enter(entry: Dictionary) -> Dictionary:
+	var route := route(entry)
+	if route.is_empty():
+		return {}
+	_return_dir = Paths.data_dir
+	Paths.data_dir = str(route.data_dir)
+	Assets.reindex()
+	CardDB.load_db()
+	return route
+
+
+## Vuelve a la biblioteca anterior (al abrir el selector otra vez). true si cambio.
+static func leave() -> bool:
+	if _return_dir == "":
+		return false
+	Paths.data_dir = _return_dir
+	_return_dir = ""
+	Assets.reindex()
+	CardDB.load_db()
+	return true
+
+
+# --- interno ------------------------------------------------------------------------------
+
 ## Solo entradas validas y en orden: nombre y carpeta no vacios, sin rutas repetidas.
 static func _sanitize(entries: Variant) -> Array:
 	var result := []
@@ -72,7 +206,7 @@ static func _sanitize(entries: Variant) -> Array:
 		var source := str(item.get("source", "")).strip_edges()
 		if name == "" or source == "" or _source_index(result, source) >= 0:
 			continue
-		result.append(entry(name, source))
+		result.append(entry(name, source, str(item.get("base", "")), str(item.get("data", ""))))
 	return result
 
 
@@ -89,3 +223,68 @@ static func _source_index(entries: Array, source: String) -> int:
 		if _key(str(entries[index].get("source", ""))) == key:
 			return index
 	return -1
+
+
+## Juegos que declara instalados un inventory.json (los del port y cualquier otro).
+static func _inventory_engines(dir: String) -> Array:
+	var engines := []
+	var path := dir.path_join("inventory.json")
+	if not FileAccess.file_exists(path):
+		return engines
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path).trim_prefix("\ufeff"))
+	if not data is Dictionary:
+		return engines
+	var games: Variant = data.get("games", {})
+	if not games is Dictionary:
+		return engines
+	for game: String in games:
+		if game in ENGINES:
+			engines.append(game)
+	return engines
+
+
+## Indice de un archivo KCEJYUGI (Data.dat) sin descomprimir nada: nombre en
+## minusculas -> {"offset", "size", "stored"}. Los nombres van con los nibbles
+## cambiados de lugar.
+static func _archive_index(path: String) -> Dictionary:
+	var index := {}
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null or file.get_length() < 12:
+		return index
+	if file.get_buffer(8).get_string_from_ascii() != ARCHIVE_MAGIC:
+		return index
+	var count := file.get_32()
+	if 12 + count * ARCHIVE_ENTRY > file.get_length():
+		return index
+	for i in count:
+		var raw := file.get_buffer(ARCHIVE_NAME)
+		var name := PackedByteArray()
+		for byte in raw:
+			if byte == 0:
+				break
+			name.append(((byte << 4) | (byte >> 4)) & 0xff)
+		var offset := file.get_32()
+		var size := file.get_32()
+		var stored := file.get_32()
+		index[name.get_string_from_ascii().replace("\\", "/").to_lower()] = {
+			"offset": offset, "size": size, "stored": stored}
+	return index
+
+
+## Prefijo interno de la instalacion (la "m" de Marik, "j" de Joey...): la carpeta
+## del mazo del rival.
+static func _data_prefix(index: Dictionary) -> String:
+	for name: String in index:
+		var parts := name.split("/")
+		if parts.size() == 3 and parts[1] == "file" and parts[2].begins_with("deck_"):
+			return parts[0]
+	for name: String in index:
+		var first := name.split("/")[0]
+		if first != "bin#" and first != "card" and first != "mini" and first != "cursor":
+			return first
+	return ""
+
+
+## Tamano descomprimido de una entrada del indice (-1 si no esta).
+static func _entry_size(index: Dictionary, name: String) -> int:
+	return int(index.get(name.to_lower(), {}).get("size", -1))

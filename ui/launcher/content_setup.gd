@@ -231,6 +231,8 @@ func _ready() -> void:
 	add_child(_resource_import)
 	_resources.pressed.connect(_open_resources)
 	_resource_import.voice_requested.connect(_browse_voice)
+	# El registro de mods cambio en el dialogo: la placa Mods del selector se refresca.
+	_resource_import.mods_changed.connect(_reload_mods)
 
 	# La referencia apila todo en una sola columna: cada placa de juego con su fila de
 	# importacion y su ruta, y despues las acciones de importacion.

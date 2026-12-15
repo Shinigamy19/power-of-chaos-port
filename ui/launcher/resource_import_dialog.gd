@@ -38,7 +38,7 @@ const LABELS := {
 	"done": ["Importado: %s", "Imported: %s", "Importiert: %s", "Importé : %s", "Importato: %s", "インポート済み: %s", "Importado: %s"],
 	"changed": ["Uno de los archivos cambió. Selecciona de nuevo el archivo que quieres importar.", "A file changed. Select the file to import again.", "Eine Datei wurde geändert. Wähle die Importdatei erneut.", "Un fichier a changé. Sélectionne de nouveau le fichier à importer.", "Un file è cambiato. Seleziona di nuovo il file da importare.", "ファイルが変更されました。インポートするファイルを選び直してください。", "Um dos arquivos mudou. Selecione de novo o arquivo que deseja importar."],
 	"mods": ["Mods instalados", "Installed mods", "Installierte Mods", "Mods installés", "Mod installati", "インストール済み MOD", "Mods instalados"],
-	"mods_hint": ["Se listan en el selector de juegos, en este orden. Se podrán jugar cuando su motor esté portado.", "They are listed in the game selector, in this order. They will be playable once their engine is ported.", "Sie erscheinen in dieser Reihenfolge im Spielauswahl. Spielbar, sobald ihre Engine portiert ist.", "Ils apparaissent dans cet ordre dans le sélecteur. Jouables quand leur moteur sera porté.", "Compaiono in questo ordine nel selettore. Saranno giocabili quando il loro motore sarà portato.", "この順番でゲーム選択に表示されます。エンジンが移植されるとプレイできます。", "Eles aparecem nesta ordem no seletor. Poderão ser jogados quando o motor deles for portado."],
+	"mods_hint": ["Se listan en el selector de juegos, en este orden. Cada placa explica si falta convertir la instalación o completar su base de cartas.", "They are listed in the game selector, in this order. Each plate explains whether the install still needs converting or its card database is incomplete.", "Sie erscheinen in dieser Reihenfolge im Spielauswahl. Jede Plakette erklärt, ob die Installation noch konvertiert werden muss oder die Kartendatenbank unvollständig ist.", "Ils apparaissent dans cet ordre dans le sélecteur. Chaque plaque explique si l’installation doit encore être convertie ou si sa base de cartes est incomplète.", "Compaiono in questo ordine nel selettore. Ogni placca spiega se l’installazione va ancora convertita o se il database delle carte è incompleto.", "この順番でゲーム選択に表示されます。各プレートに、インストールの変換が必要か、カードデータベースが不完全かが表示されます。", "Eles aparecem nesta ordem no seletor. Cada placa explica se a instalação ainda precisa ser convertida ou se a base de cartas está incompleta."],
 	"mod_add": ["Añadir mod", "Add mod", "Mod hinzufügen", "Ajouter un mod", "Aggiungi mod", "MOD を追加", "Adicionar mod"],
 	"mod_remove": ["Quitar", "Remove", "Entfernen", "Retirer", "Rimuovi", "削除", "Remover"],
 	"mod_none": ["No hay mods instalados.", "No mods installed yet.", "Noch keine Mods installiert.", "Aucun mod installé.", "Nessun mod installato.", "インストール済みの MOD はありません。", "Nenhum mod instalado."],
@@ -51,6 +51,8 @@ var review := AcceptDialog.new()
 var picker := FileDialog.new()
 var confirm := ConfirmationDialog.new()
 var _box := VBoxContainer.new()
+## Unico hijo directo de la ventana: apila el scroll y Cerrar (AcceptDialog estira el ultimo).
+var _content: VBoxContainer
 var _scroll: ScrollContainer
 var _close: Button
 var _heading := Label.new()
@@ -100,10 +102,19 @@ func _ready() -> void:
 	# entero no entra y las etiquetas con autowrap se estiran.
 	_scroll = ScrollContainer.new()
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var screen := get_tree().root.get_visible_rect().size
+	# Altura minima moderada: el scroll se queda con el resto del alto disponible
+	# (EXPAND_FILL) y Cerrar siempre entra debajo, tambien en pantallas bajas.
 	_scroll.custom_minimum_size = Vector2(minf(REVIEW_SIZE.x - 40.0, screen.x - 120.0),
-			minf(REVIEW_SIZE.y - 40.0, screen.y - 220.0))
-	review.add_child(_scroll)
+			clampf(screen.y - 300.0, 120.0, 300.0))
+	# AcceptDialog estira a todo su contenido el ULTIMO hijo directo: con el scroll y
+	# Cerrar sueltos, Cerrar tapaba la lista. Un unico contenedor los apila.
+	_content = VBoxContainer.new()
+	_content.name = "Content"
+	_content.add_theme_constant_override("separation", 8)
+	review.add_child(_content)
+	_content.add_child(_scroll)
 	# Sin expandir, el contenido del scroll queda a su ancho minimo y todo se parte.
 	_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll.add_child(_box)
@@ -216,8 +227,8 @@ func _build() -> void:
 	_close = Button.new()
 	_close.custom_minimum_size.y = 44
 	_close.pressed.connect(func() -> void: review.hide())
-	# Fuera del scroll: siempre visible, aunque el contenido sea largo.
-	review.add_child(_close)
+	# Debajo del scroll dentro del contenedor: siempre visible y sin taparlo.
+	_content.add_child(_close)
 	picker.access = FileDialog.ACCESS_FILESYSTEM
 	picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	picker.use_native_dialog = true

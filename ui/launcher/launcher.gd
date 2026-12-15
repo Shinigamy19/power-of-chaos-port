@@ -73,6 +73,8 @@ var _continue_duel := preload("res://ui/launcher/continue_duel.gd").new()
 ## Registro ordenado de mods instalados (content.cfg) y si la lista de titulos los
 ## muestra en vez de los tres juegos originales.
 var _mods: Array = []
+## Perfil resuelto de cada mod (motor, carpeta de datos y base de cartas).
+var _mods_profiles: Array = []
 var _mods_view := false
 
 # --- interfaz de la referencia -------------------------------------------------------------
@@ -137,6 +139,8 @@ func _ready() -> void:
 	_update_bar.add_theme_stylebox_override("fill", bar_fill)
 	add_child(_update_bar)
 	Updates.changed.connect(_refresh_update)
+	# Un mod dejo la biblioteca en su carpeta de datos: al volver al selector se restaura.
+	Mods.leave()
 	_reload_mods()
 	_restore_selected()
 	_layout()
@@ -254,6 +258,9 @@ func _reload_mods() -> void:
 ## Fija la lista de mods (el registro real o entradas sinteticas de prueba).
 func _set_mods(entries: Array) -> void:
 	_mods = entries
+	_mods_profiles = []
+	for item: Dictionary in _mods:
+		_mods_profiles.append(Mods.profile(item))
 	if _mods.is_empty() and _mods_view:
 		_mods_view = false
 	if _mods_plate != null:
@@ -312,15 +319,38 @@ func _sync_plates() -> void:
 	_layout()
 
 
-## Motivo corto por el que un mod listado todavia no se puede jugar.
-func _mod_reason() -> String:
-	return _t("Mod registrado · su motor aún no está portado al juego.",
-			"Mod registered · its engine is not ported into the game yet.",
-			"Mod registriert · seine Engine ist noch nicht im Spiel portiert.",
-			"Mod enregistré · son moteur n'est pas encore porté dans le jeu.",
-			"Mod registrato · il suo motore non è ancora portato nel gioco.",
-			"MOD 登録済み · この MOD のエンジンはまだ移植されていません。",
-			"Mod registrado · o motor dele ainda não foi portado para o jogo.")
+## Motivo por el que un mod listado todavia no se puede jugar, con el detalle exacto:
+## motor detectado, estado de la base de cartas y si la carpeta esta convertida.
+func _mod_reason(index: int) -> String:
+	var profile: Dictionary = _mods_profiles[index] if index >= 0 and index < _mods_profiles.size() else {}
+	if profile.is_empty():
+		return ""
+	var lines: Array[String] = []
+	var base := str(profile.get("base", ""))
+	if base == "":
+		lines.append(_t("Motor no reconocido.", "Engine not recognized.", "Engine nicht erkannt.",
+				"Moteur non reconnu.", "Motore non riconosciuto.", "エンジンを認識できません。", "Motor não reconhecido."))
+	else:
+		lines.append(_t("Motor: %s", "Engine: %s", "Engine: %s", "Moteur : %s", "Motore: %s",
+				"エンジン: %s", "Motor: %s") % str(Game.TITLES.get(base, base)))
+	var card: Dictionary = profile.get("card", {})
+	match str(card.get("state", "missing")):
+		"pack_short":
+			lines.append(_t("Base de cartas incompleta: card_pack.bin tiene %d B y card_id.bin %d B (%d cartas)."
+					% [int(card.get("card_pack_bytes", 0)), int(card.get("expected_bytes", 0)), int(card.get("cards", 0))],
+					"Card database incomplete: card_pack.bin is %d B but card_id.bin is %d B (%d cards)."
+					% [int(card.get("card_pack_bytes", 0)), int(card.get("expected_bytes", 0)), int(card.get("cards", 0))]))
+		"missing":
+			lines.append(_t("Sin base de cartas (card_id.bin / card_pack.bin).",
+					"No card database (card_id.bin / card_pack.bin)."))
+	if not bool(profile.get("converted", false)):
+		lines.append(_t("La carpeta es la instalación original: el juego lee datos convertidos.",
+				"The folder is the original installation: the game reads converted data."))
+	elif base != "" and not bool(profile.get("playable", false)) \
+			and str(card.get("state", "")) == "ok":
+		lines.append(_t("Faltan los datos de %s en la carpeta convertida." % str(Game.TITLES.get(base, base)),
+				"%s data is missing from the converted folder." % str(Game.TITLES.get(base, base))))
+	return "\n".join(lines)
 
 
 # --- placas y botones (titleButton del web / theme.plate de Android) ------------------------
@@ -560,7 +590,7 @@ func _language_updated() -> void:
 func _refresh_tooltips() -> void:
 	for i in _plates.size():
 		if _mods_view:
-			_plates[i].tooltip_text = _mod_reason() if i < _mods.size() else ""
+			_plates[i].tooltip_text = _mod_reason(i) if i < _mods.size() else ""
 		elif i < Game.GAMES.size():
 			_plates[i].tooltip_text = Game.TITLES[Game.GAMES[i]]
 	_enter.tooltip_text = _t("Abrir el juego elegido", "Open the chosen game", "Gewähltes Spiel öffnen",
@@ -654,7 +684,10 @@ func _select_game(index: int) -> void:
 
 func _choose(index: int) -> void:
 	if _mods_view:
-		# Los mods se listan con su motivo: todavia no hay motor portado para jugarlos.
+		# Un mod jugable entra por el motor de su juego base; si no, la placa ya
+		# explica el motivo y no hay a donde ir.
+		if _available(index) and not _leaving:
+			_open_game(index)
 		return
 	if not _available(index):
 		Game.open_launcher()
@@ -667,7 +700,7 @@ func _choose(index: int) -> void:
 ## El juego tiene datos cargados: no alcanza con estar en el inventario.
 func _has_content(index: int) -> bool:
 	if _mods_view:
-		return false
+		return _mod_playable(index)
 	var game: String = Game.GAMES[index]
 	for relative in ["catalog.json", "duel/field/fie_normal.png"]:
 		if Assets.exists(game + "/" + relative):
@@ -676,16 +709,19 @@ func _has_content(index: int) -> bool:
 
 
 func _open_game(index: int) -> void:
+	var mod: Dictionary = _mods[index] if _mods_view and index >= 0 and index < _mods.size() else {}
+	var title_id: String = str(Mods.route(mod).get("game", "")) if not mod.is_empty() \
+			else (Game.GAMES[index] if index >= 0 and index < Game.GAMES.size() else "")
 	if not _has_content(index):
 		# Nada cargado: se avisa en vez de entrar a una pantalla en negro.
 		_notice.dialog_text = _t(
-			"Faltan los datos de %s: importalos (ISO, carpeta o recursos) antes de jugar." % Game.TITLES[Game.GAMES[index]],
-			"Missing %s data: import it (ISO, folder or resources) before playing." % Game.TITLES[Game.GAMES[index]],
-			"Fehlen die Daten von %s: importiere sie vor dem Spielen." % Game.TITLES[Game.GAMES[index]],
-			"Il manque les données de %s : importe-les avant de jouer." % Game.TITLES[Game.GAMES[index]],
-			"Servono i dati di %s: importali prima di giocare." % Game.TITLES[Game.GAMES[index]],
-			"%s のデータがありません。プレイ前にインポートしてください。" % Game.TITLES[Game.GAMES[index]],
-			"Faltam os dados de %s: importe-os (ISO, pasta ou recursos) antes de jogar." % Game.TITLES[Game.GAMES[index]])
+			"Faltan los datos de %s: importalos (ISO, carpeta o recursos) antes de jugar." % _title_of(index),
+			"Missing %s data: import it (ISO, folder or resources) before playing." % _title_of(index),
+			"Fehlen die Daten von %s: importiere sie vor dem Spielen." % _title_of(index),
+			"Il manque les données de %s : importe-les avant de jouer." % _title_of(index),
+			"Servono i dati di %s: importali prima di giocare." % _title_of(index),
+			"%s のデータがありません。プレイ前にインポートしてください。" % _title_of(index),
+			"Faltam os dados de %s: importe-os (ISO, pasta ou recursos) antes de jogar." % _title_of(index))
 		_notice.popup_centered()
 		return
 	_leaving = true
@@ -704,7 +740,19 @@ func _open_game(index: int) -> void:
 	tween.set_parallel(true)
 	tween.tween_property(_music, "volume_db", SILENT_DB, EXIT_FADE)
 	tween.tween_property(black, "modulate:a", 1.0, EXIT_FADE)
-	tween.chain().tween_callback(Game.open_title.bind(Game.GAMES[index], "", cover))
+	tween.chain().tween_callback(func() -> void:
+		# Un mod cambia la biblioteca por su carpeta de datos antes de abrir el
+		# flujo de su motor base (Joey para Marik).
+		if not mod.is_empty():
+			Mods.enter(mod)
+		Game.open_title(title_id, "", cover))
+
+
+## Nombre visible de la placa activa (juego original o mod).
+func _title_of(index: int) -> String:
+	if _mods_view:
+		return str(_mods[index].get("name", "")) if index >= 0 and index < _mods.size() else ""
+	return Game.TITLES[Game.GAMES[index]] if index >= 0 and index < Game.GAMES.size() else ""
 
 
 func _request_exit() -> void:
@@ -755,17 +803,25 @@ func _selected_id() -> String:
 
 
 ## El juego se puede jugar (biblioteca de escritorio; Android lo sobrescribe con
-## el inventario del paquete privado). Un mod listado todavia no se puede jugar.
+## el inventario del paquete privado). Un mod solo cuando su perfil resuelve motor,
+## datos convertidos y base de cartas.
 func _available(index: int) -> bool:
-	if _mods_view or index < 0 or index >= Game.GAMES.size():
+	if _mods_view:
+		return _mod_playable(index)
+	if index < 0 or index >= Game.GAMES.size():
 		return false
 	return Paths.has_game(Game.GAMES[index])
+
+
+## Un mod del registro tiene todo para jugarse (motor, datos y cartas).
+func _mod_playable(index: int) -> bool:
+	return index >= 0 and index < _mods_profiles.size() and bool(_mods_profiles[index].get("playable", false))
 
 
 ## Un titulo se puede elegir si esta instalado o si la pantalla ofrece importarlo.
 func _clickable(index: int) -> bool:
 	if _mods_view:
-		return false
+		return _available(index)
 	return _available(index) or plates_enabled_for_missing
 
 

@@ -371,3 +371,48 @@ that an unknown id fails cleanly in `Game.open_janken`, `launcher._track_stream`
   58 mazos, 125 WAV, 158 layouts y 4315 dialogos. La base de cartas no se pudo armar:
   `card_pack.bin` es mas corto que `card_id.bin`.
 - Reproduccion: **no**. Falta un slot de variante en el motor y la base de cartas.
+
+### Slot de variante y ruteo (implementado)
+
+- Una entrada del registro puede declarar `base` (linaje: `yugi | kaiba | joey`) y
+  `data` (carpeta de datos **convertida** que lee el port). `core/mods.gd` las
+  conserva al guardar y las descarta si son invalidas.
+- `Mods.base_of(entry)`: gana la declaracion explicita; si falta, se detecta por el
+  `inventory.json` de la carpeta convertida o por la letra del mazo del rival dentro
+  de `Data.dat` (`m/file/deck_j.txt` en Marik conserva la `j` de Joey).
+- `Mods.profile(entry)`: nombre, motor, carpeta de datos, si esta convertida, estado
+  de la base de cartas y `playable` (motor + datos convertidos con el juego base
+  instalado + base de cartas completa).
+- `Mods.route(entry)`: `{game: <motor base>, data_dir: <carpeta del mod>}` solo si es
+  jugable. `Mods.enter(entry)` cambia `Paths.data_dir` y reindexa `Assets`;
+  `Mods.leave()` la devuelve al abrir de nuevo el selector.
+- En el selector, una placa de mod jugable se habilita y `ENTRAR` abre el flujo de su
+  motor base con la carpeta del mod; una placa bloqueada muestra en el tooltip el
+  motor detectado y el motivo exacto. Las de los tres originales no cambian.
+- Limite de esta rebanada: el guardado sigue siendo el del juego base (no hay id de
+  guardado por variante), y el arte propio del mod bajo su nombre no se muestra
+  todavia porque las pantallas del flujo base buscan `<base>/...`.
+
+### Base de cartas de Marik: no se puede armar para el port
+
+Con los datos reales (`Data.dat` de la instalacion del usuario, solo lectura):
+
+- `bin#/card_id.bin` = 2230 B (1115 entradas u16) y `bin#/card_pack.bin` = 2229 B:
+  falta el ultimo byte (el byte alto de la ultima entrada).
+- `card_id.bin` coincide con el maestro instalado en 2214 de 2230 bytes: solo
+  difieren las ultimas 8 entradas; el conjunto de Marik es casi el mismo que el de
+  los tres originales juntos.
+- Los valores de `card_pack.bin` son mascaras de 16 bits (`0x7fff`, `0xffff`,
+  `0xfff3`...; en los originales el campo es de 3 bits: 1 Yugi, 2 Kaiba, 4 Joey). Es
+  otro modelo de paquetes, no el del port: el reparto obtenible/usable por juego no
+  se puede derivar de esa tabla.
+- `card/list_card.txt` tambien cambia de formato: lista nombres de carta en
+  comentarios y el archivo de arte por linea, sin el indice que espera
+  `pocx.carddb.load_cards`, asi que el arte no se puede mapear tal cual.
+- Un `cards.json` estructural si se puede generar (probado en scratch: 1114 cartas,
+  todas con nombre y descripcion en ingles, 0 con arte), pero no sirve para el modelo
+  de coleccion del port.
+- Por eso la placa de Marik queda deshabilitada con este motivo exacto:
+  `Motor: Joey the Passion` /
+  `Base de cartas incompleta: card_pack.bin tiene 2229 B y card_id.bin 2230 B (1115 cartas).` /
+  `La carpeta es la instalación original: el juego lee datos convertidos.`
