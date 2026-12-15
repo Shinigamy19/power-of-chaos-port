@@ -159,8 +159,8 @@ func goto(screen: Node) -> void:
 	_screen_replay_frame = Debug._frame
 	get_tree().root.content_scale_aspect = LauncherSettings.gameplay_aspect()
 	Engine.time_scale = LauncherSettings.simulation_speed if current_game != "" else 1.0
-	if LauncherSettings.aspect == "overlay" and _is_duel_viewer(screen) and screen.game in ["yugi", "kaiba", "joey"]:
-		_screen_host = load("res://ui/duel/duel_margins.gd").new(screen)
+	if LauncherSettings.aspect == "overlay" and _overlay_key(screen) != "":
+		_screen_host = load("res://ui/duel/duel_margins.gd").new(screen, _overlay_key(screen))
 		get_tree().root.add_child.call_deferred(_screen_host)
 	else:
 		get_tree().root.add_child.call_deferred(screen)
@@ -577,3 +577,22 @@ func _is_duel_viewer(screen: Node) -> bool:
 			return true
 		script = script.get_base_script()
 	return false
+
+
+## Clave del overlay de una pantalla: el juego en los duelos y en las pantallas de coleccion
+## con arte propio (constructor de deck y lista de cartas), o "" si no lleva overlay.
+func _overlay_key(screen: Node) -> String:
+	if not is_instance_valid(screen) or not ("game" in screen):
+		return ""
+	var game := str(screen.game)
+	if _is_duel_viewer(screen):
+		return game if game in ["yugi", "kaiba", "joey"] else ""
+	if game == "":
+		return ""
+	var script: Script = screen.get_script()
+	var path := script.resource_path if script != null else ""
+	if path == "res://ui/deck_editor/deck_editor.gd":
+		return game + "-deck"
+	if path == "res://ui/card_list/card_list.gd":
+		return game + "-list"
+	return ""

@@ -3,6 +3,7 @@ extends Node2D
 ## Sin imagen por defecto (los margenes quedan oscuros, como en el original): el usuario
 ## puede importar su propio fondo de duelo, que se respeta.
 var _duel: Node
+var _overlay_key := ""
 var _background := TextureRect.new()
 var _shade := ColorRect.new()
 var _shade_material := ShaderMaterial.new()
@@ -10,8 +11,9 @@ var _container := SubViewportContainer.new()
 var _viewport := SubViewport.new()
 var _window: Window
 
-func _init(duel: Node) -> void:
+func _init(duel: Node, overlay_key := "") -> void:
 	_duel = duel
+	_overlay_key = overlay_key
 
 ## Arte del juego original para rellenar los margenes cuando no hay fondo propio.
 ## Es el campo de duelo nativo de cada juego (el mismo que dibuja el tablero).
@@ -21,7 +23,8 @@ static func game_background(game: String) -> String:
 func _ready() -> void:
 	_window = get_tree().root
 	_window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
-	var custom := Paths.duel_background_path(str(_duel.get("game")) if is_instance_valid(_duel) else "")
+	var key := _overlay_key if _overlay_key != "" else (str(_duel.get("game")) if is_instance_valid(_duel) else "")
+	var custom := Paths.duel_background_path(key)
 	if FileAccess.file_exists(custom):
 		var image := Image.load_from_file(custom)
 		if image != null and not image.is_empty():
@@ -63,10 +66,13 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	# El duelo puede liberarse antes que este envoltorio (cambio de escena o prueba).
 	if not is_instance_valid(_duel): return
+	# Las pantallas de coleccion no tienen presentacion de duelo: solo se enmarcan.
+	if not ("_visual" in _duel): return
 	# El visor puede crear su presentacion despues de cargar una repeticion.
-	if _duel._visual != null and not _duel._visual.background_shade_changed.is_connected(_sync_shade):
-		_duel._visual.background_shade_changed.connect(_sync_shade)
-		_duel._visual._render()
+	var visual = _duel._visual
+	if visual != null and not visual.background_shade_changed.is_connected(_sync_shade):
+		visual.background_shade_changed.connect(_sync_shade)
+		visual._render()
 
 func _sync_shade(alpha: float, band_progress: float) -> void:
 	_shade.visible = alpha > 0.0
