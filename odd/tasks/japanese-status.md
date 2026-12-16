@@ -19,9 +19,9 @@ unverified. Japanese is code `j` in this port: `Assets.LANGUAGES` (`autoload/ass
 | Text assets from the original pack (`dlg_jpn.json`, `menu_j_ani0`, `cursor_j*`, `*_j.txt` layouts) | blocked | Code ready: `autoload/assets.gd:111-113`, `132-139`; needs the Japanese edition data |
 | Card names/descriptions (`cards.json` `jpn`) | blocked | `autoload/card_db.gd:55-62`; data is external |
 | Card sort tables (`card_sortjpn.bin`) | blocked | `ui/card_list/card_list.gd:31`, `141`; `ui/deck_editor/deck_editor.gd:396-400`; `ui/duel/joey_presentation_adapter.gd:1106-1108` |
-| Improved card texts (`card_translations`) | partial | `LOCALES` now has `spa`, `por` and `jpn` (`autoload/card_translations.gd:8-27`); `translations/japanese-card-catalog.json` covers 771 cards with `review_description` true and no bulk source, and its cache `cards-jpn.json` lives in `PoC Data/translations/`. 771 names and 345 descriptions load today: the other official English texts are newer errata than the pack's legacy text, so the app's hash rule withholds them |
+| Improved card texts (`card_translations`) | complete | `LOCALES` has `spa`, `por` and `jpn` (`autoload/card_translations.gd:8-27`); `translations/japanese-card-catalog.json` covers 771 cards (`review_description` true, no bulk source, 426 with `errata_description`) and its cache `cards-jpn.json` lives in `PoC Data/translations/`. 771 names and 771 descriptions load (345 hash-verified, 426 current official text marked as errata) |
 | Japanese voices | blocked | `autoload/assets.gd:55-65`, `120-128` + external `voice_manifest.json` |
-| Tests | partial | `tests/native_font_test.gd:19-37` (faces, weight, Western base); `tests/launcher_ui_test.gd:551-557` (`pick`); no test for the fallback chains |
+| Tests | partial | `tests/native_font_test.gd:19-37` (faces, weight, Western base); `tests/launcher_ui_test.gd:551-557` (`pick`); `tests/card_translations_test.gd:25-88` (locales, URLs, errata policy, HTML); no test for the fallback chains |
 
 Legend: complete = Japanese covered with no external dependency; partial = implemented
 somewhere but with gaps; blocked = cannot progress without external data or a decision.
@@ -162,13 +162,17 @@ Gothic/Meiryo/Noto Sans JP being installed.
   whether it contains `jpn` names/descriptions depends on the pack. Card art has no language
   suffix (`78-82`): it shows whatever image the pack ships.
 - `card_translations.gd` is locale-generic: `LOCALES` has `spa`, `por` and `jpn` (`8-27`) and
-  `text()` serves the cache of each locale (`198`). The japanese catalog is
+  `text()` serves the cache of each locale (`205`). The japanese catalog is
   `translations/japanese-card-catalog.json` (771 cards, `review_description` true, no bulk
   source) and its cache `cards-jpn.json` is written in `PoC Data/translations/`, never in the
-  repository. The official pages are parsed by `parse_official_html` (`496`), which reads the
+  repository. The official pages are parsed by `parse_official_html` (`503`), which reads the
   `cardname` header (id or class, dropping the japanese ruby reading) and the
-  `item_box_text`/`text_linebreak` block. Descriptions are only accepted when the official
-  English text matches the pack's legacy hash, so 771 names but 345 descriptions load today.
+  `item_box_text`/`text_linebreak` block. `_valid_entry` (`126`) accepts a description when
+  the official English text matches the pack's legacy hash, or when the catalog marks the
+  entry `errata_description` and the cache keeps `description_verified` false (`155-162`):
+  the current official text is newer errata than the pack. The download path stores it the
+  same way (`284-287`). Spanish and Portuguese catalogs carry no errata marker, so their rule
+  is unchanged. Result: 345 hash-verified + 426 marked = 771 descriptions.
 - Native sort tables: `card_list.gd:31` maps `j -> jpn` and loads
   `common/bin/card_sortjpn.bin` (`141`); `deck_editor.gd:396-400` does the same through
   `Assets.text_language()`; `joey_presentation_adapter.gd:1106-1108` repeats the mapping for
@@ -192,7 +196,7 @@ Already complete, no external data needed:
   (`core/native_font.gd:9-29`, section 3).
 - Code paths for Japanese sort files and card fields (they already ask for `jpn`).
 - Japanese card text catalog and cache (`translations/japanese-card-catalog.json`, 771
-  cards; `cards-jpn.json` in `PoC Data/translations/`).
+  cards and 771 descriptions; `cards-jpn.json` in `PoC Data/translations/`).
 
 Cannot be completed without the original Japanese edition data (or an external card
 database):
@@ -207,8 +211,8 @@ database):
 
 Needs a decision, not data:
 
-- Whether the japanese descriptions whose official English text is newer errata than the
-  pack should be hand-reviewed and enabled (today the app withholds them).
+- Whether the 426 japanese descriptions marked as official errata (newer than the pack
+  text) should be kept enabled or reviewed card by card.
 - Whether the `godot/` subproject is shipped. If it is, it has no Japanese at all.
 
 ## Next units
@@ -221,8 +225,8 @@ Needs a decision, not data:
    `CardDB.text` jpn -> eng, and a missing `card_sortjpn.bin` keeps the list stable.
 4. If a Japanese edition pack is obtained: import it and inventory which `j` resources are
    missing (currently only `push_warning` in `Assets.texture`, `autoload/assets.gd:157-163`).
-5. Decide whether to hand-review the japanese descriptions that no longer match the legacy
-   English text, and the `godot/` subproject scope.
+5. Decide whether to hand-review the 426 japanese descriptions marked as errata, and the
+   `godot/` subproject scope.
 
 ## Blockers
 

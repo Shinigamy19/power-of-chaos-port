@@ -57,6 +57,35 @@ func _run() -> void:
 	_check("japonés acepta la URL de origen japonesa", translations._valid_entry("jpn", "1", entry))
 	entry["source_url"] = translations.source_url(2, "es")
 	_check("japonés rechaza la URL de origen española", not translations._valid_entry("jpn", "1", entry))
+	# La errata oficial del japones solo se acepta si el catalogo la marca y la entrada
+	# declara que no se verifico contra el ingles.
+	var errata_manifest := {"1": {"cid": 2, "password": "", "english_name": "", "legacy_description_sha256": "", "review_description": true, "errata_description": true}}
+	translations._catalogs = {"spa": manifest, "por": manifest, "jpn": errata_manifest}
+	var errata := {
+		"cid": 2, "password": "", "english_name": "", "legacy_description_sha256": "",
+		"name": "Carta", "description": "Texto vigente", "description_verified": false,
+		"errata_description": true,
+		"source_url": translations.source_url(2, "ja"),
+		"english_source_url": translations.source_url(2, "en"),
+	}
+	_check("japonés acepta la errata marcada", translations._valid_entry("jpn", "1", errata))
+	errata["description_verified"] = true
+	_check("la errata no finge estar verificada", not translations._valid_entry("jpn", "1", errata))
+	errata["description_verified"] = false
+	errata["english_source_url"] = ""
+	_check("la errata exige la fuente inglesa", not translations._valid_entry("jpn", "1", errata))
+	errata["english_source_url"] = translations.source_url(2, "en")
+	errata["source_url"] = translations.source_url(2, "es")
+	_check("español no hereda la marca japonesa", not translations._valid_entry("spa", "1", errata))
+	errata["source_url"] = translations.source_url(2, "ja")
+	errata["errata_description"] = false
+	_check("sin marca en la entrada la errata se rechaza", not translations._valid_entry("jpn", "1", errata))
+	errata["errata_description"] = true
+	translations._catalogs = {"spa": manifest, "por": manifest, "jpn": manifest}
+	_check("sin marca en el catálogo la errata se rechaza", not translations._valid_entry("jpn", "1", errata))
+	errata["description"] = ""
+	translations._catalogs = {"spa": manifest, "por": manifest, "jpn": errata_manifest}
+	_check("la marca de errata sin texto se rechaza", not translations._valid_entry("jpn", "1", errata))
 	# El paquete descargable sigue al idioma de texto: URL y caché por locale.
 	_check("portugués descarga con request_locale=pt", translations.source_url(4007, "pt").ends_with("request_locale=pt"))
 	_check("español sigue con request_locale=es", translations.source_url(4007, "es").ends_with("request_locale=es"))

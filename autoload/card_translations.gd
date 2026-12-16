@@ -150,10 +150,17 @@ func _valid_entry(locale: String, id: String, entry: Dictionary) -> bool:
 	if not description is String or description.length() > 10000:
 		return false
 	if not description.is_empty():
-		if not expected.get("review_description", false) or entry.get("description_verified") != true:
+		# La errata oficial (texto del sitio mas nuevo que el del paquete) se acepta solo si
+		# el catalogo la marca y la entrada no finge una verificacion contra el ingles.
+		if entry.get("errata_description") == true:
+			if not expected.get("errata_description", false) or entry.get("description_verified") == true:
+				return false
+		elif not expected.get("review_description", false) or entry.get("description_verified") != true:
 			return false
 		if entry.get("english_source_url") != source_url(expected.cid, "en"):
 			return false
+	elif entry.get("errata_description", false) == true:
+		return false
 	return true
 
 
@@ -274,6 +281,10 @@ func ensure_pack(language := "") -> void:
 				if normalize_english(str(english.get("description", ""))).sha256_text() == expected.legacy_description_sha256:
 					entry["description"] = page.description
 					entry["description_verified"] = true
+				elif expected.get("errata_description", false):
+					# El texto oficial ya no coincide con el del paquete: se guarda marcado como errata.
+					entry["description"] = page.description
+					entry["errata_description"] = true
 		cards[id] = entry
 		_recount(locale)
 		if not _save_cache(locale):
