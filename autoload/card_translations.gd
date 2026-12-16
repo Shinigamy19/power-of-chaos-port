@@ -18,6 +18,12 @@ const LOCALES := {
 		"locale": "por",
 		"site": "pt",
 	},
+	"jpn": {
+		"catalog": "res://translations/japanese-card-catalog.json",
+		"cache": "cards-jpn.json",
+		"locale": "jpn",
+		"site": "ja",
+	},
 }
 ## Paquete por defecto cuando el idioma de texto elegido no tiene catálogo descargable.
 const PACK := "spa"
@@ -453,8 +459,8 @@ func _set_status(value: String) -> void:
 func status_text(spanish: bool, language := "") -> String:
 	var locale := pack_language(language)
 	var label := str(LOCALES[locale].site).to_upper()
-	var name_es := "Español" if locale == "spa" else "Portugués"
-	var name_en := "Spanish" if locale == "spa" else "Portuguese"
+	var name_es := str({"spa": "Español", "por": "Portugués", "jpn": "Japonés"}.get(locale, "Español"))
+	var name_en := str({"spa": "Spanish", "por": "Portuguese", "jpn": "Japanese"}.get(locale, "Spanish"))
 	match status:
 		"downloading":
 			return ("%s: %d/%d cartas · %d descripciones · descargando…" if spanish else "%s: %d/%d cards · %d descriptions · downloading…") % [label, completed, total, description_count]
@@ -488,16 +494,22 @@ static func normalize_english(value: String) -> String:
 
 
 static func parse_official_html(html: String) -> Dictionary:
-	# Restrict extraction to the primary card header and primary description.
-	var header := _capture(html, "(?is)<[^>]+id=[\"']cardname[\"'][^>]*>(.*?)</h1>")
+	# Restrict extraction to the primary card header and primary description. El sitio
+	# marca la cabecera con id o class "cardname"; en japones la lectura va en un ruby
+	# antes del nombre.
+	var header := _capture(html, "(?is)<[^>]+(?:id|class)=[\"']cardname[\"'][^>]*>(.*?)</h1>")
 	if header.is_empty():
 		return {}
-	var spanish := _clean_html(header.split("<span", true, 1)[0])
+	# La lectura japonesa va en un span ruby antes del nombre: se quita entera.
+	var ruby := RegEx.new()
+	ruby.compile("(?is)<span[^>]*class=[\"'][^\"']*ruby[^\"']*[\"'][^>]*>.*?</span>")
+	header = ruby.sub(header, "", true)
+	var localized := _clean_html(header.split("<span", true, 1)[0])
 	var english := _clean_html(_capture(header, "(?is)<span[^>]*>(.*?)</span>"))
 	var description := _clean_html(_capture(html, "(?is)<div[^>]+class=[\"'][^\"']*item_box_text[^\"']*[\"'][^>]*>.*?<div[^>]+class=[\"'][^\"']*text_linebreak[^\"']*[\"'][^>]*>(.*?)</div>"))
-	if spanish.is_empty() or description.is_empty():
+	if localized.is_empty() or description.is_empty():
 		return {}
-	return {"name": spanish, "english_name": english, "description": description}
+	return {"name": localized, "english_name": english, "description": description}
 
 
 static func _capture(value: String, pattern: String) -> String:
