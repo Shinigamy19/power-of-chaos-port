@@ -33,9 +33,11 @@ release APK; it must stay the same across releases or Android refuses the update
 
 ## 3. Export
 
-- Android: release export of the `Android Tablet` preset (arm64). The release
-  keystore is configured only while exporting (path, alias and password are never
-  committed).
+- Android: release export of the `Android Tablet` preset (arm64). The preset uses
+  the gradle build, so the Android build template must be installed and the native
+  auth plugin staged first (`python android/tools/stage_drive_plugin.py`, see
+  `android/drive-plugin/README.md`). The release keystore is configured only while
+  exporting (path, alias and password are never committed).
 - Windows: `Windows Launcher` preset (single `.exe`, embedded pck).
 - Linux: `Linux` preset.
 
