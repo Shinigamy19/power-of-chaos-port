@@ -96,6 +96,24 @@ static func memory_pile(duel: Duel, p: int, loc: int) -> Dictionary:
 	return {"count": n, "top": top}
 
 
+## Cartas de una pila en orden de memoria (slot 0 primero), como ids de carta.
+## La lee el visor de cementerio, que decide su propio orden de presentacion.
+static func pile_cards(duel: Duel, p: int, loc: int) -> Array[int]:
+	var out: Array[int] = []
+	if duel == null or duel.m == null:
+		return out
+	var count_at: int = {DuelMem.LOC_FUSION: DuelMem.P_FUSION_N, DuelMem.LOC_DECK: DuelMem.P_DECK_N,
+			DuelMem.LOC_GRAVE: DuelMem.P_GRAVE_N, DuelMem.LOC_BANISH: DuelMem.P_BANISH_N}.get(loc, -1)
+	var list_at: int = {DuelMem.LOC_FUSION: DuelMem.P_FUSION, DuelMem.LOC_DECK: DuelMem.P_DECK,
+			DuelMem.LOC_GRAVE: DuelMem.P_GRAVE, DuelMem.LOC_BANISH: DuelMem.P_BANISH}.get(loc, -1)
+	if count_at < 0:
+		return out
+	var n := duel.m.u8(DuelMem.pl(p) + count_at)
+	for slot in n:
+		out.append(duel.cards.id_of(duel.m.u16(DuelMem.pl(p) + list_at + slot * 4) & 0xfff))
+	return out
+
+
 ## Reconstruye la tabla entera desde la memoria (inicio del duelo o de un escenario).
 func sync(duel: Duel) -> void:
 	clear()

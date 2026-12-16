@@ -65,6 +65,9 @@ var _info: Label
 var _log: Label
 var _visual: Node2D
 var _visual_event_pos := 0
+## Visor de cementerio abierto (duel_graveyard_view.gd), o null: mientras vive,
+## esta escena no atiende clics del tablero (el visor los consume el suyo).
+var _grave_view: Node = null
 var _preview := Sprite2D.new()
 ## Texto del panel de detalle (FUN_00412410): nombre, [tipo] y descripcion con sus colores.
 var _description := RichTextLabel.new()
@@ -627,7 +630,30 @@ func _hit_zone(point: Vector2) -> Dictionary:
 				return {"p": p, "loc": 0 if z < 5 else 5 if z < 10 else 10, "i": z if z < 5 else z - 5 if z < 10 else 0, "id": 0, "known": false}
 	return {}
 
+## Abre el visor del cementerio del jugador `p` sin detener el motor: el
+## original permite verlo en cualquier momento, tambien en turno rival o
+## mientras el rival actua, con el tablero de fondo. Con un cuadro o una
+## lista de seleccion del motor abiertos, el toque sigue siendo de ellos.
+func _open_grave_view(p: int) -> void:
+	if _grave_view != null and is_instance_valid(_grave_view):
+		return
+	_grave_view = preload("res://ui/duel/duel_graveyard_view.gd").new()
+	_grave_view.setup(self, _duel, game, p)
+	add_child(_grave_view)
+
+
 func _input(event: InputEvent) -> void:
+	if _grave_view != null and not is_instance_valid(_grave_view):
+		_grave_view = null
+	if _grave_view != null:
+		return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT \
+			and _duel != null and _duel.dialog_open.is_empty() and _duel.list_open.is_empty():
+		var hit := _hit_card(event.position)
+		if int(hit.get("loc", -1)) == DuelMem.LOC_GRAVE:
+			_open_grave_view(int(hit.get("p", 0)))
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventMouseMotion or event is InputEventMouseButton:
 		_pointer_pos = event.position
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:

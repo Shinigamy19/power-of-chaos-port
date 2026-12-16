@@ -562,6 +562,8 @@ func _cursor_action() -> int:
 
 func _input(event: InputEvent) -> void:
 	super._input(event)
+	if _grave_view != null and is_instance_valid(_grave_view):
+		return  # el visor de cementerio atiende sus toques; nada llega al motor
 	if event is InputEventMouseButton and event.pressed and _duel != null:
 		if not _duel.dialog_open.is_empty() and int(_duel.dialog_open.get("type", 0)) not in [8, 9]:
 			return  # la ventana del cuadro atiende sus propios clics
