@@ -449,7 +449,69 @@ de entradas de `card_id.bin`.
   `obtainable_in("joey")` = 1100 con la mascara del motor frente a 700 con el bit
   unico, y el perfil del mod queda jugable.
 
-**Limites.** `card/list_card.txt` cambia de formato (nombres en comentarios y el
-archivo de arte por linea, sin el indice que espera el importador), asi que el arte
-no se puede mapear tal cual; `has_previous_cards` (`autoload/game.gd`) sigue mirando
-el bit unico porque no es parte de esta rebanada.
+**Limites.** `has_previous_cards` (`autoload/game.gd`) sigue mirando el bit unico
+porque no es parte de esta rebanada.
+
+### Arte de Marik: list_card.txt de otro formato (resuelto)
+
+Dos formatos del mismo archivo (`card/list_card.txt`), una entrada por indice de carta:
+
+- original: `//\t0001:[1504] Earthbound Spirit` y en la linea siguiente `LON055.bmp`
+  (el comentario numera la entrada);
+- Marik: `//\tEarthbound Spirit`, `//\t` y `5226.bmp`, sin indice: el orden es el
+  indice de carta y la entrada 0 es la centinela.
+
+Evidencia: el nombre del comentario coincide con `card_nameeng.bin` en la misma
+posicion en 1105 de 1115 entradas (las 10 diferencias son variantes de escritura del
+propio mod: "Impachi"/"Inpachi", "Queen's Knigth"/"Queen's Knight"...), y las ultimas
+tres entradas son los tokens (Kuriboh, Sheep, Slime). El arte esta en
+`card/<numero>.bmp` (200x290 RGB opaco, igual que el de los originales) y `mini/` en
+50x72; el nombre del archivo no deriva del id, asi que la unica correspondencia es el
+orden.
+
+En el port: `Assets.parse_card_images()` acepta los dos formatos (indice explicito si
+esta; si no, posicion), `Assets.card_images()` lo lee de `card/list_card.txt` y lo
+cachea por `reindex()`, y `CardDB.load_db()` completa `image` solo cuando cards.json
+la trae nula. La biblioteca convertida de los originales no trae ese archivo, asi que
+su indexado no cambia.
+
+### Por que el importador rechaza a Marik
+
+`locate()` exige, para el juego pedido, `<letra>/file/deck_<letra>.txt`
+(`j/file/deck_j.txt` para Joey) como prueba de pertenencia; Marik trae
+`m/file/deck_j.txt`: el mazo sigue siendo el de Joey pero el prefijo es el del
+personaje. Si no lo encuentra, `_is_original_yugi` solo perdona el caso de Yugi y el
+error es `foreign_unknown` nombrando ese archivo. Es una SUPOSICION de identidad, no
+una validacion del mazo: el archivo no se usa para nada mas en ese punto.
+
+Que habria que cambiar alli (fuera de este repositorio; no se toco):
+
+- `locate()`: aceptar `<cualquier prefijo>/file/deck_<letra>.txt` o un descriptor de
+  variante (`id`, `letra`, `base`, `titulo`);
+- propagar esa letra a las rutas por juego del resto del pipeline, a `voices.py`
+  (valida que la voz empiece con el juego importado) y a `systemdat.py`;
+- `validate()`: perfilar el ejecutable por contenido o con hashes de variante (el de
+  Marik no coincide con Joey en 0x5EB000).
+
+El port ya tolera el prefijo (`Mods.base_of` lo detecta por `m/file/deck_j.txt`), asi
+que la conversion se hizo con un driver en scratch sobre los datos, sin tocar el
+importador.
+
+### Carpeta convertida y registro
+
+- `C:\Users\erosd\OneDrive\Documentos\GitHub\PoC Data\mods\marik` (fuera del
+  repositorio, 110,5 MB): `inventory.json` (`games: joey`), `common/bin` con las
+  tablas reales (card_id, card_intid, card_prop, card_pass y card_pack de 2229 B),
+  `common/db/cards.json` (1114 cartas con nombre y descripcion, `image` nula),
+  `common/card` y `common/mini` (1115 PNG cada una) y `card/list_card.txt`.
+- Registrada en el perfil real (`PoC Data/content.cfg`, `[mods] entries`) como
+  `Marik The Darkness` con `base: joey` y `data` a esa carpeta; el perfil anterior
+  quedo respaldado en scratch.
+- Verificado headless: `Mods.profile` jugable (cartas `ok`, `padded`), `Mods.enter`
+  abre la carpeta, 1114 cartas cargadas con 0 sin nombre (0x5e0 "Espíritu
+  Terrestre"), arte grande y mini resuelto en 5 muestras (0x5e0, 0x25, 0x7f5,
+  0x4ba, 0x783), `obtainable_in("joey")` = 1100 y `Mods.leave` vuelve a la
+  biblioteca. Suites `mods_test`, `launcher_ui_test` y `transfer_test`: OK.
+- Limite: el mod no trae voz, layouts, imagen de duelo ni textos convertidos, asi que
+  entrar juega el flujo de Joey con la base de cartas y el arte de Marik; el arte
+  propio del mod fuera de las cartas sigue sin mostrarse.

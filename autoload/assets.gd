@@ -30,6 +30,7 @@ var _textures := {}     # ruta absoluta -> Texture2D
 var _layouts := {}      # ruta absoluta -> Layout
 var _missing := {}      # Un aviso por recurso ausente, aunque se solicite cada fotograma.
 var _voice_packs := {}
+var _card_images := {}  # indice de carta -> nombre del arte (list_card.txt)
 
 
 func _ready() -> void:
@@ -41,6 +42,7 @@ func reindex() -> void:
 	_textures.clear()
 	_layouts.clear()
 	_missing.clear()
+	_card_images.clear()
 	var index_file := Paths.cmdline_value("asset-index")
 	if index_file != "" and FileAccess.file_exists(index_file):
 		var cached: Variant = JSON.parse_string(FileAccess.get_file_as_string(index_file))
@@ -207,6 +209,43 @@ func read_json(rel_path: String) -> Variant:
 	if path == "":
 		return null
 	return JSON.parse_string(FileAccess.get_file_as_string(path))
+
+
+## Arte de cada carta desde card/list_card.txt (indice de carta -> nombre del
+## archivo, como se guarda en cards.json). Vacio si el juego no trae la lista.
+func card_images() -> Dictionary:
+	if not _card_images.is_empty():
+		return _card_images
+	var path := resolve("card/list_card.txt")
+	if path != "":
+		_card_images = parse_card_images(FileAccess.get_file_as_string(path))
+	return _card_images
+
+
+## Dos formatos de list_card.txt:
+## - original: "//\t0001:[1504] Earthbound Spirit" y el archivo de arte en la linea
+##   siguiente; el indice del comentario manda;
+## - mod (Marik): "//\tEarthbound Spirit" y "//\t" sin indice; las entradas van en
+##   orden de indice de carta, asi que la posicion es el indice (la 0 es la centinela).
+static func parse_card_images(text: String) -> Dictionary:
+	var out := {}
+	var pattern := RegEx.create_from_string("^(\\d+):\\[")
+	var next_index := 0
+	var pending := -1
+	for line: String in text.split("\n"):
+		var value := line.strip_edges()
+		if value.begins_with("//"):
+			var found := pattern.search(value)
+			if found != null:
+				pending = int(found.get_string(1))
+			continue
+		if value == "":
+			continue
+		var index := pending if pending >= 0 else next_index
+		out[index] = value
+		pending = -1
+		next_index = index + 1
+	return out
 
 
 func _scan(abs_dir: String, rel_dir: String) -> void:

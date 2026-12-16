@@ -45,7 +45,12 @@ func load_db() -> void:
 	var data: Variant = Assets.read_json("common/db/cards.json")
 	if data == null:
 		return
+	# Si cards.json no trae el arte (list_card.txt de otro formato), se resuelve por
+	# indice desde card/list_card.txt, que entiende los dos formatos.
+	var images := Assets.card_images()
 	for card: Dictionary in data:
+		if card.get("image") == null and images.has(int(card.get("index", -1))):
+			card["image"] = images[int(card["index"])]
 		cards.append(card)
 		_by_internal_id[int(card["internal_id"])] = card
 
