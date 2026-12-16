@@ -34,7 +34,8 @@ func _ready() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_RESUMED and is_node_ready() \
-			and Paths.android_platform() and not disabled and Paths.has_data():
+			and Paths.android_platform() and not disabled and Paths.has_data() \
+			and CloudSync.needs_launcher_sync():
 		CloudSync.sync_now(true)
 
 

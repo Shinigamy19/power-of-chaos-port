@@ -203,6 +203,22 @@ func _run() -> void:
 						cloud_text)
 		launcher._controls._cloud_dialog.hide()
 		launcher._sync_panel.hide()
+		# Bloqueo visual: mientras Drive vincula/sincroniza las placas quedan apagadas.
+		var cloud_state_before: String = root.get_node("CloudSync").state
+		var plates_before: bool = launcher.plates_enabled_for_missing
+		launcher.plates_enabled_for_missing = true
+		root.get_node("CloudSync").state = "linking"
+		launcher._apply()
+		var todas_apagadas := true
+		for plate in launcher._plates:
+			todas_apagadas = todas_apagadas and plate.disabled
+		_check("las placas se apagan mientras Drive vincula", todas_apagadas)
+		root.get_node("CloudSync").state = cloud_state_before
+		launcher._apply()
+		_check("las placas vuelven al terminar el bloqueo",
+				not launcher._plates[launcher._selected_index].disabled)
+		launcher.plates_enabled_for_missing = plates_before
+		launcher._apply()
 
 	# --- Info: ventana aparte con el panel de Android ---
 	_check("el pie de release ya no está en el launcher", not _has_prop(launcher, "_release_footer"))

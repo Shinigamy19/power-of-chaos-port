@@ -54,6 +54,7 @@ const LOOP_FADE := 2.5                    # segundos de fundido al empezar y al 
 const EXIT_FADE := 0.4                    # fundido de salida al elegir juego
 
 var _selected_index := 0
+var _was_locked := false                    # ultimo estado del bloqueo de Drive aplicado a las placas
 var _music := AudioStreamPlayer.new()
 var _controls: Node2D = preload("res://ui/launcher/launcher_controls.gd").new()
 var _leaving := false
@@ -811,6 +812,12 @@ func _process(delta: float) -> void:
 	_time += delta
 	_update_music()
 	_fit_column()
+	# El bloqueo de Drive apaga las placas al entrar y las rehabilita al salir.
+	var locked_now := _sync_locked()
+	if locked_now != _was_locked:
+		_was_locked = locked_now
+		_apply_plates(_active_titles(), locked_now)
+		queue_redraw()
 	# El halo de la placa elegida respira con _time.
 	if not _leaving and not _mods_view:
 		queue_redraw()
@@ -881,7 +888,8 @@ func _apply() -> void:
 	var titles := _active_titles()
 	_logo.texture = _smooth(TitleArt.logo_texture(_selected_id())) if _selected_id() == "kaiba" else null
 	_fit_logo()
-	_apply_plates(titles)
+	_was_locked = locked
+	_apply_plates(titles, locked)
 	_apply_enter()
 	# Todas las demas placas (herramientas, esquina, salir) siguen al juego elegido.
 	for button in [_tool_settings, _tool_language, _tool_sound, _corner_sync, _corner_info, _mods_plate, _corner_import, _exit_button, _update_button]:
@@ -895,20 +903,21 @@ func _apply() -> void:
 
 
 ## Repinta las placas de la lista activa con el tema y el estado de cada titulo.
-func _apply_plates(titles: Array) -> void:
+## Con el bloqueo de Drive (vinculando/sincronizando/conflicto) quedan apagadas.
+func _apply_plates(titles: Array, locked := false) -> void:
 	for i in _plates.size():
 		var plate := _plates[i]
 		var available := _available(i)
-		var lit := i == _selected_index and not _mods_view
+		var lit := i == _selected_index and not _mods_view and not locked
 		plate.text = titles[i] if i < titles.size() else ""
 		plate.icon = null
 		plate.add_theme_stylebox_override("normal", _plate(lit, available))
 		plate.add_theme_stylebox_override("hover", _plate(lit, available))
 		plate.add_theme_stylebox_override("pressed", _plate(true, available))
 		plate.add_theme_stylebox_override("disabled", _plate(false, false))
-		plate.add_theme_color_override("font_color", TEXT_ON_LIT if lit else (_theme(_selected_index)["accent"] if available else GREY))
+		plate.add_theme_color_override("font_color", TEXT_ON_LIT if lit else (_theme(_selected_index)["accent"] if available and not locked else GREY))
 		plate.add_theme_color_override("font_hover_color", TEXT_ON_LIT if lit else _theme(_selected_index)["accent"].lightened(0.2))
-		plate.disabled = not _clickable(i)
+		plate.disabled = locked or not _clickable(i)
 
 
 ## Placa ENTRAR: habilitada solo si el juego elegido se puede abrir.
@@ -989,7 +998,7 @@ func _draw_column_backdrop() -> void:
 ## Halo radial detras de la placa elegida: el enfasis de la seleccion. Late con _time
 ## en vez de escalar la placa, que borronearia su texto.
 func _draw_selection_glow() -> void:
-	if _mods_view or _leaving or _selected_index < 0 or _selected_index >= _plates.size():
+	if _mods_view or _leaving or _sync_locked() or _selected_index < 0 or _selected_index >= _plates.size():
 		return
 	var plate: Button = _plates[_selected_index]
 	if not plate.visible or plate.size.y <= 0.0:

@@ -471,8 +471,8 @@ func enqueue(e: Dictionary, duel: Duel) -> void:
 					[96, "joey/voice/internal/fusion2.wav"],
 				]
 				if e.get("reactions", true):
-					# Jo403d70: tras el retrato 12 el rival suena joey_13.wav (no joey_12).
-					d["sounds"].append([32, "joey/voice/internal/joey_50.wav"] if p == 0 else [16, "joey/voice/internal/joey_13.wav"])
+					# Jo403d70: el jugador local suena joey_50 en 0x80 (tick 32) y el rival joey_12 en 0x40 (tick 16).
+					d["sounds"].append([32, "joey/voice/internal/joey_50.wav"] if p == 0 else [16, "joey/voice/internal/joey_12.wav"])
 			if game == "yugi":
 				# 0x439d20 (contador = fotograma * 4): fusion1 en 4 (sonido de modo), fusion2 en
 				# 0x180; +0x10 es el jugador (0x43eb90, param_1 de 0x406450): el humano oye
