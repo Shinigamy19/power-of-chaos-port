@@ -1,0 +1,1 @@
+Drive token fix after picking an account. Dialogs close cleanly (no leaked taps), visible scrollbars and drag scrolling, graveyard viewer at any moment. Plates lose the silhouettes and drawn heading; sync lock dims the selection.
