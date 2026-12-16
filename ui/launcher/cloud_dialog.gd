@@ -45,6 +45,11 @@ func _refresh() -> void:
 						"Google Drive is unavailable in this build.",
 						"このバージョンでは Google Drive を利用できません。"))
 		if CloudSync.linked():
+			if CloudSync.can_play_offline():
+				lines.append(Assets.pick("Podés jugar con la partida guardada en este dispositivo.",
+						"You can play using the save on this device.",
+						"この端末のセーブデータでプレイできます。"))
+				_add(Assets.pick("Jugar sin conexión", "Play offline", "オフラインでプレイ"), "offline")
 			_add(Assets.pick("Desconectar", "Disconnect", "切断"), "unlink")
 	else:
 		match CloudSync.state:
@@ -114,10 +119,20 @@ func _refresh() -> void:
 					"error":
 						lines.append(Assets.pick("Error: ", "Error: ", "エラー: ") + CloudSync.detail)
 					_:
-						lines.append(Assets.pick("Conectado. Última sincronización: %s", "Connected. Last sync: %s", "接続済み。最後の同期: %s")
-								% (_date(CloudSync.last_sync) if CloudSync.last_sync > 0 else Assets.pick("nunca", "never", "なし")))
-						if CloudSync.detail != "":
-							lines.append(CloudSync.detail)
+						if CloudSync.offline_for_session:
+							lines.append(Assets.pick("Jugando sin conexión durante esta sesión.",
+									"Playing offline for this session.",
+									"このセッションはオフラインでプレイ中です。"))
+						else:
+							lines.append(Assets.pick("Conectado. Última sincronización: %s", "Connected. Last sync: %s", "接続済み。最後の同期: %s")
+									% (_date(CloudSync.last_sync) if CloudSync.last_sync > 0 else Assets.pick("nunca", "never", "なし")))
+							if CloudSync.detail != "":
+								lines.append(CloudSync.detail)
+				if CloudSync.can_play_offline():
+					lines.append(Assets.pick("Podés jugar con la partida guardada en este dispositivo.",
+							"You can play using the save on this device.",
+							"この端末のセーブデータでプレイできます。"))
+					_add(Assets.pick("Jugar sin conexión", "Play offline", "オフラインでプレイ"), "offline")
 				if CloudSync.state != "syncing":
 					_add(Assets.pick("Sincronizar ahora", "Sync now", "今すぐ同期"), "sync")
 					_add(Assets.pick("Desconectar", "Disconnect", "切断"), "unlink")
@@ -144,7 +159,11 @@ func _action(action: StringName) -> void:
 		"cancel":
 			CloudSync.cancel_link()
 		"sync":
-			CloudSync.sync_now(true)
+			CloudSync.retry_entry_sync()
+		"offline":
+			CloudSync.play_offline()
+			if CloudSync.offline_for_session:
+				hide()
 		"unlink":
 			CloudSync.unlink()
 		"local", "remote":

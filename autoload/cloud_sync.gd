@@ -26,6 +26,7 @@ const CONSENT_NOTICE := "Aceptá el acceso a Drive en la ventana de Google. / Ac
 const CONSENT_ROUNDS := 3
 ## Espera maxima a que la pantalla de consentimiento tome el foco (ms).
 const CONSENT_GRACE_MS := 2000
+const ENTRY_TIMEOUT := "Se agotó el tiempo de sincronización. / Sync timed out."
 const Store = preload("res://core/save_store.gd")
 const AndroidAccounts = preload("res://core/android_accounts.gd")
 const CHECKPOINT_KEY := "duel-in-progress.bin"
@@ -73,6 +74,11 @@ var _unlinking := false
 var _queued := false
 var _queued_download := false
 var _entry_sync_complete := false
+var _entry_sync_started := false
+var _entry_deadline := 0
+var _entry_timeout_ms := 12000
+## El jugador eligio seguir sin Drive durante esta sesion: no se bloquea la entrada ni se sube.
+var offline_for_session := false
 var _notice := ""
 var _link_serial := 0
 var _upload_timer := Timer.new()
@@ -105,7 +111,7 @@ func _ready() -> void:
 ## Relee token y estado del ultimo acuerdo (tambien tras cambiar Paths en pruebas).
 func reload() -> void:
 	_sync = {}
-	_entry_sync_complete = false
+	_reset_entry_sync()
 	var config := ConfigFile.new()
 	if config.load(_state_path()) == OK:
 		for key in ["folder_id", "file_id", "local_md5", "remote_md5"]:
@@ -185,15 +191,49 @@ func linked() -> bool:
 
 
 func blocks_game_entry() -> bool:
-	return _busy or state == "linking" or (linked() and (state != "idle" or not _entry_sync_complete))
+	return state in ["linking", "conflict"] or (linked() and not offline_for_session and not _entry_sync_complete)
 
 
-## Evita resincronizar al volver de un juego al selector si la sesión ya sincronizó al arrancar
-## y no hay subidas en curso, temporizador pendiente, error ni cambios remotos aplazados.
-func needs_launcher_sync() -> bool:
-	if _unlinking or not linked() or not available() or state in ["linking", "conflict"]:
-		return false
-	return not _entry_sync_complete or _busy or not _upload_timer.is_stopped() or state != "idle" or _notice == PENDING
+## El selector lo llama al arrancar: una sola sincronizacion de entrada por sesion.
+func start_launcher_sync() -> void:
+	if linked() and not _entry_sync_started and not offline_for_session:
+		retry_entry_sync()
+
+
+## Reintenta la sincronizacion de entrada (tambien desde la ventana de Drive).
+func retry_entry_sync() -> void:
+	offline_for_session = false
+	if linked() and not available():
+		_entry_sync_started = true
+		_set_state("error", "Google Drive no está disponible. / Google Drive is unavailable.")
+		return
+	sync_now(true)
+
+
+## Solo se puede jugar sin conexion si la sincronizacion de entrada fallo y la partida
+## local es valida: nunca se saltea una descarga que todavia podria aplicarse.
+func can_play_offline() -> bool:
+	return linked() and _entry_sync_started and not _entry_sync_complete and not offline_for_session \
+			and not _busy and state == "error" and not SaveData.data.is_empty() \
+			and SaveData.persistence_error == ""
+
+
+func play_offline() -> void:
+	if can_play_offline():
+		offline_for_session = true
+		_upload_timer.stop()
+		_set_state("idle")
+
+
+func _reset_entry_sync() -> void:
+	_entry_sync_complete = false
+	_entry_sync_started = false
+	_entry_deadline = 0
+	offline_for_session = false
+
+
+func can_sync() -> bool:
+	return not offline_for_session and not _unlinking and linked() and available() and state not in ["linking", "conflict"]
 
 
 func _notification(what: int) -> void:
@@ -209,7 +249,7 @@ func _notification(what: int) -> void:
 
 
 func _on_saved() -> void:
-	if not linked() or state == "linking":
+	if not can_sync():
 		return
 	var local_md5 := FileAccess.get_md5(SaveData.path()) if FileAccess.file_exists(SaveData.path()) else ""
 	var synced_md5 := str(_sync.get("local_md5", ""))
@@ -685,7 +725,7 @@ func _forget_session() -> void:
 	_token_client = "tv"
 	_access_token = ""
 	_sync = {}
-	_entry_sync_complete = false
+	_reset_entry_sync()
 	conflict = {}
 	DirAccess.remove_absolute(_token_path())
 	DirAccess.remove_absolute(_state_path())
@@ -696,19 +736,24 @@ func _forget_session() -> void:
 ## allow_download: solo desde el selector de juegos, donde reemplazar la partida es seguro.
 ## Tras un guardado en mitad del juego solo se sube; lo remoto espera al selector.
 func sync_now(allow_download := true) -> void:
-	if _unlinking or not linked() or not available() or state in ["linking", "conflict"]:
+	if not can_sync():
 		return
 	if allow_download:
 		_entry_sync_complete = false
+		_entry_sync_started = true
 	if _busy:
 		_queued = true
 		_queued_download = _queued_download or allow_download
 		return
 	_busy = true
+	_entry_deadline = Time.get_ticks_msec() + _entry_timeout_ms if allow_download else 0
 	_upload_timer.stop()
 	_notice = ""
 	_set_state("syncing")
 	var error := await _sync_once(allow_download)
+	if error != "" and _entry_deadline > 0 and Time.get_ticks_msec() >= _entry_deadline:
+		error = ENTRY_TIMEOUT
+	_entry_deadline = 0
 	_finish_sync(error, allow_download)
 
 
@@ -724,7 +769,7 @@ func _finish_sync(error: String, entry_checked: bool) -> void:
 		return # el conflicto se resuelve en el selector
 	if entry_checked and error == "" and not download:
 		_entry_sync_complete = true
-	if rerun:
+	if rerun and (error == "" or not entry_checked):
 		sync_now(download or (entry_checked and not _entry_sync_complete))
 	else:
 		_set_state("error" if error != "" else "idle", error if error != "" else _notice)
@@ -1234,15 +1279,23 @@ func _post_form(url: String, fields: Dictionary) -> Dictionary:
 
 
 func _request(method: int, url: String, headers: Array, body: PackedByteArray) -> Dictionary:
+	var result := {"code": 0, "body": PackedByteArray()}
+	var timeout := 30.0
+	if _entry_deadline > 0:
+		timeout = minf(timeout, (_entry_deadline - Time.get_ticks_msec()) / 1000.0)
+		if timeout <= 0.0:
+			result["timed_out"] = true
+			return result
 	var http := HTTPRequest.new()
-	http.timeout = 30
+	http.timeout = timeout
 	http.body_size_limit = 16 * 1024 * 1024
 	add_child(http)
-	var result := {"code": 0, "body": PackedByteArray()}
 	if http.request_raw(url, PackedStringArray(headers), method, body) == OK:
 		var done: Array = await http.request_completed
 		if done[0] == HTTPRequest.RESULT_SUCCESS:
 			result = {"code": done[1], "body": done[3]}
+		elif done[0] == HTTPRequest.RESULT_TIMEOUT:
+			result["timed_out"] = true
 	http.queue_free()
 	return result
 
@@ -1253,6 +1306,8 @@ func _json(response: Dictionary) -> Dictionary:
 
 
 func _error_text(response: Dictionary, data: Dictionary) -> String:
+	if response.get("timed_out", false):
+		return ENTRY_TIMEOUT
 	if response.get("code", 0) == 0:
 		return "Sin conexión con Google. / Cannot reach Google."
 	var message: Variant = data.get("error_description", data.get("error", ""))
