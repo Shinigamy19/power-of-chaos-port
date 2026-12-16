@@ -129,6 +129,75 @@ func _run() -> void:
 	assets.remember_language(old_lang)
 	launcher._language_updated()
 
+	# --- identidad del selector: marca, halo, titulo y subtitulo ---
+	var marks = load("res://ui/launcher/logo_marks.gd")
+	var mark: PackedByteArray = marks.mask("yugi", 24)
+	var ink := 0
+	var min_x := 24
+	var max_x := -1
+	var min_y := 24
+	var max_y := -1
+	for y in 24:
+		for x in 24:
+			if mark[y * 24 + x] == 0:
+				continue
+			ink += 1
+			min_x = mini(min_x, x)
+			max_x = maxi(max_x, x)
+			min_y = mini(min_y, y)
+			max_y = maxi(max_y, y)
+	_check("la silueta del logo tiene tinta", ink > 0, str(ink))
+	_check("la silueta conserva la proporcion horizontal del logo",
+			max_x - min_x > max_y - min_y, "%d x %d" % [max_x - min_x + 1, max_y - min_y + 1])
+	_check("cada juego tiene su propia silueta", marks.mask("yugi", 24) != marks.mask("joey", 24))
+	_check("la silueta se puede pedir como textura", marks.texture("kaiba", 24, Color.WHITE) is ImageTexture)
+	if _check_prop("launcher expone _plates", launcher, "_plates"):
+		_check("cada placa lleva la marca de su juego",
+				launcher._plates[0].icon != null and launcher._plates[1].icon != null,
+				str(launcher._plates[0].icon))
+	var has_pulse: bool = launcher.has_method("_pulse_alpha")
+	_check("launcher expone _pulse_alpha", has_pulse)
+	if has_pulse:
+		var lowest := 1.0
+		var highest := 0.0
+		for step in 60:
+			var value: float = launcher._pulse_alpha(step * 0.05)
+			lowest = minf(lowest, value)
+			highest = maxf(highest, value)
+		_check("el pulso del halo queda entre 0.35 y 0.6",
+				lowest >= 0.349 and highest <= 0.601, "%.3f..%.3f" % [lowest, highest])
+		_check("el pulso del halo se repite cada ciclo",
+				is_equal_approx(launcher._pulse_alpha(0.0), launcher._pulse_alpha(launcher.GLOW_PERIOD)))
+		_check("el halo se genera una vez por color",
+				launcher._glow_texture(Color.WHITE) is ImageTexture \
+				and launcher._glow_texture(Color.WHITE) == launcher._glow_texture(Color.WHITE))
+	var has_heading: bool = launcher.has_method("_heading_text")
+	_check("launcher expone _heading_text", has_heading)
+	if has_heading:
+		_check("el titulo del selector es la etiqueta del port",
+				launcher._heading_text() == assets.port_label(0), launcher._heading_text())
+		_check("el titulo queda sobre la columna y dentro de pantalla",
+				launcher._column.position.y - launcher.heading_gap > 0.0 \
+				and launcher._column.position.y - launcher.heading_gap < launcher._screen.y,
+				str(launcher._column.position.y - launcher.heading_gap))
+	var previous_index: int = launcher._selected_index
+	var previous_import: bool = launcher.import_mode
+	var has_subtitle: bool = launcher.has_method("_subtitle_text")
+	_check("launcher expone _subtitle_text", has_subtitle)
+	if has_subtitle:
+		launcher._select_game(0)
+		_check("el subtitulo separa el nombre propio",
+				launcher._subtitle_text() == "the Destiny", launcher._subtitle_text())
+		launcher.import_mode = true
+		_check("el subtitulo se pliega al importar", launcher._subtitle_text() == "")
+		launcher.import_mode = false
+		var subtitle: Rect2 = launcher._subtitle_rect()
+		_check("el subtitulo queda sobre la columna",
+				subtitle.size.y > 0.0 and subtitle.end.y <= launcher._column.position.y,
+				str(subtitle))
+	launcher.import_mode = previous_import
+	launcher._select_game(previous_index)
+
 	# --- ajustes: la placa de ajustes abre el panel existente ---
 	if _check_prop("launcher expone _controls", launcher, "_controls") and _has_prop(launcher, "_tool_settings"):
 		launcher._controls._open_panel(false)

@@ -36,18 +36,18 @@ Derived from the summary table: rows marked **missing** or **partial**.
 
 | Area | Missing | Partial |
 | --- | --- | --- |
-| Launcher | 4 | 0 |
+| Launcher | 0 | 0 |
 | Settings | 0 | 0 |
 | Sync | 0 | 0 |
-| Import | 10 | 1 |
+| Import | 7 | 1 |
 | Duel presentation | 0 | 0 |
 | Effects | 0 | 0 |
 | Animations | 0 | 0 |
 | Audio | 1 | 0 |
 | Network | 0 | 0 |
 | Save data | 0 | 0 |
-| Tools | 8 | 3 |
-| Tests | 3 | 1 |
+| Tools | 7 | 3 |
+| Tests | 2 | 2 |
 | Documentation (shipped with the reference) | 4 | 1 |
 | Bundled assets | 0 | 1 |
 
@@ -59,10 +59,10 @@ Risk is the chance the adaptation regresses behaviour or creates legal/asset exp
 | Feature | Reference has it | This project | Effort | Risk |
 | --- | --- | --- | --- | --- |
 | Launcher: game selector, language, settings, info, exit | yes | yes | - | - |
-| Launcher: logo contour cards | yes | missing | S-M | low |
-| Launcher: selection emphasis + halo/glow | yes | missing | M | low |
-| Launcher: card title/subtitle reveal | yes | missing | S | low |
-| Launcher: decorated heading title | yes | missing | S | low |
+| Launcher: logo contour cards | yes | yes | - | - |
+| Launcher: selection emphasis + halo/glow | yes | yes | - | - |
+| Launcher: card title/subtitle reveal | yes | yes | - | - |
+| Launcher: decorated heading title | yes | yes | - | - |
 | Settings panel (aspect, FPS, simulation speed, volume) | yes | yes | - | - |
 | Cloud sync banner and entry lock | yes | yes | - | - |
 | Google Drive save/replay sync | yes | yes | - | - |
@@ -75,9 +75,9 @@ Risk is the chance the adaptation regresses behaviour or creates legal/asset exp
 | Import CLI: export dialog texts | yes | missing | M | low |
 | Import CLI: generate GDI font | yes | missing | L | medium |
 | Import CLI: crop logo | yes | missing | S | low |
-| Import CLI: dump .ydr replay to JSON | yes | missing | S | low |
-| Import CLI: import system.dat | yes | missing | S-M | low |
-| Import CLI: export system.dat | yes | missing | S-M | low |
+| Import CLI: dump .ydr replay to JSON | yes | yes | - | - |
+| Import CLI: import system.dat | yes | yes | - | - |
+| Import CLI: export system.dat | yes | yes | - | - |
 | Duel presentation, dialogs, lists, result, replay, tutorials | yes | yes | - | - |
 | Effects (field, basic, special, portrait, keyed edge, start shade) | yes | yes | - | - |
 | Animations (mailbox, card motion, editor transitions, scene wipe) | yes | yes | - | - |
@@ -87,7 +87,7 @@ Risk is the chance the adaptation regresses behaviour or creates legal/asset exp
 | Save data, decks, options, system.dat, checkpoints | yes | yes | - | - |
 | Windows launcher build script | yes | missing | M | medium |
 | Android build from Python | yes | partial | - | - |
-| CI workflow (tests, exports, signing, release) | yes | missing | M | low |
+| CI workflow (tests, exports) | yes | yes | - | - |
 | Release notes extraction | yes | missing | S | low |
 | Public tree audit/preparation | yes | missing | S-M | low |
 | Executable table analysis | yes | missing | M | medium |
@@ -99,7 +99,7 @@ Risk is the chance the adaptation regresses behaviour or creates legal/asset exp
 | Godot test suite | yes (2) | yes (12 + 5 nested) | - | - |
 | Web test suite | no | yes | - | - |
 | Tool tests | yes (8 modules) | yes (11 modules) | - | - |
-| Updater helper test | yes | missing | M | medium |
+| Updater helper test | yes | partial | S | medium |
 | Import pipeline tests | yes | missing | M | low |
 | Reviewed pack tests | yes | missing | S | low |
 | Card translations tool test | yes | partial | S | low |
@@ -112,88 +112,86 @@ Risk is the chance the adaptation regresses behaviour or creates legal/asset exp
 
 ## Gaps
 
-Each section gives the reference behaviour, what this project has today, and an
-adaptation proposal for this project's architecture. Sections that touch
-`ui/launcher/**` or `core/**` are flagged as **busy surface**: two other agents are
-editing those trees right now and the work must be scheduled after they finish. No gap
-touches `autoload/cloud_sync.gd`, so the sync surface is free.
+Each section gives the reference behaviour, what this project has today, and (for open
+items) an adaptation proposal for this project's architecture. Sections that touch files
+owned by another worker are flagged as **busy surface**; in the current round
+`ui/launcher/**` was assigned to this inventory's writer, while `core/**` and
+`autoload/cloud_sync.gd` stay with others. No gap touches `autoload/cloud_sync.gd`.
+
+Verification note: the launcher checks added for L1-L4 ran headless with Godot 4.7.2
+(`OK (launcher ui tests)`), and the mods suite that also instantiates the launcher stays
+green (`OK (mods tests)`). CI re-runs them on every push.
 
 ### Launcher
 
 #### L1. Logo contour cards
 
-- Status: missing - Effort: S-M - Risk: low - Busy surface: `ui/launcher/**`
+- Status: done - Effort: S-M - Risk: low
 - Reference behaviour: the three game logos are drawn as filled silhouettes with a gold
   vector outline behind each one, sitting in a row of fixed slots; the outline brightens
   on the selected entry.
-- This project today: the traced silhouette data already exists at
-  `ui/launcher/logo_contours.gd:1-3` (the file is byte-identical to the reference's), and
-  `ui/launcher/logo_outline.gdshader` is also present, but nothing in the project
-  references either one. The launcher draws plates instead and overlays a single logo
-  sprite only for one game (`ui/launcher/launcher.gd:74`, `ui/launcher/launcher.gd:659-660`).
-- Adaptation proposal: add one drawing helper to `ui/launcher/launcher.gd` that maps each
-  contour loop into the rectangle of its plate (`_plates`, laid out at
-  `ui/launcher/launcher.gd:335-362`) and paints fill plus outline with the active
-  `THEMES` palette, reusing the existing `_time` clock for any pulse instead of adding a
-  second animation model. The data and the shader are already in the tree, so this is a
-  wiring job, not a port.
+- Implemented: `ui/launcher/logo_marks.gd:12-45` rasterizes each committed silhouette with
+  an even-odd scanline fill (holes stay empty), and `ui/launcher/logo_marks.gd:47-63`
+  turns it into an icon texture whose edge is solid in the game's accent and whose
+  interior is dimmed. `ui/launcher/launcher.gd:133` builds the three marks once and
+  `ui/launcher/launcher.gd:915` gives each plate its own mark, clearing them in the mods
+  view. This project's selector is plate-based, so the silhouette becomes plate identity
+  instead of a second row of logo slots; the separate outline shader is still unused and
+  remains available for a future card-style rendering.
 
 #### L2. Selection emphasis and halo
 
-- Status: missing - Effort: M - Risk: low - Busy surface: `ui/launcher/**`
+- Status: done - Effort: M - Risk: low
 - Reference behaviour: the selected logo scales up with a slow pulse while the others
   shrink and dim; a soft radial halo and a second warm glow sit behind the selected
   entry and follow the selection with an ease.
-- This project today: selection only restyles the plate borders and text
-  (`ui/launcher/launcher.gd:652-692`); `_draw` paints the background art, a column
-  backdrop and the sync banner, with no glow layer (`ui/launcher/launcher.gd:722-733`).
-  The title screen has its own unrelated glow animation
-  (`ui/title/title_screen.gd:314-336`), which is not reusable as-is.
-- Adaptation proposal: generate one radial `GradientTexture2D` per theme colour at
-  layout time and draw it centred on the selected plate in `_draw()`, modulating alpha
-  with `_time`; drive the scale pulse from the same `_time` value in `_apply()`. Keep it
-  inside the existing `Node2D` drawing path so no new node or scene is needed.
+- Implemented: `ui/launcher/launcher.gd:1037-1050` draws a radial halo behind the selected
+  plate, `ui/launcher/launcher.gd:1051-1053` gives it a 3-second pulse between 0.35 and
+  0.6, and `ui/launcher/launcher.gd:1057-1077` generates and caches one halo image per
+  accent colour. The launcher repaints while the pulse runs
+  (`ui/launcher/launcher.gd:821-826`). The emphasis is the pulse plus the lit accent
+  plate instead of a geometric scale, which would blur the button text.
 
 #### L3. Card title/subtitle reveal
 
-- Status: missing - Effort: S - Risk: low - Busy surface: `ui/launcher/**`
+- Status: done - Effort: S - Risk: low
 - Reference behaviour: each logo card shows the game title over a subtitle; when the
   import view reveals a card, the two lines collapse into a single larger title.
-- This project today: plates show only `Game.TITLES` (`ui/launcher/launcher.gd:662-680`),
-  and the import view's reveal state exists only in the import screen
-  (`ui/launcher/content_setup.gd:328-329`), not in the launcher's own drawing.
-- Adaptation proposal: extend the plate label to a two-line draw (title + subtitle from a
-  small table next to `ENTER_TEXT`/`CHOOSE_TEXT`, `ui/launcher/launcher.gd:34-36`) and let
-  the import mode swap to the single-line form. This is text drawing only and can ride
-  with L1.
+- Implemented: `ui/launcher/launcher.gd:1089-1096` splits the selected title into its proper
+  name and subtitle ("Yugi the Destiny" to "the Destiny"), `ui/launcher/launcher.gd:1098-1104`
+  places it centred above the column, and `ui/launcher/launcher.gd:1079-1087` draws it in the
+  game accent. It collapses in the import view and in the mods view, where there is no game
+  art. Button text is single-line, so the subtitle lives in the free band above the column
+  instead of forcing a two-line button.
 
 #### L4. Decorated heading title
 
-- Status: missing - Effort: S - Risk: low - Busy surface: `ui/launcher/**`
+- Status: done - Effort: S - Risk: low
 - Reference behaviour: a large gold title with an outline, a drop shadow, a moving
   highlight and a decorative rule is drawn above the game row.
-- This project today: the launcher draws no heading at all (`ui/launcher/launcher.gd:722-733`);
-  the import screen has its own plain heading string (`ui/launcher/content_setup.gd:86`).
-- Adaptation proposal: draw the port label (`Assets.port_label(0)`) with
-  `draw_string_outline` plus a thin rule in `_draw()`, sized against `_screen` like the
-  rest of the composition. The font is already loaded at
-  `ui/launcher/launcher.gd:107`, so no new dependency is required.
+- Implemented: `ui/launcher/launcher.gd:1005-1030` draws the port label
+  (`ui/launcher/launcher.gd:1031-1032`) centred above the plate column (the band between
+  the continue button and the column, since the logo art owns the top), with an outline, a
+  drop shadow and a rule on each side clamped to the screen; the size shrinks automatically
+  when the label does not fit the visible width. The moving highlight was left out: it adds
+  a per-frame clipped redraw for a decorative detail.
 
 ### Audio
 
 #### A1. Dedicated launcher theme
 
-- Status: missing (deliberate) - Effort: S - Risk: medium (asset provenance) - Busy surface: `ui/launcher/**`
+- Status: missing (deliberate) - Effort: S - Risk: medium (asset provenance) - Busy surface: none
 - Reference behaviour: the selector has its own looping theme, fading in on the first
   loop and cross-fading on every repetition and on exit; it is not music from the games.
 - This project today: the launcher plays each game's original title music instead, and
-  the code documents the choice as intentional: `ui/launcher/launcher.gd:38-45`
+  the code documents the choice as intentional: `ui/launcher/launcher.gd:50-57`
   ("the reference's own theme is no longer used"). There is no `assets/music/` directory
   in this project.
 - Adaptation proposal: only worth doing if an original, project-owned track is produced;
   copying the reference's audio file is not an adaptation. Add it as a fallback track
   when a game pack has no music, reusing the existing fade code at
-  `ui/launcher/launcher.gd:394-411`. Treat as blocked until the launcher writers finish.
+  `ui/launcher/launcher.gd:551-568`. The launcher surface is free this round; the missing
+  piece is the track itself.
 
 ### Assets
 
@@ -297,25 +295,21 @@ touches `autoload/cloud_sync.gd`, so the sync surface is free.
 
 #### I9. Import CLI: dump .ydr replay to JSON
 
-- Status: missing - Effort: S - Risk: low - Busy surface: none
+- Status: done - Effort: S - Risk: low
 - Reference behaviour: converts a replay file into readable JSON.
-- This project today: the runtime parser exists (`engine/core/ydr.gd:28-47`) and the replay viewer consumes it, but there is no dump command.
-- Adaptation proposal: add a headless Godot script (not a second Python parser) that loads `Ydr`, prints its structure as JSON, and can be run from `android/tools` as a thin wrapper. Keeping one parser is the point.
+- Implemented: `tools/ydr_cli.gd` dumps a replay as JSON (stdout or `--out`) by reusing `Ydr`, and `tools/README.md` documents the usage. Keeping one parser was the point: there is no second Python implementation.
 
 #### I10. Import CLI: import system.dat
 
-- Status: missing - Effort: S-M - Risk: low - Busy surface: none
+- Status: done - Effort: S-M - Risk: low
 - Reference behaviour: decodes a `system.dat` into a portable JSON save.
-- This project today: the codec exists (`core/system_dat.gd:22-52`) and is used by the launcher's save import, but there is no standalone CLI.
-- Adaptation proposal: expose the existing codec through a headless Godot CLI script and a `system-import` wrapper in `android/tools`. Do not reimplement the cipher in Python.
+- Implemented: `tools/system_dat_cli.gd decode` exposes the existing codec (`core/system_dat.gd:22-52`) as a JSON save, and `tools/README.md` documents the fields and the header rule.
 
 #### I11. Import CLI: export system.dat
 
-- Status: missing - Effort: S-M - Risk: low - Busy surface: none
+- Status: done - Effort: S-M - Risk: low
 - Reference behaviour: writes a portable JSON save back into a `system.dat` for a chosen game.
-- This project today: the runtime export path exists alongside the decode
-  (`core/system_dat.gd:52` documents the header-preserving encode) but is only reachable from the UI.
-- Adaptation proposal: same as I10, mirrored, with an explicit game argument and a header-preservation test.
+- Implemented: `tools/system_dat_cli.gd encode` writes the native block and header back (`--key` for the installation value, `--seal` for an edited block); the cipher is not reimplemented in Python.
 
 ### Tools
 
@@ -330,14 +324,9 @@ touches `autoload/cloud_sync.gd`, so the sync surface is free.
 
 #### T2. CI workflow
 
-- Status: missing - Effort: M - Risk: low - Busy surface: none
+- Status: done - Effort: M - Risk: low
 - Reference behaviour: GitHub Actions runs the tool tests, installs the Godot engine cache, exports Windows and Android artifacts with signing secrets, and publishes a release on tags.
-- This project today: there is no `.github/` directory; everything is manual
-  (`docs/RELEASING.md`). The test suites exist but nothing runs them automatically.
-- Adaptation proposal: one workflow that runs the headless Godot tests listed in
-  `docs/ARCHITECTURE.md` plus the Python and web suites, caches the Godot engine, calls
-  the T1 script, and creates a draft release with the same asset names. Mirror the
-  reference's secret layout but do not copy its project paths.
+- Implemented: `.github/workflows/tests.yml` runs the headless Godot scripts in `tests/`, the web suite and the Python tool tests, and can export the three presets as workflow artifacts on a manual run. Signing and release publishing remain the manual steps of `docs/RELEASING.md`, which the workflow header states explicitly.
 
 #### T3. Release notes extraction
 
@@ -417,18 +406,16 @@ touches `autoload/cloud_sync.gd`, so the sync surface is free.
   pack building, exposed at `android/tools/pocextract/__main__.py:58-96`, with its own
   test suite.
 - Adaptation proposal: fill only the specific missing pieces named above (I2, I3, I4, I5,
-  I6, I9, I10, I11, T5, T6); do not port the rest.
+  I6, T5, T6); do not port the rest.
 
 ### Tests
 
 #### X1. Updater helper test
 
-- Status: missing - Effort: M - Risk: medium - Busy surface: none
+- Status: partial - Effort: S (remaining) - Risk: medium
 - Reference behaviour: a Windows-only test extracts the embedded PowerShell replacement script, runs it against generated executables with spaces and quotes in the path, and asserts that the download is verified, the target is replaced, and portable saves survive byte-for-byte.
-- This project today: the embedded script is at `core/update_helper.gd:4-101` and the
-  updater API at `autoload/updates.gd:7-11`, but no test in `tests/` references the
-  updater (grep for `Updates` over `tests/*.gd` finds nothing).
-- Adaptation proposal: port the idea as a headless Godot test that writes a tiny fake executable, extracts `SCRIPT`, runs it with a generated `update.json`, and asserts the replacement and the preserved files. Test-only change, so it can start now.
+- This project today: `tests/updates_test.gd` checks version parsing and ordering, the trusted download URL rule and the HTTPRequest configuration of the shared helper. The embedded replacement script itself (`core/update_helper.gd:4-101`) is still untested: the new test never extracts or runs it.
+- Remaining work: add the replacement-script case (fake executable, generated `update.json`, assert the swap and the preserved portable files). It belongs in `tests/updates_test.gd`, which is outside this round's edit surface.
 
 #### X2. Import pipeline tests
 
@@ -517,42 +504,46 @@ touches `autoload/cloud_sync.gd`, so the sync surface is free.
   two LAN test suites the reference does not have (`tests/lan_duel_test.gd`,
   `tests/lan_presentation_test.gd`).
 - **Save data**: save data, decks, options, `system.dat` codec and duel checkpoints are
-  all present here and at least as large. Only the standalone `system.dat` CLI is missing
-  (I10, I11).
+  all present here and at least as large; the standalone `system.dat` CLI now exists too
+  (`tools/system_dat_cli.gd`).
 - **Duel/engine core**: all engine and Joey files exist here with equal or more content.
 
 ## Top 10 adaptations
 
-Ranked by expected value divided by effort, preferring changes that are testable now.
-"Busy" marks work touching `ui/launcher/**` or `core/**`, which two other agents are
-editing right now; those items are scheduled after they finish. Nothing listed touches
-`autoload/cloud_sync.gd`.
+Ranked by expected value divided by effort. "Busy" marks work touching files owned by
+another worker. In the current round `ui/launcher/**` was assigned to this inventory's
+writer, while `core/**` and `autoload/cloud_sync.gd` stay with others. Nothing listed
+touches `autoload/cloud_sync.gd`.
 
-| Rank | Adaptation | Covers | Value | Effort | Busy |
-| --- | --- | --- | --- | --- | --- |
-| 1 | Updater helper test | X1 | high | M | no |
-| 2 | CI workflow (tests, exports, release) | T2 | high | M | no |
-| 3 | CLI wrappers over existing codecs (`system.dat`, `.ydr`) | I9, I10, I11 | high | S-M | no |
-| 4 | Launcher logo cards, emphasis/halo, heading, reveal | L1-L4 | high | M | **yes** |
-| 5 | Importer source package in-tree | I1 | high | L | **partly** (wiring) |
-| 6 | Documentation quartet (privacy, settings, card texts, update contract) | D1-D4 | medium | S | no |
-| 7 | Windows launcher build script | T1 | medium | M | no |
-| 8 | Executable table analysis for mod support | T5 | medium | M | no |
-| 9 | Data export tools (layouts, dialogs, starters) | I2, I5, I6 | medium | M-L | no |
-| 10 | Voice manifest and reviewed card pack tools | T6, T7 | medium | M | no |
+| Rank | Adaptation | Covers | Value | Effort | Busy | State |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Updater helper test | X1 | high | S (remaining) | no | partial: helper parsing, URL rule and HTTP config covered; the replacement script is not |
+| 2 | CI workflow | T2 | high | M | no | done: `.github/workflows/tests.yml` runs the suites and can export artifacts |
+| 3 | CLI wrappers over existing codecs (`system.dat`, `.ydr`) | I9, I10, I11 | high | S-M | no | done: `tools/system_dat_cli.gd`, `tools/ydr_cli.gd` |
+| 4 | Launcher logo marks, emphasis/halo, heading, subtitle | L1-L4 | high | M | no | done: `ui/launcher/logo_marks.gd` and `ui/launcher/launcher.gd`; `launcher_ui_test` and `mods_test` pass |
+| 5 | Importer source package in-tree | I1 | high | L | **partly** (wiring) | open |
+| 6 | Documentation quartet (privacy, settings, card texts, update contract) | D1-D4 | medium | S | no | open |
+| 7 | Windows launcher build script | T1 | medium | M | no | open |
+| 8 | Executable table analysis for mod support | T5 | medium | M | no | open |
+| 9 | Data export tools (layouts, dialogs, starters) | I2, I5, I6 | medium | M-L | no | open |
+| 10 | Voice manifest and reviewed card pack tools | T6, T7 | medium | M | no | open |
 
 Rationale for the order:
 
-1. The updater replaces the running executable; a regression there breaks every install,
-   and the reference already proved the test is cheap. Test-only, so it starts now.
-2. Nothing in this repository runs the suites or builds releases automatically. The
-   suites exist (`docs/ARCHITECTURE.md`, "Pruebas"), so the workflow has something to run.
-3. Two CLI wrappers reuse code that already exists (`core/system_dat.gd:22-52`,
-   `engine/core/ydr.gd:28-47`); implementing them as headless Godot scripts keeps one
-   parser instead of forking a Python one. Highest value per hour in the list.
-4. The launcher's identity is the visible face of the project, and the silhouette data
-   and outline shader are already in the tree (`ui/launcher/logo_contours.gd:1`,
-   `ui/launcher/logo_outline.gdshader`). It is rank 4 only because it must wait.
+1. The updater replaces the running executable; a regression there breaks every install.
+   The helper's parsing, URL rule and HTTP setup are tested now; running the embedded
+   script against a fake executable is the remaining, still-cheap case.
+2. Done: `.github/workflows/tests.yml` runs the Godot, web and Python suites and can
+   export the presets as artifacts. Signing and publishing stay manual by design
+   (`docs/RELEASING.md`).
+3. Done: the two wrappers reuse code that already exists (`core/system_dat.gd:22-52`,
+   `engine/core/ydr.gd:28-47`) instead of forking a second parser.
+4. Done in this round: the launcher reuses the silhouette data as plate marks
+   (`ui/launcher/launcher.gd:915`), pulses a halo behind the selected plate
+   (`ui/launcher/launcher.gd:1037-1053`), draws the decorated heading
+   (`ui/launcher/launcher.gd:1005-1030`) and the selected subtitle
+   (`ui/launcher/launcher.gd:1079-1104`). The checks are in
+   `tests/launcher_ui_test.gd:132-199`; both that suite and the mods suite pass headless.
 5. The importer is the only opaque binary in the pipeline; in-tree source unblocks tests,
    mod support and reproducible builds. Large, so below the cheaper high-value items.
 6. Four small documents that already have all the source material in the code.

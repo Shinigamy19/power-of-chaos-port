@@ -30,6 +30,18 @@ const COLUMN_TOP := 349.0               # en DESIGN: centra la columna en el rec
 ## Kaiba se escala igual, estirando como el fondo, para no verse chico al lado.
 const LOGO_SPAN := Vector2(0.6, 0.49)
 const PLATE_HEIGHT := 42.0
+## Marca de cada juego para las placas: silueta del logo rasterizada como icono.
+const Marks = preload("res://ui/launcher/logo_marks.gd")
+const MARK_SIZE := 26
+## Halo de la placa elegida: tamano extra, textura y pulso del enfasis.
+const GLOW_SIZE := Vector2(110, 52)
+const GLOW_TEXTURE_SIZE := Vector2i(192, 96)
+const GLOW_MAX_ALPHA := 0.55
+const GLOW_PERIOD := 3.0
+## Titulo y subtitulo dibujados sobre la columna.
+const HEADING_SIZE := 30
+const SUBTITLE_SIZE := 16
+const SUBTITLE_GAP := 20.0
 const LANG_CODES := {"s": "ES", "e": "EN", "g": "DE", "f": "FR", "i": "IT", "j": "JA", "p": "PT"}
 ## Etiquetas de las placas por idioma (los titulos de los juegos son nombres propios).
 const ENTER_TEXT := {"s": "ENTRAR", "e": "ENTER", "g": "EINTRETEN", "f": "ENTRER", "i": "ENTRA", "j": "入る", "p": "ENTRAR"}
@@ -55,6 +67,9 @@ var _leaving := false
 var _started := false                     # ya sono la primera vuelta
 var _looped := false                      # vuelta actual es una repeticion (entra con fundido)
 var _time := 0.0
+## Iconos de las placas por juego y halos por color: se generan una sola vez.
+var _marks: Array[Texture2D] = []
+var _glows := {}
 var _font: Font
 var _screen := DESIGN                    # pantalla visible
 var _origin := Vector2.ZERO              # esquina de la composicion DESIGN centrada en ella
@@ -65,7 +80,9 @@ var plates_enabled_for_missing := false
 ## En la vista de importacion el logo se muestra mas chico y arriba: la columna es alta.
 var logo_compact := false
 var logo_y := 170.0
-var heading_y := 108.0
+## Distancia del titulo por encima de la columna de placas: la banda libre entre el
+## boton de continuar y la columna, sin pisar el arte del logo.
+var heading_gap := 52.0
 const Tips = preload("res://ui/launcher/tooltip_texts.gd")
 const DialogTheme = preload("res://ui/launcher/dialog_theme.gd")
 const Mods = preload("res://core/mods.gd")
@@ -114,6 +131,8 @@ func _exit_tree() -> void:
 
 func _ready() -> void:
 	_font = NativeFont.letters(Assets.lang)
+	for i in Game.GAMES.size():
+		_marks.append(Marks.texture(Game.GAMES[i], MARK_SIZE, THEMES[i]["accent"]))
 	add_child(_logo)
 	_build_column()
 	_build_tools()
@@ -805,6 +824,9 @@ func _process(delta: float) -> void:
 	_time += delta
 	_update_music()
 	_fit_column()
+	# El halo de la placa elegida respira con _time.
+	if not _leaving and not _mods_view:
+		queue_redraw()
 	if _update_bar.visible:
 		var fraction := Updates.progress()
 		if fraction >= 0.0:
@@ -892,6 +914,7 @@ func _apply_plates(titles: Array) -> void:
 		var available := _available(i)
 		var lit := i == _selected_index and not _mods_view
 		plate.text = titles[i] if i < titles.size() else ""
+		plate.icon = _marks[i] if not _mods_view and i < _marks.size() else null
 		plate.add_theme_stylebox_override("normal", _plate(lit, available))
 		plate.add_theme_stylebox_override("hover", _plate(lit, available))
 		plate.add_theme_stylebox_override("pressed", _plate(true, available))
@@ -956,6 +979,9 @@ func _draw() -> void:
 		draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(_screen.x, 0), _screen, Vector2(0, _screen.y)]),
 				PackedColorArray([colors[0], colors[0], colors[1], colors[1]]))
 	_draw_column_backdrop()
+	_draw_selection_glow()
+	_draw_heading()
+	_draw_subtitle()
 	if _sync_locked():
 		_draw_sync_banner()
 
@@ -971,6 +997,110 @@ func _draw_column_backdrop() -> void:
 	style.set_border_width_all(1)
 	style.set_corner_radius_all(12)
 	draw_style_box(style, Rect2(_column.position - Vector2(18, 16), _column.size + Vector2(36, 32)))
+
+
+# --- identidad del selector: marca, halo, titulo y subtitulo ---------------------------------
+
+## Titulo del selector: la etiqueta del port, con contorno, sombra y filete a los lados.
+func _draw_heading() -> void:
+	var text := _heading_text()
+	var font_size := HEADING_SIZE
+	var width := _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var max_width := maxf(_screen.x - 160.0, 80.0)
+	if width > max_width:
+		font_size = maxi(12, int(font_size * max_width / width))
+		width = _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var text_pos := Vector2((_screen.x - width) / 2.0, _column.position.y - heading_gap)
+	var accent: Color = _theme(_selected_index)["accent"]
+	draw_string_outline(_font, text_pos + Vector2(2, 3), text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+			font_size, 8, Color(0, 0, 0, 0.55))
+	draw_string(_font, text_pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, accent)
+	var rule_y := text_pos.y + _font.get_ascent(font_size) * 0.62
+	var gap := 14.0
+	var rule := 110.0
+	var left := text_pos.x - gap
+	if left > 8.0:
+		draw_line(Vector2(maxf(left - rule, 8.0), rule_y), Vector2(left, rule_y),
+				Color(accent, 0.55), 2.0, true)
+	var right := text_pos.x + width + gap
+	if right < _screen.x - 8.0:
+		draw_line(Vector2(right, rule_y), Vector2(minf(right + rule, _screen.x - 8.0), rule_y),
+				Color(accent, 0.55), 2.0, true)
+
+
+func _heading_text() -> String:
+	return Assets.port_label(0)
+
+
+## Halo radial detras de la placa elegida: el enfasis de la seleccion. Late con _time
+## en vez de escalar la placa, que borronearia su texto.
+func _draw_selection_glow() -> void:
+	if _mods_view or _leaving or _selected_index < 0 or _selected_index >= _plates.size():
+		return
+	var plate: Button = _plates[_selected_index]
+	if not plate.visible or plate.size.y <= 0.0:
+		return
+	var rect := plate.get_global_rect()
+	var size := rect.size + GLOW_SIZE
+	var texture := _glow_texture(_theme(_selected_index)["accent"])
+	draw_texture_rect(texture, Rect2(rect.get_center() - size / 2.0, size), false,
+			Color(1, 1, 1, _pulse_alpha(_time)))
+
+
+## Pulso del halo entre 0.35 y 0.6, un ciclo cada GLOW_PERIOD segundos.
+func _pulse_alpha(t: float) -> float:
+	return 0.475 + 0.125 * sin(t * TAU / GLOW_PERIOD)
+
+
+## Halo radial de un color, generado una vez y guardado: caida cuadratica desde el
+## centro para que el borde no tenga un corte visible.
+func _glow_texture(color: Color) -> Texture2D:
+	var key := color.to_html()
+	if _glows.has(key):
+		return _glows[key]
+	var image := Image.create(GLOW_TEXTURE_SIZE.x, GLOW_TEXTURE_SIZE.y, false, Image.FORMAT_RGBA8)
+	image.fill(Color(0, 0, 0, 0))
+	var center := Vector2(GLOW_TEXTURE_SIZE.x, GLOW_TEXTURE_SIZE.y) / 2.0
+	for y in GLOW_TEXTURE_SIZE.y:
+		for x in GLOW_TEXTURE_SIZE.x:
+			var distance := ((Vector2(x + 0.5, y + 0.5) - center) / center).length()
+			if distance >= 1.0:
+				continue
+			var falloff := (1.0 - distance) * (1.0 - distance)
+			image.set_pixel(x, y, Color(color, falloff * GLOW_MAX_ALPHA))
+	var texture := ImageTexture.create_from_image(image)
+	_glows[key] = texture
+	return texture
+
+
+## Subtitulo del juego elegido sobre la columna: la parte del titulo que no es el
+## nombre propio ("Yugi the Destiny" -> "the Destiny"). Se pliega al importar y no
+## existe en la vista de mods.
+func _draw_subtitle() -> void:
+	var text := _subtitle_text()
+	if text == "":
+		return
+	var rect := _subtitle_rect()
+	var accent: Color = _theme(_selected_index)["accent"]
+	draw_string(_font, Vector2(rect.position.x, rect.position.y + _font.get_ascent(SUBTITLE_SIZE)),
+			text, HORIZONTAL_ALIGNMENT_LEFT, -1, SUBTITLE_SIZE, Color(accent, 0.8))
+
+
+func _subtitle_text() -> String:
+	if import_mode or _mods_view:
+		return ""
+	var title := _title_of(_selected_index)
+	var space := title.find(" ")
+	return title.substr(space + 1) if space >= 0 else ""
+
+
+## Rectangulo del subtitulo: centrado y por encima del recuadro de la columna.
+func _subtitle_rect() -> Rect2:
+	var text := _subtitle_text()
+	if text == "":
+		return Rect2()
+	var size := _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, SUBTITLE_SIZE)
+	return Rect2(Vector2((_screen.x - size.x) / 2.0, _column.position.y - SUBTITLE_GAP - size.y), size)
 
 
 func _sync_banner_text() -> String:
