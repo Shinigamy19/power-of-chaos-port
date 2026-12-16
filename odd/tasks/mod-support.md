@@ -500,18 +500,53 @@ importador.
 ### Carpeta convertida y registro
 
 - `C:\Users\erosd\OneDrive\Documentos\GitHub\PoC Data\mods\marik` (fuera del
-  repositorio, 110,5 MB): `inventory.json` (`games: joey`), `common/bin` con las
-  tablas reales (card_id, card_intid, card_prop, card_pass y card_pack de 2229 B),
-  `common/db/cards.json` (1114 cartas con nombre y descripcion, `image` nula),
-  `common/card` y `common/mini` (1115 PNG cada una) y `card/list_card.txt`.
+  repositorio, 206,2 MB, 2687 archivos):
+  - `inventory.json` (`games: joey`) y `voice_manifest.json` (`joey: ["s"]`);
+  - `common/bin`: card_id, card_intid, card_prop, card_pass y card_pack (2229 B);
+  - `common/db`: cards.json (1114 cartas, `image` nula) y
+    `dlg_{spa,eng,fra,ger,ita,jpn}.json` (4315 mensajes cada uno);
+  - `common/card` y `common/mini`: 1115 PNG cada una; `card/list_card.txt`;
+  - `common/duel/joey_image.bin`: la imagen de Joey (ver abajo);
+  - `joey/voice/s/{internal,stream}`: 125 WAV;
+  - `joey/...`: 158 scripts de maquetacion con su `.layout.json`.
 - Registrada en el perfil real (`PoC Data/content.cfg`, `[mods] entries`) como
   `Marik The Darkness` con `base: joey` y `data` a esa carpeta; el perfil anterior
   quedo respaldado en scratch.
-- Verificado headless: `Mods.profile` jugable (cartas `ok`, `padded`), `Mods.enter`
-  abre la carpeta, 1114 cartas cargadas con 0 sin nombre (0x5e0 "Espíritu
-  Terrestre"), arte grande y mini resuelto en 5 muestras (0x5e0, 0x25, 0x7f5,
-  0x4ba, 0x783), `obtainable_in("joey")` = 1100 y `Mods.leave` vuelve a la
-  biblioteca. Suites `mods_test`, `launcher_ui_test` y `transfer_test`: OK.
-- Limite: el mod no trae voz, layouts, imagen de duelo ni textos convertidos, asi que
-  entrar juega el flujo de Joey con la base de cartas y el arte de Marik; el arte
-  propio del mod fuera de las cartas sigue sin mostrarse.
+
+### Clases de recurso convertidas
+
+- **Voces**: convertidas. `Voice.dat` ya usa el prefijo `joey` y el idioma
+  `spanish`, asi que `export_voice` del importador las exporto sin cambios (125 WAV)
+  y el manifiesto declara `joey: ["s"]`.
+- **Textos/dialogos**: convertidos. `dlg_indx*.bin` + `dlg_text*.bin` de los seis
+  idiomas, leidos con `parse_dialogs` a `common/db/dlg_<idioma>.json` (4315
+  mensajes por idioma).
+- **Layouts**: convertidos. Los 158 `m/**/*.txt` (salvo `file/`) se extrajeron como
+  `joey/**` y se convirtieron con `load_layout`: 72 en UTF-8 y 86 en Shift-JIS
+  (comentarios japoneses de los desarrolladores; se decodificaron como cp932).
+- **Imagen de duelo**: NO se puede exportar; se usa la de Joey (abajo).
+
+**Imagen de duelo.** `duel_image(Marik_Pc.exe, "joey")` se rechaza en `validate`:
+`joey: tablas del motor no compatibles en 0x5eb000`. Contra `joey_image.bin`, el
+`.rdata` de Marik (69632 B) es identico al 100% y en `.data` solo difieren 5 bytes,
+todos `0x6d` ("m") donde Joey tiene `0x4a` ("J"): el prefijo de su carpeta de datos
+dentro de cadenas, no logica del motor. Como las rutinas portadas leen las tablas de
+Joey en direcciones fijas, la carpeta lleva la imagen de Joey y no la de Marik.
+
+**Verificacion headless** (perfil real, `Mods.enter` / `Mods.leave`):
+
+- perfil jugable; al entrar: 1114 cartas con 0 sin nombre, arte grande y mini OK;
+- voz `joey/voice/s/internal/attack.wav` resuelta (idioma `s`);
+- layouts `joey/title/title.txt` = 37 entradas y `joey/deck_c/kabegami.txt` = 25;
+- textos: 4315 mensajes, 4279 con texto (idioma `spa`);
+- `common/duel/joey_image.bin` resuelto; al salir vuelve la biblioteca real.
+
+Suites: `mods_test` OK y `transfer_test` OK. `launcher_ui_test` falla 3 chequeos de
+la silueta del logo en `logo_marks.gd`/`logo_contours.gd`, archivos sin seguimiento
+de otro trabajo en curso: la mascara da 0 de tinta aun ejecutada aislada, sin cargar
+nada de esta rebanada.
+
+**Limites.** El arte propio del mod fuera de las cartas sigue sin mostrarse: las
+pantallas del flujo base buscan `<base>/...` y los recursos que nombran los layouts de
+Marik (imagenes bajo `m/...`) no se extrajeron. Los `.layout.json` si resuelven por
+ruta; sus imagenes son la siguiente rebanada.
