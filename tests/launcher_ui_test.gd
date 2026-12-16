@@ -280,6 +280,44 @@ func _run() -> void:
 				await process_frame
 				_check("el escudo se baja al cerrar Info",
 						launcher._controls._guard.mouse_filter == Control.MOUSE_FILTER_IGNORE)
+				# Sin emulacion del proyecto, Android entrega el toque como raton sintetico
+				# (PlatformInput): el arrastre tambien debe desplazar y no pulsar el boton.
+				child.popup_centered()
+				await process_frame
+				var info_scroll: ScrollContainer = child._frames[1].get_child(0)
+				var spot := Vector2(-1, -1)
+				var area := info_scroll.get_global_rect()
+				for fy in [0.15, 0.35, 0.55, 0.75, 0.9]:
+					for fx in [0.1, 0.35, 0.6, 0.85]:
+						var p: Vector2 = area.position + area.size * Vector2(fx, fy)
+						if not dialog_theme._over_button(child, dialog_theme._window_local(child, p)):
+							spot = p
+							break
+					if spot.x >= 0:
+						break
+				if spot.x >= 0:
+					var press := InputEventMouseButton.new()
+					press.button_index = MOUSE_BUTTON_LEFT
+					press.pressed = true
+					press.position = spot
+					press.set_meta("platform_touch", true)
+					dialog_theme._touch_window(press, child)
+					var drag := InputEventMouseMotion.new()
+					drag.position = spot - Vector2(0, 40)
+					drag.button_mask = MOUSE_BUTTON_MASK_LEFT
+					drag.set_meta("platform_touch", true)
+					dialog_theme._touch_window(drag, child)
+					_check("el arrastre del raton sintetico pasa a scroll",
+							dialog_theme._drag.has(child.get_instance_id()))
+					var release := press.duplicate()
+					release.pressed = false
+					release.position = drag.position
+					dialog_theme._touch_window(release, child)
+					_check("al soltar se limpia el gesto sintetico",
+							not dialog_theme._drag.has(child.get_instance_id())
+							and not dialog_theme._pending_tap.has(child.get_instance_id()))
+				child.hide()
+				await process_frame
 				# La X del titulo: el toque puede llegar con el desplazamiento de la
 				# ventana ya sumado y aun asi debe reconocerse.
 				child.popup_centered()
