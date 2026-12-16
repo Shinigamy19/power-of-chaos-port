@@ -85,4 +85,4 @@ Projeto de fã não oficial, sem afiliação ou endosso da Konami. Yu-Gi-Oh! e P
 
 ## Versão
 
-0.1.0-alpha.95
+0.1.0-alpha.96

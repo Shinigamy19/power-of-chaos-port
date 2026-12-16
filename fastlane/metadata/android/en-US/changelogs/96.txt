@@ -1,0 +1,2 @@
+Mods: Marik's card database, art and engine routing; its plate is enabled with a converted folder.
+Japanese card catalog from the official database. Web: online lobby and every picker over the session.

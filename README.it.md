@@ -85,4 +85,4 @@ Progetto fan non ufficiale, senza affiliazione né approvazione da Konami. Yu-Gi
 
 ## Versione
 
-0.1.0-alpha.95
+0.1.0-alpha.96

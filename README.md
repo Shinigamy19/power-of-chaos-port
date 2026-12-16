@@ -85,4 +85,4 @@ Proyecto fan no oficial, sin afiliación ni respaldo de Konami. Yu-Gi-Oh! y Powe
 
 ## Versión
 
-0.1.0-alpha.95
+0.1.0-alpha.96
