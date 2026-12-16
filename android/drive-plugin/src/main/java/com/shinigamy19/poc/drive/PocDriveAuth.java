@@ -43,7 +43,7 @@ public final class PocDriveAuth extends GodotPlugin {
     private static final String DRIVE_FILE = "https://www.googleapis.com/auth/drive.file";
     private static final Scope DRIVE_SCOPE = new Scope(DRIVE_FILE);
     /** Base del requestCode con el que se reconoce la vuelta del consentimiento. */
-    private static final int CONSENT_BASE = 0x3410;
+    private static final int CONSENT_BASE = 8192;
     private static final long FOREGROUND_TIMEOUT_MS = 120_000;
     private static final long BACKGROUND_TIMEOUT_MS = 30_000;
 
@@ -137,7 +137,7 @@ public final class PocDriveAuth extends GodotPlugin {
     /** Abre la pantalla de Google; el resultado vuelve por onMainActivityResult. */
     private void launch(Activity activity, int request, AuthorizationResult result) {
         try {
-            consentRequest = CONSENT_BASE + (request & 0xf);
+            consentRequest = CONSENT_BASE + (request & 4095);
             Log.i(TAG, "launch resolution req=" + request + " code=" + consentRequest);
             activity.startIntentSenderForResult(result.getPendingIntent().getIntentSender(),
                     consentRequest, null, 0, 0, 0);
@@ -166,26 +166,33 @@ public final class PocDriveAuth extends GodotPlugin {
         }
         int request = activeRequest;
         Activity activity = getActivity();
-        if (resultCode == Activity.RESULT_CANCELED) {
-            finish(request, "", "cancelled");
-            return;
-        }
-        if (activity == null || data == null || resultCode != Activity.RESULT_OK) {
-            finish(request, "", "unavailable");
+        if (activity == null || data == null) {
+            finish(request, "", resultCode == Activity.RESULT_CANCELED ? "cancelled" : "unavailable");
             return;
         }
         try {
             AuthorizationResult result = Identity.getAuthorizationClient(activity)
                     .getAuthorizationResultFromIntent(data);
             // Elegir la cuenta puede dejar otra resolucion pendiente (el consentimiento
-            // de drive.file): se abre en vez de entregar un resultado sin token.
-            if (result.hasResolution()) {
+            // de drive.file): se abre en vez de entregar un resultado sin token. El parseo
+            // va primero: Google puede terminar CANCELED con un ApiException util en el
+            // Intent (p. ej. status_10 sin cliente OAuth de Android) y ese detalle no debe
+            // perderse bajo un "cancelled" generico.
+            if (result != null && result.hasResolution()) {
                 launch(activity, request, result);
-            } else {
+            } else if (result != null && result.getAccessToken() != null
+                    && !result.getAccessToken().isEmpty()) {
                 deliver(request, result);
+            } else {
+                finish(request, "", resultCode == Activity.RESULT_CANCELED
+                        ? "cancelled" : "consent_required");
             }
         } catch (ApiException error) {
-            fail(request, error);
+            if (error.getStatusCode() == 12501) { // SIGN_IN_CANCELLED
+                finish(request, "", "cancelled");
+            } else {
+                fail(request, error);
+            }
         }
     }
 
@@ -215,6 +222,8 @@ public final class PocDriveAuth extends GodotPlugin {
 
     /** Cierra la peticion (si sigue activa) y avisa a GDScript con el resultado. */
     private void finish(int request, String token, String error) {
+        Log.i(TAG, "finish req=" + request + " error=" + error
+                + " token=" + (token != null && !token.isEmpty()));
         if (activeRequest == request) {
             if (timeoutTask != null) {
                 ui.removeCallbacks(timeoutTask);
