@@ -163,15 +163,25 @@ func _run() -> void:
 		_check("la placa de ajustes abre el panel", launcher._controls.panel_open)
 		launcher._controls._open_panel(false)
 
-	# --- ajustes: filas propias del port (sin juego rapido ni traducciones, con idioma) ---
+	# --- ajustes: filas propias del port (sin juego rapido ni idioma, con traducciones) ---
 	if _has_prop(launcher, "_controls"):
 		var option_keys: Array = launcher._controls.get_script().get_script_constant_map()["OPTION_KEYS"]
-		_check("los ajustes ya no ofrecen juego rápido ni traducciones",
-				not option_keys.has("fast_play") and not option_keys.has("translations"))
+		_check("los ajustes ofrecen traducciones y ya no juego rápido",
+				option_keys.has("translations") and not option_keys.has("fast_play"))
 		_check("los ajustes ya no ofrecen idioma", not option_keys.has("language"))
 		_check("la fila Partida sigue a los selectores",
 				launcher._controls._reset_row() == 1 + option_keys.size(),
 				str(launcher._controls._reset_row()))
+		# Conmutar la fila de traducciones cambia la preferencia guardada; se restaura
+		# al instante (sin await intermedio) para no descargar el paquete en el test:
+		# ensure_pack revisa el flag entre descargas y se detiene al verlo apagado.
+		var launcher_settings = root.get_node("LauncherSettings")
+		var texts_before: bool = launcher_settings.improved_card_texts
+		launcher._controls._cycle_option(3, 1)
+		_check("conmutar traducciones cambia improved_card_texts",
+				launcher_settings.improved_card_texts != texts_before)
+		launcher_settings.improved_card_texts = texts_before
+		launcher_settings.save_preferences()
 
 	# --- sincronización: panel de Android, que a su vez abre Google Drive ---
 	if _has_prop(launcher, "_corner_sync") and _has_prop(launcher, "_sync_panel"):

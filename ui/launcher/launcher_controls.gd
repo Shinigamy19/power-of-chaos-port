@@ -23,7 +23,7 @@ const ROW_TOP := 92.0             # primera fila bajo la cabecera del panel
 const ROW_PITCH := 50.0
 const CONTROL_X := 220.0          # columna de valores, alineada en todas las filas
 const KEY_STEP := 0.05
-const OPTION_KEYS := ["aspect", "fps", "speed"]
+const OPTION_KEYS := ["aspect", "fps", "speed", "translations"]
 const Tips = preload("res://ui/launcher/tooltip_texts.gd")
 const TOOLTIP_DELAY := 0.45
 
@@ -81,6 +81,7 @@ func _ready() -> void:
 	DialogTheme.apply(_reset_result)
 	DialogTheme.apply(_cloud_dialog)
 	CloudSync.changed.connect(_cloud_changed)
+	CardTranslations.changed.connect(queue_redraw)
 	# Control transparente a pantalla completa sobre el launcher: sin dialogo
 	# visible ignora el puntero; con dialogo abierto acepta cada toque o clic
 	# que llegue a esta etapa (el resto del toque de un dialogo que se cierra,
@@ -160,7 +161,9 @@ func _settings_center() -> Vector2:
 
 
 func _panel_rect() -> Rect2:
-	var panel_size := Vector2(540, 440) if _mobile_controls() else PANEL_SIZE
+	# Con la fila de traducciones (+ tactil en movil) la fila Partida cae en la 6:
+	# 92 + 6*50 + 44 = 436 no entra en los 440 anteriores, se usa el tamano completo.
+	var panel_size := PANEL_SIZE
 	return Rect2((_screen() - panel_size) / 2.0, panel_size)
 
 
@@ -341,7 +344,7 @@ func _mouse_left(event: InputEventMouseButton, local_pos: Vector2) -> void:
 			_import_pack()
 		"hold", "menu":
 			pointer_mode = hit
-			_focused_row = 6
+			_focused_row = _reset_row() - 1
 			_save_pointer_mode()
 		"close", "outside":
 			_open_panel(false)
@@ -443,6 +446,11 @@ func _cycle_option(row: int, step: int) -> void:
 			LauncherSettings.frame_rate = choices[wrapi(choices.find(LauncherSettings.frame_rate) + step, 0, choices.size())]
 		2:
 			LauncherSettings.simulation_speed = 2.0 if LauncherSettings.simulation_speed == 1.0 else 1.0
+		3:
+			LauncherSettings.improved_card_texts = not LauncherSettings.improved_card_texts
+			if LauncherSettings.improved_card_texts:
+				# Sin idioma: el paquete del idioma de texto actual (Assets.text_language()).
+				CardTranslations.ensure_pack()
 	LauncherSettings.save_preferences()
 	queue_redraw()
 
@@ -626,14 +634,23 @@ func _draw_panel_frame(r: Rect2) -> void:
 		draw_line(close_center - dir * arm, close_center + dir * arm, accent, 2.0, true)
 
 
-## Filas de musica y selectores (aspecto, FPS y simulacion).
+## Filas de musica y selectores (aspecto, FPS, simulacion y traducciones).
 func _draw_panel_rows(r: Rect2) -> void:
 	var names := [Assets.port_label(2)]
-	names.append_array([Assets.pick("Aspecto", "Aspect", "アスペクト"), "FPS", Assets.pick("Simulación", "Simulation", "シミュレーション")])
+	names.append_array([Assets.pick("Aspecto", "Aspect", "アスペクト"), "FPS", Assets.pick("Simulación", "Simulation", "シミュレーション"), Assets.pick("Traducciones", "Translations", "翻訳")])
 	var aspects := [Assets.pick("Estirado", "Stretched", "引き伸ばし"), Assets.pick("Original sin fondo", "Original, no background", "元の比率（背景なし）"), Assets.pick("Con overlay", "With overlay", "オーバーレイ")]
+	var translations_value := Assets.pick("Originales", "Original", "オリジナル")
+	if LauncherSettings.improved_card_texts:
+		if CardTranslations.busy:
+			translations_value = "%d/%d" % [CardTranslations.completed, CardTranslations.total]
+		else:
+			var pack := CardTranslations.pack_language()
+			var site := str(CardTranslations.LOCALES[pack].site).to_upper()
+			translations_value = Assets.pick("Mejoradas (%s)", "Enhanced (%s)", "改良 (%s)") % site
 	var values := [str(aspects[LauncherSettings.ASPECTS.find(LauncherSettings.aspect)]),
 		("Display (%d Hz)" % LauncherSettings.display_fps()) if LauncherSettings.frame_rate == 0 else str(LauncherSettings.frame_rate),
-		"Normal" if LauncherSettings.simulation_speed == 1.0 else "2×"]
+		"Normal" if LauncherSettings.simulation_speed == 1.0 else "2×",
+		translations_value]
 	var keys := ["slider"] + OPTION_KEYS
 	for row in 1 + OPTION_KEYS.size():
 		var line := _row_rect(row)
