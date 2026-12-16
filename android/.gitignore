@@ -6,6 +6,9 @@ build/
 .externalNativeBuild/
 local.properties
 
+# Godot Android build template installed by the editor (see drive-plugin/README.md)
+/.build_version
+
 # Host-toolchain CMake build of the C++ core (+ CTest), used for core/tests
 core/build*/
 build-vs/

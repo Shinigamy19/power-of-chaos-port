@@ -2,7 +2,8 @@ extends Node
 ## Sincroniza saves/system.json entre PC y Android a traves de Google Drive.
 ## Vinculacion por navegador en escritorio (PKCE y respuesta a un puerto local 127.0.0.1).
 ## Android usa la cuenta de Google del telefono (AccountManager via JavaClassWrapper) y el
-## codigo de dispositivo queda como respaldo; con el plugin DriveAuthorization usa ese.
+## codigo de dispositivo queda como respaldo; con el plugin PocDriveAuth usa Google Play
+## Services, que es la via recomendada por Google.
 ## El codigo de dispositivo tambien se conserva para sesiones antiguas y para escritorio
 ## cuando falta su cliente OAuth.
 ## Permiso drive.file (solo ve lo que crea el juego) y la
@@ -78,8 +79,8 @@ var _upload_timer := Timer.new()
 
 
 func _ready() -> void:
-	if OS.has_feature("android") and Engine.has_singleton("DriveAuthorization"):
-		_android_auth = Engine.get_singleton("DriveAuthorization")
+	if OS.has_feature("android") and Engine.has_singleton("PocDriveAuth"):
+		_android_auth = Engine.get_singleton("PocDriveAuth")
 	# Sin el plugin, Android usa las cuentas de Google del telefono via JavaClassWrapper.
 	if Paths.android_platform() and not is_instance_valid(_android_auth) and AndroidAccounts.bridge_available():
 		_android_accounts = AndroidAccounts.new()

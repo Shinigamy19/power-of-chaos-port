@@ -32,6 +32,26 @@ class FakeAccounts extends RefCounted:
 		token_result.emit(token, error)
 
 
+## Plugin falso de autorizacion: mismo contrato que el de Android (authorize,
+## cancelAuthorization y la senal authorization_result).
+class FakeAuth extends RefCounted:
+	signal authorization_result(request: int, token: String, error: String)
+
+	var requests: Array = []
+	var answers: Array = []
+
+	func authorize(request: int, _interactive: bool, _rejected: String) -> void:
+		requests.append(request)
+		var answer: Dictionary = answers.pop_front() if not answers.is_empty() else {"token": "", "error": "timeout"}
+		_answer.call_deferred(request, str(answer.get("token", "")), str(answer.get("error", "")))
+
+	func cancelAuthorization(_request: int) -> void:
+		pass
+
+	func _answer(request: int, token: String, error: String) -> void:
+		authorization_result.emit(request, token, error)
+
+
 func _init() -> void:
 	_run.call_deferred()
 
@@ -119,6 +139,17 @@ func _run() -> void:
 	_check("CloudSync expone uses_android_accounts", cloud.has_method("uses_android_accounts"))
 	if cloud.has_method("uses_android_accounts"):
 		_check("en escritorio no usa las cuentas de Android", not cloud.uses_android_accounts())
+	_check("CloudSync expone uses_android_auth", cloud.has_method("uses_android_auth"))
+	if cloud.has_method("uses_android_auth"):
+		_check("en escritorio no usa el plugin de Android", not cloud.uses_android_auth())
+	_check("CloudSync expone _android_error", cloud.has_method("_android_error"))
+	if cloud.has_method("_android_error"):
+		var consent: String = cloud._android_error("consent_required")
+		_check("el consentimiento pendiente pide reconectar", consent.contains("Drive"), consent)
+		var timeout: String = cloud._android_error("timeout")
+		_check("el timeout se explica", timeout != consent and timeout.contains("tiempo"), timeout)
+		var status: String = cloud._android_error("status_16")
+		_check("un error de Google conserva el codigo", status.contains("status_16"), status)
 	_check("CloudSync expone la lista de cuentas", _has_prop(cloud, "android_accounts"))
 	if _has_prop(cloud, "android_accounts"):
 		_check("al inicio no hay cuentas para elegir", cloud.android_accounts.is_empty())
@@ -192,6 +223,22 @@ func _run() -> void:
 		cloud._android_account_name = ""
 		cloud._resumed = true
 		cloud.detail = ""
+
+	# --- CloudSync: contrato con el plugin de Android (con un plugin falso) ---
+	_check("CloudSync expone _authorize_android", _accepts(cloud, "_authorize_android", 2))
+	if _accepts(cloud, "_authorize_android", 2):
+		var auth := FakeAuth.new()
+		auth.answers = [{"token": "tok-1", "error": ""}]
+		cloud._android_auth = auth
+		var granted: Dictionary = await cloud._authorize_android(true)
+		_check("el plugin entrega su token", granted.get("token") == "tok-1", str(granted))
+		_check("la peticion lleva un id", auth.requests.size() == 1 and int(auth.requests[0]) > 0, str(auth.requests))
+		var denied := FakeAuth.new()
+		denied.answers = [{"token": "", "error": "cancelled"}]
+		cloud._android_auth = denied
+		var rejected: Dictionary = await cloud._authorize_android(true)
+		_check("un consentimiento cancelado se informa", rejected.get("error") == "cancelled", str(rejected))
+		cloud._android_auth = null
 
 	# --- CloudSync: ida y vuelta del archivo de token ---
 	_check("CloudSync recuerda la cuenta de Google del token", _has_prop(cloud, "_android_account_name"))

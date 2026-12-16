@@ -1,0 +1,206 @@
+package com.shinigamy19.poc.drive;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.content.IntentSender;
+import android.os.Handler;
+import android.os.Looper;
+
+import com.google.android.gms.auth.api.identity.AuthorizationClient;
+import com.google.android.gms.auth.api.identity.AuthorizationRequest;
+import com.google.android.gms.auth.api.identity.AuthorizationResult;
+import com.google.android.gms.auth.api.identity.ClearTokenRequest;
+import com.google.android.gms.auth.api.identity.Identity;
+import com.google.android.gms.common.api.ApiException;
+import com.google.android.gms.common.api.Scope;
+
+import org.godotengine.godot.Godot;
+import org.godotengine.godot.plugin.GodotPlugin;
+import org.godotengine.godot.plugin.SignalInfo;
+import org.godotengine.godot.plugin.UsedByGodot;
+
+import java.util.Collections;
+import java.util.Set;
+
+/**
+ * Autorizacion de Google Drive para el launcher: pide el permiso drive.file con el cliente
+ * de autorizacion de Google Play Services y entrega el token de acceso a cloud_sync.gd.
+ *
+ * El contrato con GDScript es authorize(peticion, interactivo, token_rechazado),
+ * cancelAuthorization(peticion) y la senal authorization_result(peticion, token, error).
+ * La pantalla de consentimiento se resuelve en onMainActivityResult; en segundo plano
+ * nunca se muestra UI y se responde consent_required.
+ *
+ * Mantenimiento (Google Cloud Console): cliente OAuth de tipo "Android" con el paquete de
+ * la app y la huella SHA-1 del certificado que firma el APK; el mismo proyecto que el
+ * cliente de escritorio para que drive.file vea la misma carpeta. Si la pantalla de
+ * consentimiento esta en modo prueba, la cuenta del jugador debe estar entre los usuarios
+ * de prueba.
+ */
+public final class PocDriveAuth extends GodotPlugin {
+    private static final String DRIVE_FILE = "https://www.googleapis.com/auth/drive.file";
+    private static final Scope DRIVE_SCOPE = new Scope(DRIVE_FILE);
+    /** Base del requestCode con el que se reconoce la vuelta del consentimiento. */
+    private static final int CONSENT_BASE = 0x3410;
+    private static final long FOREGROUND_TIMEOUT_MS = 120_000;
+    private static final long BACKGROUND_TIMEOUT_MS = 30_000;
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private int activeRequest;
+    private int consentRequest;
+    private Runnable timeoutTask;
+
+    public PocDriveAuth(Godot godot) {
+        super(godot);
+    }
+
+    @Override
+    public String getPluginName() {
+        return "PocDriveAuth";
+    }
+
+    @Override
+    public Set<SignalInfo> getPluginSignals() {
+        return Collections.singleton(
+                new SignalInfo("authorization_result", Integer.class, String.class, String.class));
+    }
+
+    /** Pide el token de Drive. rejectedToken (si no esta vacio) se borra antes de reintentar. */
+    @UsedByGodot
+    public void authorize(final int request, final boolean interactive, final String rejectedToken) {
+        final Activity activity = getActivity();
+        if (activity == null) {
+            ui.post(() -> finish(request, "", "unavailable"));
+            return;
+        }
+        activity.runOnUiThread(() -> start(activity, request, interactive, rejectedToken));
+    }
+
+    @UsedByGodot
+    public void cancelAuthorization(final int request) {
+        final Activity activity = getActivity();
+        if (activity != null) {
+            ui.post(() -> cancel(activity, request, "cancelled"));
+        }
+    }
+
+    private void start(Activity activity, int request, boolean interactive, String rejectedToken) {
+        if (activeRequest != 0) {
+            finish(request, "", "busy");
+            return;
+        }
+        activeRequest = request;
+        timeoutTask = () -> cancel(activity, request, "timeout");
+        ui.postDelayed(timeoutTask, interactive ? FOREGROUND_TIMEOUT_MS : BACKGROUND_TIMEOUT_MS);
+
+        AuthorizationClient client = Identity.getAuthorizationClient(activity);
+        AuthorizationRequest.Builder builder = AuthorizationRequest.builder()
+                .setRequestedScopes(Collections.singletonList(DRIVE_SCOPE));
+        if (interactive) {
+            builder.setPrompt(AuthorizationRequest.Prompt.SELECT_ACCOUNT);
+        }
+        AuthorizationRequest authorization = builder.build();
+        boolean canShowUi = interactive;
+        Runnable ask = () -> client.authorize(authorization)
+                .addOnSuccessListener(result -> {
+                    if (activeRequest != request) {
+                        return;
+                    }
+                    if (!result.hasResolution()) {
+                        deliver(request, result);
+                    } else if (!canShowUi) {
+                        finish(request, "", "consent_required");
+                    } else {
+                        launch(activity, request, result);
+                    }
+                })
+                .addOnFailureListener(error -> fail(request, error));
+        if (rejectedToken.isEmpty()) {
+            ask.run();
+        } else {
+            client.clearToken(ClearTokenRequest.builder().setToken(rejectedToken).build())
+                    .addOnSuccessListener(ignored -> {
+                        if (activeRequest == request) {
+                            ask.run();
+                        }
+                    })
+                    .addOnFailureListener(error -> fail(request, error));
+        }
+    }
+
+    /** Abre la pantalla de Google; el resultado vuelve por onMainActivityResult. */
+    private void launch(Activity activity, int request, AuthorizationResult result) {
+        try {
+            consentRequest = CONSENT_BASE + (request & 0xf);
+            activity.startIntentSenderForResult(result.getPendingIntent().getIntentSender(),
+                    consentRequest, null, 0, 0, 0);
+        } catch (IntentSender.SendIntentException error) {
+            finish(request, "", "unavailable");
+        }
+    }
+
+    private void cancel(Activity activity, int request, String error) {
+        if (activeRequest != request) {
+            return;
+        }
+        int consent = consentRequest;
+        finish(request, "", error);
+        if (consent != 0) {
+            activity.finishActivity(consent);
+        }
+    }
+
+    @Override
+    public void onMainActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode != consentRequest || activeRequest == 0) {
+            return;
+        }
+        int request = activeRequest;
+        Activity activity = getActivity();
+        if (resultCode == Activity.RESULT_CANCELED) {
+            finish(request, "", "cancelled");
+            return;
+        }
+        if (activity == null || data == null || resultCode != Activity.RESULT_OK) {
+            finish(request, "", "unavailable");
+            return;
+        }
+        try {
+            deliver(request, Identity.getAuthorizationClient(activity).getAuthorizationResultFromIntent(data));
+        } catch (ApiException error) {
+            fail(request, error);
+        }
+    }
+
+    /** Solo sirve un token que cubra drive.file; si falta el permiso hay que pedirlo de nuevo. */
+    private void deliver(int request, AuthorizationResult result) {
+        String token = result.getAccessToken();
+        if (token == null || token.isEmpty() || !result.getGrantedScopes().contains(DRIVE_FILE)) {
+            finish(request, "", "consent_required");
+            return;
+        }
+        finish(request, token, "");
+    }
+
+    private void fail(int request, Exception error) {
+        if (activeRequest != request) {
+            return;
+        }
+        finish(request, "", error instanceof ApiException
+                ? "status_" + ((ApiException) error).getStatusCode()
+                : "unavailable");
+    }
+
+    /** Cierra la peticion (si sigue activa) y avisa a GDScript con el resultado. */
+    private void finish(int request, String token, String error) {
+        if (activeRequest == request) {
+            if (timeoutTask != null) {
+                ui.removeCallbacks(timeoutTask);
+                timeoutTask = null;
+            }
+            activeRequest = 0;
+            consentRequest = 0;
+        }
+        emitSignal("authorization_result", request, token, error);
+    }
+}
