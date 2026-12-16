@@ -85,4 +85,4 @@ Projet de fan non officiel, sans affiliation ni approbation de Konami. Yu-Gi-Oh!
 
 ## Version
 
-0.1.0-alpha.96
+0.1.0-alpha.97

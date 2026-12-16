@@ -1,0 +1,1 @@
+Native Android Drive auth plugin (gradle build). Marik complete: voices, dialogs and layouts. Japanese card catalog complete. Launcher identity: plate marks, halo, heading and subtitle.
