@@ -172,19 +172,20 @@ static func voice_frames(game: String, sound_file: String) -> int:
 ## false si la pide directamente con 0x583e10 (un solo fotograma).
 static func _voice(d: Dictionary, n: int, wait := true) -> Dictionary:
 	if n < 0x1e: return {}
-	d["mode"] = "voice"
-	d["sound_file"] = "yugi_%02d" % (n - 0x1d)
-	d["wait_voice"] = wait
-	d["frames"] = voice_frames("yugi", d["sound_file"]) if wait else 1
-	return d
+	return _numbered_voice(d, "yugi", "yugi_%02d" % (n - 0x1d), wait)
 
 ## Voz suelta de la tabla de Kaiba (id 0x10000000 + n, n >= 0x21): Ka(n - 0x20).
 static func _ka_voice(d: Dictionary, n: int, wait := true) -> Dictionary:
 	if n < 0x21: return {}
+	return _numbered_voice(d, "kaiba", "ka%02d" % (n - 0x20), wait)
+
+## Voz suelta comun: el evento suena `file` (de la tabla de `game`) y dura lo que el audio,
+## o un fotograma si no se espera.
+static func _numbered_voice(d: Dictionary, game: String, file: String, wait: bool) -> Dictionary:
 	d["mode"] = "voice"
-	d["sound_file"] = "ka%02d" % (n - 0x20)
+	d["sound_file"] = file
 	d["wait_voice"] = wait
-	d["frames"] = voice_frames("kaiba", d["sound_file"]) if wait else 1
+	d["frames"] = voice_frames(game, file) if wait else 1
 	return d
 
 static func _portrait(d: Dictionary, layout: String, voice: String) -> Dictionary:
@@ -197,19 +198,23 @@ static func _portrait(d: Dictionary, layout: String, voice: String) -> Dictionar
 	d["portrait_game"] = portrait_game
 	d["sound"] = "%s/voice/internal/%s.wav" % [portrait_game, voice]
 	d["voice_duration_ms"] = voice_ms(d["sound"])
-	var sound_path: String = Assets.resolve(d["sound"])
 	var frames := 33 # 40e920: contador>255 y voz terminada; 40d6c0 suma ocho.
-	if sound_path != "":
-		var stream: AudioStream = Audio._load(sound_path)
-		if stream != null: frames = maxi(frames, int(ceil(NativeClock.ticks(stream.get_length()))))
+	var played := _sound_ticks(d["sound"])
+	if played >= 0: frames = maxi(frames, played)
 	if d.has("sound_after"):
 		d["sound_after_frame"] = maxi(1, int(ceil(NativeClock.ticks(d["voice_duration_ms"] / 1000.0))))
-		var after_path: String = Assets.resolve(d["sound_after"])
-		if after_path != "":
-			var stream: AudioStream = Audio._load(after_path)
-			if stream != null: frames = maxi(33, d["sound_after_frame"] + int(ceil(NativeClock.ticks(stream.get_length()))))
+		var after := _sound_ticks(d["sound_after"])
+		if after >= 0: frames = maxi(33, d["sound_after_frame"] + after)
 	d["frames"] = frames
 	return d
+
+
+## Ticks que dura el audio de `path`, o -1 si no existe.
+static func _sound_ticks(path: String) -> int:
+	var resolved: String = Assets.resolve(path)
+	if resolved == "": return -1
+	var stream: AudioStream = Audio._load(resolved)
+	return int(ceil(NativeClock.ticks(stream.get_length()))) if stream != null else -1
 
 
 ## Jo402e00: id0 no crea objeto; retrato0 es solo voz registrada.
@@ -628,13 +633,7 @@ static func _render_gofu(owner: Node2D, event: Dictionary, frame: int) -> void:
 	if c < 0x40:
 		# El update copia a la superficie las filas ya asentadas (< c*16 - 424) y el dibujo deja
 		# caer las 424 siguientes con el coseno de 0xa0f2c0.
-		var extent := c * 16
-		var first := maxi(0, extent - 424)
-		var strips := _strips(owner, texture)
-		for y in mini(600, first): strips.add(Rect2(0, y, 800, 1), Vector2(0, y))
-		for y in range(first, mini(600, extent)):
-			var angle := ((y - extent + 424) * 128) / 424
-			strips.add(Rect2(0, y, 800, 1), Vector2(0, y + ((65536 - native_cos(angle)) * 600 >> 16)))
+		_row_drop(owner, texture, c * 16)
 		return
 	_sprite(owner, "yugi", layout.resource(0), Vector2.ZERO)
 	var speech := 9 + int(event["random"])
@@ -811,14 +810,7 @@ static func _render_blueeyes(owner: Node2D, event: Dictionary, frame: int) -> vo
 	if base != null and counter < 64:
 		base.free()
 		var texture := Assets.texture("kaiba/bust_up/" + layout.resource(0))
-		var extent := counter * 16
-		var first := maxi(0, extent - 424)
-		var strips := _strips(owner, texture)
-		for y in mini(600, first): strips.add(Rect2(0, y, 800, 1), Vector2(0, y))
-		for y in range(first, mini(600, extent)):
-			var angle := ((y - extent + 424) * 128) / 424
-			var destination := y + ((65536 - native_cos(angle)) * 600 >> 16)
-			strips.add(Rect2(0, y, 800, 1), Vector2(0, destination))
+		_row_drop(owner, texture, counter * 16)
 	if counter >= 64:
 		for pair in [[1, 2], [3, 4]]:
 			var index: int = pair[0] if counter == 64 else pair[1]
@@ -868,24 +860,17 @@ void fragment() {
 		if label != null:
 			var size := label.texture.get_size()
 			label.position = Vector2(400 - int(size.x) / 2, 592 - int(size.y))
-			if _column_reveal_shader == null:
-				_column_reveal_shader = Shader.new()
-				_column_reveal_shader.code = """shader_type canvas_item;
-render_mode unshaded;
-uniform float progress;
-uniform float width;
-void fragment() {
- vec4 source = texture(TEXTURE, UV);
- float quarter = floor(width / 4.0);
- float extent = floor((width + quarter) * progress / 256.0);
- float alpha = clamp(floor((extent - floor(UV.x * width)) * 255.0 / quarter), 0.0, 255.0) / 255.0;
- COLOR = vec4(source.rgb, source.a * alpha);
-}"""
-			var material := ShaderMaterial.new()
-			material.shader = _column_reveal_shader
-			material.set_shader_parameter("progress", counter * 4 - 1792)
-			material.set_shader_parameter("width", size.x)
-			label.material = material
+			_column_reveal(label, counter * 4 - 1792)
+
+## Filas de la caida de la viñeta: las ya asentadas se copian tal cual y las siguientes caen
+## con el coseno (424 filas por delante del borde).
+static func _row_drop(owner: Node2D, texture: Texture2D, extent: int) -> void:
+	var first := maxi(0, extent - 424)
+	var strips := _strips(owner, texture)
+	for y in mini(600, first): strips.add(Rect2(0, y, 800, 1), Vector2(0, y))
+	for y in range(first, mini(600, extent)):
+		var angle := ((y - extent + 424) * 128) / 424
+		strips.add(Rect2(0, y, 800, 1), Vector2(0, y + ((65536 - native_cos(angle)) * 600 >> 16)))
 
 ## Filas de la caida de la viñeta: un solo nodo para todas (antes un Sprite2D por fila).
 static func _strips(owner: Node2D, texture: Texture2D) -> RegionBatch:
