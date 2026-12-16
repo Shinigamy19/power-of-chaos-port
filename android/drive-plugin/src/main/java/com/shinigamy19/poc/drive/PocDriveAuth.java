@@ -166,7 +166,15 @@ public final class PocDriveAuth extends GodotPlugin {
             return;
         }
         try {
-            deliver(request, Identity.getAuthorizationClient(activity).getAuthorizationResultFromIntent(data));
+            AuthorizationResult result = Identity.getAuthorizationClient(activity)
+                    .getAuthorizationResultFromIntent(data);
+            // Elegir la cuenta puede dejar otra resolucion pendiente (el consentimiento
+            // de drive.file): se abre en vez de entregar un resultado sin token.
+            if (result.hasResolution()) {
+                launch(activity, request, result);
+            } else {
+                deliver(request, result);
+            }
         } catch (ApiException error) {
             fail(request, error);
         }
@@ -175,7 +183,19 @@ public final class PocDriveAuth extends GodotPlugin {
     /** Solo sirve un token que cubra drive.file; si falta el permiso hay que pedirlo de nuevo. */
     private void deliver(int request, AuthorizationResult result) {
         String token = result.getAccessToken();
-        if (token == null || token.isEmpty() || !result.getGrantedScopes().contains(DRIVE_FILE)) {
+        // getGrantedScopes() devuelve Set<Scope>, no Set<String>: contains(String)
+        // compara Scope contra String y siempre da false, asi que el token valido
+        // se descartaba como consent_required tras elegir la cuenta.
+        boolean granted = false;
+        if (result.getGrantedScopes() != null) {
+            for (Scope scope : result.getGrantedScopes()) {
+                if (scope != null && DRIVE_FILE.equals(scope.getScopeUri())) {
+                    granted = true;
+                    break;
+                }
+            }
+        }
+        if (token == null || token.isEmpty() || !granted) {
             finish(request, "", "consent_required");
             return;
         }

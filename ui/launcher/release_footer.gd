@@ -130,6 +130,7 @@ func _setup_review() -> void:
 	_review.add_child(_scroll)
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
 	_scroll.gui_input.connect(_drag_notes)
 	_scroll.add_child(_notes)
 	_notes.fit_content = true

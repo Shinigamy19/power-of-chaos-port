@@ -30,9 +30,6 @@ const COLUMN_TOP := 349.0               # en DESIGN: centra la columna en el rec
 ## Kaiba se escala igual, estirando como el fondo, para no verse chico al lado.
 const LOGO_SPAN := Vector2(0.6, 0.49)
 const PLATE_HEIGHT := 42.0
-## Marca de cada juego para las placas: silueta del logo rasterizada como icono.
-const Marks = preload("res://ui/launcher/logo_marks.gd")
-const MARK_SIZE := 26
 ## Halo de la placa elegida: tamano extra, textura y pulso del enfasis.
 const GLOW_SIZE := Vector2(110, 52)
 const GLOW_TEXTURE_SIZE := Vector2i(192, 96)
@@ -67,8 +64,7 @@ var _leaving := false
 var _started := false                     # ya sono la primera vuelta
 var _looped := false                      # vuelta actual es una repeticion (entra con fundido)
 var _time := 0.0
-## Iconos de las placas por juego y halos por color: se generan una sola vez.
-var _marks: Array[Texture2D] = []
+## Halos por color: se generan una sola vez.
 var _glows := {}
 var _font: Font
 var _screen := DESIGN                    # pantalla visible
@@ -131,8 +127,6 @@ func _exit_tree() -> void:
 
 func _ready() -> void:
 	_font = NativeFont.letters(Assets.lang)
-	for i in Game.GAMES.size():
-		_marks.append(Marks.texture(Game.GAMES[i], MARK_SIZE, THEMES[i]["accent"]))
 	add_child(_logo)
 	_build_column()
 	_build_tools()
@@ -914,7 +908,7 @@ func _apply_plates(titles: Array) -> void:
 		var available := _available(i)
 		var lit := i == _selected_index and not _mods_view
 		plate.text = titles[i] if i < titles.size() else ""
-		plate.icon = _marks[i] if not _mods_view and i < _marks.size() else null
+		plate.icon = null
 		plate.add_theme_stylebox_override("normal", _plate(lit, available))
 		plate.add_theme_stylebox_override("hover", _plate(lit, available))
 		plate.add_theme_stylebox_override("pressed", _plate(true, available))

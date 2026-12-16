@@ -67,6 +67,7 @@ var _reset_result := AcceptDialog.new()
 var _cloud_dialog: AcceptDialog = preload("res://ui/launcher/cloud_dialog.gd").new()
 const DialogTheme = preload("res://ui/launcher/dialog_theme.gd")
 var _save_choice := "reset"  # fila Partida: "reset" o "pack" (Importar .pck, solo Android)
+var _guard: Control  # escudo a pantalla completa mientras un dialogo esta abierto
 
 
 func _ready() -> void:
@@ -80,6 +81,16 @@ func _ready() -> void:
 	DialogTheme.apply(_reset_result)
 	DialogTheme.apply(_cloud_dialog)
 	CloudSync.changed.connect(_cloud_changed)
+	# Control transparente a pantalla completa sobre el launcher: sin dialogo
+	# visible ignora el puntero; con dialogo abierto acepta cada toque o clic
+	# que llegue a esta etapa (el resto del toque de un dialogo que se cierra,
+	# p. ej. la liberacion sintetica) para que no pulse ENTRAR detras de el.
+	_guard = Control.new()
+	_guard.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_guard.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMouseButton or event is InputEventScreenTouch:
+			_guard.accept_event())
+	add_child(_guard)
 	get_window().mouse_exited.connect(_clear_tooltip)
 	get_viewport().size_changed.connect(_clear_tooltip)
 	# Los iconos se rasterizan grandes y se dibujan reducidos: con mipmaps no se ven dentados.
@@ -114,6 +125,9 @@ func refresh_font() -> void:
 func _process(delta: float) -> void:
 	_time += delta
 	queue_redraw()
+	if _guard != null:
+		_guard.size = _screen()
+		_guard.mouse_filter = Control.MOUSE_FILTER_STOP if DialogTheme.any_visible() else Control.MOUSE_FILTER_IGNORE
 
 
 # --- geometria -----------------------------------------------------------------------------
@@ -251,7 +265,12 @@ func _medallion_hit(pos: Vector2) -> String:
 ## _input: va antes que el _unhandled_input del selector, que asi no mueve la seleccion
 ## ni abre un juego mientras se usan estos botones o el panel.
 func _input(event: InputEvent) -> void:
-	if _dialog_visible():
+	# Con cualquier dialogo tematico abierto (Info, Sincronizar, Drive...) el toque
+	# es del dialogo: el que el dialogo deja pasar no debe pulsar las placas de
+	# atras (Cerrar cae sobre ENTRAR). Se consume aca, en la raiz del launcher.
+	if _dialog_visible() or DialogTheme.any_visible():
+		if event is InputEventScreenTouch or event is InputEventMouseButton:
+			get_viewport().set_input_as_handled()
 		_clear_tooltip()
 		return
 	if event is InputEventMouseButton or event is InputEventKey or event is InputEventScreenTouch:

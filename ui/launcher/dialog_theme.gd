@@ -13,6 +13,9 @@ const CLOSE_SVG := "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='2
 
 static var _theme: Theme
 static var _theme_key := ""
+## Dialogos registrados por apply(): el launcher los consulta para no recibir
+## los toques que un dialogo deja pasar a sus controles (ver launcher_controls).
+static var _dialogs: Array = []
 ## accent/edge/top del juego elegido; el launcher la actualiza al cambiar la seleccion.
 static var palette := {}
 
@@ -34,8 +37,22 @@ static func top() -> Color:
 	return palette.get("top", BACKGROUND)
 
 
+## Hay algun dialogo tematico visible (Info se crea al abrir: los caidos se podan).
+static func any_visible() -> bool:
+	var found := false
+	var alive: Array = []
+	for dialog in _dialogs:
+		if is_instance_valid(dialog):
+			alive.append(dialog)
+			found = found or dialog.visible
+	_dialogs = alive
+	return found
+
+
 ## Aplica el tema a una ventana de dialogo. danger: el boton Aceptar destruye algo (rojo).
 static func apply(dialog: AcceptDialog, danger := false) -> void:
+	if not _dialogs.has(dialog):
+		_dialogs.append(dialog)
 	dialog.theme = theme()
 	# La paleta cambia con el juego elegido: se refresca cada vez que la ventana se abre.
 	if not dialog.about_to_popup.is_connected(_refresh_theme.bind(dialog)):
@@ -80,6 +97,9 @@ static func _close_from_title(event: InputEvent, dialog: AcceptDialog) -> void:
 	if not pressed:
 		return
 	if _title_region(dialog).has_point(_window_local(dialog, event.position)):
+		# El toque ya cumplio su funcion: no debe filtrarse al launcher de atras
+		# (cae sobre las placas de la esquina o ENTRAR y las activa).
+		dialog.set_input_as_handled()
 		dialog.hide()
 
 
@@ -116,9 +136,85 @@ static func _window_local(window: Window, position: Vector2) -> Vector2:
 	return position
 
 
-## Traduce el touch de Android a raton sobre la ventana embebida (sus botones lo esperan).
-## La X del titulo queda para _close_from_title y una ventana ya cerrada no recibe nada.
+## Botones visibles de la ventana (Aceptar/Cancelar y los propios, en el arbol).
+## Los del dialogo son hijos internos: sin get_children(true) no aparecen.
+static func _collect_buttons(node: Node, out: Array) -> void:
+	for child in node.get_children(true):
+		if child is Button and not out.has(child):
+			out.append(child)
+		_collect_buttons(child, out)
+
+
+## El punto local de la ventana cae sobre algun boton visible. El rect del
+## boton se convierte al mismo espacio local (en raiz, el stretch los separa).
+static func _over_button(window: Window, local: Vector2) -> bool:
+	var buttons: Array = []
+	_collect_buttons(window, buttons)
+	if window is AcceptDialog:
+		for button in [(window as AcceptDialog).get_ok_button()]:
+			if not buttons.has(button):
+				buttons.append(button)
+	if window is ConfirmationDialog:
+		var cancel := (window as ConfirmationDialog).get_cancel_button()
+		if not buttons.has(cancel):
+			buttons.append(cancel)
+	for button: Button in buttons:
+		if not button.visible or button.disabled:
+			continue
+		var rect := button.get_global_rect()
+		# Las esquinas pasan por el mismo normalizador que el toque: asi el
+		# espacio comparado es el mismo reciba la posicion como venga.
+		var a: Vector2 = _window_local(window, rect.position)
+		var b: Vector2 = _window_local(window, rect.end)
+		if Rect2(minf(a.x, b.x), minf(a.y, b.y), absf(b.x - a.x), absf(b.y - a.y)).has_point(local):
+			return true
+	return false
+
+
+## Arrastre de scroll en curso por ventana: el toque sostenido fuera de un boton
+## mueve el primer ScrollContainer bajo el dedo (el nativo no arrastra en la
+## ventana embebida de Android; sin esto las barras visibles no se pueden usar).
+static var _drag: Dictionary = {}
+
+
+static func _collect_scrolls(node: Node, out: Array) -> void:
+	for child in node.get_children(true):
+		if child is ScrollContainer:
+			out.append(child)
+		_collect_scrolls(child, out)
+
+
+## ScrollContainer visible mas chico que contiene el punto local, o null.
+static func _scroll_under(window: Window, local: Vector2) -> ScrollContainer:
+	var found: Array = []
+	_collect_scrolls(window, found)
+	var best: ScrollContainer = null
+	var best_area := INF
+	for scroll: ScrollContainer in found:
+		if not scroll.visible:
+			continue
+		var rect := scroll.get_global_rect()
+		var a: Vector2 = _window_local(window, rect.position)
+		var b: Vector2 = _window_local(window, rect.end)
+		var local_rect := Rect2(minf(a.x, b.x), minf(a.y, b.y), absf(b.x - a.x), absf(b.y - a.y))
+		if local_rect.has_point(local) and local_rect.get_area() < best_area:
+			best = scroll
+			best_area = local_rect.get_area()
+	return best
+
+
+## Traduce el touch de Android a raton sobre un boton de la ventana embebida (los
+## botones lo esperan) y arrastra el scroll bajo el dedo fuera de los botones.
+## La X del titulo queda para _close_from_title y una ventana cerrada no recibe nada.
 static func _touch_window(event: InputEvent, window: Window) -> void:
+	if event is InputEventScreenDrag and event.index == 0:
+		var entry: Dictionary = _drag.get(window.get_instance_id(), {})
+		if entry.is_empty() or not is_instance_valid(entry.scroll):
+			return
+		var drag_local := _window_local(window, event.position)
+		entry.scroll.scroll_vertical = entry.start + roundi(entry.y - drag_local.y)
+		window.set_input_as_handled()
+		return
 	if not event is InputEventScreenTouch or event.index != 0: return
 	if window == null or not window.visible: return
 	var local := _window_local(window, event.position)
@@ -127,9 +223,26 @@ static func _touch_window(event: InputEvent, window: Window) -> void:
 	if tree == null: return
 	var root := tree.root
 	var point: Vector2 = root.get_screen_transform().affine_inverse() * (window.get_screen_transform() * local)
+	var drag_id := window.get_instance_id()
+	if not event.pressed and _drag.has(drag_id):
+		_drag.erase(drag_id)
+		window.set_input_as_handled()
+		return
+	if not _over_button(window, local):
+		if event.pressed:
+			var scroll := _scroll_under(window, local)
+			if scroll != null:
+				_drag[drag_id] = {"scroll": scroll, "y": local.y, "start": scroll.scroll_vertical}
+				window.set_input_as_handled()
+		return
+	_drag.erase(drag_id)
+	# Sobre un boton: consumir el original (si pasa, pulsa lo del launcher detras
+	# al cerrarse el dialogo) y sintetizar el clic que el boton si atiende.
+	window.set_input_as_handled()
 	var motion := InputEventMouseMotion.new()
 	motion.position = point
 	motion.global_position = point
+	motion.set_meta("poc_synth", true)
 	root.push_input.call_deferred(motion, true)
 	var click := InputEventMouseButton.new()
 	click.position = point
@@ -138,6 +251,9 @@ static func _touch_window(event: InputEvent, window: Window) -> void:
 	click.button_mask = MOUSE_BUTTON_MASK_LEFT if event.pressed else 0
 	click.pressed = event.pressed
 	click.canceled = event.canceled
+	# Marca para que la raiz consuma el resto de este evento cuando el dialogo
+	# se oculte a mitad de camino (si no, la liberacion pulsa lo que hay detras).
+	click.set_meta("poc_synth", true)
 	root.push_input.call_deferred(click, true)
 
 
@@ -220,14 +336,19 @@ static func theme() -> Theme:
 	_theme.set_color("caret_color", "TextEdit", gold)
 	_theme.set_color("selection_color", "TextEdit", Color(gold, 0.25))
 	_theme.set_font_size("font_size", "TextEdit", 14)
-	# Barras de desplazamiento finas del tema, no las grises del tema por defecto.
+	# Barras de desplazamiento visibles del tema, no las grises finas por defecto:
+	# con AUTO en Android apenas se ven hasta arrastrar, asi que el agarre nace
+	# grande y con contraste (el SHOW_ALWAYS va en cada ScrollContainer).
 	for scroll in ["VScrollBar", "HScrollBar"]:
+		_theme.set_constant("minimum_grabber_size", scroll, 64)
 		var track := StyleBoxFlat.new()
-		track.bg_color = Color(0.02, 0.015, 0.02, 0.7)
+		track.bg_color = Color(0.02, 0.015, 0.02, 0.85)
+		track.border_color = Color(gold, 0.35)
+		track.set_border_width_all(1)
 		track.set_corner_radius_all(4)
 		_theme.set_stylebox("scroll", scroll, track)
 		var grabber := StyleBoxFlat.new()
-		grabber.bg_color = Color(gold, 0.55)
+		grabber.bg_color = Color(gold, 0.9)
 		grabber.set_corner_radius_all(4)
 		_theme.set_stylebox("grabber", scroll, grabber)
 		var hot := StyleBoxFlat.new()

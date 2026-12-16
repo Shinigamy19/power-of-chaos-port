@@ -129,31 +129,10 @@ func _run() -> void:
 	assets.remember_language(old_lang)
 	launcher._language_updated()
 
-	# --- identidad del selector: marca, halo, titulo y subtitulo ---
-	var marks = load("res://ui/launcher/logo_marks.gd")
-	var mark: PackedByteArray = marks.mask("yugi", 24)
-	var ink := 0
-	var min_x := 24
-	var max_x := -1
-	var min_y := 24
-	var max_y := -1
-	for y in 24:
-		for x in 24:
-			if mark[y * 24 + x] == 0:
-				continue
-			ink += 1
-			min_x = mini(min_x, x)
-			max_x = maxi(max_x, x)
-			min_y = mini(min_y, y)
-			max_y = maxi(max_y, y)
-	_check("la silueta del logo tiene tinta", ink > 0, str(ink))
-	_check("la silueta conserva la proporcion horizontal del logo",
-			max_x - min_x > max_y - min_y, "%d x %d" % [max_x - min_x + 1, max_y - min_y + 1])
-	_check("cada juego tiene su propia silueta", marks.mask("yugi", 24) != marks.mask("joey", 24))
-	_check("la silueta se puede pedir como textura", marks.texture("kaiba", 24, Color.WHITE) is ImageTexture)
+	# --- identidad del selector: sin siluetas en las placas, halo, titulo y subtitulo ---
 	if _check_prop("launcher expone _plates", launcher, "_plates"):
-		_check("cada placa lleva la marca de su juego",
-				launcher._plates[0].icon != null and launcher._plates[1].icon != null,
+		_check("las placas de juego no llevan silueta",
+				launcher._plates.all(func(plate: Button) -> bool: return plate.icon == null),
 				str(launcher._plates[0].icon))
 	var has_pulse: bool = launcher.has_method("_pulse_alpha")
 	_check("launcher expone _pulse_alpha", has_pulse)
@@ -227,6 +206,11 @@ func _run() -> void:
 				launcher._sync_panel.get_contents_minimum_size().x <= root.get_visible_rect().size.x \
 				and launcher._sync_panel.get_contents_minimum_size().y <= root.get_visible_rect().size.y,
 				"%s de %s" % [launcher._sync_panel.get_contents_minimum_size(), root.get_visible_rect().size])
+		var sync_scrolls: Array = launcher._sync_panel.find_children("*", "ScrollContainer", true, false)
+		_check("la barra del panel de sincronización se ve siempre",
+				sync_scrolls.size() == 1
+				and sync_scrolls[0].vertical_scroll_mode == ScrollContainer.SCROLL_MODE_SHOW_ALWAYS,
+				str(sync_scrolls.size()))
 		launcher._sync_panel.drive_requested.emit()
 		await process_frame
 		_check("el panel de sincronización abre Google Drive",
@@ -256,9 +240,24 @@ func _run() -> void:
 				_check("el panel de Info entra en pantalla",
 						child.get_contents_minimum_size().x <= root.get_visible_rect().size.x,
 						str(child.get_contents_minimum_size()))
+				# Barras visibles siempre y escudo del launcher mientras esta abierto:
+				# sin esto el toque de cierre se filtraba a ENTRAR detras del dialogo.
+				var barras_siempre := true
+				for frame in child._frames:
+					var marco_scroll = frame.get_child(0)
+					barras_siempre = barras_siempre and marco_scroll is ScrollContainer \
+							and marco_scroll.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
+				_check("las barras de Info se ven siempre", barras_siempre)
+				_check("el escudo del launcher corta los toques con Info abierto",
+						launcher._controls._guard.mouse_filter == Control.MOUSE_FILTER_STOP,
+						str(launcher._controls._guard.mouse_filter))
 				# Cerrar con el toque de Android: el adaptador de DialogTheme traduce el
 				# toque a raton sobre la ventana embebida (sin emulacion del proyecto).
 				var dialog_theme = load("res://ui/launcher/dialog_theme.gd")
+				var creator_scroll: ScrollContainer = child._frames[1].get_child(0)
+				_check("el arrastre encuentra el scroll bajo el dedo",
+						dialog_theme._scroll_under(child,
+							dialog_theme._window_local(child, creator_scroll.get_global_rect().get_center())) == creator_scroll)
 				var touch := InputEventScreenTouch.new()
 				touch.index = 0
 				touch.pressed = true
@@ -272,6 +271,10 @@ func _run() -> void:
 				await process_frame
 				await process_frame
 				_check("el botón Cerrar de Info responde al toque", not child.visible)
+				await process_frame
+				await process_frame
+				_check("el escudo se baja al cerrar Info",
+						launcher._controls._guard.mouse_filter == Control.MOUSE_FILTER_IGNORE)
 				# La X del titulo: el toque puede llegar con el desplazamiento de la
 				# ventana ya sumado y aun asi debe reconocerse.
 				child.popup_centered()
@@ -384,7 +387,7 @@ func _run() -> void:
 			and resource_dialog._game.has_theme_icon_override("arrow"))
 	_check("el contenido del diálogo de recursos es desplazable",
 			resource_dialog._box.get_parent() is ScrollContainer \
-			and resource_dialog._box.get_parent().vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED)
+			and resource_dialog._box.get_parent().vertical_scroll_mode == ScrollContainer.SCROLL_MODE_SHOW_ALWAYS)
 	_check("el título del diálogo de recursos va arriba",
 			resource_dialog._box.get_child(0) == resource_dialog._heading)
 	_check("content_setup: el indicador de carga no se muestra sin importar", not setup._spinner.visible)

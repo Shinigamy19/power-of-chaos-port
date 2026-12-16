@@ -97,6 +97,7 @@ func _ready() -> void:
 	# reportan su altura mínima a 1 carácter de ancho y sin esto la ventana se estira.
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
 	scroll.custom_minimum_size = Vector2(500, 200)
 	add_child(scroll)
 	var body := VBoxContainer.new()

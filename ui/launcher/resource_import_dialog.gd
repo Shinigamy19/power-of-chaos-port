@@ -102,6 +102,7 @@ func _ready() -> void:
 	# entero no entra y las etiquetas con autowrap se estiran.
 	_scroll = ScrollContainer.new()
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var screen := get_tree().root.get_visible_rect().size
 	# Altura minima moderada: el scroll se queda con el resto del alto disponible
