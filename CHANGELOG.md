@@ -1,0 +1,62 @@
+# Changelog
+
+Notable changes to the Power of Chaos Godot port, newest first. The format follows
+[Keep a Changelog](https://keepachangelog.com/) and versions use the `0.1.0-alpha.N` series.
+
+Releases ship the application only: no game assets or original game data are distributed.
+Downloads and full release notes: [GitHub releases](https://github.com/Shinigamy19/power-of-chaos-port/releases).
+
+## [0.1.0-alpha.99] - Unreleased
+
+### Added
+
+- Launcher settings: the **Translations** row is back. Turning it on downloads the enhanced
+  card text pack for the current text language (Portuguese, Japanese or Spanish; Spanish is
+  the fallback), and the row shows `Original`, `Enhanced (<locale>)` or `completed/total`
+  while the download runs. The panel redraws as progress advances.
+
+### Changed
+
+- The Translations tooltip no longer says the enhanced card text is Spanish-only.
+- On mobile, the settings panel uses its full size so the reset row fits below the new option row.
+
+### Fixed
+
+- Android dialogs: a drag can now start on a button. A short press still taps the button; once
+  the finger moves more than 12 px the gesture scrolls the list under it. This matters most in
+  *Import resources*, where almost the whole surface is buttons.
+- Android Drive sign-in: the real consent error is surfaced instead of being masked as
+  "cancelled" (for example `status_10` when the Android OAuth client is missing or mismatched).
+  A genuine user cancel still reports as cancelled.
+
+## [0.1.0-alpha.98] - 2026-12-16
+
+### Added
+
+- Graveyard viewer in duels: tap either graveyard pile at any moment (own turn, rival turn or
+  mid-animation) to open a view-only panel over the dimmed board. Contents are read live from
+  duel memory, newest first; scroll by drag or wheel with a visible bar, tap a card for its
+  preview, and close by tapping outside, the X, right-click or cancel. Input never leaks to the
+  duel behind it.
+
+### Changed
+
+- Launcher: removed the drawn heading and subtitle above the game plates; the title background
+  already identifies the selected game. The selection halo stays.
+
+### Fixed
+
+- Android dialogs (Info, Drive sync, deck Creator): closing no longer leaks the release to ENTER
+  behind the dialog, drag scrolling works inside the list, and scroll bars are always visible
+  with a larger grabber. Launcher plate silhouettes removed.
+- Google Drive sync: valid consent tokens are delivered instead of being dropped as
+  `consent_required`; when account selection leaves a second consent step pending, it is
+  relaunched.
+- Launcher: the game plates dim and the halo stops pulsing while Drive blocks entry; on Android,
+  resuming no longer re-syncs when nothing is pending.
+- Duel presentation: corrected Joey's rival fusion voice.
+
+## Earlier releases
+
+Release notes for `0.1.0-alpha.97` and earlier are on the
+[GitHub releases page](https://github.com/Shinigamy19/power-of-chaos-port/releases).
