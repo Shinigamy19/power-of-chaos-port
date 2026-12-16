@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.content.IntentSender;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 
 import com.google.android.gms.auth.api.identity.AuthorizationClient;
 import com.google.android.gms.auth.api.identity.AuthorizationRequest;
@@ -38,6 +39,7 @@ import java.util.Set;
  * de prueba.
  */
 public final class PocDriveAuth extends GodotPlugin {
+    private static final String TAG = "PocDriveAuth";
     private static final String DRIVE_FILE = "https://www.googleapis.com/auth/drive.file";
     private static final Scope DRIVE_SCOPE = new Scope(DRIVE_FILE);
     /** Base del requestCode con el que se reconoce la vuelta del consentimiento. */
@@ -101,8 +103,12 @@ public final class PocDriveAuth extends GodotPlugin {
         }
         AuthorizationRequest authorization = builder.build();
         boolean canShowUi = interactive;
+        Log.i(TAG, "authorize req=" + request + " interactive=" + interactive);
         Runnable ask = () -> client.authorize(authorization)
                 .addOnSuccessListener(result -> {
+                    Log.i(TAG, "authorize success req=" + request + " resolution=" + result.hasResolution()
+                            + " token=" + (result.getAccessToken() != null && !result.getAccessToken().isEmpty())
+                            + " scopes=" + result.getGrantedScopes());
                     if (activeRequest != request) {
                         return;
                     }
@@ -132,6 +138,7 @@ public final class PocDriveAuth extends GodotPlugin {
     private void launch(Activity activity, int request, AuthorizationResult result) {
         try {
             consentRequest = CONSENT_BASE + (request & 0xf);
+            Log.i(TAG, "launch resolution req=" + request + " code=" + consentRequest);
             activity.startIntentSenderForResult(result.getPendingIntent().getIntentSender(),
                     consentRequest, null, 0, 0, 0);
         } catch (IntentSender.SendIntentException error) {
@@ -152,6 +159,8 @@ public final class PocDriveAuth extends GodotPlugin {
 
     @Override
     public void onMainActivityResult(int requestCode, int resultCode, Intent data) {
+        Log.i(TAG, "activity result code=" + requestCode + " result=" + resultCode
+                + " data=" + (data != null) + " active=" + activeRequest + " consent=" + consentRequest);
         if (requestCode != consentRequest || activeRequest == 0) {
             return;
         }
@@ -183,19 +192,12 @@ public final class PocDriveAuth extends GodotPlugin {
     /** Solo sirve un token que cubra drive.file; si falta el permiso hay que pedirlo de nuevo. */
     private void deliver(int request, AuthorizationResult result) {
         String token = result.getAccessToken();
-        // getGrantedScopes() devuelve Set<Scope>, no Set<String>: contains(String)
-        // compara Scope contra String y siempre da false, asi que el token valido
-        // se descartaba como consent_required tras elegir la cuenta.
-        boolean granted = false;
-        if (result.getGrantedScopes() != null) {
-            for (Scope scope : result.getGrantedScopes()) {
-                if (scope != null && DRIVE_FILE.equals(scope.getScopeUri())) {
-                    granted = true;
-                    break;
-                }
-            }
-        }
-        if (token == null || token.isEmpty() || !granted) {
+        // getGrantedScopes() devuelve List<String> con las URIs de los scopes (verificado
+        // contra play-services-auth 22): la comparacion es por texto, no por objetos Scope.
+        java.util.List<String> granted = result.getGrantedScopes();
+        Log.i(TAG, "deliver req=" + request + " token=" + (token != null && !token.isEmpty())
+                + " scopes=" + granted);
+        if (token == null || token.isEmpty() || granted == null || !granted.contains(DRIVE_FILE)) {
             finish(request, "", "consent_required");
             return;
         }
