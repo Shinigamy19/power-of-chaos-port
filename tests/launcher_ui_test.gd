@@ -150,32 +150,11 @@ func _run() -> void:
 		_check("el halo se genera una vez por color",
 				launcher._glow_texture(Color.WHITE) is ImageTexture \
 				and launcher._glow_texture(Color.WHITE) == launcher._glow_texture(Color.WHITE))
-	var has_heading: bool = launcher.has_method("_heading_text")
-	_check("launcher expone _heading_text", has_heading)
-	if has_heading:
-		_check("el titulo del selector es la etiqueta del port",
-				launcher._heading_text() == assets.port_label(0), launcher._heading_text())
-		_check("el titulo queda sobre la columna y dentro de pantalla",
-				launcher._column.position.y - launcher.heading_gap > 0.0 \
-				and launcher._column.position.y - launcher.heading_gap < launcher._screen.y,
-				str(launcher._column.position.y - launcher.heading_gap))
-	var previous_index: int = launcher._selected_index
-	var previous_import: bool = launcher.import_mode
-	var has_subtitle: bool = launcher.has_method("_subtitle_text")
-	_check("launcher expone _subtitle_text", has_subtitle)
-	if has_subtitle:
-		launcher._select_game(0)
-		_check("el subtitulo separa el nombre propio",
-				launcher._subtitle_text() == "the Destiny", launcher._subtitle_text())
-		launcher.import_mode = true
-		_check("el subtitulo se pliega al importar", launcher._subtitle_text() == "")
-		launcher.import_mode = false
-		var subtitle: Rect2 = launcher._subtitle_rect()
-		_check("el subtitulo queda sobre la columna",
-				subtitle.size.y > 0.0 and subtitle.end.y <= launcher._column.position.y,
-				str(subtitle))
-	launcher.import_mode = previous_import
-	launcher._select_game(previous_index)
+	# Sin titulo ni subtitulo dibujados: con los archivos cargados el fondo del
+	# juego ya identifica la seleccion, el texto flotante sobraba.
+	_check("sin titulo ni subtitulo dibujados sobre las placas",
+			not launcher.has_method("_heading_text") and not launcher.has_method("_draw_heading")
+			and not launcher.has_method("_subtitle_text") and not launcher.has_method("_draw_subtitle"))
 
 	# --- ajustes: la placa de ajustes abre el panel existente ---
 	if _check_prop("launcher expone _controls", launcher, "_controls") and _has_prop(launcher, "_tool_settings"):

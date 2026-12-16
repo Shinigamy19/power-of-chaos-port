@@ -35,10 +35,6 @@ const GLOW_SIZE := Vector2(110, 52)
 const GLOW_TEXTURE_SIZE := Vector2i(192, 96)
 const GLOW_MAX_ALPHA := 0.55
 const GLOW_PERIOD := 3.0
-## Titulo y subtitulo dibujados sobre la columna.
-const HEADING_SIZE := 30
-const SUBTITLE_SIZE := 16
-const SUBTITLE_GAP := 20.0
 const LANG_CODES := {"s": "ES", "e": "EN", "g": "DE", "f": "FR", "i": "IT", "j": "JA", "p": "PT"}
 ## Etiquetas de las placas por idioma (los titulos de los juegos son nombres propios).
 const ENTER_TEXT := {"s": "ENTRAR", "e": "ENTER", "g": "EINTRETEN", "f": "ENTRER", "i": "ENTRA", "j": "入る", "p": "ENTRAR"}
@@ -76,9 +72,6 @@ var plates_enabled_for_missing := false
 ## En la vista de importacion el logo se muestra mas chico y arriba: la columna es alta.
 var logo_compact := false
 var logo_y := 170.0
-## Distancia del titulo por encima de la columna de placas: la banda libre entre el
-## boton de continuar y la columna, sin pisar el arte del logo.
-var heading_gap := 52.0
 const Tips = preload("res://ui/launcher/tooltip_texts.gd")
 const DialogTheme = preload("res://ui/launcher/dialog_theme.gd")
 const Mods = preload("res://core/mods.gd")
@@ -974,8 +967,6 @@ func _draw() -> void:
 				PackedColorArray([colors[0], colors[0], colors[1], colors[1]]))
 	_draw_column_backdrop()
 	_draw_selection_glow()
-	_draw_heading()
-	_draw_subtitle()
 	if _sync_locked():
 		_draw_sync_banner()
 
@@ -993,38 +984,7 @@ func _draw_column_backdrop() -> void:
 	draw_style_box(style, Rect2(_column.position - Vector2(18, 16), _column.size + Vector2(36, 32)))
 
 
-# --- identidad del selector: marca, halo, titulo y subtitulo ---------------------------------
-
-## Titulo del selector: la etiqueta del port, con contorno, sombra y filete a los lados.
-func _draw_heading() -> void:
-	var text := _heading_text()
-	var font_size := HEADING_SIZE
-	var width := _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
-	var max_width := maxf(_screen.x - 160.0, 80.0)
-	if width > max_width:
-		font_size = maxi(12, int(font_size * max_width / width))
-		width = _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
-	var text_pos := Vector2((_screen.x - width) / 2.0, _column.position.y - heading_gap)
-	var accent: Color = _theme(_selected_index)["accent"]
-	draw_string_outline(_font, text_pos + Vector2(2, 3), text, HORIZONTAL_ALIGNMENT_LEFT, -1,
-			font_size, 8, Color(0, 0, 0, 0.55))
-	draw_string(_font, text_pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, accent)
-	var rule_y := text_pos.y + _font.get_ascent(font_size) * 0.62
-	var gap := 14.0
-	var rule := 110.0
-	var left := text_pos.x - gap
-	if left > 8.0:
-		draw_line(Vector2(maxf(left - rule, 8.0), rule_y), Vector2(left, rule_y),
-				Color(accent, 0.55), 2.0, true)
-	var right := text_pos.x + width + gap
-	if right < _screen.x - 8.0:
-		draw_line(Vector2(right, rule_y), Vector2(minf(right + rule, _screen.x - 8.0), rule_y),
-				Color(accent, 0.55), 2.0, true)
-
-
-func _heading_text() -> String:
-	return Assets.port_label(0)
-
+# --- halo de la placa elegida -----------------------------------------------------------------
 
 ## Halo radial detras de la placa elegida: el enfasis de la seleccion. Late con _time
 ## en vez de escalar la placa, que borronearia su texto.
@@ -1065,36 +1025,6 @@ func _glow_texture(color: Color) -> Texture2D:
 	var texture := ImageTexture.create_from_image(image)
 	_glows[key] = texture
 	return texture
-
-
-## Subtitulo del juego elegido sobre la columna: la parte del titulo que no es el
-## nombre propio ("Yugi the Destiny" -> "the Destiny"). Se pliega al importar y no
-## existe en la vista de mods.
-func _draw_subtitle() -> void:
-	var text := _subtitle_text()
-	if text == "":
-		return
-	var rect := _subtitle_rect()
-	var accent: Color = _theme(_selected_index)["accent"]
-	draw_string(_font, Vector2(rect.position.x, rect.position.y + _font.get_ascent(SUBTITLE_SIZE)),
-			text, HORIZONTAL_ALIGNMENT_LEFT, -1, SUBTITLE_SIZE, Color(accent, 0.8))
-
-
-func _subtitle_text() -> String:
-	if import_mode or _mods_view:
-		return ""
-	var title := _title_of(_selected_index)
-	var space := title.find(" ")
-	return title.substr(space + 1) if space >= 0 else ""
-
-
-## Rectangulo del subtitulo: centrado y por encima del recuadro de la columna.
-func _subtitle_rect() -> Rect2:
-	var text := _subtitle_text()
-	if text == "":
-		return Rect2()
-	var size := _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, SUBTITLE_SIZE)
-	return Rect2(Vector2((_screen.x - size.x) / 2.0, _column.position.y - SUBTITLE_GAP - size.y), size)
 
 
 func _sync_banner_text() -> String:
