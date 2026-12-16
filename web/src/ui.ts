@@ -20,6 +20,11 @@ import {
   handleTutorialKey, confirmTutorialSelection, type TutorialUiState,
 } from './tutorial-ui.js';
 import { handPickRows, handPickIndexAt, handPickChoice } from './hand-pick.js';
+import {
+  LAN_BACK, LAN_BROWSE, LAN_CANCEL, LAN_GAME_LEFT, LAN_GAME_RIGHT, LAN_HANDS, LAN_HOST, LAN_LEAVE,
+  LAN_NAME, LAN_PANEL, LAN_RECONNECT, LAN_REFRESH, LAN_RELAY, LAN_REMATCH, LAN_REMATCH_ACCEPT,
+  LAN_REMATCH_DECLINE, LAN_RESULT_BACK, LAN_ROOM_ROWS, lanHandRect, lanRoomRow, type LanRect,
+} from './lan-layout.js';
 import { OnlineLobby } from './lobby.js';
 import { type OnlineSession, type DuelAction, type DuelStartConfig } from './online-session.js';
 
@@ -6174,31 +6179,10 @@ export function tickRps(ui: UI, now: number, dtMs = 16): void {
 
 // --- Online lobby screen (the LAN entry) -------------------------------------
 // The canvas side of lobby.ts: it draws the lobby phase and forwards clicks
-// and keys. The lobby owns the connection; this file owns the layout.
-
-interface LanRect { x: number; y: number; w: number; h: number }
+// and keys. The lobby owns the connection; lan-layout.ts owns the layout.
 
 const LAN_GAMES: Game[] = [Game.Yugi, Game.Kaiba, Game.Joey];
 const LAN_GAME_NAMES = ['Yugi', 'Kaiba', 'Joey'];
-const LAN_BACK: LanRect = { x: 636, y: 34, w: 130, h: 34 };
-const LAN_NAME: LanRect = { x: 150, y: 96, w: 300, h: 28 };
-const LAN_RELAY: LanRect = { x: 150, y: 132, w: 440, h: 28 };
-const LAN_GAME_LEFT: LanRect = { x: 150, y: 168, w: 34, h: 28 };
-const LAN_GAME_RIGHT: LanRect = { x: 416, y: 168, w: 34, h: 28 };
-const LAN_HOST: LanRect = { x: 60, y: 220, w: 170, h: 36 };
-const LAN_BROWSE: LanRect = { x: 246, y: 220, w: 170, h: 36 };
-const LAN_REFRESH: LanRect = { x: 432, y: 220, w: 170, h: 36 };
-const LAN_ROOM: LanRect = { x: 60, y: 316, w: 640, h: 26 };
-const LAN_ROOM_ROWS = 7;
-const LAN_CANCEL: LanRect = { x: 60, y: 540, w: 160, h: 32 };
-const LAN_HAND_Y = 330;
-const LAN_HAND_W = 130;
-const LAN_HAND_H = 100;
-const LAN_HANDS: { hand: Hand; x: number; label: string }[] = [
-  { hand: 'ROCK', x: 190, label: 'Piedra' },
-  { hand: 'PAPER', x: 340, label: 'Papel' },
-  { hand: 'SCISSORS', x: 490, label: 'Tijera' },
-];
 
 /** Relay of the web app: the local machine on the relay's default port. */
 function lanRelayBase(): string {
@@ -6318,8 +6302,7 @@ function lanField(ctx: CanvasRenderingContext2D, rect: LanRect, label: string, v
 
 function lanRoomAt(x: number, y: number, count: number): number {
   for (let index = 0; index < Math.min(count, LAN_ROOM_ROWS); index++) {
-    const top = LAN_ROOM.y + index * (LAN_ROOM.h + 4);
-    if (lanHit(x, y, { x: LAN_ROOM.x, y: top, w: LAN_ROOM.w, h: LAN_ROOM.h })) return index;
+    if (lanHit(x, y, lanRoomRow(index))) return index;
   }
   return -1;
 }
@@ -6329,8 +6312,9 @@ function renderLan(ui: UI): void {
   if (!lobby) return;
   const { ctx } = ui;
   drawRect(ctx, 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT, '#0d0904', true);
-  drawRect(ctx, SX(24), SY(24), SX(752), SY(552), 'rgba(22,17,10,0.96)', true);
-  drawRect(ctx, SX(24), SY(24), SX(752), SY(552), '#d4af37', false, 3);
+  const panel = lanPixels(LAN_PANEL);
+  drawRect(ctx, panel.x, panel.y, panel.w, panel.h, 'rgba(22,17,10,0.96)', true);
+  drawRect(ctx, panel.x, panel.y, panel.w, panel.h, '#d4af37', false, 3);
   centerText(ctx, 'DUELO EN RED', SX(400), SY(58), '#ffd700', SS(22), true);
   lanButton(ctx, LAN_BACK, 'Volver');
 
@@ -6347,8 +6331,7 @@ function renderLan(ui: UI): void {
       lanButton(ctx, LAN_REFRESH, 'ACTUALIZAR');
       if (lobby.rooms.length === 0) centerText(ctx, 'No hay salas abiertas.', SX(400), SY(360), '#b9a26a', SS(14));
       lobby.rooms.slice(0, LAN_ROOM_ROWS).forEach((room, index) => {
-        const top = LAN_ROOM.y + index * (LAN_ROOM.h + 4);
-        const row = lanPixels({ x: LAN_ROOM.x, y: top, w: LAN_ROOM.w, h: LAN_ROOM.h });
+        const row = lanPixels(lanRoomRow(index));
         drawRect(ctx, row.x, row.y, row.w, row.h, 'rgba(60,45,18,0.6)', true);
         centerText(ctx, `${room.code}   ${room.name ?? ''}`, row.x + row.w / 2, row.y + row.h * 0.7, '#f0e0b0', SS(13));
       });
@@ -6373,18 +6356,44 @@ function renderLan(ui: UI): void {
     if (lobby.jankenOwn === null) {
       centerText(ctx, 'Elegí tu mano:', SX(400), SY(312), '#f0e0b0', SS(14));
       for (const option of LAN_HANDS) {
-        lanButton(ctx, { x: option.x, y: LAN_HAND_Y, w: LAN_HAND_W, h: LAN_HAND_H }, option.label);
+        lanButton(ctx, lanHandRect(option.x), option.label);
       }
     } else {
       centerText(ctx, `Esperando la mano del rival (${lanHandName(lobby.jankenOwn)})...`, SX(400), SY(370), '#b9a26a', SS(14));
     }
+  } else if (lobby.phase === 'duel') {
+    renderLanResult(ui, lobby);
   } else if (lobby.phase === 'ended') {
-    centerText(ctx, lobby.error ?? 'La conexión terminó.', SX(400), SY(260), '#ff8080', SS(14), true);
-    lanButton(ctx, LAN_CANCEL, 'Volver');
+    centerText(ctx, lobby.error ?? 'La conexión terminó.', SX(400), SY(240), '#ff8080', SS(14), true);
+    lanButton(ctx, LAN_RECONNECT, 'RECONECTAR');
+    lanButton(ctx, LAN_LEAVE, 'SALIR');
   }
   if (lobby.error && lobby.phase !== 'ended') {
     centerText(ctx, lobby.error, SX(400), SY(524), '#ff8080', SS(12));
   }
+}
+
+/** The duel is over but the room is still open: rematch or leave. */
+function renderLanResult(ui: UI, lobby: OnlineLobby): void {
+  const { ctx } = ui;
+  const result = lobby.result;
+  const text = result === null
+    ? 'Duelo en curso...'
+    : result === 'draw'
+      ? 'Empate.'
+      : result === lobby.game ? '¡Ganaste el duelo!' : 'Perdiste el duelo.';
+  centerText(ctx, text, SX(400), SY(150), '#ffd700', SS(18), true);
+  if (lobby.rematchWanted) {
+    centerText(ctx, 'Tu rival quiere la revancha.', SX(400), SY(216), '#f0e0b0', SS(14));
+    lanButton(ctx, LAN_REMATCH_ACCEPT, 'ACEPTAR');
+    lanButton(ctx, LAN_REMATCH_DECLINE, 'RECHAZAR');
+  } else if (lobby.rematchRequested) {
+    centerText(ctx, 'Esperando la respuesta del rival...', SX(400), SY(216), '#b9a26a', SS(14));
+  } else {
+    lanButton(ctx, LAN_REMATCH, 'REVANCHA');
+  }
+  if (lobby.rematchDeclined) centerText(ctx, 'El rival rechazó la revancha.', SX(400), SY(280), '#ff8080', SS(13));
+  lanButton(ctx, LAN_RESULT_BACK, 'SALIR');
 }
 
 function handleLanClick(ui: UI, x: number, y: number): void {
@@ -6413,11 +6422,24 @@ function handleLanClick(ui: UI, x: number, y: number): void {
   if (lobby.phase === 'janken') {
     if (lobby.jankenOwn !== null) return;
     for (const option of LAN_HANDS) {
-      if (lanHit(x, y, { x: option.x, y: LAN_HAND_Y, w: LAN_HAND_W, h: LAN_HAND_H })) lobby.pickHand(option.hand);
+      if (lanHit(x, y, lanHandRect(option.x))) lobby.pickHand(option.hand);
     }
     return;
   }
-  if (lobby.phase === 'ended' && lanHit(x, y, LAN_CANCEL)) closeLanLobby(ui);
+  if (lobby.phase === 'duel') {
+    if (lobby.rematchWanted) {
+      if (lanHit(x, y, LAN_REMATCH_ACCEPT)) lobby.acceptRematch();
+      else if (lanHit(x, y, LAN_REMATCH_DECLINE)) lobby.declineRematch();
+    } else if (!lobby.rematchRequested && lanHit(x, y, LAN_REMATCH)) {
+      lobby.rematch();
+    }
+    if (lanHit(x, y, LAN_RESULT_BACK)) closeLanLobby(ui);
+    return;
+  }
+  if (lobby.phase === 'ended') {
+    if (lanHit(x, y, LAN_RECONNECT)) lobby.reconnect();
+    else if (lanHit(x, y, LAN_LEAVE)) closeLanLobby(ui);
+  }
 }
 
 function handleLanKey(ui: UI, key: string): void {
@@ -6717,6 +6739,11 @@ export function handleKey(ui: UI, key: string): void {
   if (key === ' ') {
     const duel = ui.duel!;
     if (duelResult(duel) !== 'ongoing') {
+      if (ui.lan?.session) {
+        // Online: back to the lobby, which offers a rematch.
+        ui.screen = 'lan';
+        return;
+      }
       const result = duelResult(duel);
       const humanWon = result === (ui.duelGame ?? duel.turnPlayer);
       if (ui.tournamentActive) {

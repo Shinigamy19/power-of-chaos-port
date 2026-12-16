@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Game } from '../src/catalog';
-import { OnlineLobby, LOBBY_GAME, MAX_NAME, type LobbyDuelInfo, type LobbyOptions, type LobbyRelay } from '../src/lobby';
+import { MemoryStorage } from '../src/deck';
+import { OnlineLobby, LOBBY_GAME, MAX_NAME, NAME_KEY, RELAY_KEY, type LobbyDuelInfo, type LobbyOptions, type LobbyRelay } from '../src/lobby';
 import { duelStateDigest, type DeckList, type OnlineSession } from '../src/online-session';
 import type { RoomInfo, RoomRelayHandlers } from '../src/room-relay';
 
@@ -223,6 +224,28 @@ describe('OnlineLobby connection', () => {
     pair.host.setName('x'.repeat(40));
     expect(pair.host.name).toHaveLength(MAX_NAME);
   });
+
+  it('keeps the player name and relay address between lobbies', () => {
+    const storage = new MemoryStorage();
+    storage.setItem(NAME_KEY, 'Eros');
+    storage.setItem(RELAY_KEY, 'ws://192.168.1.5:47830');
+    const lobby = new OnlineLobby({ relayBase: 'http://default:47830', storage });
+    expect(lobby.name).toBe('Eros');
+    expect(lobby.relayBase).toBe('ws://192.168.1.5:47830');
+    lobby.setName('Ana');
+    lobby.setRelayBase('http://10.0.0.2:47830');
+    expect(storage.getItem(NAME_KEY)).toBe('Ana');
+    expect(storage.getItem(RELAY_KEY)).toBe('http://10.0.0.2:47830');
+    const again = new OnlineLobby({ relayBase: 'http://default:47830', storage });
+    expect(again.name).toBe('Ana');
+    expect(again.relayBase).toBe('http://10.0.0.2:47830');
+  });
+
+  it('falls back to the given defaults without storage', () => {
+    const lobby = new OnlineLobby({ relayBase: 'http://relay:1/', name: 'Eros', storage: null });
+    expect(lobby.name).toBe('Eros');
+    expect(lobby.relayBase).toBe('http://relay:1');
+  });
 });
 
 describe('OnlineLobby janken and session', () => {
@@ -300,6 +323,63 @@ describe('OnlineLobby janken and session', () => {
     expect(pair.host.phase).toBe('ended');
     expect(pair.guest.phase).toBe('ended');
     expect(pair.host.error).toContain('both players picked the same duelist');
+  });
+
+  it('agrees a rematch and starts a new duel with a new seed', () => {
+    const draws = [0.25, 0.75];
+    const pair = makePair({ random: () => draws.shift() ?? 0.5 });
+    pair.connect();
+    pair.host.pickHand('ROCK');
+    pair.guest.pickHand('SCISSORS');
+    expect(pair.hostDuels).toHaveLength(1);
+    const firstSeed = pair.hostDuels[0].config.seed;
+
+    expect(pair.host.session!.submit({ kind: 'surrender' })).toBe(true);
+    expect(pair.host.result).not.toBeNull();
+    expect(pair.guest.result).not.toBeNull();
+
+    expect(pair.host.rematch()).toBe(true);
+    expect(pair.guest.rematchWanted).toBe(true);
+    expect(pair.guest.acceptRematch()).toBe(true);
+    expect(pair.host.phase).toBe('janken');
+    expect(pair.guest.phase).toBe('janken');
+    expect(pair.host.session).toBeNull();
+
+    pair.host.pickHand('ROCK');
+    pair.guest.pickHand('PAPER'); // the guest wins this time
+    expect(pair.hostDuels).toHaveLength(2);
+    expect(pair.guestDuels).toHaveLength(2);
+    expect(pair.hostDuels[1].config.seed).not.toBe(firstSeed);
+    expect(pair.hostDuels[1].config).toEqual(pair.guestDuels[1].config);
+    expect(pair.hostDuels[1].config.first).toBe('guest');
+  });
+
+  it('reports a declined rematch', () => {
+    const pair = makePair();
+    pair.connect();
+    pair.host.pickHand('ROCK');
+    pair.guest.pickHand('SCISSORS');
+    expect(pair.host.session!.submit({ kind: 'surrender' })).toBe(true);
+    expect(pair.host.rematch()).toBe(true);
+    pair.guest.declineRematch();
+    expect(pair.host.rematchRequested).toBe(false);
+    expect(pair.host.rematchDeclined).toBe(true);
+    expect(pair.host.phase).toBe('duel');
+  });
+
+  it('reconnects from an ended lobby keeping the settings', () => {
+    const storage = new MemoryStorage();
+    const pair = makePair({ storage });
+    pair.host.setName('Eros');
+    pair.connect();
+    pair.guestLink.close(); // the rival is gone
+    expect(pair.host.phase).toBe('ended');
+    expect(pair.host.error).not.toBeNull();
+    pair.host.reconnect();
+    expect(pair.host.phase).toBe('connect');
+    expect(pair.host.error).toBeNull();
+    expect(pair.host.name).toBe('Eros');
+    expect(storage.getItem(NAME_KEY)).toBe('Eros');
   });
 
   it('routes a desync of the session to the lobby error', () => {

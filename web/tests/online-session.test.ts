@@ -262,6 +262,9 @@ describe('duel actions', () => {
     expect(parseDuelAction({ kind: 'flipTarget', choice: 3 })).toEqual({ kind: 'flipTarget', choice: 3 });
     expect(parseDuelAction({ kind: 'flipTarget' })).toBeNull();
     expect(parseDuelAction({ kind: 'selfTrigger' })).toEqual({ kind: 'selfTrigger' });
+    expect(parseDuelAction({ kind: 'response', counterZone: 1, discardIndex: 2 })).toEqual({ kind: 'response', counterZone: 1, discardIndex: 2 });
+    expect(parseDuelAction({ kind: 'response' })).toBeNull();
+    expect(parseDuelAction({ kind: 'resumeActivation' })).toEqual({ kind: 'resumeActivation' });
     expect(parseDuelAction({ kind: 'activateContinuous', cardId: 9 })).toEqual({ kind: 'activateContinuous', cardId: 9 });
     expect(parseDuelAction({ kind: 'resolveWindow' })).toEqual({ kind: 'resolveWindow' });
     expect(parseDuelAction({ kind: 'enterBattle' })).toEqual({ kind: 'enterBattle' });
@@ -448,6 +451,28 @@ describe('OnlineSession', () => {
     expect(duelStateDigest(pair.host.state!)).toBe(duelStateDigest(pair.guest.state!));
     expect(pair.hostDesyncs).toEqual([]);
     expect(pair.guestDesyncs).toEqual([]);
+  });
+
+  it('dispatches the resume of a pending activation', () => {
+    const duel = newDuel(Game.Yugi, Game.Kaiba, Game.Yugi, null, 3);
+    const yugi = duel.players.get(Game.Yugi)!;
+    yugi.hand.unshift({ id: 1010, owner: Game.Yugi, zone: 'hand', position: 'attack', faceUp: true, summoningSick: false, attacked: false });
+    // A response window saved this activation and the prompt is already
+    // closed (the engine resumes only then).
+    duel.responsePending = {
+      active: true, source: 'handSpell', activator: Game.Yugi, handIndex: 0, choice: 0,
+      zone: -1, pendingId: 1010, pendingIsSpell: true, hasSavedWindow: false,
+    };
+    expect(applyDuelAction(duel, Game.Kaiba, { kind: 'resumeActivation' })).toBe(true);
+    expect(yugi.hand.some((card) => card.id === 1010)).toBe(false);
+  });
+
+  it('maps the response window answer the engine still leaves dormant', () => {
+    // activateResponse is reachable only through openResponseWindow, and no
+    // effect carries the ResponseWindow timing yet, so the engine always
+    // refuses it. The action maps its ActionError faithfully (here: no window).
+    const duel = newDuel(Game.Yugi, Game.Kaiba, Game.Yugi, null, 3);
+    expect(applyDuelAction(duel, Game.Kaiba, { kind: 'response', counterZone: 0 })).toBe(false);
   });
 
   it('reports a peer action outside its input window', () => {

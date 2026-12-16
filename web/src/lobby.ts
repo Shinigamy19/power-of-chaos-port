@@ -5,11 +5,14 @@
 //
 // Lobby frames share the room with the session frames, so they are namespaced:
 //   either -> either  {"t":"lobby","k":"janken","hand":"ROCK"}
+//   either -> either  {"t":"lobby","k":"rematch"}            asks for another duel
+//   either -> either  {"t":"lobby","k":"rematch","accept":true|false}
 // Everything else is a session frame and is buffered until the session exists
 // (the peer may finish the janken first and send its hello before ours).
 
 import { Game } from './catalog.js';
 import { getDeck } from './content.js';
+import { browserStorage, type StorageLike } from './deck.js';
 import { HAND_CYCLE, rpsWinner, type Hand } from './rps.js';
 import { listRooms, relayRoomUrl, RoomRelay, type RoomInfo, type RoomRelayHandlers } from './room-relay.js';
 import {
@@ -27,6 +30,9 @@ import type { DuelState } from './duel.js';
 export const LOBBY_GAME = 'poc';
 /** Name length accepted by the original LAN screen. */
 export const MAX_NAME = 20;
+/** Storage keys of the player name and relay address (kept between sessions). */
+export const NAME_KEY = 'poc.lan.name';
+export const RELAY_KEY = 'poc.lan.relay';
 /** Session frames kept while the session does not exist yet (handshake only). */
 const PENDING_LIMIT = 32;
 
@@ -70,12 +76,17 @@ export interface LobbyOptions {
   listRooms?: (base: string, game: string) => Promise<RoomInfo[]>;
   createSession?: (options: OnlineSessionOptions) => OnlineSession;
   deckOf?: (game: Game) => DeckList;
+  /** Where the player name and relay address are kept; defaults to localStorage. */
+  storage?: StorageLike | null;
   handlers?: LobbyHandlers;
 }
 
 interface LobbyFrame {
-  /** null when the frame is a lobby frame with an unknown payload. */
+  kind: 'janken' | 'rematch';
+  /** janken: the sent hand, null when the payload is unknown. */
   hand: Hand | null;
+  /** rematch: null for a request, true/false for the answer. */
+  accept: boolean | null;
 }
 
 function parseLobbyFrame(text: string): LobbyFrame | null {
@@ -87,10 +98,17 @@ function parseLobbyFrame(text: string): LobbyFrame | null {
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
-  if (record.t !== 'lobby' || record.k !== 'janken') return null;
-  const hand = record.hand;
-  const known = HAND_CYCLE.includes(hand as Hand) ? (hand as Hand) : null;
-  return { hand: known };
+  if (record.t !== 'lobby') return null;
+  if (record.k === 'janken') {
+    const known = HAND_CYCLE.includes(record.hand as Hand) ? (record.hand as Hand) : null;
+    return { kind: 'janken', hand: known, accept: null };
+  }
+  if (record.k === 'rematch') {
+    const accept = record.accept;
+    if (accept !== undefined && typeof accept !== 'boolean') return null;
+    return { kind: 'rematch', hand: null, accept: accept ?? null };
+  }
+  return null;
 }
 
 /** One LAN lobby: connection, janken and the duel session that follows. */
@@ -109,7 +127,14 @@ export class OnlineLobby {
   jankenRound = 1;
   lastJanken: JankenReveal | null = null;
   session: OnlineSession | null = null;
+  /** The finished duel's result, once the session reports it. */
   result: Game | 'draw' | null = null;
+  /** We asked for a rematch and wait for the peer's answer. */
+  rematchRequested = false;
+  /** The peer asked for a rematch. */
+  rematchWanted = false;
+  /** The peer declined our last rematch request. */
+  rematchDeclined = false;
 
   private readonly gameId: string;
   private readonly random: () => number;
@@ -117,6 +142,7 @@ export class OnlineLobby {
   private readonly listRooms: (base: string, game: string) => Promise<RoomInfo[]>;
   private readonly createSession: (options: OnlineSessionOptions) => OnlineSession;
   private readonly deckOf: (game: Game) => DeckList;
+  private readonly storage: StorageLike | null;
   private readonly handlers: LobbyHandlers;
   private relay: LobbyRelay | null = null;
   private seat: SessionSeat = 'host';
@@ -126,8 +152,12 @@ export class OnlineLobby {
   private cachedDeck: DeckList | null = null;
 
   constructor(options: LobbyOptions) {
-    this.relayBase = options.relayBase.replace(/\/+$/, '');
-    this.name = (options.name ?? '').slice(0, MAX_NAME);
+    this.storage = options.storage === undefined ? browserStorage() : options.storage;
+    // The last used name and relay win over the caller's defaults.
+    const savedName = this.storage?.getItem(NAME_KEY) ?? null;
+    const savedRelay = this.storage?.getItem(RELAY_KEY) ?? null;
+    this.relayBase = (savedRelay ?? options.relayBase).replace(/\/+$/, '');
+    this.name = (savedName ?? options.name ?? '').slice(0, MAX_NAME);
     this.game = options.game ?? Game.Yugi;
     this.gameId = options.gameId ?? LOBBY_GAME;
     this.random = options.random ?? Math.random;
@@ -150,9 +180,15 @@ export class OnlineLobby {
     return this.cachedDeck;
   }
 
-  setName(name: string): void { this.name = name.slice(0, MAX_NAME); }
+  setName(name: string): void {
+    this.name = name.slice(0, MAX_NAME);
+    this.storage?.setItem(NAME_KEY, this.name);
+  }
 
-  setRelayBase(base: string): void { this.relayBase = base.trim(); }
+  setRelayBase(base: string): void {
+    this.relayBase = base.trim();
+    this.storage?.setItem(RELAY_KEY, this.relayBase);
+  }
 
   /** Picks the duelist (and so the saved deck) while not connected. */
   pickGame(game: Game): void {
@@ -226,6 +262,9 @@ export class OnlineLobby {
     this.lastJanken = null;
     this.jankenRound = 1;
     this.result = null;
+    this.rematchRequested = false;
+    this.rematchWanted = false;
+    this.rematchDeclined = false;
   }
 
   /** Picks a hand for the current janken round and sends it. */
@@ -234,6 +273,57 @@ export class OnlineLobby {
     this.jankenOwn = hand;
     this.relay?.send(JSON.stringify({ t: 'lobby', k: 'janken', hand }));
     if (this.jankenPeer !== null) this.resolveJanken();
+  }
+
+  /** Asks for another duel over the same room once the duel ended. */
+  rematch(): boolean {
+    if (this.phase !== 'duel' || this.result === null || this.rematchRequested) return false;
+    if (!this.relay?.send(JSON.stringify({ t: 'lobby', k: 'rematch' }))) return false;
+    this.rematchRequested = true;
+    this.rematchDeclined = false;
+    return true;
+  }
+
+  /** Accepts the peer's rematch: both peers go back to the janken. */
+  acceptRematch(): boolean {
+    if (!this.rematchWanted) return false;
+    if (!this.relay?.send(JSON.stringify({ t: 'lobby', k: 'rematch', accept: true }))) return false;
+    this.restartJanken();
+    return true;
+  }
+
+  /** Declines the peer's rematch request. */
+  declineRematch(): void {
+    if (!this.rematchWanted) return;
+    this.relay?.send(JSON.stringify({ t: 'lobby', k: 'rematch', accept: false }));
+    this.rematchWanted = false;
+  }
+
+  /**
+   * Returns to the connect step keeping the name and the relay address. A room
+   * that dropped cannot be resumed (the relay deletes it), so reconnecting
+   * means hosting or joining again.
+   */
+  reconnect(): void {
+    if (this.phase !== 'ended') return;
+    this.generation += 1;
+    this.relay?.close();
+    this.relay = null;
+    this.session?.close();
+    this.session = null;
+    this.roomCode = null;
+    this.peerName = null;
+    this.error = null;
+    this.pending = [];
+    this.jankenOwn = null;
+    this.jankenPeer = null;
+    this.lastJanken = null;
+    this.jankenRound = 1;
+    this.rematchRequested = false;
+    this.rematchWanted = false;
+    this.rematchDeclined = false;
+    this.result = null;
+    this.phase = 'connect';
   }
 
   private connect(seat: SessionSeat, code?: string): void {
@@ -303,7 +393,11 @@ export class OnlineLobby {
   private receive(text: string): void {
     const frame = parseLobbyFrame(text);
     if (frame) {
-      if (frame.hand !== null) this.receiveJanken(frame.hand);
+      if (frame.kind === 'janken') {
+        if (frame.hand !== null) this.receiveJanken(frame.hand);
+      } else {
+        this.receiveRematch(frame.accept);
+      }
       return;
     }
     if (this.session) {
@@ -317,6 +411,41 @@ export class OnlineLobby {
     if (this.phase !== 'janken' || this.jankenPeer !== null) return;
     this.jankenPeer = hand;
     if (this.jankenOwn !== null) this.resolveJanken();
+  }
+
+  private receiveRematch(accept: boolean | null): void {
+    if (accept === null) {
+      // A request is only meaningful once the duel is over.
+      if (this.phase === 'duel' && this.result !== null) this.rematchWanted = true;
+      return;
+    }
+    if (accept) {
+      if (this.rematchRequested) this.restartJanken();
+      return;
+    }
+    if (this.rematchRequested) {
+      this.rematchRequested = false;
+      this.rematchDeclined = true;
+    }
+    this.rematchWanted = false;
+  }
+
+  /** A rematch was agreed: drop the finished session and run a new janken. */
+  private restartJanken(): void {
+    this.session?.close();
+    this.session = null;
+    // Old-session frames cannot follow the rematch control messages (the
+    // relay keeps each direction ordered), so anything buffered is stale.
+    this.pending = [];
+    this.rematchRequested = false;
+    this.rematchWanted = false;
+    this.rematchDeclined = false;
+    this.result = null;
+    this.phase = 'janken';
+    this.jankenOwn = null;
+    this.jankenPeer = null;
+    this.jankenRound = 1;
+    this.lastJanken = null;
   }
 
   private resolveJanken(): void {

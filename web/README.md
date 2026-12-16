@@ -90,10 +90,21 @@ Online duels relay every action the duel UI can produce: card popup actions,
 response windows and their zone/target pickers (boost, two-pronged, self-target,
 flip target, hand target), tribute summons, ritual tributes, Monster Reborn and
 the Spear Cretin chooser, the 1448/962 option pick, offered monsters, continuous
-trap activation and fusion material selection with its confirm. Engine calls the
-UI never makes still have no action (`activateResponse`, `resumePendingActivation`
-and the `forceCoinResults` test hook), so they remain for a later unit, together
-with a rematch/reconnect flow and persisting the player name and relay address.
+trap activation and fusion material selection with its confirm. The session also
+carries the engine calls the UI never makes: `response` (activateResponse) and
+`resumeActivation` (resumePendingActivation). The response window itself is
+still dormant in the engine (no effect carries the ResponseWindow timing), so
+`response` only maps the engine's answer for now, and `resumeActivation` resumes
+a pending activation once its prompt is closed; the `forceCoinResults` test
+hook stays out of the session.
+
+The lobby keeps the player name and relay address in localStorage, offers a
+rematch after a finished duel (both peers must agree and then run a new janken
+with a new seed), and returns to the connect step after a room drops: the relay
+deletes a room, so a connection cannot be resumed, only made again. The layout
+of the lobby screen lives in `lan-layout.ts`, so its geometry is checked by
+tests; colors, fonts and contrast still need a browser.
+
 The engine keys players by `Game`, so both duelists must pick different
 characters.
 

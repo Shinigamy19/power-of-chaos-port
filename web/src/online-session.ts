@@ -20,9 +20,11 @@
 
 import { Game } from './catalog.js';
 import {
+  ActionError,
   activateContinuousTrap,
   activateHandSpell,
   activateMonsterEffect,
+  activateResponse,
   activateSelfTrigger,
   activateSetTrap,
   attack,
@@ -37,6 +39,7 @@ import {
   nextPhase,
   normalSummon,
   resolveTriggerWindow,
+  resumePendingActivation,
   setMonster,
   setSpellTrap,
   surrender,
@@ -122,6 +125,8 @@ export type DuelAction =
   | { kind: 'activateSet'; cardId: number; choice?: number }
   | { kind: 'activateContinuous'; cardId: number }
   | { kind: 'selfTrigger'; choice?: number }
+  | { kind: 'response'; counterZone: number; discardIndex?: number }
+  | { kind: 'resumeActivation' }
   | { kind: 'resolveWindow' }
   | { kind: 'nextPhase' }
   | { kind: 'enterBattle' }
@@ -157,6 +162,12 @@ export function applyDuelAction(state: DuelState, actor: Game, action: DuelActio
       return activateContinuousTrap(state, actor, action.cardId);
     case 'selfTrigger':
       return activateSelfTrigger(state, actor, action.choice ?? 0);
+    case 'response':
+      return activateResponse(state, actor, action.counterZone, action.discardIndex ?? -1) === ActionError.None;
+    case 'resumeActivation':
+      // The engine resumes the activation saved by the response window; it
+      // expects the response prompt to be closed first.
+      return resumePendingActivation(state) === ActionError.None;
     case 'resolveWindow':
       return resolveTriggerWindow(state);
     case 'nextPhase':
@@ -420,6 +431,7 @@ export function parseDuelAction(value: unknown): DuelAction | null {
     case 'enterMain2':
     case 'endTurn':
     case 'surrender':
+    case 'resumeActivation':
     case 'resolveWindow': {
       const choice = optInt(record.choice, 0, MAX_CHOICE);
       if (choice === null) return null;
@@ -451,6 +463,12 @@ export function parseDuelAction(value: unknown): DuelAction | null {
     case 'flipTarget': {
       const choice = asInt(record.choice, 0, MAX_CHOICE);
       return choice === null ? null : { kind: 'flipTarget', choice };
+    }
+    case 'response': {
+      const counterZone = asInt(record.counterZone, 0, MAX_ZONE);
+      const discardIndex = optInt(record.discardIndex, -1, MAX_ZONE);
+      if (counterZone === null || discardIndex === null) return null;
+      return { kind: 'response', counterZone, ...(discardIndex !== undefined ? { discardIndex } : {}) };
     }
     case 'attack': {
       const cardId = asInt(record.cardId, 0, MAX_CARD_ID);
