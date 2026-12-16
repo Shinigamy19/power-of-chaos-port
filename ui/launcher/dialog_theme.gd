@@ -203,58 +203,92 @@ static func _scroll_under(window: Window, local: Vector2) -> ScrollContainer:
 	return best
 
 
-## Traduce el touch de Android a raton sobre un boton de la ventana embebida (los
-## botones lo esperan) y arrastra el scroll bajo el dedo fuera de los botones.
-## La X del titulo queda para _close_from_title y una ventana cerrada no recibe nada.
+## Toque sobre un boton todavia sin decidir (tap o arrastre): si el dedo se
+## mueve lo bastante, el gesto pasa a scroll del contenedor bajo el dedo; si
+## se suelta sobre el boton, recien ahi se sintetiza el clic completo. Asi se
+## puede scrollear empezando el arrastre sobre cualquier boton del panel
+## (en Importar recursos casi toda la superficie son botones).
+static var _pending_tap: Dictionary = {}
+const TAP_DRAG_MIN := 12.0
+
+
+## Sintetiza un clic de raton completo (movimiento, pulsacion y suelta) en el
+## punto de la raiz, marcado para que la raiz consuma lo que sobre (si un
+## dialogo se oculta a mitad de camino, la liberacion no pulsa lo de atras).
+static func _synthesize_tap(root: Viewport, point: Vector2) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = point
+	motion.global_position = point
+	motion.set_meta("poc_synth", true)
+	root.push_input.call_deferred(motion, true)
+	for pressed in [true, false]:
+		var click := InputEventMouseButton.new()
+		click.position = point
+		click.global_position = point
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+		click.pressed = pressed
+		click.set_meta("poc_synth", true)
+		root.push_input.call_deferred(click, true)
+
+
+## Traduce el touch de Android sobre la ventana embebida: arrastra el scroll
+## bajo el dedo (tambien si el gesto empezo sobre un boton) y sintetiza el
+## clic solo cuando el gesto fue un tap sobre un boton. La X del titulo
+## queda para _close_from_title y una ventana cerrada no recibe nada.
 static func _touch_window(event: InputEvent, window: Window) -> void:
+	if window == null:
+		return
+	var drag_id := window.get_instance_id()
 	if event is InputEventScreenDrag and event.index == 0:
-		var entry: Dictionary = _drag.get(window.get_instance_id(), {})
-		if entry.is_empty() or not is_instance_valid(entry.scroll):
+		var entry: Dictionary = _drag.get(drag_id, {})
+		if entry.is_empty():
+			var cand: Dictionary = _pending_tap.get(drag_id, {})
+			if cand.is_empty() or not is_instance_valid(cand.get("scroll")):
+				return
+			var cand_local := _window_local(window, event.position)
+			if absf(cand_local.y - float(cand.y)) <= TAP_DRAG_MIN:
+				return
+			entry = {"scroll": cand.scroll, "y": cand.y, "start": cand.scroll.scroll_vertical}
+			_drag[drag_id] = entry
+			_pending_tap.erase(drag_id)
+		if not is_instance_valid(entry.scroll):
 			return
 		var drag_local := _window_local(window, event.position)
-		entry.scroll.scroll_vertical = entry.start + roundi(entry.y - drag_local.y)
+		entry.scroll.scroll_vertical = entry.start + roundi(float(entry.y) - drag_local.y)
 		window.set_input_as_handled()
 		return
 	if not event is InputEventScreenTouch or event.index != 0: return
-	if window == null or not window.visible: return
+	if not window.visible: return
 	var local := _window_local(window, event.position)
 	if _title_region(window).has_point(local): return
 	var tree := window.get_tree()
 	if tree == null: return
 	var root := tree.root
 	var point: Vector2 = root.get_screen_transform().affine_inverse() * (window.get_screen_transform() * local)
-	var drag_id := window.get_instance_id()
 	if not event.pressed and _drag.has(drag_id):
 		_drag.erase(drag_id)
 		window.set_input_as_handled()
 		return
-	if not _over_button(window, local):
-		if event.pressed:
-			var scroll := _scroll_under(window, local)
-			if scroll != null:
-				_drag[drag_id] = {"scroll": scroll, "y": local.y, "start": scroll.scroll_vertical}
-				window.set_input_as_handled()
+	if not event.pressed and _pending_tap.has(drag_id):
+		_pending_tap.erase(drag_id)
+		window.set_input_as_handled()
+		if _over_button(window, local):
+			_synthesize_tap(root, point)
 		return
-	_drag.erase(drag_id)
-	# Sobre un boton: consumir el original (si pasa, pulsa lo del launcher detras
-	# al cerrarse el dialogo) y sintetizar el clic que el boton si atiende.
-	window.set_input_as_handled()
-	var motion := InputEventMouseMotion.new()
-	motion.position = point
-	motion.global_position = point
-	motion.set_meta("poc_synth", true)
-	root.push_input.call_deferred(motion, true)
-	var click := InputEventMouseButton.new()
-	click.position = point
-	click.global_position = point
-	click.button_index = MOUSE_BUTTON_LEFT
-	click.button_mask = MOUSE_BUTTON_MASK_LEFT if event.pressed else 0
-	click.pressed = event.pressed
-	click.canceled = event.canceled
-	# Marca para que la raiz consuma el resto de este evento cuando el dialogo
-	# se oculte a mitad de camino (si no, la liberacion pulsa lo que hay detras).
-	click.set_meta("poc_synth", true)
-	root.push_input.call_deferred(click, true)
+	if not event.pressed:
+		return
+	if _over_button(window, local):
+		# Todavia no se sabe si es tap o arrastre: se consume el original (si
+		# pasa, pulsa lo del launcher detras al cerrarse) y se decide al soltar
+		# o al arrastrar.
+		window.set_input_as_handled()
+		_pending_tap[drag_id] = {"scroll": _scroll_under(window, local), "y": local.y}
+		return
+	var scroll := _scroll_under(window, local)
+	if scroll != null:
+		_drag[drag_id] = {"scroll": scroll, "y": local.y, "start": scroll.scroll_vertical}
+		window.set_input_as_handled()
 
 
 static func theme() -> Theme:
