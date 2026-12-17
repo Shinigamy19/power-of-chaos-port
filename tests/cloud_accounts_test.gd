@@ -279,5 +279,43 @@ func _run() -> void:
 	cloud.reload()
 	DirAccess.remove_absolute(temp)
 
+	# --- CloudSync: sincronizacion de entrada y jugar sin conexion (como el remake) ---
+	_check("CloudSync expone start_launcher_sync", cloud.has_method("start_launcher_sync"))
+	_check("CloudSync expone retry_entry_sync", cloud.has_method("retry_entry_sync"))
+	_check("CloudSync expone play_offline", cloud.has_method("play_offline") and cloud.has_method("can_play_offline"))
+	if cloud.has_method("start_launcher_sync") and cloud.has_method("play_offline"):
+		var save_data := root.get_node("SaveData")
+		var saved_data: Dictionary = save_data.data
+		var saved_error: String = save_data.persistence_error
+		var saved_token: String = cloud._refresh_token
+		var saved_android: String = cloud._android_account
+		var saved_client: String = cloud._token_client
+		_check("la entrada espera 12 s", int(cloud._entry_timeout_ms) == 12000, str(cloud._entry_timeout_ms))
+		cloud._refresh_token = ""
+		cloud._android_account = ""
+		cloud._reset_entry_sync()
+		cloud.start_launcher_sync()
+		_check("sin vincular no arranca la sincronizacion de entrada", not cloud._entry_sync_started)
+		cloud._refresh_token = "tok"
+		cloud._entry_sync_started = true
+		cloud._entry_sync_complete = false
+		cloud._set_state("error", "fallo de prueba")
+		save_data.data = {"launcher": {}}
+		save_data.persistence_error = ""
+		_check("con la entrada pendiente se bloquea el juego", cloud.blocks_game_entry())
+		_check("con la entrada fallida se puede jugar sin conexion", cloud.can_play_offline())
+		cloud.play_offline()
+		_check("jugar sin conexion desbloquea el juego",
+				cloud.offline_for_session and not cloud.blocks_game_entry())
+		cloud._notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+		_check("volver de segundo plano no relanza la sincronizacion", not cloud._busy)
+		cloud._refresh_token = saved_token
+		cloud._android_account = saved_android
+		cloud._token_client = saved_client
+		cloud._reset_entry_sync()
+		cloud._set_state("off")
+		save_data.data = saved_data
+		save_data.persistence_error = saved_error
+
 	print("OK (cloud accounts tests)" if _fails == 0 else "FAILED (%d)" % _fails)
 	quit(0 if _fails == 0 else 1)
