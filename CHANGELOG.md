@@ -19,12 +19,16 @@ Downloads and full release notes: [GitHub releases](https://github.com/Shinigamy
 
 - The Translations tooltip no longer says the enhanced card text is Spanish-only.
 - On mobile, the settings panel uses its full size so the reset row fits below the new option row.
+- Launcher Drive sync runs once when the launcher starts instead of again every time the app returns from the background, with a 12 s deadline for that entry sync. If it fails, Drive settings offer **Sync now** (retry) and **Play offline** for the session, so Android can no longer re-download in the middle of a duel.
 
 ### Fixed
 
 - Android dialogs: a drag can now start on a button. A short press still taps the button; once
   the finger moves more than 12 px the gesture scrolls the list under it. This matters most in
   *Import resources*, where almost the whole surface is buttons.
+- Android dialog scrolling also follows the touch-derived mouse drag (the project does not use
+  Godot's touch-to-mouse emulation), so lists scroll by dragging the content instead of only by
+  grabbing the scroll bar.
 - Android Drive sign-in: the real consent error is surfaced instead of being masked as
   "cancelled" (for example `status_10` when the Android OAuth client is missing or mismatched).
   A genuine user cancel still reports as cancelled.
