@@ -553,6 +553,8 @@ func _android_error(error: String) -> String:
 		return "Drive requiere autorización. Desconecta y vuelve a conectar. / Drive requires authorization. Disconnect and reconnect."
 	if error == "timeout":
 		return "Google Play no respondió a tiempo. / Google Play did not respond in time."
+	if error == "status_8":
+		return "Google Play no pudo autorizar Drive (status_8). Revisá que el dispositivo tenga una cuenta de Google, Google Play Services actualizado y conexión; en un emulador sin Play Store no funciona. / Google Play could not authorize Drive (status_8). Check the device's Google account, an updated Google Play Services and connectivity; it does not work on an emulator without the Play Store."
 	return "Google Play no pudo autorizar Drive (%s). / Google Play could not authorize Drive." % error
 
 

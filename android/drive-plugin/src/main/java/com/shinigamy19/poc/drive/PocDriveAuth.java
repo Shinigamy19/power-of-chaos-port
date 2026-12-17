@@ -51,6 +51,8 @@ public final class PocDriveAuth extends GodotPlugin {
     private int activeRequest;
     private int consentRequest;
     private Runnable timeoutTask;
+    /** Reintentos que quedan para un status_8 (INTERNAL_ERROR) de Play Services. */
+    private int retriesLeft;
 
     public PocDriveAuth(Godot godot) {
         super(godot);
@@ -92,9 +94,31 @@ public final class PocDriveAuth extends GodotPlugin {
             return;
         }
         activeRequest = request;
+        retriesLeft = interactive ? 1 : 0;
         timeoutTask = () -> cancel(activity, request, "timeout");
         ui.postDelayed(timeoutTask, interactive ? FOREGROUND_TIMEOUT_MS : BACKGROUND_TIMEOUT_MS);
+        Log.i(TAG, "authorize req=" + request + " interactive=" + interactive);
+        if (rejectedToken.isEmpty()) {
+            ask(request, interactive);
+        } else {
+            Identity.getAuthorizationClient(activity)
+                    .clearToken(ClearTokenRequest.builder().setToken(rejectedToken).build())
+                    .addOnSuccessListener(ignored -> {
+                        if (activeRequest == request) {
+                            ask(request, interactive);
+                        }
+                    })
+                    .addOnFailureListener(error -> fail(request, error, interactive));
+        }
+    }
 
+    /** Pide el token; el consentimiento (si hace falta) se abre en launch(). */
+    private void ask(int request, boolean interactive) {
+        Activity activity = getActivity();
+        if (activity == null) {
+            finish(request, "", "unavailable");
+            return;
+        }
         AuthorizationClient client = Identity.getAuthorizationClient(activity);
         AuthorizationRequest.Builder builder = AuthorizationRequest.builder()
                 .setRequestedScopes(Collections.singletonList(DRIVE_SCOPE));
@@ -103,8 +127,7 @@ public final class PocDriveAuth extends GodotPlugin {
         }
         AuthorizationRequest authorization = builder.build();
         boolean canShowUi = interactive;
-        Log.i(TAG, "authorize req=" + request + " interactive=" + interactive);
-        Runnable ask = () -> client.authorize(authorization)
+        client.authorize(authorization)
                 .addOnSuccessListener(result -> {
                     Log.i(TAG, "authorize success req=" + request + " resolution=" + result.hasResolution()
                             + " token=" + (result.getAccessToken() != null && !result.getAccessToken().isEmpty())
@@ -120,18 +143,7 @@ public final class PocDriveAuth extends GodotPlugin {
                         launch(activity, request, result);
                     }
                 })
-                .addOnFailureListener(error -> fail(request, error));
-        if (rejectedToken.isEmpty()) {
-            ask.run();
-        } else {
-            client.clearToken(ClearTokenRequest.builder().setToken(rejectedToken).build())
-                    .addOnSuccessListener(ignored -> {
-                        if (activeRequest == request) {
-                            ask.run();
-                        }
-                    })
-                    .addOnFailureListener(error -> fail(request, error));
-        }
+                .addOnFailureListener(error -> fail(request, error, interactive));
     }
 
     /** Abre la pantalla de Google; el resultado vuelve por onMainActivityResult. */
@@ -191,7 +203,7 @@ public final class PocDriveAuth extends GodotPlugin {
             if (error.getStatusCode() == 12501) { // SIGN_IN_CANCELLED
                 finish(request, "", "cancelled");
             } else {
-                fail(request, error);
+                fail(request, error, true);
             }
         }
     }
@@ -211,13 +223,23 @@ public final class PocDriveAuth extends GodotPlugin {
         finish(request, token, "");
     }
 
-    private void fail(int request, Exception error) {
+    private void fail(int request, Exception error, boolean interactive) {
         if (activeRequest != request) {
             return;
         }
-        finish(request, "", error instanceof ApiException
-                ? "status_" + ((ApiException) error).getStatusCode()
-                : "unavailable");
+        int status = error instanceof ApiException ? ((ApiException) error).getStatusCode() : 0;
+        // status_8 (INTERNAL_ERROR) de Play Services suele ser transitorio: un reintento.
+        if (status == 8 && retriesLeft > 0) {
+            retriesLeft--;
+            Log.i(TAG, "status_8: reintento req=" + request);
+            ui.postDelayed(() -> {
+                if (activeRequest == request) {
+                    ask(request, interactive);
+                }
+            }, 400);
+            return;
+        }
+        finish(request, "", error instanceof ApiException ? "status_" + status : "unavailable");
     }
 
     /** Cierra la peticion (si sigue activa) y avisa a GDScript con el resultado. */
