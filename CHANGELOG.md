@@ -6,7 +6,15 @@ Notable changes to the Power of Chaos Godot port, newest first. The format follo
 Releases ship the application only: no game assets or original game data are distributed.
 Downloads and full release notes: [GitHub releases](https://github.com/Shinigamy19/power-of-chaos-port/releases).
 
-## [0.1.0-alpha.99] - Unreleased
+## [0.1.0-alpha.100] - Unreleased
+
+### Fixed
+
+- Android Drive sign-in: a transient `status_8` from Google Play Services is retried once
+  before reporting the error, and the message now says what to check (Google account on the
+  device, updated Play Services, connectivity) instead of only the status code.
+
+## [0.1.0-alpha.99] - 2026-12-17
 
 ### Added
 
