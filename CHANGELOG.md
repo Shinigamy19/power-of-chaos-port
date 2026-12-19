@@ -6,7 +6,35 @@ Notable changes to the Power of Chaos Godot port, newest first. The format follo
 Releases ship the application only: no game assets or original game data are distributed.
 Downloads and full release notes: [GitHub releases](https://github.com/Shinigamy19/power-of-chaos-port/releases).
 
-## [0.1.0-alpha.100] - Unreleased
+## [0.2.0] - Unreleased
+
+Primera versión de la serie 0.2.0 (beta). Cierra la etapa alpha.
+
+### Added
+
+- Launcher Info: a **Changelog** link that expands the release notes of the current and
+  previous versions right inside Info, and the notes open by themselves once per version
+  after updating (the version shown is remembered in the settings file).
+
+### Changed
+
+- Gamepad layout now follows the Xbox convention: A confirms (or clicks when the analog
+  cursor was used), B/Start go back, X switches the card action and Y opens the right-click
+  menu (phase menu). The on-screen pointer is drawn as a Game Boy style D-pad.
+- Duplicated D-pad events on Android are dropped (the same arrow can arrive as a joystick
+  button and as a raw arrow key).
+- Joey reads all 13 slots of his native action table (the shared engine keeps 12).
+- Duel presentation: Joey's phase banner keeps its turn-change rotation and the phase panel
+  plays the player-change intro again after being hidden.
+
+### Fixed
+
+- Touch Special Summons on cards with several actions (e.g. The Fiend Megacyber) open the
+  action menu or run the summon instead of a blind action.
+- Graveyard window no longer flickers between open and closed while dragging.
+- Rival hand reveal/hide animates with a smooth flip instead of popping.
+
+## [0.1.0-alpha.100] - 2026-12-17
 
 ### Fixed
 
