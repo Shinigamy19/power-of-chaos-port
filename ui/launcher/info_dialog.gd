@@ -49,14 +49,16 @@ const DONATE_TEXT := {
 	"p": "Se você gosta do port, pode apoiar seu desenvolvimento.",
 }
 const LABELS := {
-	"s": {"collection": "Colección", "cards": "cartas", "no_pack": "sin pack", "files": "Los archivos van en:", "made_by": "Creado por", "github": "Perfil de GitHub", "donate": "Donar", "close": "Cerrar", "version": "Versión", "updates": "Actualizaciones desde GitHub", "licenses": "Licencias"},
-	"e": {"collection": "Collection", "cards": "cards", "no_pack": "no pack", "files": "Files go in:", "made_by": "Made by", "github": "GitHub profile", "donate": "Donate", "close": "Close", "version": "Version", "updates": "Updates from GitHub", "licenses": "Licenses"},
-	"g": {"collection": "Sammlung", "cards": "Karten", "no_pack": "kein Pack", "files": "Dateien liegen in:", "made_by": "Erstellt von", "github": "GitHub-Profil", "donate": "Spenden", "close": "Schließen", "version": "Version", "updates": "Updates von GitHub", "licenses": "Lizenzen"},
-	"f": {"collection": "Collection", "cards": "cartes", "no_pack": "sans pack", "files": "Les fichiers vont dans :", "made_by": "Créé par", "github": "Profil GitHub", "donate": "Faire un don", "close": "Fermer", "version": "Version", "updates": "Mises à jour depuis GitHub", "licenses": "Licences"},
-	"i": {"collection": "Collezione", "cards": "carte", "no_pack": "senza pack", "files": "I file vanno in:", "made_by": "Creato da", "github": "Profilo GitHub", "donate": "Dona", "close": "Chiudi", "version": "Versione", "updates": "Aggiornamenti da GitHub", "licenses": "Licenze"},
-	"j": {"collection": "コレクション", "cards": "枚", "no_pack": "パックなし", "files": "ファイルの場所:", "made_by": "制作:", "github": "GitHub プロフィール", "donate": "支援", "close": "閉じる", "version": "バージョン", "updates": "GitHub からの更新", "licenses": "ライセンス"},
-	"p": {"collection": "Coleção", "cards": "cartas", "no_pack": "sem pacote", "files": "Os arquivos vão em:", "made_by": "Criado por", "github": "Perfil do GitHub", "donate": "Doar", "close": "Fechar", "version": "Versão", "updates": "Atualizações do GitHub", "licenses": "Licenças"},
+	"s": {"collection": "Colección", "cards": "cartas", "no_pack": "sin pack", "files": "Los archivos van en:", "made_by": "Creado por", "github": "Perfil de GitHub", "donate": "Donar", "close": "Cerrar", "version": "Versión", "updates": "Actualizaciones desde GitHub", "licenses": "Licencias", "changelog": "Historial de cambios"},
+	"e": {"collection": "Collection", "cards": "cards", "no_pack": "no pack", "files": "Files go in:", "made_by": "Made by", "github": "GitHub profile", "donate": "Donate", "close": "Close", "version": "Version", "updates": "Updates from GitHub", "licenses": "Licenses", "changelog": "Changelog"},
+	"g": {"collection": "Sammlung", "cards": "Karten", "no_pack": "kein Pack", "files": "Dateien liegen in:", "made_by": "Erstellt von", "github": "GitHub-Profil", "donate": "Spenden", "close": "Schließen", "version": "Version", "updates": "Updates von GitHub", "licenses": "Lizenzen", "changelog": "Änderungsverlauf"},
+	"f": {"collection": "Collection", "cards": "cartes", "no_pack": "sans pack", "files": "Les fichiers vont dans :", "made_by": "Créé par", "github": "Profil GitHub", "donate": "Faire un don", "close": "Fermer", "version": "Version", "updates": "Mises à jour depuis GitHub", "licenses": "Licences", "changelog": "Historique des versions"},
+	"i": {"collection": "Collezione", "cards": "carte", "no_pack": "senza pack", "files": "I file vanno in:", "made_by": "Creato da", "github": "Profilo GitHub", "donate": "Dona", "close": "Chiudi", "version": "Versione", "updates": "Aggiornamenti da GitHub", "licenses": "Licenze", "changelog": "Cronologia versioni"},
+	"j": {"collection": "コレクション", "cards": "枚", "no_pack": "パックなし", "files": "ファイルの場所:", "made_by": "制作:", "github": "GitHub プロフィール", "donate": "支援", "close": "閉じる", "version": "バージョン", "updates": "GitHub からの更新", "licenses": "ライセンス", "changelog": "更新履歴"},
+	"p": {"collection": "Coleção", "cards": "cartas", "no_pack": "sem pacote", "files": "Os arquivos vão em:", "made_by": "Criado por", "github": "Perfil do GitHub", "donate": "Doar", "close": "Fechar", "version": "Versão", "updates": "Atualizações do GitHub", "licenses": "Licenças", "changelog": "Histórico de mudanças"},
 }
+## Notas de la version desplegadas dentro de Info (se alternan con el enlace).
+var _notes: RichTextLabel = null
 
 ## Marco del contenido: dos placas independientes (juegos y creador), cada una con su scroll.
 var _split := GridContainer.new()
@@ -123,6 +125,7 @@ func _label(key: String) -> String:
 
 ## Se reconstruye al abrir: la coleccion y el pack cambian con el uso.
 func _fill() -> void:
+	_notes = null
 	for frame: PanelContainer in _frames:
 		frame.add_theme_stylebox_override("panel", _content_style())  # la paleta cambia con el juego elegido
 	for column: VBoxContainer in [_games, _creator]:
@@ -171,6 +174,7 @@ func _fill_creator() -> void:
 	_text(_creator, str(ABOUT[_lang()]))
 	_heading(_creator, "%s %s" % [_label("version"), Updates.current])
 	_link(_creator, _label("updates"), Updates.REPOSITORY + "/releases")
+	_action_link(_creator, _label("changelog"), _toggle_notes)
 	_action_link(_creator, _label("licenses"), _open_licenses)
 	_link(_creator, _label("github"), AUTHOR_URL)
 	_link(_creator, "shinigamy19.tech", CONTACT_URL)
@@ -241,6 +245,64 @@ func _action_link(box: VBoxContainer, value: String, action: Callable) -> void:
 	link.add_theme_font_size_override("font_size", 15)
 	link.pressed.connect(action)
 	box.add_child(link)
+
+
+## Muestra u oculta las notas de las últimas versiones dentro de Info (sin salir a GitHub).
+func _toggle_notes() -> void:
+	if _notes != null:
+		_creator.remove_child(_notes)
+		_notes.queue_free()
+		_notes = null
+		return
+	_notes = RichTextLabel.new()
+	_notes.fit_content = true
+	_notes.scroll_active = false
+	_notes.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_notes.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_notes.add_theme_font_size_override("normal_font_size", 13)
+	_notes.add_theme_color_override("default_color", _accent())
+	_notes.add_theme_constant_override("line_separation", 3)
+	_creator.add_child(_notes)
+	_fill_notes(_release_notes_text())
+
+
+## Notas de la versión actual y las anteriores que trajo el chequeo de GitHub.
+func _release_notes_text() -> String:
+	var empty := Assets.pick("GitHub no publicó notas para esta versión.",
+			"GitHub did not publish notes for this release.",
+			"GitHub はこのリリースのノートを公開していません。")
+	var sections := PackedStringArray()
+	for release: Dictionary in Updates.release_history:
+		var notes := str(release.get("notes", ""))
+		sections.append("%s\n%s" % [str(release.get("tag", "")), notes if not notes.is_empty() else empty])
+	if sections.is_empty() and Updates.release_notes != "":
+		sections.append("%s\n%s" % [Updates.current, Updates.release_notes])
+	return "\n\n".join(sections) if not sections.is_empty() else empty
+
+
+## Markdown mínimo de las notas: títulos, viñetas y negrita (como el pie de release).
+func _fill_notes(value: String) -> void:
+	_notes.clear()
+	var bold := RegEx.create_from_string("\\*\\*([^*]+)\\*\\*")
+	for line: String in value.replace("\r\n", "\n").split("\n"):
+		var heading := line.begins_with("#") and line.lstrip("#").begins_with(" ")
+		if heading:
+			line = line.lstrip("#").strip_edges()
+			_notes.push_color(DialogTheme.GOLD)
+			_notes.push_bold()
+		elif line.begins_with("- ") or line.begins_with("* "):
+			line = "• " + line.substr(2)
+		var end := 0
+		for span in bold.search_all(line):
+			_notes.add_text(line.substr(end, span.get_start() - end))
+			_notes.push_bold()
+			_notes.add_text(span.get_string(1))
+			_notes.pop()
+			end = span.get_end()
+		_notes.add_text(line.substr(end) + "\n")
+		if heading:
+			_notes.pop()
+			_notes.pop()
 
 
 ## Las mismas licencias que mostraba el pie de release del launcher.

@@ -253,6 +253,16 @@ func _run() -> void:
 					barras_siempre = barras_siempre and marco_scroll is ScrollContainer \
 							and marco_scroll.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
 				_check("las barras de Info se ven siempre", barras_siempre)
+				var changelog: LinkButton = null
+				for link: LinkButton in child._creator.find_children("*", "LinkButton", true, false):
+					if link.text == child._label("changelog"):
+						changelog = link
+				_check("Info ofrece el historial de cambios", changelog != null)
+				if changelog != null:
+					changelog.pressed.emit()
+					_check("el historial se despliega dentro de Info", child._notes != null)
+					changelog.pressed.emit()
+					_check("el historial se vuelve a plegar", child._notes == null)
 				_check("el escudo del launcher corta los toques con Info abierto",
 						launcher._controls._guard.mouse_filter == Control.MOUSE_FILTER_STOP,
 						str(launcher._controls._guard.mouse_filter))
