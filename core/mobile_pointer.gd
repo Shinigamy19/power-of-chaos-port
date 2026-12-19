@@ -140,8 +140,14 @@ func _process(delta: float) -> void:
 		elif _chain_cancel_touch:
 			if _can_cancel_chain_at(_target):
 				_dispatch_click.call_deferred(MOUSE_BUTTON_RIGHT, _target)
-		elif _touch_card.begins_with("duel:") and _actions.has(5) and (_mode() == "hold" or _selected_card == _touch_card):
-			_execute_action.call_deferred(5, _target)
+		elif _touch_card.begins_with("duel:") and (_mode() == "hold" or _selected_card == _touch_card):
+			# Con más de dos acciones se abre el menú (ahí está Special Summon en
+			# ataque/defensa); con dos se ejecuta la quinta si existe o la segunda.
+			if _actions.size() > 2:
+				_selected_card = ""
+				_show_at(_target)
+			elif _actions.size() == 2:
+				_execute_action.call_deferred(5 if _actions.has(5) else _actions[1], _target)
 		elif _touch_card != "" and _selected_card != _touch_card:
 			_finish_card_tap(_target)
 		elif _right_available: _dispatch_click.call_deferred(MOUSE_BUTTON_RIGHT, _target)
@@ -371,10 +377,11 @@ func _prepare_card(point: Vector2) -> void:
 	if _right_available:
 		var d = Game._screen._duel
 		var ordered: Array[int] = []
-		# Recorre la tabla nativa de 12 acciones y guarda las disponibles en ids 1-based.
-		for i in 12:
+		# Joey tiene 13 ranuras en su tabla nativa de acciones; el resto, 12.
+		var action_count := 13 if Game.current_game == "joey" else 12
+		for i in action_count:
 			var action: int = d.m.u8(0x59df1c + i * 4)
-			if mask & (1 << action): ordered.append(action + 1)
+			if action < 12 and mask & (1 << action): ordered.append(action + 1)
 		# Rotación: se empieza por la acción actual del cursor (si está en la lista).
 		var first := ordered.find(d.cursor_action)
 		for i in ordered.size(): _actions.append(ordered[(maxi(0, first) + i) % ordered.size()])
@@ -555,8 +562,8 @@ func _execute_action(action: int, point: Vector2) -> void:
 	_dispatching = true
 	_move_mouse(point)
 	var d = Game._screen._duel
-	# Tope: la tabla del motor tiene 12 acciones.
-	for attempt in 12:
+	# Tope: la tabla del motor tiene 12 acciones (13 ranuras en Joey).
+	for attempt in 13:
 		if generation != _generation: break
 		if d.cursor_action == action:
 			# El derecho solo selecciona en el original; el izquierdo ejecuta sin otra interacción.

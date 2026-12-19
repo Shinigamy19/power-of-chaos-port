@@ -697,7 +697,9 @@ func _draw_phase_panel() -> void:
 				_phase_cell(sheet, at, Vector2(0, 1 - row), 1.0)
 			else:
 				var strip := "%s/duel/phase/pha_%s_%s.png" % [game, "b" if _ph_p == 0 else "r", PHASE_NAMES[k]]
-				_phase_cell(strip, at + Vector2(0, 3), Vector2(8 - (mini(t, 0x40) >> 3), 0), 1.0)
+				# Joey posiciona sus fichas con su phase.txt: no lleva el corrimiento de la tira.
+				var offset := Vector2.ZERO if game == "joey" else Vector2(0, 3)
+				_phase_cell(strip, at + offset, Vector2(8 - (mini(t, 0x40) >> 3), 0), 1.0)
 			continue
 		if k == _ph_phase:
 			if _ph_fade < 0x80:
