@@ -263,6 +263,10 @@ func _run() -> void:
 					_check("el historial se despliega dentro de Info", child._notes != null)
 					changelog.pressed.emit()
 					_check("el historial se vuelve a plegar", child._notes == null)
+				_check("las notas se abren una vez por version",
+						launcher.notes_pending("v0.1.0-alpha.99", "v0.1.0-alpha.100", true)
+						and not launcher.notes_pending("v0.1.0-alpha.100", "v0.1.0-alpha.100", true)
+						and not launcher.notes_pending("", "v0.1.0-alpha.100", false))
 				_check("el escudo del launcher corta los toques con Info abierto",
 						launcher._controls._guard.mouse_filter == Control.MOUSE_FILTER_STOP,
 						str(launcher._controls._guard.mouse_filter))

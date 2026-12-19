@@ -248,6 +248,11 @@ func _action_link(box: VBoxContainer, value: String, action: Callable) -> void:
 
 
 ## Muestra u oculta las notas de las últimas versiones dentro de Info (sin salir a GitHub).
+func _show_notes() -> void:
+	if _notes == null:
+		_toggle_notes()
+
+
 func _toggle_notes() -> void:
 	if _notes != null:
 		_creator.remove_child(_notes)

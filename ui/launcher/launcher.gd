@@ -103,6 +103,8 @@ var _corner_import: Button
 var _exit_button: Button
 var _update_button: Button
 var _update_bar := ProgressBar.new()
+## El historial de la version ya se abrio en esta sesion (una sola vez).
+var _notes_opened := false
 var _sync_panel: AcceptDialog
 ## Aviso de datos faltantes (sin contenido no se entra al juego).
 var _notice := AcceptDialog.new()
@@ -146,6 +148,7 @@ func _ready() -> void:
 	_update_bar.add_theme_stylebox_override("fill", bar_fill)
 	add_child(_update_bar)
 	Updates.changed.connect(_refresh_update)
+	Updates.changed.connect(_maybe_show_notes)
 	# Un mod dejo la biblioteca en su carpeta de datos: al volver al selector se restaura.
 	Mods.leave()
 	_reload_mods()
@@ -180,6 +183,7 @@ func _ready() -> void:
 	# El pie de release ya no ocupa la pantalla, pero las actualizaciones se siguen
 	# consultando en silencio (Info enlaza al release de GitHub).
 	Updates.check_once()
+	_maybe_show_notes()
 
 
 func _build_column() -> void:
@@ -801,11 +805,44 @@ func _request_exit() -> void:
 
 
 ## Info: ventana aparte con el panel de Android (juegos y credito).
-func _open_info() -> void:
+## notes: abre con el historial de cambios desplegado (al entrar tras una actualizacion).
+func _open_info(notes := false) -> void:
 	var dialog: AcceptDialog = preload("res://ui/launcher/info_dialog.gd").new()
 	add_child(dialog)
 	dialog._fill()  # mide con su contenido real antes de abrir
+	if notes:
+		dialog._show_notes()
 	dialog.popup_centered()  # tamano = contenido, limitado por max_size
+
+
+## Las notas de la version se muestran una vez por version, apenas llegan del chequeo.
+func _maybe_show_notes() -> void:
+	if _notes_opened or _leaving or _mods_view:
+		return
+	if not notes_pending(_notes_seen_version(), Updates.current, Updates.release_notes != ""):
+		return
+	_notes_opened = true
+	_save_notes_seen(Updates.current)
+	_open_info(true)
+
+
+## Hay algo que mostrar: hay notas y esta version todavia no las mostro.
+static func notes_pending(stored: String, current: String, has_notes: bool) -> bool:
+	return has_notes and stored != current
+
+
+func _notes_seen_version() -> String:
+	var config := ConfigFile.new()
+	if config.load(Paths.settings_path()) != OK:
+		return ""
+	return str(config.get_value("updates", "notes_version", ""))
+
+
+func _save_notes_seen(version: String) -> void:
+	var config := ConfigFile.new()
+	config.load(Paths.settings_path())
+	config.set_value("updates", "notes_version", version)
+	config.save(Paths.settings_path())
 
 
 func _process(delta: float) -> void:
