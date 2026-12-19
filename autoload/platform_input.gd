@@ -3,18 +3,32 @@ extends Node
 ## no modifica comandos, memoria ni reglas del motor.
 const DEADZONE := 0.2
 const CURSOR_SPEED := 480.0
+## Ventana en ms para descartar la flecha cruda que Android manda junto al D-pad.
+const DPAD_DEDUP_MS := 80
 const NativeInput := preload("res://core/duel_input.gd")
-const BUTTON_KEYS := {JOY_BUTTON_DPAD_UP: KEY_UP, JOY_BUTTON_DPAD_DOWN: KEY_DOWN,
-	JOY_BUTTON_DPAD_LEFT: KEY_LEFT, JOY_BUTTON_DPAD_RIGHT: KEY_RIGHT,
-	JOY_BUTTON_X: KEY_ENTER, JOY_BUTTON_Y: KEY_TAB, JOY_BUTTON_START: KEY_ESCAPE}
+const DPAD_KEYS := {JOY_BUTTON_DPAD_UP: KEY_UP, JOY_BUTTON_DPAD_DOWN: KEY_DOWN,
+	JOY_BUTTON_DPAD_LEFT: KEY_LEFT, JOY_BUTTON_DPAD_RIGHT: KEY_RIGHT}
+## Layout estilo Xbox: B/Start vuelven, X cambia la acción de carta. A confirma (o hace
+## clic si se usó el cursor analógico) e Y es el clic derecho / menú de fase.
+const BUTTON_KEYS := {JOY_BUTTON_B: KEY_ESCAPE, JOY_BUTTON_X: KEY_TAB, JOY_BUTTON_START: KEY_ESCAPE}
 
 class Pointer:
 	extends Node2D
+	## Cruz estilo D-pad de Game Boy: brazos oscuros con brillo arriba y pivote central.
 	func _draw() -> void:
-		draw_circle(Vector2.ZERO, 7, Color(0, 0, 0, 0.8))
-		draw_arc(Vector2.ZERO, 6, 0, TAU, 24, Color.WHITE, 2, true)
-		draw_line(Vector2(-10, 0), Vector2(10, 0), Color.WHITE)
-		draw_line(Vector2(0, -10), Vector2(0, 10), Color.WHITE)
+		var arm := 12.0
+		var half := 8.0
+		var dark := Color(0.13, 0.13, 0.16, 0.82)
+		var edge := Color(0.0, 0.0, 0.0, 0.55)
+		var light := Color(1, 1, 1, 0.22)
+		draw_rect(Rect2(-arm, -half, arm * 2, half * 2), dark)
+		draw_rect(Rect2(-half, -arm, half * 2, arm * 2), dark)
+		draw_rect(Rect2(-arm, -half, arm * 2, 1.6), light)
+		draw_rect(Rect2(-half, -arm, half * 2, 1.6), light)
+		draw_rect(Rect2(-arm, half - 1.0, arm * 2, 1.0), edge)
+		draw_rect(Rect2(-half, arm - 1.0, half * 2, 1.0), edge)
+		draw_circle(Vector2.ZERO, 3.4, Color(0.08, 0.08, 0.10, 0.9))
+		draw_circle(Vector2.ZERO, 2.1, Color(0.42, 0.42, 0.48, 0.95))
 
 var cursor := Vector2(400, 300)
 var _axis := Vector2.ZERO
@@ -27,6 +41,11 @@ var _controller := -1
 var _keys := {}
 var _dispatching_touch := false
 var _android_back_queued := false
+## El cursor analógico se usó desde el último botón: A hace clic en vez de confirmar.
+var _using_cursor := false
+var _a_uses_mouse := false
+## Última pulsación del D-pad por flecha: Android puede mandar la misma flecha dos veces.
+var _dpad_key_times := {}
 
 
 func mouse_pressed(button: MouseButton) -> bool:
@@ -50,6 +69,9 @@ func _ready() -> void:
 func _joy_connection_changed(device: int, connected: bool) -> void:
 	if not connected and device == _controller:
 		_axis = Vector2.ZERO
+		_using_cursor = false
+		_a_uses_mouse = false
+		_dpad_key_times.clear()
 		for button in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
 			if _buttons & (1 << (button - 1)):
 				_mouse_button(button, false)
@@ -82,8 +104,17 @@ func _android_back() -> void:
 func _input(event: InputEvent) -> void:
 	if (event is InputEventScreenTouch or event is InputEventScreenDrag) and is_instance_valid(Game._mobile_pointer):
 		return
+	# En Android el D-pad puede llegar como botón de joystick y como flecha cruda a la vez:
+	# se descarta la flecha duplicada (las teclas del juego llevan platform_key y no caen acá).
+	if event is InputEventKey and not event.get_meta("platform_key", false) \
+			and event.keycode in DPAD_KEYS.values() \
+			and (_keys.has(event.keycode)
+				or Time.get_ticks_msec() - int(_dpad_key_times.get(event.keycode, -10000)) < DPAD_DEDUP_MS):
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventMouseMotion and event.device != InputEvent.DEVICE_ID_EMULATION:
 		_pointer.hide()
+		_using_cursor = false
 		cursor = _touch_position(event.position)
 	if event is InputEventScreenTouch or event is InputEventScreenDrag \
 			or event is InputEventJoypadButton or event is InputEventJoypadMotion:
@@ -122,12 +153,25 @@ func consume(event: InputEvent) -> void:
 		if event.axis == JOY_AXIS_LEFT_Y: _axis.y = event.axis_value
 	elif event is InputEventJoypadButton:
 		_controller = event.device
-		_pointer.show()
-		if event.button_index in BUTTON_KEYS:
+		if event.button_index in DPAD_KEYS:
+			_using_cursor = false
+			_pointer.hide()
+			_key(DPAD_KEYS[event.button_index], event.pressed)
+		elif event.button_index in BUTTON_KEYS:
 			_key(BUTTON_KEYS[event.button_index], event.pressed)
-		elif event.button_index in [JOY_BUTTON_A, JOY_BUTTON_B]:
+		elif event.button_index == JOY_BUTTON_A:
+			if event.pressed:
+				_a_uses_mouse = _using_cursor
+			if _a_uses_mouse:
+				_motion()
+				_mouse_button(MOUSE_BUTTON_LEFT, event.pressed)
+				if not event.pressed:
+					_a_uses_mouse = false
+			else:
+				_key(KEY_ENTER, event.pressed)
+		elif event.button_index == JOY_BUTTON_Y:
 			_motion()
-			_mouse_button(MOUSE_BUTTON_LEFT if event.button_index == JOY_BUTTON_A else MOUSE_BUTTON_RIGHT, event.pressed)
+			_mouse_button(MOUSE_BUTTON_RIGHT, event.pressed)
 		elif event.pressed and event.button_index in [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]:
 			var wheel := MOUSE_BUTTON_WHEEL_UP if event.button_index == JOY_BUTTON_LEFT_SHOULDER else MOUSE_BUTTON_WHEEL_DOWN
 			_mouse_button(wheel, true)
@@ -154,6 +198,7 @@ func _touch_position(position: Vector2) -> Vector2:
 
 func _process(delta: float) -> void:
 	if _axis.length() > DEADZONE:
+		_using_cursor = true
 		var speed := (_axis.length() - DEADZONE) / (1.0 - DEADZONE)
 		cursor += _axis.normalized() * minf(speed, 1.0) * CURSOR_SPEED * delta
 		var area := _target().get_visible_rect()
@@ -203,6 +248,9 @@ func _normal_duel_active() -> bool:
 
 
 func _key(code: Key, pressed: bool, android_back := false) -> void:
+	# Se anota la flecha cruda antes del remapeo del duelo: el dedupe del D-pad la compara.
+	if pressed and code in DPAD_KEYS.values():
+		_dpad_key_times[code] = Time.get_ticks_msec()
 	# Respeta reasignaciones del duelo; el resto de menus conserva sus ui_*.
 	if _normal_duel_active():
 		var slot: int = {KEY_UP: 1, KEY_DOWN: 2, KEY_LEFT: 3, KEY_RIGHT: 4, KEY_ENTER: 6,
@@ -214,6 +262,7 @@ func _key(code: Key, pressed: bool, android_back := false) -> void:
 	var event := InputEventKey.new()
 	event.keycode = code
 	event.pressed = pressed
+	event.set_meta("platform_key", true)
 	if android_back: event.set_meta("android_back", true)
 	if pressed: _keys[code] = true
 	else: _keys.erase(code)
