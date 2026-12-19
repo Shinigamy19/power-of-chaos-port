@@ -816,14 +816,21 @@ func _open_info(notes := false) -> void:
 
 
 ## Las notas de la version se muestran una vez por version, apenas llegan del chequeo.
+## El historial llega siempre (aunque ya estes al dia); release_notes solo si hay algo nuevo.
 func _maybe_show_notes() -> void:
 	if _notes_opened or _leaving or _mods_view:
 		return
-	if not notes_pending(_notes_seen_version(), Updates.current, Updates.release_notes != ""):
+	if not notes_pending(_notes_seen_version(), Updates.current,
+			notes_available(Updates.release_notes, Updates.release_history)):
 		return
 	_notes_opened = true
 	_save_notes_seen(Updates.current)
 	_open_info(true)
+
+
+## Hay algo que mostrar: notas de una version nueva o el historial de releases.
+static func notes_available(notes: String, history: Array) -> bool:
+	return notes != "" or not history.is_empty()
 
 
 ## Hay algo que mostrar: hay notas y esta version todavia no las mostro.

@@ -57,8 +57,9 @@ const LABELS := {
 	"j": {"collection": "コレクション", "cards": "枚", "no_pack": "パックなし", "files": "ファイルの場所:", "made_by": "制作:", "github": "GitHub プロフィール", "donate": "支援", "close": "閉じる", "version": "バージョン", "updates": "GitHub からの更新", "licenses": "ライセンス", "changelog": "更新履歴"},
 	"p": {"collection": "Coleção", "cards": "cartas", "no_pack": "sem pacote", "files": "Os arquivos vão em:", "made_by": "Criado por", "github": "Perfil do GitHub", "donate": "Doar", "close": "Fechar", "version": "Versão", "updates": "Atualizações do GitHub", "licenses": "Licenças", "changelog": "Histórico de mudanças"},
 }
-## Notas de la version desplegadas dentro de Info (se alternan con el enlace).
+## Notas de la versión desplegadas dentro de Info (se alternan con el enlace).
 var _notes: RichTextLabel = null
+var _changelog_link: LinkButton = null
 
 ## Marco del contenido: dos placas independientes (juegos y creador), cada una con su scroll.
 var _split := GridContainer.new()
@@ -126,6 +127,7 @@ func _label(key: String) -> String:
 ## Se reconstruye al abrir: la coleccion y el pack cambian con el uso.
 func _fill() -> void:
 	_notes = null
+	_changelog_link = null
 	for frame: PanelContainer in _frames:
 		frame.add_theme_stylebox_override("panel", _content_style())  # la paleta cambia con el juego elegido
 	for column: VBoxContainer in [_games, _creator]:
@@ -174,14 +176,10 @@ func _fill_creator() -> void:
 	_text(_creator, str(ABOUT[_lang()]))
 	_heading(_creator, "%s %s" % [_label("version"), Updates.current])
 	_link(_creator, _label("updates"), Updates.REPOSITORY + "/releases")
-	_action_link(_creator, _label("changelog"), _toggle_notes)
+	_changelog_link = _action_link(_creator, _label("changelog"), _toggle_notes)
 	_action_link(_creator, _label("licenses"), _open_licenses)
 	_link(_creator, _label("github"), AUTHOR_URL)
 	_link(_creator, "shinigamy19.tech", CONTACT_URL)
-	var lan_log := Paths.storage_dir.path_join("lan-battle.log")
-	if FileAccess.file_exists(lan_log):
-		_action_link(_creator, Assets.pick("LAN: compartir diagnóstico", "LAN: share diagnostic", "LAN: 診断を共有"),
-				func() -> void: OS.shell_open(lan_log))
 	_title(_creator, _label("donate"))
 	_text(_creator, str(DONATE_TEXT[_lang()]))
 	for channel in DONATE_CHANNELS:
@@ -237,7 +235,7 @@ func _link(box: VBoxContainer, value: String, url: String) -> void:
 	box.add_child(link)
 
 
-func _action_link(box: VBoxContainer, value: String, action: Callable) -> void:
+func _action_link(box: VBoxContainer, value: String, action: Callable) -> LinkButton:
 	var link := LinkButton.new()
 	link.text = value
 	link.add_theme_color_override("font_color", _accent())
@@ -245,6 +243,7 @@ func _action_link(box: VBoxContainer, value: String, action: Callable) -> void:
 	link.add_theme_font_size_override("font_size", 15)
 	link.pressed.connect(action)
 	box.add_child(link)
+	return link
 
 
 ## Muestra u oculta las notas de las últimas versiones dentro de Info (sin salir a GitHub).
@@ -268,6 +267,8 @@ func _toggle_notes() -> void:
 	_notes.add_theme_color_override("default_color", _accent())
 	_notes.add_theme_constant_override("line_separation", 3)
 	_creator.add_child(_notes)
+	if _changelog_link != null:
+		_creator.move_child(_notes, _changelog_link.get_index() + 1)
 	_fill_notes(_release_notes_text())
 
 

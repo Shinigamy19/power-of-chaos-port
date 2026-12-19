@@ -258,11 +258,27 @@ func _run() -> void:
 					if link.text == child._label("changelog"):
 						changelog = link
 				_check("Info ofrece el historial de cambios", changelog != null)
+				var updates := root.get_node("Updates")
+				var impl: Node = updates.impl
+				var saved_history: Array = impl.release_history.duplicate()
+				var saved_notes: String = impl.release_notes
+				var fake_history: Array[Dictionary] = [{"tag": "v0.2.0", "notes": "- prueba de notas del historial"}]
+				impl.release_history = fake_history
+				impl.release_notes = ""
 				if changelog != null:
 					changelog.pressed.emit()
 					_check("el historial se despliega dentro de Info", child._notes != null)
+					_check("las notas salen del historial aunque no haya version nueva",
+							child._notes != null and child._notes.get_parsed_text().contains("prueba de notas del historial"),
+							child._notes.get_parsed_text() if child._notes != null else "sin notas")
 					changelog.pressed.emit()
 					_check("el historial se vuelve a plegar", child._notes == null)
+				updates.impl.release_history = saved_history
+				updates.impl.release_notes = saved_notes
+				_check("hay notas para mostrar con solo el historial",
+						launcher.notes_available("", [{"tag": "v0.2.0", "notes": "x"}])
+						and launcher.notes_available("nota", [])
+						and not launcher.notes_available("", []))
 				_check("las notas se abren una vez por version",
 						launcher.notes_pending("v0.1.0-alpha.99", "v0.1.0-alpha.100", true)
 						and not launcher.notes_pending("v0.1.0-alpha.100", "v0.1.0-alpha.100", true)
