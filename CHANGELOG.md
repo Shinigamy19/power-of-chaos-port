@@ -6,9 +6,21 @@ Notable changes to the Power of Chaos Godot port, newest first. The format follo
 Releases ship the application only: no game assets or original game data are distributed.
 Downloads and full release notes: [GitHub releases](https://github.com/Shinigamy19/power-of-chaos-port/releases).
 
-## [0.2.0] - Unreleased
+## [0.2.1] - Unreleased
 
-Primera versión de la serie 0.2.0 (beta). Cierra la etapa alpha.
+### Fixed
+
+- Launcher Info: the changelog now reads from the release history, so it also works when you
+  are already on the latest version (right after updating it was empty, which is exactly when
+  the notes should appear). The notes open right under the link instead of at the bottom of
+  the panel.
+- The changelog that opens by itself after an update uses that same history, once per version.
+
+### Removed
+
+- Info: the "LAN: share diagnostic" link.
+
+## [0.2.0] - 2026-12-19
 
 ### Added
 
