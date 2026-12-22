@@ -271,7 +271,11 @@ func _set_mods(entries: Array) -> void:
 	_mods = entries
 	_mods_profiles = []
 	for item: Dictionary in _mods:
-		_mods_profiles.append(Mods.profile(item))
+		var profile := Mods.profile(item)
+		# Diagnostico en logcat (adb logcat -s godot): por que un mod no queda jugable.
+		print("mod: %s playable=%s base=%s card=%s dir=%s" % [profile.name, profile.playable,
+				profile.base, profile.card.get("state", ""), profile.data_dir])
+		_mods_profiles.append(profile)
 	if _mods.is_empty() and _mods_view:
 		_mods_view = false
 	if _mods_plate != null:

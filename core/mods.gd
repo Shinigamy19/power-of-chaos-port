@@ -209,6 +209,7 @@ static func extract_zip(zip_path: String, name: String, storage: String, progres
 	var files: PackedStringArray = zip.get_files()
 	progress["done"] = 0
 	progress["total"] = files.size()
+	progress["failed"] = 0
 	# ZIPReader devuelve las rutas con el separador de la plataforma ("\" en Windows).
 	var path_of := func(raw: String) -> String: return raw.replace("\\", "/")
 	# Si todo el contenido vive bajo una unica carpeta, se descarta ese nivel.
@@ -240,6 +241,8 @@ static func extract_zip(zip_path: String, name: String, storage: String, progres
 		if file != null:
 			file.store_buffer(zip.read_file(raw))
 			file.close()
+		else:
+			progress["failed"] = int(progress["failed"]) + 1
 		progress["done"] = int(progress["done"]) + 1
 	zip.close()
 	return mod_root(target)

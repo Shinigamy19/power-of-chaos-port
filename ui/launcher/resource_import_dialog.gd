@@ -325,7 +325,9 @@ func _import_mod_zip(path: String) -> String:
 	var bytes := FileAccess.get_file_as_bytes(path)
 	if bytes.is_empty():
 		return ""
-	var file_name := path.get_file().uri_decode() if path.begins_with("content://") else path.get_file()
+	# En Android la URI termina en el id del documento (msf:...): el nombre real
+	# ("marik.zip") lo da el proveedor de contenido.
+	var file_name := _document_name(path) if path.begins_with("content://") else path.get_file()
 	var name := file_name.get_basename()
 	var temp := Paths.storage_dir.path_join("temp").path_join(name + ".zip")
 	DirAccess.make_dir_recursive_absolute(temp.get_base_dir())
@@ -348,6 +350,7 @@ func _import_mod_zip(path: String) -> String:
 		_mods_status.text = text("mod_importing") % [int(progress["done"]), int(progress["total"])]
 		await get_tree().process_frame
 	var target: String = thread.wait_to_finish()
+	print("mod zip: %s failed=%d/%d" % [target, int(progress.get("failed", 0)), int(progress.get("total", 0))])
 	_mods_add.disabled = Paths.storage_error
 	return target
 
