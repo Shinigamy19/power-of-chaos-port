@@ -88,6 +88,18 @@ public final class PocDriveAuth extends GodotPlugin {
         }
     }
 
+    /** Borra el token cacheado de Play Services (al desvincular o si Drive responde 401). */
+    @UsedByGodot
+    public void clearToken(final String token) {
+        final Activity activity = getActivity();
+        if (activity == null || token == null || token.isEmpty()) {
+            return;
+        }
+        activity.runOnUiThread(() -> Identity.getAuthorizationClient(activity)
+                .clearToken(ClearTokenRequest.builder().setToken(token).build())
+                .addOnFailureListener(error -> Log.i(TAG, "clearToken failed " + error)));
+    }
+
     private void start(Activity activity, int request, boolean interactive, String rejectedToken) {
         if (activeRequest != 0) {
             finish(request, "", "busy");
