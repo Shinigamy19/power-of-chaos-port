@@ -1026,11 +1026,11 @@ func _redraw() -> void:
 					sprite.set_meta("base_scale_x", sprite.scale.x)
 					sprite.scale.x = sprite.scale.x * maxf(absf(cos(hand_flip_frac * PI)), 0.02)
 				_hand_sprites.append([p * 256 + i, sprite, pos])
-				# Joey rodea la carta levantada con card_waku#l (108x153, 4 px por lado): visible
-				# en todas las capturas del original con el puntero sobre la mano (25-10-2026).
-				if game == "joey" and _hover_card.get("p", -1) == p and _hover_card.get("loc", -1) == 11 and _hover_card.get("i", -1) == i:
+				# Marco de la carta levantada (card_waku#l, #l2 del rival) en los 3 juegos:
+				# visible en todas las capturas del original con el puntero sobre la mano.
+				if _hover_card.get("p", -1) == p and _hover_card.get("loc", -1) == 11 and _hover_card.get("i", -1) == i:
 					var frame := Sprite2D.new()
-					frame.texture = Assets.texture("joey/duel/card/card_waku#l.png")
+					frame.texture = Assets.texture("%s/duel/card/%s.png" % [game, "card_waku#l2" if p == 1 else "card_waku#l"])
 					if frame.texture != null:
 						frame.centered = false
 						frame.offset = Vector2(-54, -76)

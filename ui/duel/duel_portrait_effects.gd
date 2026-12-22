@@ -543,6 +543,13 @@ void fragment() {
 					sprite.material = material
 			7:
 				if index >= 0: index = mini(layout.items.size() - 1, index)
+			12:
+				# Joey 416bc0 reaccion 04: tres imagenes de mano, tres ticks por frame.
+				if portrait_game != "joey": continue
+				var hand_count := mini(3, layout.items.size() - group - 1)
+				if hand_count > 0:
+					var hand_step := (frame / 3) % hand_count
+					if hand_step > 0: index = group + 1 + hand_step
 		if index >= 0: _sprite(canvas, portrait_game, layout.resource(index), origin + Vector2(layout.position(index)))
 
 static func _turn_banner(owner: Node2D, name: String, angle: int) -> void:

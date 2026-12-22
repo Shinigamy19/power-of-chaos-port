@@ -12,6 +12,8 @@ func _init() -> void:
 	for index in 10:
 		var sprite := Sprite2D.new()
 		sprite.position = DuelGeometry.zone(index / 5, index % 5)
+		# El chinka nativo se ancla en y360/y240: la fila rival (p=0) va +8 y la nuestra -8.
+		sprite.offset = Vector2(0, 8 if index / 5 == 0 else -8)
 		sprite.visible = false
 		add_child(sprite)
 		_sprites.append(sprite)
