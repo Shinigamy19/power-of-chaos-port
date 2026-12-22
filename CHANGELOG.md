@@ -6,7 +6,16 @@ Notable changes to the Power of Chaos Godot port, newest first. The format follo
 Releases ship the application only: no game assets or original game data are distributed.
 Downloads and full release notes: [GitHub releases](https://github.com/Shinigamy19/power-of-chaos-port/releases).
 
-## [0.2.4] - Unreleased
+## [0.2.5] - Unreleased
+
+### Changed
+
+- Mods view: the Enter plate stays enabled when the selected mod is not playable and shows
+  the exact reason (engine, card base, converted data) when pressed. The selected index and
+  the profiles are logged to logcat, so a mod that refuses to open can be diagnosed from
+  `adb logcat -s godot`.
+
+## [0.2.4] - 2026-12-22
 
 ### Fixed
 
