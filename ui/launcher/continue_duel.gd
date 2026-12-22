@@ -24,7 +24,8 @@ func _ready() -> void:
 	pressed.connect(_resume)
 	DialogTheme.apply(_discard, true)
 	_discard.unresizable = true
-	_discard.confirmed.connect(_confirm_discard)
+	_discard.confirmed.connect(_confirm_discard, CONNECT_DEFERRED)
+	_discard.canceled.connect(func() -> void: _open_game = Callable())
 	add_child(_discard)
 	# Drive puede traer el duelo de otro dispositivo o retirarlo si allí terminó.
 	CloudSync.files_replaced.connect(_reload_saved)
@@ -81,7 +82,10 @@ func choose_game(open_game: Callable) -> void:
 
 
 func _confirm_discard() -> void:
-	if not can_enter_game():
+	# La ventana puede cerrarse a mitad: se toma el pedido una vez y se limpia.
+	var open_game := _open_game
+	_open_game = Callable()
+	if not open_game.is_valid() or not can_enter_game():
 		return
 	if Store.clear(Paths.save_dir) != OK:
 		var dialog := AcceptDialog.new()
@@ -98,4 +102,4 @@ func _confirm_discard() -> void:
 	_saved = {}
 	hide()
 	CloudSync.sync_now(false) # el descarte retira también la copia de Drive
-	_open_game.call()
+	open_game.call()
