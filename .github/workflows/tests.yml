@@ -125,6 +125,13 @@ jobs:
           mkdir -p artifacts
           godot --headless --path . --export-release "Windows Launcher" artifacts/PowerOfChaos.exe
           godot --headless --path . --export-release "Linux" artifacts/PowerOfChaos.x86_64
+      - name: Package Linux AppImage
+        run: |
+          set -euo pipefail
+          curl -fsSL -o appimagetool \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x appimagetool
+          APPIMAGE_EXTRACT_AND_RUN=1 bash tools/package_appimage.sh ./appimagetool
       - name: Export Android (debug, best effort)
         # The Android export needs a keystore and the Android SDK. The runner has the
         # SDK, but no release keystore is configured here, so this step is allowed to

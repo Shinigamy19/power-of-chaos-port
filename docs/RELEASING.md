@@ -39,11 +39,13 @@ release APK; it must stay the same across releases or Android refuses the update
   `android/drive-plugin/README.md`). The release keystore is configured only while
   exporting (path, alias and password are never committed).
 - Windows: `Windows Launcher` preset (single `.exe`, embedded pck).
-- Linux: `Linux` preset.
+- Linux: `Linux` preset (single `.x86_64`, embedded pck), then the AppImage:
+  `tools/package_appimage.sh ./appimagetool` (Linux only; CI does it after exporting).
 
 Name the Android artifact `PowerOfChaos-Android.apk`, the Windows one
-`PowerOfChaos.exe` and the Linux one `PowerOfChaos.x86_64`: the updater looks for them
-by name.
+`PowerOfChaos.exe` and the Linux ones `PowerOfChaos.x86_64` and
+`PowerOfChaos-<version>-x86_64.AppImage`. The Android and Windows updaters look for
+their asset by name; Linux has no in-app updater yet.
 
 ## 4. Android update metadata
 

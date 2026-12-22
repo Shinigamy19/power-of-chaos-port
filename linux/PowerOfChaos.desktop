@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Power of Chaos
+Comment=Godot port of Power of Chaos (bring your own game data)
+Exec=PowerOfChaos.x86_64
+Icon=power-of-chaos
+Categories=Game;CardGame;
+Terminal=false

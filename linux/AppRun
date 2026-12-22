@@ -1,0 +1,14 @@
+#!/bin/sh
+# AppRun del AppImage de Power of Chaos.
+# Mantiene el modelo portable (los datos van junto al AppImage) y, si esa carpeta es de
+# solo lectura, guarda en XDG_DATA_HOME: dentro del AppImage el ejecutable vive en un
+# squashfs montado de solo lectura.
+HERE="$(dirname "$(readlink -f "$0")")"
+BASE="$(dirname "${APPIMAGE:-$0}")"
+DATA="$BASE/PoC Data"
+if [ ! -w "$BASE" ]; then
+	DATA="${XDG_DATA_HOME:-$HOME/.local/share}/PowerOfChaos"
+	mkdir -p "$DATA"
+fi
+# Un --storage propio del usuario va primero y gana (paths.gd lee el primer argumento).
+exec "$HERE/PowerOfChaos.x86_64" "$@" -- --storage="$DATA"
