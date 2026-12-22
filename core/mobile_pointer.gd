@@ -612,11 +612,19 @@ func _dispatch_click(button: MouseButton, point: Vector2, pile_request := -1) ->
 		if joey_pile:
 			# 5a0010 ofrece la consulta al acabar todos los objetos de la jugada.
 			var deadline := Time.get_ticks_msec() + JOEY_PILE_TIMEOUT_MS
+			var scene: Node = Game._screen
+			if not is_instance_valid(scene) or not PlatformInput._normal_duel_active():
+				return
+			# En el mazo propio el primer toque ya ofrece Rendirse: no se espera la acción.
+			var hit: Dictionary = scene._hit_card(_scene_point(point))
+			var own_deck: bool = hit.get("p", -1) == 0 and hit.get("loc", -1) == DuelMem.LOC_DECK
 			# Espera a que la jugada termine y Joey ofrezca la pila, sin pasarse del límite.
 			while generation == _generation and pile_request == _pile_request:
-				var scene: Node = Game._screen
-				if not scene._visual.busy() and scene._waiting_for_player() \
-						and (scene._duel.m.u16(0xa1340a) & JOEY_VIEW_PILE_ACTION) != 0:
+				scene = Game._screen
+				if not is_instance_valid(scene) or not PlatformInput._normal_duel_active():
+					return
+				if own_deck or (not scene._visual.busy() and scene._waiting_for_player() \
+						and (scene._duel.m.u16(0xa1340a) & JOEY_VIEW_PILE_ACTION) != 0):
 					break
 				# Se agotó la espera: no se pulsa nada.
 				if Time.get_ticks_msec() >= deadline: return
