@@ -27,11 +27,11 @@ func _run() -> void:
 	for lang in ["e", "g", "f", "i", "p"]:
 		_check("idioma %s sigue en Arial" % lang, NativeFont.faces(lang)[0] == "Arial")
 	_check("faces japones coincide con la constante", japan == PackedStringArray(NativeFont.JAPANESE))
-	var font := NativeFont.letters("j", 700)
-	_check("letters arma la cara japonesa", font.font_names.size() > 0 and font.font_names[0] == "MS Gothic")
-	_check("letters respeta el peso", font.font_weight == 700)
-	var plain := NativeFont.letters("s")
-	_check("letters por defecto es normal", plain.font_weight == 400)
+	var font := NativeFont.letters("j", 700) as SystemFont
+	_check("letters arma la cara japonesa", font != null and font.font_names.size() > 0 and font.font_names[0] == "MS Gothic")
+	_check("letters respeta el peso", font != null and font.font_weight == 700)
+	var plain := NativeFont.letters("s") as SystemFont
+	_check("letters por defecto es normal", plain != null and plain.font_weight == 400)
 	var mono := PackedStringArray(["Courier New", "Liberation Mono", "monospace"])
 	_check("faces_with_base conserva la base occidental", NativeFont.faces_with_base("s", mono) == mono)
 	_check("faces_with_base en japones usa MS Gothic", NativeFont.faces_with_base("j", mono)[0] == "MS Gothic")

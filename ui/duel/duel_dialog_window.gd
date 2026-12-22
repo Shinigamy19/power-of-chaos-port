@@ -148,7 +148,7 @@ func setup(scene_node: Node, the_duel: Duel, game_id: String, text: String) -> v
 		type = 0
 	else:
 		_text = text.strip_edges()
-	var font := ThemeDB.fallback_font
+	var font := _dialog_font()
 	var font_size := JOEY_OPTION_FONT_SIZE if game in ["kaiba", "joey"] else FONT_SIZE
 	var line_step := (JOEY_OPTION_FONT_SIZE + JOEY_OPTION_LINE_GAP) if game in ["kaiba", "joey"] else LINE
 	if game == "joey": _text_width = 372 #488140: 412 - 2*16 -8.
@@ -589,7 +589,7 @@ func _draw() -> void:
 		draw_texture(down, Vector2(cx - WIDTH / 2, top + height))
 	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 	if _t != 0 or geometry != _frame_geometry(): return
-	var font := ThemeDB.fallback_font
+	var font := _dialog_font()
 	if _text != "":
 		_draw_text(font, _text, Vector2(cx - TEXT_WIDTH / 2.0, top + 13 + 3), TEXT_WIDTH)
 	for i in _items.size():
@@ -623,7 +623,7 @@ func _draw_joey() -> void:
 		draw_texture_rect_region(base, Rect2(CENTER.x - base.get_width() / 2, top - 36, base.get_width(), height), Rect2(0, 0, base.get_width(), height))
 	if bottom: draw_texture(bottom, Vector2(CENTER.x - bottom.get_width() / 2, top + _height - 22))
 	if _t != 0 or offset != _joey_vertical_offset(): return
-	var font := ThemeDB.fallback_font
+	var font := _dialog_font()
 	if _joey_option_font == null and _text != "":
 		_draw_text(font, _text, Vector2(CENTER.x - _text_width / 2.0, top + 6), _text_width)
 	for i in _items.size(): _draw_item(i, font)
@@ -660,11 +660,28 @@ func _draw_kaiba() -> void:
 	draw_rect(Rect2(CENTER.x - 169, top, 338, _height), Color(0, 0, 0, 1.0 - 6.0 / 15.0))
 	if down: draw_texture(down, Vector2(CENTER.x - down.get_width() / 2, _bottom() - 25))
 	if _t != 0 or zoom != Vector2.ONE: return
-	var font := ThemeDB.fallback_font
+	var font := _dialog_font()
 	if _text != "": _draw_text(font, _text, Vector2(CENTER.x - _text_width / 2.0, top + 6), _text_width)
 	for i in _items.size(): _draw_item(i, font)
 	if type == 8: _draw_cards()
 	if type == 9: _draw_stars()
+
+
+## Fuente del texto de diálogo: Android no tiene Arial, se usa la Liberation Sans del repo.
+## En japonés manda la fuente por defecto (MS Gothic del original).
+func _dialog_font(bold := false) -> Font:
+	if Assets.lang == "j":
+		return ThemeDB.fallback_font
+	if Paths.android_platform():
+		var bundled := NativeFont.bundled(700 if bold else 400)
+		if bundled != null:
+			return bundled
+	if bold:
+		var font := SystemFont.new()
+		font.font_names = PackedStringArray(["Arial"])
+		font.font_weight = 700
+		return font
+	return ThemeDB.fallback_font
 
 
 func _draw_text(font: Font, text: String, at: Vector2, width: float) -> void:

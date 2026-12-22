@@ -389,20 +389,23 @@ func _setup_detail() -> void:
 	_detail_stats.add_theme_color_override("font_color", Color(DETAIL_COLORS[game]["stats"]))
 	_detail_stats.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_detail_stats)
+	_set_detail_fonts()
 	if game == "joey":
-		_set_joey_detail_fonts()
 		_detail_icons = load("res://ui/duel/duel_detail_icons.gd").new()
 		_detail_icons.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		add_child(_detail_icons)
 
 
-func _set_joey_detail_fonts() -> void:
+func _set_detail_fonts() -> void:
 	# 41b3e0 usa Arial para el texto latino (MS Gothic en japones, 51b890) y Courier New
-	# para el renglon de cifras.
+	# para el renglon de cifras de Joey.
 	var body := NativeFont.letters(Assets.lang)
-	var title := NativeFont.letters(Assets.lang, 700)
-	_description.add_theme_font_override("normal_font", body)
-	_description.add_theme_font_override("bold_font", title)
+	if Assets.lang != "j":
+		var title := NativeFont.letters(Assets.lang, 700)
+		_description.add_theme_font_override("normal_font", body)
+		_description.add_theme_font_override("bold_font", title)
+	if game != "joey":
+		return
 	_description.add_theme_font_size_override("normal_font_size", 11)
 	_description.add_theme_constant_override("line_separation", 19 - ceili(body.get_height(11)))
 	var stats := SystemFont.new()
@@ -969,6 +972,20 @@ func _redraw() -> void:
 			# bit 14 de la palabra: posicion de defensa (va tumbada)
 			var defense := z < 5 and bool(obj["defense"])
 			var card := _card(int(obj["card"]), pos, CARD_SIZE, face_up, defense, p == 1)
+			# Marco de la carta señalada (card_waku#s, #s2 del rival), tumbado en defensa.
+			var hover_loc := 0 if z < 5 else 5 if z < 10 else 10
+			var hover_i := z if z < 5 else z - 5 if z < 10 else 0
+			if _hover_card.get("p", -1) == p and _hover_card.get("loc", -1) == hover_loc and _hover_card.get("i", -1) == hover_i:
+				var waku_tex: Texture2D = Assets.texture("%s/duel/card/%s.png" % [game, "card_waku#s2" if p == 1 else "card_waku#s"])
+				if waku_tex != null:
+					var waku := Sprite2D.new()
+					waku.texture = waku_tex
+					waku.centered = false
+					waku.offset = -waku_tex.get_size() / 2
+					waku.position = pos
+					waku.rotation = PI / 2 if defense else 0.0
+					waku.z_index = 1
+					_board.add_child(waku)
 			if card != null and face_up and game == "joey" and _duel is JoeyPresentationAdapter and int(obj["card"]) in [0x479, 0x47a]:
 				_draw_joey_trap_type(p, z, pos)
 			_register_card(pos, Vector2(CARD_SIZE.y, CARD_SIZE.x) if defense else CARD_SIZE, p, 0 if z < 5 else 5 if z < 10 else 10, z if z < 5 else z - 5 if z < 10 else 0, int(obj["card"]), face_up or p == 0)

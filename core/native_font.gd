@@ -16,11 +16,22 @@ static func faces(lang: String) -> PackedStringArray:
 
 
 ## Fuente de letras lista para usar: misma familia que pediria el EXE para ese idioma.
-static func letters(lang: String, weight := 400) -> SystemFont:
+## En Android no hay Arial, asi que se usa la Liberation Sans empaquetada (misma metrica).
+static func letters(lang: String, weight := 400) -> Font:
+	if lang != "j" and OS.has_feature("android"):
+		var bundled := bundled(weight)
+		if bundled != null:
+			return bundled
 	var font := SystemFont.new()
 	font.font_names = faces(lang)
 	font.font_weight = weight
 	return font
+
+
+## Liberation Sans del repo (SIL OFL, ver assets/fonts/LICENSE), o null si no esta.
+static func bundled(weight := 400) -> Font:
+	var path := "res://assets/fonts/LiberationSans-%s.ttf" % ("Bold" if weight >= 600 else "Regular")
+	return load(path) if ResourceLoader.exists(path) else null
 
 
 ## Igual que faces(), pero para textos con familia propia en occidente (cifras o el campo de
