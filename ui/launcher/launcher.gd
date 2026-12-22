@@ -810,9 +810,11 @@ func _open_info(notes := false) -> void:
 	var dialog: AcceptDialog = preload("res://ui/launcher/info_dialog.gd").new()
 	add_child(dialog)
 	dialog._fill()  # mide con su contenido real antes de abrir
+	dialog.popup_centered()  # tamano = contenido, limitado por max_size
+	# Despues del popup: about_to_popup vuelve a llamar a _fill() y borraria las notas.
 	if notes:
 		dialog._show_notes()
-	dialog.popup_centered()  # tamano = contenido, limitado por max_size
+		dialog.reset_size()
 
 
 ## Las notas de la version se muestran una vez por version, apenas llegan del chequeo.

@@ -283,6 +283,20 @@ func _run() -> void:
 						launcher.notes_pending("v0.1.0-alpha.99", "v0.1.0-alpha.100", true)
 						and not launcher.notes_pending("v0.1.0-alpha.100", "v0.1.0-alpha.100", true)
 						and not launcher.notes_pending("", "v0.1.0-alpha.100", false))
+				# Apertura automatica: Info tiene que quedar con las notas desplegadas.
+				child.hide()
+				await process_frame
+				launcher._open_info(true)
+				await process_frame
+				var auto: AcceptDialog = null
+				for node in launcher.get_children():
+					if node is AcceptDialog and node.visible and node != child:
+						auto = node
+				_check("Info abre con el historial desplegado",
+						auto != null and auto._notes != null)
+				if auto != null:
+					auto.queue_free()
+				await process_frame
 				_check("el escudo del launcher corta los toques con Info abierto",
 						launcher._controls._guard.mouse_filter == Control.MOUSE_FILTER_STOP,
 						str(launcher._controls._guard.mouse_filter))
