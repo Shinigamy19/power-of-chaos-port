@@ -26,6 +26,10 @@ func port_label(index: int) -> String:
 
 var lang := "s"
 var _index := {}        # ruta relativa en minusculas -> ruta absoluta
+## Con un mod activo, la biblioteca base de la que se completan los recursos que faltan.
+var fallback_dir := ""
+var _fallback := {}
+var _fallback_root := ""
 var _textures := {}     # ruta absoluta -> Texture2D
 var _layouts := {}      # ruta absoluta -> Layout
 var _missing := {}      # Un aviso por recurso ausente, aunque se solicite cada fotograma.
@@ -53,6 +57,12 @@ func reindex() -> void:
 				_index = cached["files"]
 	if _index.is_empty() and DirAccess.dir_exists_absolute(Paths.data_dir):
 		_scan(Paths.data_dir, "")
+	# Con un mod activo, lo que el mod no trae se toma de la biblioteca base (su arte).
+	_fallback.clear()
+	_fallback_root = ""
+	if fallback_dir != "" and DirAccess.dir_exists_absolute(fallback_dir):
+		_fallback_root = fallback_dir
+		_scan_into(fallback_dir, "", _fallback)
 	_voice_packs.clear()
 	var voices: Variant = read_json("voice_manifest.json")
 	if voices is Dictionary:
@@ -155,12 +165,19 @@ func _resolve_language(rel: String) -> String:
 
 
 func _lookup(rel: String) -> String:
-	var path: String = _index.get(rel, "")
+	var path := _lookup_in(_index, rel)
+	if path == "" and not _fallback.is_empty():
+		path = _lookup_in(_fallback, rel)
+	return path
+
+
+func _lookup_in(index: Dictionary, rel: String) -> String:
+	var path: String = index.get(rel, "")
 	# La copia optimizada conserva los nombres WAV en scripts y tablas nativas.
 	if path == "" and rel.ends_with(".wav"):
-		path = _index.get(rel.trim_suffix(".wav") + ".ogg", "")
+		path = index.get(rel.trim_suffix(".wav") + ".ogg", "")
 	if path == "" and rel.ends_with(".png"):
-		path = _index.get(rel.trim_suffix(".png") + ".webp", "")
+		path = index.get(rel.trim_suffix(".png") + ".webp", "")
 	return path
 
 
@@ -249,6 +266,11 @@ static func parse_card_images(text: String) -> Dictionary:
 
 
 func _scan(abs_dir: String, rel_dir: String) -> void:
+	_scan_into(abs_dir, rel_dir, _index)
+
+
+## Recorre una carpeta y anota sus archivos en el indice indicado.
+func _scan_into(abs_dir: String, rel_dir: String, target: Dictionary) -> void:
 	var dir := DirAccess.open(abs_dir)
 	if dir == null:
 		return
@@ -258,7 +280,7 @@ func _scan(abs_dir: String, rel_dir: String) -> void:
 		var abs_path := abs_dir.path_join(name)
 		var rel := name if rel_dir == "" else rel_dir + "/" + name
 		if dir.current_is_dir():
-			_scan(abs_path, rel)
+			_scan_into(abs_path, rel, target)
 		else:
-			_index[rel.to_lower()] = abs_path
+			target[rel.to_lower()] = abs_path
 		name = dir.get_next()

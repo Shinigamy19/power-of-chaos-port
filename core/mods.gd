@@ -180,6 +180,8 @@ static func enter(entry: Dictionary) -> Dictionary:
 		return {}
 	_return_dir = Paths.data_dir
 	Paths.data_dir = str(route.data_dir)
+	# El arte que el mod no trae se completa desde la biblioteca base.
+	Assets.fallback_dir = _return_dir
 	Assets.reindex()
 	CardDB.variant_engine = str(route.game)
 	CardDB.load_db()
@@ -197,6 +199,7 @@ static func leave() -> bool:
 		return false
 	Paths.data_dir = _return_dir
 	_return_dir = ""
+	Assets.fallback_dir = ""
 	Assets.reindex()
 	CardDB.variant_engine = ""
 	CardDB.load_db()
