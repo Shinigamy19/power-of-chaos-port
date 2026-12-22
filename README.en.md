@@ -85,4 +85,4 @@ Unofficial fan project, not affiliated with or endorsed by Konami. Yu-Gi-Oh! and
 
 ## Version
 
-0.2.3
+0.2.4

@@ -6,7 +6,16 @@ Notable changes to the Power of Chaos Godot port, newest first. The format follo
 Releases ship the application only: no game assets or original game data are distributed.
 Downloads and full release notes: [GitHub releases](https://github.com/Shinigamy19/power-of-chaos-port/releases).
 
-## [0.2.3] - Unreleased
+## [0.2.4] - Unreleased
+
+### Fixed
+
+- Mod import on Android uses the document's display name (for example `marik.zip`) for the
+  extracted folder instead of the provider id (`msf:...`), and writes the imported folder and
+  every mod profile (engine, card base, data folder) to logcat so a mod that stays
+  unplayable explains why.
+
+## [0.2.3] - 2026-12-22
 
 ### Fixed
 

@@ -85,4 +85,4 @@ Projeto de fã não oficial, sem afiliação ou endosso da Konami. Yu-Gi-Oh! e P
 
 ## Versão
 
-0.2.3
+0.2.4
