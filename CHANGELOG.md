@@ -6,7 +6,38 @@ Notable changes to the Power of Chaos Godot port, newest first. The format follo
 Releases ship the application only: no game assets or original game data are distributed.
 Downloads and full release notes: [GitHub releases](https://github.com/Shinigamy19/power-of-chaos-port/releases).
 
-## [0.2.1] - Unreleased
+## [0.2.2] - Unreleased
+
+### Added
+
+- Linux AppImage: `linux/AppRun` keeps the portable layout (data next to the AppImage, or
+  XDG when that folder is read-only), with a desktop entry, an icon and CI packaging.
+- Mods on Android: the picker asks for a **zip** and the app extracts it into its data
+  folder, because a folder chosen through SAF is a content URI, not a file path.
+- Bundled Liberation Sans and Mono (SIL OFL) for Android text and replay details.
+- Duel: Xbox-style gamepad layout with Android D-pad deduplication, touch Special Summons
+  with several actions, all 13 Joey action slots, Joey's phase-banner rotation, phase panel
+  player-change intro, graveyard window flicker fix, rival hand flip and board/hand hover
+  frames in replays. The on-screen pointer is a Game Boy style D-pad.
+- Info: a Changelog link that expands the release notes, and the notes open once per
+  version after updating.
+
+### Fixed
+
+- Info's changelog stayed collapsed because `popup_centered()` re-runs `_fill()`: the notes
+  are now opened after the popup.
+- Info's changelog read only `release_notes`, which is empty when you are up to date; it
+  now reads the release history.
+- Discarding a saved duel no longer races with the confirmation dialog.
+- Joey's own deck offers Surrender on the first tap.
+- Drive: a 401 on the account check retries once with a cleared token, and unlinking
+  clears the cached Play Services token.
+
+### Removed
+
+- Info: the "LAN: share diagnostic" link.
+
+## [0.2.1] - 2026-12-19
 
 ### Fixed
 
