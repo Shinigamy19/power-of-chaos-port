@@ -196,6 +196,45 @@ static func leave() -> bool:
 	return true
 
 
+## Descomprime un mod en la carpeta de datos del perfil y devuelve la carpeta lista para
+## registrar ("" si el zip no se puede leer). En Android el mod elegido llega como URI de
+## contenido, que no es una ruta de archivos: se copia el zip y se descomprime aca.
+static func extract_zip(zip_path: String, name: String, storage: String) -> String:
+	var zip := ZIPReader.new()
+	if zip.open(zip_path) != OK:
+		return ""
+	var files: PackedStringArray = zip.get_files()
+	# Si todo el contenido vive bajo una unica carpeta, se descarta ese nivel.
+	var base := ""
+	if not files.is_empty():
+		var first := files[0].split("/")[0]
+		var common := true
+		for entry: String in files:
+			if entry.split("/")[0] != first:
+				common = false
+				break
+		if common:
+			base = first + "/"
+	var target := storage.path_join("mods").path_join(name)
+	DirAccess.make_dir_recursive_absolute(target)
+	for entry: String in files:
+		if entry.ends_with("/"):
+			continue
+		var rel := entry.trim_prefix(base)
+		# Nunca salir de la carpeta del mod con rutas del zip.
+		if rel == "" or rel.begins_with("/") or rel.contains(".."):
+			continue
+		var dest := target.path_join(rel)
+		DirAccess.make_dir_recursive_absolute(dest.get_base_dir())
+		var file := FileAccess.open(dest, FileAccess.WRITE)
+		if file == null:
+			continue
+		file.store_buffer(zip.read_file(entry))
+		file.close()
+	zip.close()
+	return target
+
+
 # --- interno ------------------------------------------------------------------------------
 
 ## Solo entradas validas y en orden: nombre y carpeta no vacios, sin rutas repetidas.

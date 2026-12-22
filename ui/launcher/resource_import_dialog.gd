@@ -236,10 +236,17 @@ func _build() -> void:
 	picker.file_selected.connect(_selected)
 	picker.canceled.connect(_return_to_review)
 	# La carpeta de un mod se elige entera: registro de nombre + ruta, sin copiar datos.
+	# En Android el selector nativo devuelve una URI de contenido (una carpeta no es una
+	# ruta de archivos): ahi se importa el zip del mod y se descomprime en el perfil.
 	mod_picker.access = FileDialog.ACCESS_FILESYSTEM
-	mod_picker.file_mode = FileDialog.FILE_MODE_OPEN_DIR
 	mod_picker.use_native_dialog = true
-	mod_picker.dir_selected.connect(_mod_selected)
+	if Paths.android_platform():
+		mod_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+		mod_picker.filters = PackedStringArray(["*.zip"])
+		mod_picker.file_selected.connect(_mod_selected)
+	else:
+		mod_picker.file_mode = FileDialog.FILE_MODE_OPEN_DIR
+		mod_picker.dir_selected.connect(_mod_selected)
 	confirm.wrap_controls = false
 	confirm.dialog_autowrap = true
 	confirm.confirmed.connect(_commit)
@@ -290,6 +297,12 @@ func _choose_mod() -> void:
 ## final para respetar el orden en que el jugador instala sus mods.
 func _mod_selected(path: String) -> void:
 	var source := path.simplify_path()
+	if path.begins_with("content://") or source.get_extension().to_lower() == "zip":
+		source = _import_mod_zip(path)
+		if source == "":
+			_mods_status.text = text("invalid") % path
+			_mods_status.show()
+			return
 	var name := Mods.folder_name(source)
 	_mods_entries = Mods.add_entry(_mods_entries, name, source)
 	if not Mods.save_entries(_mods_entries, _registry_path()):
@@ -300,6 +313,26 @@ func _mod_selected(path: String) -> void:
 	_mods_status.show()
 	mods_changed.emit()
 	_refresh_mods()
+
+
+## Copia el zip elegido (posiblemente una URI de contenido de Android) a la carpeta de
+## datos y lo descomprime como mod. Devuelve la carpeta resultante o "".
+func _import_mod_zip(path: String) -> String:
+	var bytes := FileAccess.get_file_as_bytes(path)
+	if bytes.is_empty():
+		return ""
+	var file_name := path.get_file().uri_decode() if path.begins_with("content://") else path.get_file()
+	var name := file_name.get_basename()
+	var temp := Paths.storage_dir.path_join("temp").path_join(name + ".zip")
+	DirAccess.make_dir_recursive_absolute(temp.get_base_dir())
+	var file := FileAccess.open(temp, FileAccess.WRITE)
+	if file == null:
+		return ""
+	file.store_buffer(bytes)
+	file.close()
+	var target := Mods.extract_zip(temp, name, Paths.storage_dir)
+	DirAccess.remove_absolute(temp)
+	return target
 
 
 func _remove_mod(source: String) -> void:

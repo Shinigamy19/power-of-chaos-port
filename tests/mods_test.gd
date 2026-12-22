@@ -352,6 +352,28 @@ func _run() -> void:
 	dialog.queue_free()
 	await process_frame
 
+	# --- zip de un mod (Android elige una URI de contenido, no una carpeta) ---
+	var zip_path := scratch.path_join("Marik.zip")
+	var packer := ZIPPacker.new()
+	_check("se puede crear un zip de prueba", packer.open(zip_path) == OK)
+	packer.start_file("Marik/inventory.json")
+	packer.write_file("{}".to_utf8_buffer())
+	packer.close_file()
+	packer.start_file("Marik/common/bin/card_id.bin")
+	packer.write_file(_blob(4))
+	packer.close_file()
+	packer.close()
+	var storage := scratch.path_join("storage")
+	DirAccess.make_dir_recursive_absolute(storage)
+	var extracted: String = mods.extract_zip(zip_path, "Marik", storage)
+	_check("el zip del mod se descomprime en el perfil",
+			extracted == storage.path_join("mods").path_join("Marik")
+			and FileAccess.file_exists(extracted.path_join("inventory.json")), extracted)
+	_check("la carpeta raiz del zip se descarta",
+			FileAccess.file_exists(extracted.path_join("common/bin/card_id.bin")))
+	_check("un zip ilegible no inventa una carpeta",
+			mods.extract_zip(scratch.path_join("no-existe.zip"), "X", storage) == "")
+
 	DirAccess.remove_absolute(config)
 	_remove_tree(scratch)
 	print("OK (mods tests)" if _fails == 0 else "FAILED (%d)" % _fails)
