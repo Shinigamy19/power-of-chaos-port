@@ -6,7 +6,15 @@ Notable changes to the Power of Chaos Godot port, newest first. The format follo
 Releases ship the application only: no game assets or original game data are distributed.
 Downloads and full release notes: [GitHub releases](https://github.com/Shinigamy19/power-of-chaos-port/releases).
 
-## [0.2.5] - Unreleased
+## [0.2.6] - Unreleased
+
+### Fixed
+
+- Android launcher: the mods view reports every mod as unavailable because the Android
+  subclass overrode the availability check with the base-game inventory. A playable mod can
+  now be selected and opened (its engine, data and card base decide).
+
+## [0.2.5] - 2026-12-22
 
 ### Changed
 
