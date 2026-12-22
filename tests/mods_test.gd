@@ -281,7 +281,11 @@ func _run() -> void:
 			"%s, %s" % [launcher._plates[0].text, launcher._plates[1].text])
 	_check("las placas de mods estan deshabilitadas", launcher._plates[0].disabled and launcher._plates[1].disabled)
 	_check("cada placa de mod explica su motivo", launcher._plates[0].tooltip_text != "", launcher._plates[0].tooltip_text)
-	_check("no se puede entrar a un mod", launcher._enter.disabled)
+	_check("no se entra a un mod no jugable", not launcher._available(0))
+	launcher._choose(0)
+	_check("un mod no jugable se explica en vez de entrar",
+			launcher._notice.visible and not launcher._leaving)
+	launcher._notice.hide()
 	launcher._toggle_mods_view()
 	_check("Base devuelve los tres juegos",
 			launcher._plates[0].text == game.TITLES["yugi"] and launcher._plates[2].text == game.TITLES["joey"]

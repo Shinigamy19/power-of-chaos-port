@@ -21,6 +21,7 @@ const GLOW_FPS := 15.0
 const SPLASH_SECONDS := 1.5
 const SPLASH_FADE := 0.5
 const EFFECT_FPS := 10.0
+const Mods = preload("res://core/mods.gd")
 ## Kaiba DAT59fbfc / Joey DAT5dbd78, leídas como DWORD del PE.
 const VARIANT_GLOW := {
 	"kaiba": [5, 5, 5, 5, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4],
@@ -162,7 +163,8 @@ func _ready() -> void:
 		return
 	_build_options()
 	Game.reset_native_tick()     # Kaiba469320, Joey488850.
-	if game in ["kaiba", "joey"] and _focus == "":
+	# Un mod no trae el arte de la entrada animada: se abre el menu directo.
+	if game in ["kaiba", "joey"] and _focus == "" and not Mods.in_mod():
 		_phase = game + "_intro"
 		_c = 0 if game == "kaiba" else -4
 		if _kaiba_background != null:
@@ -174,7 +176,7 @@ func _ready() -> void:
 	Audio.play_music(MUSIC[game])
 	if _kaiba_background != null: _kaiba_background.advance(320, Game.native_tick)
 	if _joey_background != null: _joey_background.advance(320, Game.native_tick)
-	var splash_tex: Texture2D = null if _focus != "" else TitleArt.splash_texture(game)
+	var splash_tex: Texture2D = null if _focus != "" or Mods.in_mod() else TitleArt.splash_texture(game)
 	if splash_tex != null:
 		_splash = Sprite2D.new()
 		_splash.texture = splash_tex

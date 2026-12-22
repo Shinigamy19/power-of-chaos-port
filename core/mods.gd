@@ -186,6 +186,11 @@ static func enter(entry: Dictionary) -> Dictionary:
 	return route
 
 
+## Hay un mod activo: se entro desde el selector de mods y su carpeta es la biblioteca.
+static func in_mod() -> bool:
+	return _return_dir != ""
+
+
 ## Vuelve a la biblioteca anterior (al abrir el selector otra vez). true si cambio.
 static func leave() -> bool:
 	if _return_dir == "":
