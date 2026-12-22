@@ -15,9 +15,11 @@ func _ready() -> void:
 
 
 ## La biblioteca instalada segun el inventario del paquete de contenido. En la vista
-## de mods no hay indice de juego valido: los mods todavia no se pueden jugar.
+## de mods manda el perfil del mod (motor, datos convertidos y base de cartas).
 func _available(index: int) -> bool:
-	if _mods_view or index < 0 or index >= Game.GAMES.size():
+	if _mods_view:
+		return _mod_playable(index)
+	if index < 0 or index >= Game.GAMES.size():
 		return false
 	var path := Paths.data_dir.path_join("inventory.json")
 	if not FileAccess.file_exists(path):

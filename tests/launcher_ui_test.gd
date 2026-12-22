@@ -727,5 +727,13 @@ func _run() -> void:
 		_check("pick en %s" % pair[0], picked == pair[1], picked)
 	assets.lang = previous_lang
 
+	# El selector de Android usa el perfil del mod en la vista de mods, no el inventario.
+	var android_mod_launcher = load("res://ui/launcher/launcher_android.gd").new()
+	android_mod_launcher._mods_view = true
+	android_mod_launcher._mods_profiles = [{"playable": true}, {"playable": false}]
+	_check("en Android un mod jugable se puede abrir", android_mod_launcher._available(0))
+	_check("en Android un mod no jugable no se abre", not android_mod_launcher._available(1))
+	android_mod_launcher.free()
+
 	print("OK (launcher ui tests)" if _fails == 0 else "FAILED (%d)" % _fails)
 	quit(0 if _fails == 0 else 1)
