@@ -723,10 +723,13 @@ func _select_game(index: int) -> void:
 
 func _choose(index: int) -> void:
 	if _mods_view:
-		# Un mod jugable entra por el motor de su juego base; si no, la placa ya
-		# explica el motivo y no hay a donde ir.
+		# Un mod jugable entra por el motor de su juego base; si no, se explica el motivo.
 		if _available(index) and not _leaving:
 			_open_game(index)
+		else:
+			_notice.title = _title_of(index)
+			_notice.dialog_text = _mod_reason(index)
+			_notice.popup_centered()
 		return
 	if not _available(index):
 		Game.open_launcher()
@@ -973,7 +976,9 @@ func _apply_plates(titles: Array, locked := false) -> void:
 ## Placa ENTRAR: habilitada solo si el juego elegido se puede abrir.
 func _apply_enter() -> void:
 	var can_open := _available(_selected_index)
-	_enter.disabled = not can_open
+	print("enter: mods=%s index=%d profiles=%d available=%s" % [_mods_view, _selected_index, _mods_profiles.size(), can_open])
+	# En la vista de mods queda habilitada aunque no sea jugable: al pulsarla explica el motivo.
+	_enter.disabled = not can_open and not _mods_view
 	_enter.add_theme_stylebox_override("normal", _plate(false, can_open))
 	_enter.add_theme_stylebox_override("hover", _plate(false, can_open))
 	_enter.add_theme_stylebox_override("pressed", _plate(true, can_open))
