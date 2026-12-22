@@ -83,10 +83,12 @@ static func folder_name(source: String) -> String:
 
 # --- motor y datos -------------------------------------------------------------------------
 
-## Carpeta de datos que lee el port: la convertida declarada o la de origen.
+## Carpeta de datos que lee el port: la convertida declarada o la de origen. Si el zip
+## dejo un nivel extra (marik/marik), la carpeta real con los datos se recupera aca.
 static func data_dir(entry: Dictionary) -> String:
 	var data := str(entry.get("data", "")).strip_edges()
-	return data if data != "" else str(entry.get("source", "")).strip_edges()
+	var dir := data if data != "" else str(entry.get("source", "")).strip_edges()
+	return mod_root(dir) if dir != "" else ""
 
 
 ## Linaje del motor del mod. La declaracion explicita gana; si falta se detecta por
@@ -207,20 +209,23 @@ static func extract_zip(zip_path: String, name: String, storage: String, progres
 	var files: PackedStringArray = zip.get_files()
 	progress["done"] = 0
 	progress["total"] = files.size()
+	# ZIPReader devuelve las rutas con el separador de la plataforma ("\" en Windows).
+	var path_of := func(raw: String) -> String: return raw.replace("\\", "/")
 	# Si todo el contenido vive bajo una unica carpeta, se descarta ese nivel.
 	var base := ""
 	if not files.is_empty():
-		var first := files[0].split("/")[0]
+		var first: String = path_of.call(files[0]).split("/")[0]
 		var common := true
-		for entry: String in files:
-			if entry.split("/")[0] != first:
+		for raw: String in files:
+			if path_of.call(raw).split("/")[0] != first:
 				common = false
 				break
 		if common:
 			base = first + "/"
 	var target := storage.path_join("mods").path_join(name)
 	DirAccess.make_dir_recursive_absolute(target)
-	for entry: String in files:
+	for raw: String in files:
+		var entry: String = path_of.call(raw)
 		if entry.ends_with("/"):
 			progress["done"] = int(progress["done"]) + 1
 			continue
@@ -233,11 +238,31 @@ static func extract_zip(zip_path: String, name: String, storage: String, progres
 		DirAccess.make_dir_recursive_absolute(dest.get_base_dir())
 		var file := FileAccess.open(dest, FileAccess.WRITE)
 		if file != null:
-			file.store_buffer(zip.read_file(entry))
+			file.store_buffer(zip.read_file(raw))
 			file.close()
 		progress["done"] = int(progress["done"]) + 1
 	zip.close()
+	return mod_root(target)
+
+
+## Carpeta real del mod dentro del destino: un zip puede traer un nivel extra
+## (marik/marik/...), y el registro tiene que apuntar a la que tiene los datos.
+static func mod_root(target: String) -> String:
+	if is_mod_dir(target):
+		return target
+	var children := DirAccess.get_directories_at(target)
+	if children.size() == 1:
+		var child := target.path_join(children[0])
+		if is_mod_dir(child):
+			return child
 	return target
+
+
+## La carpeta tiene datos de un mod: inventario convertido, archivo original o tablas.
+static func is_mod_dir(dir: String) -> bool:
+	return FileAccess.file_exists(dir.path_join("inventory.json")) \
+			or FileAccess.file_exists(dir.path_join("Data.dat")) \
+			or DirAccess.dir_exists_absolute(dir.path_join("common"))
 
 
 # --- interno ------------------------------------------------------------------------------

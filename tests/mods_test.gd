@@ -377,6 +377,18 @@ func _run() -> void:
 			FileAccess.file_exists(extracted.path_join("common/bin/card_id.bin")))
 	_check("un zip ilegible no inventa una carpeta",
 			mods.extract_zip(scratch.path_join("no-existe.zip"), "X", storage) == "")
+	# Un nivel extra dentro del zip: el registro debe apuntar a la carpeta con los datos.
+	var nested_zip := scratch.path_join("Extra.zip")
+	var nested_packer := ZIPPacker.new()
+	nested_packer.open(nested_zip)
+	nested_packer.start_file("Extra/Marik/inventory.json")
+	nested_packer.write_file("{}".to_utf8_buffer())
+	nested_packer.close_file()
+	nested_packer.close()
+	var nested_out: String = mods.extract_zip(nested_zip, "Extra", storage)
+	_check("un nivel extra del zip se recupera",
+			nested_out == storage.path_join("mods").path_join("Extra").path_join("Marik")
+			and FileAccess.file_exists(nested_out.path_join("inventory.json")), nested_out)
 
 	DirAccess.remove_absolute(config)
 	_remove_tree(scratch)
