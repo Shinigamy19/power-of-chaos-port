@@ -795,9 +795,13 @@ func _fade_out_to_game(title_id: String, mod: Dictionary) -> void:
 	tween.chain().tween_callback(func() -> void:
 		# Un mod cambia la biblioteca por su carpeta de datos antes de abrir el
 		# flujo de su motor base (Joey para Marik).
+		var started := Time.get_ticks_msec()
 		if not mod.is_empty():
 			Mods.enter(mod)
-		Game.open_title(title_id, "", cover))
+			print("launcher: mod enter ms=", Time.get_ticks_msec() - started)
+			started = Time.get_ticks_msec()
+		Game.open_title(title_id, "", cover)
+		print("launcher: open_title ms=", Time.get_ticks_msec() - started))
 
 
 ## Nombre visible de la placa activa (juego original o mod).

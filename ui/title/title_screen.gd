@@ -100,6 +100,7 @@ func _init(game_id: String, focus := "") -> void:
 
 
 func _ready() -> void:
+	var started := Time.get_ticks_msec()
 	_layout = Assets.layout(TitleArt.SCRIPT % game)
 	add_child(_cursor)
 	_mouse = get_local_mouse_position()
@@ -124,8 +125,10 @@ func _ready() -> void:
 	_menu_root.add_child(_glow)
 	_panel_other.visible = false
 	_menus["main"] = _read_menu("menu_?_ani0.bmp", "menu_?_ani%d.bmp", MAIN_ITEMS)
+	print("title: main menu ms=", Time.get_ticks_msec() - started)
 	var duel_base := "menu_?_d_ani0.bmp" if game == "joey" else "menu_?_duel.bmp"
 	_menus["duel"] = _read_menu(duel_base, "menu_?_d_ani%d.bmp", DUEL_ITEMS[game])
+	print("title: duel menu ms=", Time.get_ticks_msec() - started)
 	if game == "joey":
 		var level_display := preload("res://ui/title/joey_level_display.gd").new()
 		level_display.setup(self, _layout)
@@ -155,6 +158,7 @@ func _ready() -> void:
 		_phase = "intro"
 		_c = -4
 		_menu_root.visible = false
+		print("title: ready(yugi) ms=", Time.get_ticks_msec() - started)
 		return
 	_build_options()
 	Game.reset_native_tick()     # Kaiba469320, Joey488850.
@@ -165,6 +169,7 @@ func _ready() -> void:
 			# 4694b0 dibuja el contador 0 en el propio tick de creación.
 			_kaiba_background.advance(0, 0)
 		_menu_root.visible = false
+		print("title: ready(intro) ms=", Time.get_ticks_msec() - started)
 		return
 	Audio.play_music(MUSIC[game])
 	if _kaiba_background != null: _kaiba_background.advance(320, Game.native_tick)
