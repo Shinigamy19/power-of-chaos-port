@@ -6,7 +6,14 @@ Notable changes to the Power of Chaos Godot port, newest first. The format follo
 Releases ship the application only: no game assets or original game data are distributed.
 Downloads and full release notes: [GitHub releases](https://github.com/Shinigamy19/power-of-chaos-port/releases).
 
-## [0.2.6] - Unreleased
+## [0.2.7] - Unreleased
+
+### Added
+
+- Timing logs when a mod is entered and when the title screen finishes loading it
+  (`adb logcat -s godot`), to find the freeze on Android.
+
+## [0.2.6] - 2026-12-22
 
 ### Fixed
 

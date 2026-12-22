@@ -85,4 +85,4 @@ Inoffizielles Fan-Projekt, weder mit Konami verbunden noch von Konami unterstüt
 
 ## Version
 
-0.2.6
+0.2.7
