@@ -199,11 +199,14 @@ static func leave() -> bool:
 ## Descomprime un mod en la carpeta de datos del perfil y devuelve la carpeta lista para
 ## registrar ("" si el zip no se puede leer). En Android el mod elegido llega como URI de
 ## contenido, que no es una ruta de archivos: se copia el zip y se descomprime aca.
-static func extract_zip(zip_path: String, name: String, storage: String) -> String:
+## progress (opcional) se actualiza con "done"/"total" para mostrar el avance.
+static func extract_zip(zip_path: String, name: String, storage: String, progress := {}) -> String:
 	var zip := ZIPReader.new()
 	if zip.open(zip_path) != OK:
 		return ""
 	var files: PackedStringArray = zip.get_files()
+	progress["done"] = 0
+	progress["total"] = files.size()
 	# Si todo el contenido vive bajo una unica carpeta, se descarta ese nivel.
 	var base := ""
 	if not files.is_empty():
@@ -219,18 +222,20 @@ static func extract_zip(zip_path: String, name: String, storage: String) -> Stri
 	DirAccess.make_dir_recursive_absolute(target)
 	for entry: String in files:
 		if entry.ends_with("/"):
+			progress["done"] = int(progress["done"]) + 1
 			continue
 		var rel := entry.trim_prefix(base)
 		# Nunca salir de la carpeta del mod con rutas del zip.
 		if rel == "" or rel.begins_with("/") or rel.contains(".."):
+			progress["done"] = int(progress["done"]) + 1
 			continue
 		var dest := target.path_join(rel)
 		DirAccess.make_dir_recursive_absolute(dest.get_base_dir())
 		var file := FileAccess.open(dest, FileAccess.WRITE)
-		if file == null:
-			continue
-		file.store_buffer(zip.read_file(entry))
-		file.close()
+		if file != null:
+			file.store_buffer(zip.read_file(entry))
+			file.close()
+		progress["done"] = int(progress["done"]) + 1
 	zip.close()
 	return target
 

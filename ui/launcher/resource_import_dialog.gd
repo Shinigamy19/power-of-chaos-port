@@ -44,6 +44,7 @@ const LABELS := {
 	"mod_none": ["No hay mods instalados.", "No mods installed yet.", "Noch keine Mods installiert.", "Aucun mod installé.", "Nessun mod installato.", "インストール済みの MOD はありません。", "Nenhum mod instalado."],
 	"mod_choose": ["Elige la carpeta del mod", "Choose the mod folder", "Wähle den Mod-Ordner", "Choisis le dossier du mod", "Scegli la cartella del mod", "MOD のフォルダーを選択", "Escolha a pasta do mod"],
 	"mod_added": ["Mod añadido: %s", "Mod added: %s", "Mod hinzugefügt: %s", "Mod ajouté : %s", "Mod aggiunto: %s", "MOD を追加しました: %s", "Mod adicionado: %s"],
+	"mod_importing": ["Importando mod… %d/%d", "Importing mod… %d/%d", "Mod wird importiert… %d/%d", "Importation du mod… %d/%d", "Importazione mod… %d/%d", "MOD を読み込み中… %d/%d", "Importando mod… %d/%d"],
 	"mod_removed": ["Mod quitado: %s", "Mod removed: %s", "Mod entfernt: %s", "Mod retiré : %s", "Mod rimosso: %s", "MOD を削除しました: %s", "Mod removido: %s"],
 }
 
@@ -298,7 +299,7 @@ func _choose_mod() -> void:
 func _mod_selected(path: String) -> void:
 	var source := path.simplify_path()
 	if path.begins_with("content://") or source.get_extension().to_lower() == "zip":
-		source = _import_mod_zip(path)
+		source = await _import_mod_zip(path)
 		if source == "":
 			_mods_status.text = text("invalid") % path
 			_mods_status.show()
@@ -316,8 +317,11 @@ func _mod_selected(path: String) -> void:
 
 
 ## Copia el zip elegido (posiblemente una URI de contenido de Android) a la carpeta de
-## datos y lo descomprime como mod. Devuelve la carpeta resultante o "".
+## datos y lo descomprime como mod en un hilo aparte, mostrando el avance.
+## Devuelve la carpeta resultante o "".
 func _import_mod_zip(path: String) -> String:
+	# Leer el contenido (Java en Android) va en el hilo principal; copiar y descomprimir
+	# miles de archivos bloquearía la pantalla, así que va en un hilo.
 	var bytes := FileAccess.get_file_as_bytes(path)
 	if bytes.is_empty():
 		return ""
@@ -325,13 +329,26 @@ func _import_mod_zip(path: String) -> String:
 	var name := file_name.get_basename()
 	var temp := Paths.storage_dir.path_join("temp").path_join(name + ".zip")
 	DirAccess.make_dir_recursive_absolute(temp.get_base_dir())
-	var file := FileAccess.open(temp, FileAccess.WRITE)
-	if file == null:
+	var progress := {"done": 0, "total": 0}
+	var worker := func() -> String:
+		var file := FileAccess.open(temp, FileAccess.WRITE)
+		if file == null:
+			return ""
+		file.store_buffer(bytes)
+		file.close()
+		var result := Mods.extract_zip(temp, name, Paths.storage_dir, progress)
+		DirAccess.remove_absolute(temp)
+		return result
+	var thread := Thread.new()
+	if thread.start(worker) != OK:
 		return ""
-	file.store_buffer(bytes)
-	file.close()
-	var target := Mods.extract_zip(temp, name, Paths.storage_dir)
-	DirAccess.remove_absolute(temp)
+	_mods_add.disabled = true
+	_mods_status.show()
+	while thread.is_alive():
+		_mods_status.text = text("mod_importing") % [int(progress["done"]), int(progress["total"])]
+		await get_tree().process_frame
+	var target: String = thread.wait_to_finish()
+	_mods_add.disabled = Paths.storage_error
 	return target
 
 
@@ -369,7 +386,7 @@ func _refresh_mods() -> void:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
 		var label := Label.new()
-		label.text = str(item.get("name", ""))
+		label.text = str(item.get("name", "")).uri_decode()
 		label.tooltip_text = str(item.get("source", ""))
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS

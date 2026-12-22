@@ -365,10 +365,14 @@ func _run() -> void:
 	packer.close()
 	var storage := scratch.path_join("storage")
 	DirAccess.make_dir_recursive_absolute(storage)
-	var extracted: String = mods.extract_zip(zip_path, "Marik", storage)
+	var progress := {}
+	var extracted: String = mods.extract_zip(zip_path, "Marik", storage, progress)
 	_check("el zip del mod se descomprime en el perfil",
 			extracted == storage.path_join("mods").path_join("Marik")
 			and FileAccess.file_exists(extracted.path_join("inventory.json")), extracted)
+	_check("la importación informa el avance",
+			int(progress.get("total", 0)) > 0 and int(progress.get("done", -1)) == int(progress.get("total", -2)),
+			str(progress))
 	_check("la carpeta raiz del zip se descarta",
 			FileAccess.file_exists(extracted.path_join("common/bin/card_id.bin")))
 	_check("un zip ilegible no inventa una carpeta",
