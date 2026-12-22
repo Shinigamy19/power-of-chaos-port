@@ -6,7 +6,15 @@ Notable changes to the Power of Chaos Godot port, newest first. The format follo
 Releases ship the application only: no game assets or original game data are distributed.
 Downloads and full release notes: [GitHub releases](https://github.com/Shinigamy19/power-of-chaos-port/releases).
 
-## [0.2.7] - Unreleased
+## [0.2.8] - Unreleased
+
+### Fixed
+
+- Entering a mod opens the title menu directly: the animated intro (and the splash) is
+  skipped while a mod is active, because mods do not ship that title art and the screen
+  stayed black.
+
+## [0.2.7] - 2026-12-22
 
 ### Added
 

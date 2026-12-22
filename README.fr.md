@@ -85,4 +85,4 @@ Projet de fan non officiel, sans affiliation ni approbation de Konami. Yu-Gi-Oh!
 
 ## Version
 
-0.2.7
+0.2.8
