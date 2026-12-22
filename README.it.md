@@ -85,4 +85,4 @@ Progetto fan non ufficiale, senza affiliazione né approvazione da Konami. Yu-Gi
 
 ## Versione
 
-0.2.2
+0.2.3

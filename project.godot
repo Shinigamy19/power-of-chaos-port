@@ -12,7 +12,7 @@ config_version=5
 
 config/name="Power of Chaos"
 config/description="Port en Godot de Power of Chaos (Yugi, Kaiba y Joey). Requiere los recursos de las copias del usuario."
-config/version="0.2.2"
+config/version="0.2.3"
 run/main_scene="res://ui/boot/boot.tscn"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="PoCGodot"

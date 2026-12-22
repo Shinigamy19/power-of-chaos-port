@@ -6,7 +6,17 @@ Notable changes to the Power of Chaos Godot port, newest first. The format follo
 Releases ship the application only: no game assets or original game data are distributed.
 Downloads and full release notes: [GitHub releases](https://github.com/Shinigamy19/power-of-chaos-port/releases).
 
-## [0.2.2] - Unreleased
+## [0.2.3] - Unreleased
+
+### Fixed
+
+- Mods on Android: the zip is read with the platform separator (Windows returns `\`), so
+  the common root folder is stripped and the mod lands with its data at the top. If a zip
+  still brings an extra level, the registered folder is the one that actually has the data.
+- Mod import runs in a worker thread with a progress line instead of freezing the screen for
+  minutes on a large zip, and old entries saved as content URIs display their decoded name.
+
+## [0.2.2] - 2026-12-22
 
 ### Added
 
