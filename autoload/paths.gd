@@ -3,6 +3,8 @@ extends Node
 ## Desde el editor, la "carpeta del juego" es la raiz del repositorio (la que contiene game/).
 ## En Android no se puede escribir junto al APK, asi que se usa el almacenamiento de la app.
 
+const Mods = preload("res://core/mods.gd")
+
 var data_dir: String:
 	set(value):
 		data_dir = value
@@ -29,6 +31,7 @@ func _init() -> void:
 		_migrate_preferences_and_saves()
 	data_dir = _resolve_data_dir()
 	save_dir = _resolve_save_dir()
+	_mount_mod_packs()
 
 
 func has_data() -> bool:
@@ -96,6 +99,19 @@ func _resolve_save_dir() -> String:
 
 func settings_path() -> String:
 	return storage_dir.path_join("content.cfg")
+
+
+## Monta al arrancar los PCK de los mods registrados. Es de mejor esfuerzo: un
+## paquete faltante o corrupto nunca bloquea el inicio.
+func _mount_mod_packs() -> void:
+	for entry: Dictionary in Mods.load_entries(settings_path()):
+		var source := str(entry.get("source", "")).strip_edges()
+		if not source.ends_with(".pck") or not str(entry.get("root", "")).begins_with("res://"):
+			continue
+		if not FileAccess.file_exists(source):
+			continue
+		if not Mods.mount(entry):
+			push_warning("Mod pack could not be mounted: %s" % source)
 
 
 func duel_background_path(game := "") -> String:

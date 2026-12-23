@@ -238,12 +238,13 @@ func _build() -> void:
 	picker.canceled.connect(_return_to_review)
 	# La carpeta de un mod se elige entera: registro de nombre + ruta, sin copiar datos.
 	# En Android el selector nativo devuelve una URI de contenido (una carpeta no es una
-	# ruta de archivos): ahi se importa el zip del mod y se descomprime en el perfil.
+	# ruta de archivos): ahi se importa el zip del mod (se descomprime en el perfil) o el
+	# PCK (se copia al perfil y se monta). En escritorio un PCK tambien puede llegar por ruta.
 	mod_picker.access = FileDialog.ACCESS_FILESYSTEM
 	mod_picker.use_native_dialog = true
 	if Paths.android_platform():
 		mod_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-		mod_picker.filters = PackedStringArray(["*.zip"])
+		mod_picker.filters = PackedStringArray(["*.zip", "*.pck"])
 		mod_picker.file_selected.connect(_mod_selected)
 	else:
 		mod_picker.file_mode = FileDialog.FILE_MODE_OPEN_DIR
@@ -295,8 +296,13 @@ func _choose_mod() -> void:
 
 
 ## Registra la carpeta elegida: el nombre visible es el de la carpeta y se agrega al
-## final para respetar el orden en que el jugador instala sus mods.
+## final para respetar el orden en que el jugador instala sus mods. Un PCK elegido
+## (posiblemente una URI de contenido de Android) se instala en el perfil y se monta.
 func _mod_selected(path: String) -> void:
+	var file_name := _document_name(path) if path.begins_with("content://") else path.get_file()
+	if file_name.get_extension().to_lower() == "pck":
+		await _import_mod_pack(path)
+		return
 	var source := path.simplify_path()
 	if path.begins_with("content://") or source.get_extension().to_lower() == "zip":
 		source = await _import_mod_zip(path)
@@ -353,6 +359,78 @@ func _import_mod_zip(path: String) -> String:
 	print("mod zip: %s failed=%d/%d" % [target, int(progress.get("failed", 0)), int(progress.get("total", 0))])
 	_mods_add.disabled = Paths.storage_error
 	return target
+
+
+## Copia el PCK elegido (posiblemente una URI de contenido de Android) al perfil y lo
+## valida como mod en un hilo aparte, mostrando el avance. Si sale bien registra la
+## entrada con su raiz virtual y la monta; si falla se muestra el motivo del paquete.
+## Resultado: {"ok", "root", "target", "error"}.
+func _import_mod_pack(path: String) -> Dictionary:
+	# Leer el contenido va en el hilo principal; copiar y validar el paquete en un hilo.
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var file_name := _document_name(path) if path.begins_with("content://") else path.get_file()
+	var name := file_name.get_basename()
+	var result := {"ok": false, "root": "", "target": "", "error": ""}
+	if bytes.is_empty() or name.is_empty():
+		_show_mod_error(file_name, "open")
+		return result
+	var storage := Paths.storage_dir
+	var temp := storage.path_join("temp").path_join(name + ".pck")
+	DirAccess.make_dir_recursive_absolute(temp.get_base_dir())
+	var progress := {"done": 0, "total": 1}
+	var worker := func() -> Dictionary:
+		var file := FileAccess.open(temp, FileAccess.WRITE)
+		if file == null:
+			return {"ok": false, "root": "", "target": "", "error": "open"}
+		file.store_buffer(bytes)
+		file.close()
+		progress["done"] = 1
+		var installed: Dictionary = Mods.install_pack(temp, name, storage)
+		DirAccess.remove_absolute(temp)
+		return installed
+	var thread := Thread.new()
+	if thread.start(worker) != OK:
+		_show_mod_error(file_name, "start")
+		return result
+	_mods_add.disabled = true
+	_mods_status.show()
+	while thread.is_alive():
+		_mods_status.text = text("mod_importing") % [int(progress["done"]), int(progress["total"])]
+		await get_tree().process_frame
+	result = thread.wait_to_finish()
+	_mods_add.disabled = Paths.storage_error
+	var target := str(result.get("target", ""))
+	var root := str(result.get("root", ""))
+	if bool(result.get("ok", false)) and Mods.root_in_use(_mods_entries, root):
+		# La raiz virtual ya esta registrada: no se instala dos veces.
+		_mods_status.text = text("mod_added") % Mods.folder_name(target)
+		_mods_status.show()
+		mods_changed.emit()
+		_refresh_mods()
+		return result
+	var entry: Dictionary = Mods.entry(Mods.folder_name(target), target, "", "", root)
+	if bool(result.get("ok", false)) and not Mods.mount(entry):
+		result["ok"] = false
+		result["error"] = "mount"
+	if bool(result.get("ok", false)):
+		_mods_entries.append(entry)
+		if not Mods.save_entries(_mods_entries, _registry_path()):
+			result["ok"] = false
+			result["error"] = "registry"
+	if not bool(result.get("ok", false)):
+		_show_mod_error(file_name, str(result.get("error", "")))
+		return result
+	_mods_status.text = text("mod_added") % str(entry.get("name", ""))
+	_mods_status.show()
+	mods_changed.emit()
+	_refresh_mods()
+	return result
+
+
+## Estado de error de la seccion de mods: el archivo y el motivo que dio el paquete.
+func _show_mod_error(file_name: String, error: String) -> void:
+	_mods_status.text = text("invalid") % (file_name if error == "" else "%s (%s)" % [file_name, error])
+	_mods_status.show()
 
 
 func _remove_mod(source: String) -> void:

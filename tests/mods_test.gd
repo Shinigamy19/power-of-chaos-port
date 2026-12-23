@@ -394,6 +394,47 @@ func _run() -> void:
 			nested_out == storage.path_join("mods").path_join("Extra").path_join("Marik")
 			and FileAccess.file_exists(nested_out.path_join("inventory.json")), nested_out)
 
+	# --- mod como PCK: raiz virtual en el registro y copia al perfil ---
+	# Restos de una corrida anterior (un PCK montado queda bloqueado hasta salir).
+	var pck_dir := scratch.path_join("pck")
+	_remove_tree(pck_dir)
+	var pck_folder := pck_dir.path_join("marik")
+	DirAccess.make_dir_recursive_absolute(pck_folder)
+	var pck_inventory := FileAccess.open(pck_folder.path_join("inventory.json"), FileAccess.WRITE)
+	pck_inventory.store_string('{"games": {"joey": {}}}')
+	pck_inventory.close()
+	var pck_path := pck_dir.path_join("Marik.pck")
+	var pack_script = load("res://core/mod_pack.gd")
+	var pck_error: String = pack_script.build(pck_folder, pck_path, "res://mods/marik", {})
+	_check("el PCK de prueba se construye", pck_error == "" and FileAccess.file_exists(pck_path), pck_error)
+	var pck_entry: Dictionary = mods.entry("Marik PCK", pck_path, "", "", "res://mods/marik")
+	mods.save_entries([pck_entry], config)
+	var pck_loaded: Array = mods.load_entries(config)
+	_check("la raiz del PCK sobrevive a guardar y leer",
+			pck_loaded.size() == 1 and str(pck_loaded[0].get("root", "")) == "res://mods/marik",
+			str(pck_loaded))
+	_check("la placa de un PCK no muestra la extension", mods.folder_name("x/Marik.pck") == "Marik",
+			mods.folder_name("x/Marik.pck"))
+	_check("la carpeta de datos de un PCK es su raiz virtual",
+			mods.data_dir(pck_entry) == "res://mods/marik", mods.data_dir(pck_entry))
+	_check("el perfil del mod PCK expone su raiz",
+			str(mods.profile(pck_entry).get("root", "")) == "res://mods/marik",
+			str(mods.profile(pck_entry)))
+	var installed: Dictionary = mods.install_pack(pck_path, "Marik The Darkness", storage)
+	var installed_target := storage.path_join("mods").path_join("marik-the-darkness.pck")
+	_check("el PCK se copia al perfil con un nombre seguro",
+			bool(installed.get("ok", false)) and str(installed.get("target", "")) == installed_target
+			and FileAccess.file_exists(installed_target), str(installed))
+	_check("la raiz del PCK copiado se informa", str(installed.get("root", "")) == "res://mods/marik",
+			str(installed))
+	_check("una raiz ya registrada no se repite",
+			mods.root_in_use([pck_entry], "res://mods/marik")
+			and not mods.root_in_use([pck_entry], "res://mods/otro"))
+	# Montar dos veces el mismo origen no vuelve a cargar el paquete.
+	_check("el PCK se monta una sola vez", mods.mount(pck_entry) and mods.mount(pck_entry))
+	_check("tras montar se resuelven los archivos del mod",
+			FileAccess.file_exists("res://mods/marik/inventory.json"))
+
 	DirAccess.remove_absolute(config)
 	_remove_tree(scratch)
 	print("OK (mods tests)" if _fails == 0 else "FAILED (%d)" % _fails)

@@ -12,9 +12,12 @@ extends RefCounted
 ##   "base": linaje del motor que la juega (yugi | kaiba | joey). Si falta se detecta.
 ##   "data": carpeta de datos CONVERTIDA del mod (la que lee el port). Si falta se usa
 ##           "source": una instalacion original (Data.dat) solo se inspecciona, no se juega.
+##   "root": raiz virtual de un mod montado desde un PCK (res://mods/<id>). Si empieza
+##           con res://, data_dir la usa tal cual y el paquete se monta con mount().
 ## Los datos del mod nunca se copian al repositorio: esta clase solo lee cabeceras,
 ## indices y tamanos de la copia del usuario.
 
+const ModPack = preload("res://core/mod_pack.gd")
 const SECTION := "mods"
 const KEY := "entries"
 ## Linajes de motor portados, en el orden de los originales.
@@ -26,14 +29,16 @@ const ARCHIVE_ENTRY := 0x10C
 const ARCHIVE_NAME := 256
 
 
-## Entrada de un mod: nombre visible y carpeta de origen. `base` y `data` son
+## Entrada de un mod: nombre visible y carpeta de origen. `base`, `data` y `root` son
 ## opcionales y solo se guardan cuando se declaran.
-static func entry(name: String, source: String, base := "", data := "") -> Dictionary:
+static func entry(name: String, source: String, base := "", data := "", root := "") -> Dictionary:
 	var result := {"name": name, "source": source}
 	if base in ENGINES:
 		result["base"] = base
 	if data != "":
 		result["data"] = data
+	if root != "":
+		result["root"] = root
 	return result
 
 
@@ -60,8 +65,9 @@ static func add_entry(entries: Array, name: String, source: String) -> Array:
 	var result := _sanitize(entries)
 	var index := _source_index(result, source)
 	if index >= 0:
-		# Conserva la declaracion previa (motor/datos) al renombrar la misma carpeta.
-		result[index] = entry(name, source, str(result[index].get("base", "")), str(result[index].get("data", "")))
+		# Conserva la declaracion previa (motor/datos/raiz) al renombrar la misma carpeta.
+		result[index] = entry(name, source, str(result[index].get("base", "")),
+				str(result[index].get("data", "")), str(result[index].get("root", "")))
 	else:
 		result.append(entry(name, source))
 	return result
@@ -76,16 +82,48 @@ static func remove_entry(entries: Array, source: String) -> Array:
 	return result
 
 
-## Nombre visible de un mod: el de la carpeta elegida ("Marik The Darkness").
+## Nombre visible de un mod: el de la carpeta elegida ("Marik The Darkness"). Un PCK
+## se muestra sin la extension: la placa dice "Marik", no "Marik.pck".
 static func folder_name(source: String) -> String:
-	return source.replace("\\", "/").trim_suffix("/").get_file()
+	var name := source.replace("\\", "/").trim_suffix("/").get_file()
+	return name.get_basename() if name.get_extension().to_lower() == "pck" else name
 
 
 # --- motor y datos -------------------------------------------------------------------------
 
-## Carpeta de datos que lee el port: la convertida declarada o la de origen. Si el zip
-## dejo un nivel extra (marik/marik), la carpeta real con los datos se recupera aca.
+## PCKs ya montados (clave: ruta de origen normalizada). Montar dos veces el mismo
+## paquete no hace nada: sus archivos ya estan disponibles bajo res://mods/<id>/.
+static var _mounted := {}
+
+
+## Monta el PCK de un mod una sola vez: sus archivos quedan disponibles bajo la raiz
+## virtual de la entrada. Devuelve true si ya estaba montado o si se monto y su
+## inventory.json se resuelve; false si el origen no es un PCK o no se puede montar.
+static func mount(entry: Dictionary) -> bool:
+	var source := str(entry.get("source", "")).strip_edges()
+	if source == "":
+		return false
+	var key := _key(source)
+	if _mounted.has(key):
+		return true
+	if key.get_extension().to_lower() != "pck":
+		return false
+	if not ProjectSettings.load_resource_pack(source, true):
+		return false
+	var root := str(entry.get("root", "")).strip_edges()
+	if root == "" or not FileAccess.file_exists(root.path_join("inventory.json")):
+		return false
+	_mounted[key] = root
+	return true
+
+
+## Carpeta de datos que lee el port: la raiz virtual de un PCK montado, la convertida
+## declarada o la de origen. Si el zip dejo un nivel extra (marik/marik), la carpeta
+## real con los datos se recupera aca.
 static func data_dir(entry: Dictionary) -> String:
+	var root := str(entry.get("root", "")).strip_edges()
+	if root.begins_with("res://"):
+		return root
 	var data := str(entry.get("data", "")).strip_edges()
 	var dir := data if data != "" else str(entry.get("source", "")).strip_edges()
 	return mod_root(dir) if dir != "" else ""
@@ -154,8 +192,9 @@ static func profile(entry: Dictionary) -> Dictionary:
 	var card := card_status(entry)
 	var has_base := converted and _inventory_engines(dir).has(base)
 	return {"name": str(entry.get("name", "")), "source": str(entry.get("source", "")),
-			"base": base, "engine": base, "data_dir": dir, "converted": converted,
-			"card": card, "playable": base != "" and has_base and str(card.get("state", "")) == "ok"}
+			"root": str(entry.get("root", "")), "base": base, "engine": base, "data_dir": dir,
+			"converted": converted, "card": card,
+			"playable": base != "" and has_base and str(card.get("state", "")) == "ok"}
 
 
 ## Destino del duelo de un mod jugable: su motor y su carpeta de datos. Vacio si no
@@ -256,6 +295,49 @@ static func extract_zip(zip_path: String, name: String, storage: String, progres
 	return mod_root(target)
 
 
+## Copia un PCK de mod al perfil (storage/mods/<nombre seguro>.pck) y lo valida sin
+## montarlo. El nombre se sanea a minusculas con letras, digitos, "-" y "_".
+## Resultado: {"ok", "root", "target", "error"}. La raiz que devuelve puede estar en
+## uso por otra entrada del registro: el llamador lo evita con root_in_use().
+static func install_pack(source: String, name: String, storage: String) -> Dictionary:
+	var result := {"ok": false, "root": "", "target": "", "error": ""}
+	var safe := _safe_name(name)
+	if safe == "":
+		result["error"] = "name"
+		return result
+	var target := storage.path_join("mods").path_join(safe + ".pck")
+	result["target"] = target
+	var bytes := FileAccess.get_file_as_bytes(source)
+	if bytes.is_empty():
+		result["error"] = "open"
+		return result
+	DirAccess.make_dir_recursive_absolute(target.get_base_dir())
+	var output := FileAccess.open(target, FileAccess.WRITE)
+	if output == null:
+		result["error"] = "write"
+		return result
+	output.store_buffer(bytes)
+	output.close()
+	var info := ModPack.inspect(target)
+	if not bool(info.get("ok", false)):
+		result["error"] = str(info.get("error", "format"))
+		return result
+	result["ok"] = true
+	result["root"] = str(info.get("root", ""))
+	return result
+
+
+## Una raiz virtual ya la usa otra entrada del registro: no se instala dos veces.
+static func root_in_use(entries: Array, root: String) -> bool:
+	var key := _key(root)
+	if key == "":
+		return false
+	for item: Dictionary in _sanitize(entries):
+		if _key(str(item.get("root", ""))) == key:
+			return true
+	return false
+
+
 ## Carpeta real del mod dentro del destino: un zip puede traer un nivel extra
 ## (marik/marik/...), y el registro tiene que apuntar a la que tiene los datos.
 static func mod_root(target: String) -> String:
@@ -290,8 +372,22 @@ static func _sanitize(entries: Variant) -> Array:
 		var source := str(item.get("source", "")).strip_edges()
 		if name == "" or source == "" or _source_index(result, source) >= 0:
 			continue
-		result.append(entry(name, source, str(item.get("base", "")), str(item.get("data", ""))))
+		result.append(entry(name, source, str(item.get("base", "")), str(item.get("data", "")),
+				str(item.get("root", ""))))
 	return result
+
+
+## Nombre seguro de archivo dentro del perfil: minusculas y solo letras, digitos, "-"
+## y "_". Lo que no entra en ese alfabeto separa palabras ("Marik The Darkness" ->
+## "marik-the-darkness").
+static func _safe_name(name: String) -> String:
+	var safe := ""
+	for character in name.to_lower():
+		if character in "abcdefghijklmnopqrstuvwxyz0123456789_-":
+			safe += character
+		elif not safe.is_empty() and not safe.ends_with("-"):
+			safe += "-"
+	return safe.trim_suffix("-")
 
 
 ## Clave de comparacion de carpetas: los separadores y la barra final no cambian
