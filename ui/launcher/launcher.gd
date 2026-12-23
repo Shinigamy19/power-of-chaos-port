@@ -95,6 +95,7 @@ var _top_left := HBoxContainer.new()     # arriba a la izquierda (Info)
 var _tool_settings: Button
 var _tool_language: Button
 var _tool_sound: Button
+var _tool_feedback: Button
 var _corner_sync: Button
 var _corner_info: Button
 ## Placa Mods/Base junto a Info: solo existe con mods registrados.
@@ -184,6 +185,8 @@ func _ready() -> void:
 	# consultando en silencio (Info enlaza al release de GitHub).
 	Updates.check_once()
 	_maybe_show_notes()
+	# Anuncios del hub despues del chequeo de actualización (una vez por apertura).
+	_maybe_show_announcements()
 
 
 func _build_column() -> void:
@@ -211,6 +214,10 @@ func _build_tools() -> void:
 	_tool_sound = _plate_button("", false)
 	_tool_sound.pressed.connect(_toggle_sound)
 	_tools.add_child(_tool_sound)
+	# Feedback del hub: reportar un error o dejar una sugerencia.
+	_tool_feedback = _plate_button("", false)
+	_tool_feedback.pressed.connect(_open_feedback)
+	_tools.add_child(_tool_feedback)
 
 
 func _build_corner() -> void:
@@ -240,6 +247,13 @@ func _open_sync() -> void:
 	_sync_panel.lang = {"s": "es", "j": "ja", "p": "pt"}.get(Assets.lang, "en")
 	_sync_panel._refresh()  # mide con su contenido real antes de abrir
 	_sync_panel.popup_centered()
+
+
+## Feedback del hub: el formulario y la lista de mis reportes viven en su ventana.
+func _open_feedback() -> void:
+	var dialog: AcceptDialog = preload("res://ui/launcher/feedback_dialog.gd").new()
+	add_child(dialog)
+	dialog.popup_centered()
 
 
 ## Un pack instalado cambia biblioteca, arte y musica.
@@ -612,6 +626,7 @@ func _refresh_texts() -> void:
 	_tool_language.text = LANG_CODES.get(Assets.lang, str(Assets.lang).to_upper())
 	_tool_language.tooltip_text = Tips.text("language", Assets.lang)
 	_tool_settings.text = _t("Ajustes", "Settings", "Einstellungen", "Réglages", "Impostazioni", "設定", "Configurações")
+	_tool_feedback.text = _t("Comentarios", "Feedback", "Feedback", "Retours", "Feedback", "ご意見", "Feedback")
 	_update_sound()
 	_refresh_update()
 	_corner_sync.text = _t("Sincronizar", "Sync", "Synchronisieren", "Synchroniser", "Sincronizza", "同期", "Sincronizar")
@@ -635,6 +650,10 @@ func _refresh_tooltips() -> void:
 	_enter.tooltip_text = _t("Abrir el juego elegido", "Open the chosen game", "Gewähltes Spiel öffnen",
 			"Ouvrir le jeu choisi", "Apri il gioco scelto", "選んだゲームを開く", "Abrir o jogo escolhido")
 	_tool_settings.tooltip_text = Tips.text("settings", Assets.lang)
+	_tool_feedback.tooltip_text = _t("Reportar un error o dejar una sugerencia",
+			"Report a bug or leave a suggestion", "Fehler melden oder etwas vorschlagen",
+			"Signaler un bug ou suggérer une idée", "Segnala un errore o proponi qualcosa",
+			"不具合の報告や提案", "Relatar um erro ou deixar uma sugestão")
 	_tool_language.tooltip_text = Tips.text("language", Assets.lang)
 	_tool_sound.tooltip_text = Tips.text("mute" if not _controls.muted else "unmute", Assets.lang)
 	_corner_sync.tooltip_text = Tips.text("cloud", Assets.lang)
@@ -865,6 +884,37 @@ func _save_notes_seen(version: String) -> void:
 	config.save(Paths.settings_path())
 
 
+## Anuncios del hub: uno por vez, despues del chequeo de actualizacion y sin tapar otra
+## ventana abierta (el historial de la version, por ejemplo). Toda falla es silenciosa.
+func _maybe_show_announcements() -> void:
+	if DisplayServer.get_name() == "headless" or _leaving:
+		return
+	var pending: Array = await Community.pending_announcements()
+	if pending.is_empty() or _leaving:
+		return
+	var waited := 0.0
+	while DialogTheme.any_visible() and waited < 20.0:
+		await get_tree().create_timer(0.5).timeout
+		waited += 0.5
+	_show_next_announcement(pending)
+
+
+## Abre el anuncio siguiente; al cerrarlo persiste su id y sigue con el resto.
+func _show_next_announcement(items: Array) -> void:
+	if items.is_empty() or _leaving:
+		return
+	var dialog: AcceptDialog = preload("res://ui/launcher/announcements_dialog.gd").new()
+	add_child(dialog)
+	dialog.dismissed.connect(_on_announcement_dismissed.bind(dialog, items))
+	dialog.show_announcement(Community.localized(items[0], Community.lang_code(Assets.lang)), items.size() > 1)
+
+
+func _on_announcement_dismissed(id: String, dialog: AcceptDialog, items: Array) -> void:
+	Community.dismiss_announcement(id)
+	dialog.queue_free()
+	_show_next_announcement(items.slice(1))
+
+
 func _process(delta: float) -> void:
 	_time += delta
 	_update_music()
@@ -949,7 +999,7 @@ func _apply() -> void:
 	_apply_plates(titles, locked)
 	_apply_enter()
 	# Todas las demas placas (herramientas, esquina, salir) siguen al juego elegido.
-	for button in [_tool_settings, _tool_language, _tool_sound, _corner_sync, _corner_info, _mods_plate, _corner_import, _exit_button, _update_button]:
+	for button in [_tool_settings, _tool_language, _tool_sound, _tool_feedback, _corner_sync, _corner_info, _mods_plate, _corner_import, _exit_button, _update_button]:
 		_restyle(button, false)
 	_apply_download_bar()
 	for control in _styled:

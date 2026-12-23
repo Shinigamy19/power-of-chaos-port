@@ -39,6 +39,16 @@ const ABOUT := {
 	"j": "非公式のファンプロジェクトです。コナミとは関係ありません。ゲームファイルは含まれず、販売もされません。",
 	"p": "Projeto de fãs não oficial, sem relação com a Konami. Não inclui arquivos do jogo e nada é vendido.",
 }
+## Qué sale del equipo: anuncios descargados y reportes enviados al hub del desarrollador.
+const PRIVACY := {
+	"s": "Los anuncios se leen de Firebase. Los reportes de errores, las sugerencias y un identificador anónimo de instalación se envían al Firebase del desarrollador; no se envía ningún otro dato.",
+	"e": "Announcements are read from Firebase. Bug reports, suggestions and an anonymous install id are sent to the developer's Firebase project; no other data is sent.",
+	"g": "Ankündigungen werden von Firebase gelesen. Fehlerberichte, Vorschläge und eine anonyme Installations-ID werden an das Firebase-Projekt des Entwicklers gesendet; keine weiteren Daten.",
+	"f": "Les annonces sont lues depuis Firebase. Les signalements de bugs, les suggestions et un identifiant d'installation anonyme sont envoyés au projet Firebase du développeur ; aucune autre donnée.",
+	"i": "Gli annunci vengono letti da Firebase. Segnalazioni di errori, suggerimenti e un identificatore anonimo di installazione vengono inviati al progetto Firebase dello sviluppatore; nessun altro dato.",
+	"j": "お知らせは Firebase から読み込みます。不具合の報告、提案、匿名のインストール ID は開発者の Firebase プロジェクトに送信されます。それ以外のデータは送信しません。",
+	"p": "Os anúncios são lidos do Firebase. Relatos de erros, sugestões e um identificador anônimo de instalação são enviados ao projeto Firebase do desenvolvedor; nenhum outro dado.",
+}
 const DONATE_TEXT := {
 	"s": "Si te gusta el port, podés apoyar su desarrollo.",
 	"e": "If you enjoy the port you can support its development.",
@@ -174,6 +184,7 @@ func _fill_creator() -> void:
 	_title(_creator, TABS[_lang()][1])
 	_heading(_creator, "%s Shinigamy19" % _label("made_by"))
 	_text(_creator, str(ABOUT[_lang()]))
+	_text(_creator, str(PRIVACY[_lang()]))
 	_heading(_creator, "%s %s" % [_label("version"), Updates.current])
 	_link(_creator, _label("updates"), Updates.REPOSITORY + "/releases")
 	_changelog_link = _action_link(_creator, _label("changelog"), _toggle_notes)
