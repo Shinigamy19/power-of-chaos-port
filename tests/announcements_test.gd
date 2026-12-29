@@ -105,7 +105,7 @@ func _run() -> void:
 	dialog.dismissed.connect(func(id: String) -> void: seen.append(id))
 	dialog.show_announcement({"id": "a4", "title": "All", "body": "Cuatro"}, true)
 	_check("ventana: muestra el titulo del anuncio", dialog._title.text == "All")
-	_check("ventana: muestra el cuerpo del anuncio", dialog._body.text == "Cuatro")
+	_check("ventana: muestra el cuerpo del anuncio", dialog._body.get_parsed_text() == "Cuatro")
 	_check("ventana: hay boton para cerrar", dialog.get_ok_button().text != "")
 	dialog.confirmed.emit()
 	_check("ventana: cerrar descarta el anuncio", seen == ["a4"], str(seen))
