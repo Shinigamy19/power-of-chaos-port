@@ -208,6 +208,16 @@ static func route(entry: Dictionary) -> Dictionary:
 
 ## Carpeta de la biblioteca anterior a entrar a un mod, para devolverla al volver.
 static var _return_dir := ""
+## Carpeta del ultimo mod al que se entro: el selector la lee al volver para volver
+## a esa pestana de mods en vez de caer en los tres juegos.
+static var _last_data_dir := ""
+
+
+## Devuelve y limpia la carpeta del ultimo mod visitado.
+static func take_last_data_dir() -> String:
+	var value := _last_data_dir
+	_last_data_dir = ""
+	return value
 
 
 ## Entra a un mod jugable: su carpeta de datos pasa a ser la del port, se
@@ -219,6 +229,7 @@ static func enter(entry: Dictionary) -> Dictionary:
 		return {}
 	_return_dir = Paths.data_dir
 	Paths.data_dir = str(route.data_dir)
+	_last_data_dir = str(route.data_dir)
 	# El arte que el mod no trae se completa desde la biblioteca base.
 	Assets.fallback_dir = _return_dir
 	Assets.reindex()

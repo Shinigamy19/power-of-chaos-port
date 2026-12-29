@@ -30,10 +30,6 @@ const COLUMN_TOP := 349.0               # en DESIGN: centra la columna en el rec
 ## Kaiba se escala igual, estirando como el fondo, para no verse chico al lado.
 const LOGO_SPAN := Vector2(0.6, 0.49)
 const PLATE_HEIGHT := 42.0
-## Objetivo tactil minimo de Android (dp). En escritorio no se aplica.
-const TOUCH_DP := 48.0
-## Margen inferior de la columna cuando el piso tactil la hace mas alta.
-const COLUMN_BOTTOM := 31.0
 ## Halo de la placa elegida: tamano extra, textura y pulso del enfasis.
 const GLOW_SIZE := Vector2(110, 52)
 const GLOW_TEXTURE_SIZE := Vector2i(192, 96)
@@ -77,9 +73,6 @@ var plates_enabled_for_missing := false
 ## En la vista de importacion el logo se muestra mas chico y arriba: la columna es alta.
 var logo_compact := false
 var logo_y := 170.0
-## Piso tactil en unidades de diseno (0 = sin piso, escritorio). Se fija una sola
-## vez en _ready, antes de crear las placas.
-var _touch_floor := 0.0
 const Tips = preload("res://ui/launcher/tooltip_texts.gd")
 const DialogTheme = preload("res://ui/launcher/dialog_theme.gd")
 const Mods = preload("res://core/mods.gd")
@@ -131,8 +124,6 @@ func _exit_tree() -> void:
 
 func _ready() -> void:
 	_font = NativeFont.letters(Assets.lang)
-	# Antes de crear las placas: su altura depende del piso tactil del dispositivo.
-	_touch_floor = _compute_touch_floor()
 	add_child(_logo)
 	_build_column()
 	_build_tools()
@@ -160,9 +151,12 @@ func _ready() -> void:
 	Updates.changed.connect(_refresh_update)
 	Updates.changed.connect(_maybe_show_notes)
 	# Un mod dejo la biblioteca en su carpeta de datos: al volver al selector se restaura.
+	# Se captura antes de leave(): el mod activo sigue siendo el ultimo visitado.
+	var returned_from: String = Mods.take_last_data_dir()
 	Mods.leave()
 	_reload_mods()
 	_restore_selected()
+	_select_mod_again(returned_from)
 	_layout()
 	get_viewport().size_changed.connect(_layout)
 	_apply()
@@ -295,6 +289,24 @@ func _reload_mods() -> void:
 	var entries: Array = Mods.load_entries()
 	print("launcher: mods=%d" % entries.size())
 	_set_mods(entries)
+
+
+## Al volver de un mod se queda en la pestana de mods y en ese mismo mod, en vez de
+## volver a los tres juegos. Sin coincidencia no hace nada.
+func _select_mod_again(data_dir: String) -> void:
+	if data_dir == "":
+		return
+	for i in _mods.size():
+		var entry: Dictionary = _mods[i]
+		if str(Mods.data_dir(entry)) != data_dir:
+			continue
+		_mods_view = true
+		_selected_index = i
+		_set_mods(_mods)
+		_apply()
+		print("launcher: vuelta al mod %s" % str(entry.get("name", "")))
+		return
+	print("launcher: no se encontro el mod de %s" % data_dir)
 
 
 ## Fija la lista de mods (el registro real o entradas sinteticas de prueba).
@@ -445,7 +457,7 @@ func _plate(lit: bool, enabled := true) -> StyleBoxFlat:
 func _plate_button(label: String, lit: bool, enabled := true, height := 40) -> Button:
 	var b := Button.new()
 	b.text = label
-	b.custom_minimum_size = Vector2(0, maxf(height, _touch_floor))
+	b.custom_minimum_size = Vector2(0, height)
 	b.add_theme_font_size_override("font_size", 17)
 	b.focus_mode = Control.FOCUS_NONE
 	_restyle(b, lit, enabled)
@@ -530,50 +542,15 @@ func _layout() -> void:
 ## Columna central: ancho comun de las placas, posicion vertical del diseno y logo.
 func _layout_plates() -> void:
 	var column_width := minf(COLUMN_WIDTH, _screen.x - 32.0)
-	var plate_height := maxf(PLATE_HEIGHT, _touch_floor)
 	for plate in _plates:
-		plate.custom_minimum_size = Vector2(column_width, plate_height)
-	_enter.custom_minimum_size = Vector2(column_width, plate_height)
-	_column.position = Vector2((_screen.x - column_width) / 2.0,
-			_origin.y + _column_top(plate_height))
+		plate.custom_minimum_size = Vector2(column_width, PLATE_HEIGHT)
+	_enter.custom_minimum_size = Vector2(column_width, PLATE_HEIGHT)
+	_column.position = Vector2((_screen.x - column_width) / 2.0, _origin.y + COLUMN_TOP)
 	_column.size = Vector2(column_width, 0)
 	# Logo arriba, centrado: su escala depende de la pantalla y de la textura.
 	var center_y := logo_y * 0.62 if logo_compact else logo_y
 	_logo.position = Vector2(_screen.x / 2.0, _origin.y + center_y)
 	_fit_logo()
-
-
-## Tope vertical de la columna. Con piso tactil la columna crece, asi que se
-## ancla por abajo para no salirse del diseno ni pisar el logo.
-func _column_top(plate_height: float) -> float:
-	if _touch_floor <= 0.0:
-		return COLUMN_TOP
-	var sep := float(_column.get_theme_constant("separation"))
-	var items := _plates.size() + 1
-	var column_height := items * plate_height + (items - 1) * sep
-	return minf(COLUMN_TOP, _screen.y - COLUMN_BOTTOM - column_height)
-
-
-## Piso tactil del dispositivo en unidades de diseno: la altura que hace falta
-## para que una placa alcance TOUCH_DP px fisicos. En escritorio devuelve 0.
-func _compute_touch_floor() -> float:
-	if not Paths.android_platform():
-		return 0.0
-	var viewport := get_viewport_rect().size
-	if viewport.x <= 0.0 or viewport.y <= 0.0:
-		return 0.0
-	var window := get_tree().root
-	var scale := minf(float(window.size.x) / viewport.x, float(window.size.y) / viewport.y)
-	var density := float(DisplayServer.screen_get_dpi()) / 160.0
-	return touch_floor(density, scale)
-
-
-## Conversion dp -> unidades de diseno. `density` es dpi/160 y `scale` los px
-## fisicos por unidad de diseno; un 0 en cualquiera de los dos desactiva el piso.
-static func touch_floor(density: float, scale: float) -> float:
-	if density <= 0.0 or scale <= 0.0:
-		return 0.0
-	return ceilf(TOUCH_DP * density / scale)
 
 
 ## Herramientas arriba a la derecha, esquina abajo a la izquierda y placa de salir abajo.
@@ -1074,7 +1051,11 @@ func _apply() -> void:
 	# Kaiba es el unico arte sin el nombre pintado; Yugi y Joey ya lo traen en el fondo.
 	# La vista de mods no tiene arte propio: cada placa explica por que no se puede jugar.
 	var titles := _active_titles()
-	_logo.texture = _smooth(TitleArt.logo_texture(_selected_id())) if _selected_id() == "kaiba" else null
+	# Kaiba es el unico arte original sin el nombre pintado, y los mods tampoco lo traen
+	# pintado en su fondo: ahi se muestra el logo propio (con la previsualizacion del
+	# selector resuelve el del mod elegido, no el del juego base).
+	var show_logo := _selected_id() == "kaiba" or _mods_view
+	_logo.texture = _smooth(TitleArt.logo_texture(_selected_id())) if show_logo else null
 	_fit_logo()
 	_was_locked = locked
 	_apply_plates(titles, locked)
