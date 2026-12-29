@@ -96,11 +96,18 @@ static func _close_from_title(event: InputEvent, dialog: AcceptDialog) -> void:
 			or (event is InputEventScreenTouch and event.pressed)
 	if not pressed:
 		return
-	if _title_region(dialog).has_point(_window_local(dialog, event.position)):
-		# El toque ya cumplio su funcion: no debe filtrarse al launcher de atras
-		# (cae sobre las placas de la esquina o ENTRAR y las activa).
-		dialog.set_input_as_handled()
-		dialog.hide()
+	var local := _window_local(dialog, event.position)
+	if not _title_region(dialog).has_point(local):
+		return
+	# Bajo la barra de titulo el toque es del contenido: un boton no debe cerrar la
+	# ventana (pulsar la flecha del desplegable de Comentarios la cerraba). Dentro de
+	# la barra manda la X, aunque un control la pise (menu de Android).
+	if local.y >= _title_height(dialog) and _over_button(dialog, local):
+		return
+	# El toque ya cumplio su funcion: no debe filtrarse al launcher de atras
+	# (cae sobre las placas de la esquina o ENTRAR y las activa).
+	dialog.set_input_as_handled()
+	dialog.hide()
 
 
 ## Cierra la ventana al pulsar Aceptar salvo que el dialogo pida seguir abierto
@@ -110,10 +117,15 @@ static func _close_on_ok(dialog: AcceptDialog) -> void:
 		dialog.hide()
 
 
+## Alto de la barra de titulo segun el tema de la ventana.
+static func _title_height(window: Window) -> float:
+	return float(window.get_theme_constant("title_height")) if window.has_theme_constant("title_height") else 36.0
+
+
 ## Region de la X del titulo en coordenadas de la ventana. Margen generoso: la densidad
 ## cambia el tamano real de la X entre pantallas.
 static func _title_region(dialog: Window) -> Rect2:
-	var title_height := float(dialog.get_theme_constant("title_height")) if dialog.has_theme_constant("title_height") else 36.0
+	var title_height := _title_height(dialog)
 	return Rect2(Vector2(dialog.size.x - 72.0, 0.0), Vector2(72.0, maxf(title_height * 1.5, 48.0)))
 
 

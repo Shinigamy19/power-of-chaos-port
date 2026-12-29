@@ -30,6 +30,10 @@ var _index := {}        # ruta relativa en minusculas -> ruta absoluta
 var fallback_dir := ""
 var _fallback := {}
 var _fallback_root := ""
+## Biblioteca de un mod previsualizado en el selector: manda sobre la base, para que el
+## fondo y la musica del mod se vean sin entrar a jugarlo.
+var preview_dir := ""
+var _preview := {}
 var _textures := {}     # ruta absoluta -> Texture2D
 var _layouts := {}      # ruta absoluta -> Layout
 var _missing := {}      # Un aviso por recurso ausente, aunque se solicite cada fotograma.
@@ -63,6 +67,10 @@ func reindex() -> void:
 	if fallback_dir != "" and DirAccess.dir_exists_absolute(fallback_dir):
 		_fallback_root = fallback_dir
 		_scan_into(fallback_dir, "", _fallback)
+	# Un mod elegido en el selector se previsualiza: sus archivos mandan sobre la base.
+	_preview.clear()
+	if preview_dir != "" and DirAccess.dir_exists_absolute(preview_dir):
+		_scan_into(preview_dir, "", _preview)
 	_voice_packs.clear()
 	var voices: Variant = read_json("voice_manifest.json")
 	if voices is Dictionary:
@@ -165,7 +173,12 @@ func _resolve_language(rel: String) -> String:
 
 
 func _lookup(rel: String) -> String:
-	var path := _lookup_in(_index, rel)
+	# El mod previsualizado en el selector manda sobre la biblioteca base.
+	var path := ""
+	if not _preview.is_empty():
+		path = _lookup_in(_preview, rel)
+	if path == "":
+		path = _lookup_in(_index, rel)
 	if path == "" and not _fallback.is_empty():
 		path = _lookup_in(_fallback, rel)
 	return path

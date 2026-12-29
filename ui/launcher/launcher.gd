@@ -30,6 +30,10 @@ const COLUMN_TOP := 349.0               # en DESIGN: centra la columna en el rec
 ## Kaiba se escala igual, estirando como el fondo, para no verse chico al lado.
 const LOGO_SPAN := Vector2(0.6, 0.49)
 const PLATE_HEIGHT := 42.0
+## Objetivo tactil minimo de Android (dp). En escritorio no se aplica.
+const TOUCH_DP := 48.0
+## Margen inferior de la columna cuando el piso tactil la hace mas alta.
+const COLUMN_BOTTOM := 31.0
 ## Halo de la placa elegida: tamano extra, textura y pulso del enfasis.
 const GLOW_SIZE := Vector2(110, 52)
 const GLOW_TEXTURE_SIZE := Vector2i(192, 96)
@@ -73,6 +77,9 @@ var plates_enabled_for_missing := false
 ## En la vista de importacion el logo se muestra mas chico y arriba: la columna es alta.
 var logo_compact := false
 var logo_y := 170.0
+## Piso tactil en unidades de diseno (0 = sin piso, escritorio). Se fija una sola
+## vez en _ready, antes de crear las placas.
+var _touch_floor := 0.0
 const Tips = preload("res://ui/launcher/tooltip_texts.gd")
 const DialogTheme = preload("res://ui/launcher/dialog_theme.gd")
 const Mods = preload("res://core/mods.gd")
@@ -124,6 +131,8 @@ func _exit_tree() -> void:
 
 func _ready() -> void:
 	_font = NativeFont.letters(Assets.lang)
+	# Antes de crear las placas: su altura depende del piso tactil del dispositivo.
+	_touch_floor = _compute_touch_floor()
 	add_child(_logo)
 	_build_column()
 	_build_tools()
@@ -214,10 +223,6 @@ func _build_tools() -> void:
 	_tool_sound = _plate_button("", false)
 	_tool_sound.pressed.connect(_toggle_sound)
 	_tools.add_child(_tool_sound)
-	# Feedback del hub: reportar un error o dejar una sugerencia.
-	_tool_feedback = _plate_button("", false)
-	_tool_feedback.pressed.connect(_open_feedback)
-	_tools.add_child(_tool_feedback)
 
 
 func _build_corner() -> void:
@@ -226,19 +231,29 @@ func _build_corner() -> void:
 	_top_left.add_theme_constant_override("separation", 8)
 	_top_left.position = Vector2(10, 10)
 	add_child(_top_left)
+	# Feedback del hub justo arriba de Sincronizar (columna propia en la esquina).
+	var corner_column := VBoxContainer.new()
+	corner_column.add_theme_constant_override("separation", 8)
+	_corner.add_child(corner_column)
+	_tool_feedback = _plate_button("", false)
+	_tool_feedback.pressed.connect(_open_feedback)
+	corner_column.add_child(_tool_feedback)
 	_corner_sync = _plate_button("", false)
 	_corner_sync.pressed.connect(_open_sync)
-	_corner.add_child(_corner_sync)
+	corner_column.add_child(_corner_sync)
 	_corner_info = _plate_button("", false)
 	_corner_info.pressed.connect(_open_info)
 	_top_left.add_child(_corner_info)
 	# Junto a Info: alterna entre la lista de juegos y la de mods instalados.
 	_mods_plate = _plate_button("", false)
-	_mods_plate.visible = false
+	# El registro pudo leerse antes de crear la placa: se sincroniza aca.
+	_mods_plate.visible = not _mods.is_empty()
 	_mods_plate.pressed.connect(_toggle_mods_view)
 	_top_left.add_child(_mods_plate)
 	_corner_import = _plate_button("", false)
 	_corner_import.pressed.connect(_open_import)
+	# Mismo alto que Sincronizar: la columna de Comentarios/Sincronizar es mas alta y lo estiraba.
+	_corner_import.size_flags_vertical = Control.SIZE_SHRINK_END
 	_corner.add_child(_corner_import)
 
 
@@ -277,7 +292,9 @@ func _import_label() -> String:
 
 ## Lee el registro guardado en el perfil y refresca la placa Mods/Base.
 func _reload_mods() -> void:
-	_set_mods(Mods.load_entries())
+	var entries: Array = Mods.load_entries()
+	print("launcher: mods=%d" % entries.size())
+	_set_mods(entries)
 
 
 ## Fija la lista de mods (el registro real o entradas sinteticas de prueba).
@@ -296,6 +313,18 @@ func _set_mods(entries: Array) -> void:
 		_mods_plate.visible = not _mods.is_empty()
 		_mods_plate.text = _mods_toggle_label()
 	_sync_plates()
+
+
+## El mod elegido previsualiza su biblioteca en el selector, para que fondo y musica
+## sean los suyos sin entrar a jugarlo. Solo reindica si la carpeta cambio.
+func _sync_preview() -> void:
+	var dir := ""
+	if _mods_view and _selected_index >= 0 and _selected_index < _mods.size():
+		dir = Mods.data_dir(_mods[_selected_index])
+	if Assets.preview_dir == dir:
+		return
+	Assets.preview_dir = dir
+	Assets.reindex()
 
 
 ## La placa Mods/Base alterna la lista de titulos: los tres juegos o los mods en el
@@ -385,7 +414,12 @@ func _mod_reason(index: int) -> String:
 # --- placas y botones (titleButton del web / theme.plate de Android) ------------------------
 
 ## Tema del juego: las placas toman su acento (referencia: THEMES[max(0, _selected)]).
+## En la vista de mods manda el linaje del mod elegido.
 func _theme(index: int) -> Dictionary:
+	if _mods_view:
+		var at := Game.GAMES.find(_selected_mod_base())
+		if at >= 0:
+			return THEMES[clampi(at, 0, THEMES.size() - 1)]
 	return THEMES[clampi(index, 0, THEMES.size() - 1)]
 
 
@@ -411,7 +445,7 @@ func _plate(lit: bool, enabled := true) -> StyleBoxFlat:
 func _plate_button(label: String, lit: bool, enabled := true, height := 40) -> Button:
 	var b := Button.new()
 	b.text = label
-	b.custom_minimum_size = Vector2(0, height)
+	b.custom_minimum_size = Vector2(0, maxf(height, _touch_floor))
 	b.add_theme_font_size_override("font_size", 17)
 	b.focus_mode = Control.FOCUS_NONE
 	_restyle(b, lit, enabled)
@@ -496,15 +530,50 @@ func _layout() -> void:
 ## Columna central: ancho comun de las placas, posicion vertical del diseno y logo.
 func _layout_plates() -> void:
 	var column_width := minf(COLUMN_WIDTH, _screen.x - 32.0)
+	var plate_height := maxf(PLATE_HEIGHT, _touch_floor)
 	for plate in _plates:
-		plate.custom_minimum_size = Vector2(column_width, PLATE_HEIGHT)
-	_enter.custom_minimum_size = Vector2(column_width, PLATE_HEIGHT)
-	_column.position = Vector2((_screen.x - column_width) / 2.0, _origin.y + COLUMN_TOP)
+		plate.custom_minimum_size = Vector2(column_width, plate_height)
+	_enter.custom_minimum_size = Vector2(column_width, plate_height)
+	_column.position = Vector2((_screen.x - column_width) / 2.0,
+			_origin.y + _column_top(plate_height))
 	_column.size = Vector2(column_width, 0)
 	# Logo arriba, centrado: su escala depende de la pantalla y de la textura.
 	var center_y := logo_y * 0.62 if logo_compact else logo_y
 	_logo.position = Vector2(_screen.x / 2.0, _origin.y + center_y)
 	_fit_logo()
+
+
+## Tope vertical de la columna. Con piso tactil la columna crece, asi que se
+## ancla por abajo para no salirse del diseno ni pisar el logo.
+func _column_top(plate_height: float) -> float:
+	if _touch_floor <= 0.0:
+		return COLUMN_TOP
+	var sep := float(_column.get_theme_constant("separation"))
+	var items := _plates.size() + 1
+	var column_height := items * plate_height + (items - 1) * sep
+	return minf(COLUMN_TOP, _screen.y - COLUMN_BOTTOM - column_height)
+
+
+## Piso tactil del dispositivo en unidades de diseno: la altura que hace falta
+## para que una placa alcance TOUCH_DP px fisicos. En escritorio devuelve 0.
+func _compute_touch_floor() -> float:
+	if not Paths.android_platform():
+		return 0.0
+	var viewport := get_viewport_rect().size
+	if viewport.x <= 0.0 or viewport.y <= 0.0:
+		return 0.0
+	var window := get_tree().root
+	var scale := minf(float(window.size.x) / viewport.x, float(window.size.y) / viewport.y)
+	var density := float(DisplayServer.screen_get_dpi()) / 160.0
+	return touch_floor(density, scale)
+
+
+## Conversion dp -> unidades de diseno. `density` es dpi/160 y `scale` los px
+## fisicos por unidad de diseno; un 0 en cualquiera de los dos desactiva el piso.
+static func touch_floor(density: float, scale: float) -> float:
+	if density <= 0.0 or scale <= 0.0:
+		return 0.0
+	return ceilf(TOUCH_DP * density / scale)
 
 
 ## Herramientas arriba a la derecha, esquina abajo a la izquierda y placa de salir abajo.
@@ -952,11 +1021,21 @@ func _sync_locked() -> bool:
 	return not import_mode and CloudSync.blocks_game_entry()
 
 
-## Id del juego elegido en la lista de los tres originales ("" en la vista de mods).
+## Id del juego elegido en la lista de los tres originales. En la vista de mods es el
+## linaje del mod elegido, para que fondo, musica y tema sean los suyos.
 func _selected_id() -> String:
-	if _mods_view or Game.GAMES.is_empty():
+	if Game.GAMES.is_empty():
 		return ""
+	if _mods_view:
+		return _selected_mod_base()
 	return Game.GAMES[clampi(_selected_index, 0, Game.GAMES.size() - 1)]
+
+
+## Linaje (yugi | kaiba | joey) del mod seleccionado, o "" si no hay perfil.
+func _selected_mod_base() -> String:
+	if _selected_index < 0 or _selected_index >= _mods_profiles.size():
+		return ""
+	return str(_mods_profiles[_selected_index].get("base", ""))
 
 
 ## El juego se puede jugar (biblioteca de escritorio; Android lo sobrescribe con
@@ -984,6 +1063,8 @@ func _clickable(index: int) -> bool:
 
 ## Estados visuales de las placas (por juego y por disponibilidad).
 func _apply() -> void:
+	# Primero: el fondo, el tema y la musica de _apply dependen de la biblioteca vista.
+	_sync_preview()
 	var locked := _sync_locked()
 	# El panel de ajustes usa el mismo tema que las placas del juego elegido.
 	_controls.set_theme_colors(_theme(_selected_index))

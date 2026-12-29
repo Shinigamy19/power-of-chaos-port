@@ -89,10 +89,9 @@ func _heading() -> String:
 
 func _ready() -> void:
 	super._ready()
-	# La vista de mods es del selector de juegos: aca las placas siguen siendo los tres
-	# juegos (sus filas ISO/carpeta se arman por indice).
-	if _mods_plate != null:
-		_mods_plate.visible = false
+	# La placa Mods sale del selector de juegos (launcher): aca tambien, porque esta
+	# pantalla ES el selector de escritorio. La vista de mods deja las placas de los
+	# tres juegos intactas: solo alterna que titulos muestra la columna.
 	# Las letras sueltas de la pantalla comparten la tipografia del launcher (una sola
 	# instancia: al cambiar de idioma se mutan sus caras).
 	for control in [_subtitle, _hint, _status, _error_link]:
@@ -301,6 +300,10 @@ func _language_updated() -> void:
 
 
 func _choose(index: int) -> void:
+	# En la vista de mods el indice es un mod, no un juego: decide el launcher.
+	if _mods_view:
+		super._choose(index)
+		return
 	if _busy or Paths.storage_error:
 		return
 	if not Paths.has_game(Game.GAMES[index]):
@@ -318,8 +321,23 @@ func _choose(index: int) -> void:
 ## Ademas de elegir, la placa muestra los botones de importacion a su derecha.
 func _press_plate(index: int) -> void:
 	super._press_plate(index)
+	# Las filas ISO/carpeta son de los tres juegos: en la vista de mods no aplican.
+	if _mods_view:
+		return
 	if not Paths.has_game(Game.GAMES[index]) or _import_view:
 		_toggle_side(index)
+
+
+## Alternar a mods cierra la vista de importacion y esconde las filas laterales:
+## esas filas se arman por indice de juego y las placas de mods cambian el indice.
+func _toggle_mods_view() -> void:
+	if _import_view:
+		_show_import_view(false)
+	super._toggle_mods_view()
+	for i in _rows.size():
+		_revealed[i] = false
+		_rows[i].visible = false
+	_layout()
 
 
 func _has_pending() -> bool:
