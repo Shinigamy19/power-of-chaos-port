@@ -6,7 +6,38 @@ Notable changes to the Power of Chaos Godot port, newest first. The format follo
 Releases ship the application only: no game assets or original game data are distributed.
 Downloads and full release notes: [GitHub releases](https://github.com/Shinigamy19/power-of-chaos-port/releases).
 
-## [0.2.8] - Unreleased
+## [0.2.9] - 2026-12-28
+
+### Added
+
+- Mods install as PCK packs: a mod can be imported as a `.pck` on Android, is mounted at
+  boot under its own `res://mods/<id>/` namespace, and the importer accepts `*.pck`
+  alongside `*.zip`.
+- Inside a mod, the assets the mod does not ship resolve from the base library, so an
+  incomplete mod still plays.
+- Announcements and an in-app feedback hub (bug or suggestion) on the new Comentarios
+  plate, with the list of your reports and the developer's reply.
+- The selector previews the selected mod: its own background, menu music and plate
+  colours appear in the mods view without entering the game.
+- `tools/mod_import.py` completes a mod's library from its original `Data.dat`, using the
+  same conversion recipe as the three originals.
+
+### Fixed
+
+- Comentarios: the type dropdown could not be changed. The close-on-title hotspot reached
+  into the dialog content and swallowed the clicks on its arrow; below the title bar a
+  click now belongs to the control, while the X still wins inside it.
+- Comentarios: the fields had placeholder-only labels (they vanished while typing) and the
+  "Mis reportes" notice was cut off by the scroll area.
+- Android: plates were under the 48 dp touch target the platform guidance asks for; a
+  device-aware floor now raises every plate and re-anchors the column so it still fits.
+
+### Changed
+
+- The mods view treats a mod like its engine lineage: plate colours follow the mod's base
+  game instead of always using the first one.
+
+## [0.2.8] - 2026-12-22
 
 ### Fixed
 
