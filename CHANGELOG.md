@@ -6,6 +6,19 @@ Notable changes to the Power of Chaos Godot port, newest first. The format follo
 Releases ship the application only: no game assets or original game data are distributed.
 Downloads and full release notes: [GitHub releases](https://github.com/Shinigamy19/power-of-chaos-port/releases).
 
+## [0.2.10] - 2026-12-29
+
+### Added
+
+- The launcher shows the mod's own logo while a mod is selected in the mods view: mods do
+  not paint their name into the background art, so the logo comes from the mod's library.
+
+### Changed
+
+- Leaving a mod returns to the mods tab with that same mod selected, instead of dropping
+  back to the three base games.
+- Android plates go back to their original height: the 48 dp touch floor is removed.
+
 ## [0.2.9] - 2026-12-28
 
 ### Added
