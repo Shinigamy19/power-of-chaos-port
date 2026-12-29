@@ -279,14 +279,22 @@ static func _touch_window(event: InputEvent, window: Window) -> void:
 		var entry: Dictionary = _drag.get(drag_id, {})
 		if entry.is_empty():
 			var cand: Dictionary = _pending_tap.get(drag_id, {})
-			if cand.is_empty() or not is_instance_valid(cand.get("scroll")):
+			if cand.is_empty():
 				return
-			if absf(local.y - float(cand.y)) <= TAP_DRAG_MIN:
+			# Cualquier desplazamiento (vertical u horizontal) deja de ser tap: sin
+			# esto un arrastre corto sintetiza el clic al soltar y abre algo sin
+			# querer, que es lo que hace casi imposible scrollear en Importar mas
+			# recursos.
+			if local.distance_to(cand.get("pos", local)) <= TAP_DRAG_MIN:
 				return
-			entry = {"scroll": cand.scroll, "y": cand.y, "start": cand.scroll.scroll_vertical}
+			var under: ScrollContainer = cand.get("scroll")
+			entry = {"scroll": under, "y": cand.get("y", local.y),
+					"start": under.scroll_vertical if is_instance_valid(under) else 0}
 			_drag[drag_id] = entry
 			_pending_tap.erase(drag_id)
-		if not is_instance_valid(entry.scroll):
+		if not is_instance_valid(entry.get("scroll")):
+			# Sin contenedor bajo el dedo el gesto se traga igual: no debe abrir nada.
+			window.set_input_as_handled()
 			return
 		entry.scroll.scroll_vertical = entry.start + roundi(float(entry.y) - local.y)
 		window.set_input_as_handled()
@@ -322,7 +330,8 @@ static func _touch_window(event: InputEvent, window: Window) -> void:
 		# o al arrastrar.
 		window.set_input_as_handled()
 		_gesture[drag_id] = kind
-		_pending_tap[drag_id] = {"scroll": _scroll_under(window, local), "y": local.y}
+		_pending_tap[drag_id] = {"scroll": _scroll_under(window, local),
+				"y": local.y, "pos": local}
 		return
 	var scroll := _scroll_under(window, local)
 	if scroll != null:
