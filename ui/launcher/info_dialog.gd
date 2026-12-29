@@ -15,7 +15,7 @@ func _accent() -> Color:
 	return DialogTheme.accent()
 
 const AUTHOR_URL := "https://github.com/Shinigamy19"
-const CONTACT_URL := "https://shinigamy19.tech"
+const CONTACT_URL := "https://shinigamy19.dev"
 ## Canales de donacion del panel Android, en su orden.
 const DONATE_CHANNELS := [
 	["Cafecito", "https://cafecito.app/shinigamy19"],
@@ -190,7 +190,7 @@ func _fill_creator() -> void:
 	_changelog_link = _action_link(_creator, _label("changelog"), _toggle_notes)
 	_action_link(_creator, _label("licenses"), _open_licenses)
 	_link(_creator, _label("github"), AUTHOR_URL)
-	_link(_creator, "shinigamy19.tech", CONTACT_URL)
+	_link(_creator, "shinigamy19.dev", CONTACT_URL)
 	_title(_creator, _label("donate"))
 	_text(_creator, str(DONATE_TEXT[_lang()]))
 	for channel in DONATE_CHANNELS:

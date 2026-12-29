@@ -112,7 +112,7 @@ class GameSelectActivity : PortActivity() {
                 panel.heading("${about.madeBy} ${AboutStrings.AUTHOR}")
                 panel.text(about.notice)
                 panel.row(about.github) { open(AboutStrings.AUTHOR_URL) }
-                panel.row("shinigamy19.tech") { open(AboutStrings.CONTACT_URL) }
+                panel.row("shinigamy19.dev") { open(AboutStrings.CONTACT_URL) }
                 panel.heading(about.donate)
                 panel.text(about.donateText)
                 for ((label, url) in AboutStrings.DONATE_CHANNELS) panel.row(label) { open(url) }

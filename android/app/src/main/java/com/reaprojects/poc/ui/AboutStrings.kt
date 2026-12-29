@@ -16,7 +16,7 @@ data class AboutStrings(
         const val AUTHOR_URL = "https://github.com/Shinigamy19"
 
         /** The author's public site, used as the contact channel. */
-        const val CONTACT_URL = "https://shinigamy19.tech"
+        const val CONTACT_URL = "https://shinigamy19.dev"
 
         /** Where the panel sends donations: label to link, in display order. */
         val DONATE_CHANNELS = listOf(
